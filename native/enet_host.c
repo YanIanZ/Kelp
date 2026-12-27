@@ -21,7 +21,7 @@ static int send_queue_full(ENetPeer *peer) {
            enet_list_size(&peer->outgoingCommands) >= SEND_QUEUE_LIMIT;
 }
 
-static int send_world_entry(ENetPeer *peer, const ENetPacket *bundle) {
+static int send_ordered_pair(ENetPeer *peer, const ENetPacket *bundle) {
     const unsigned char *b = bundle->data;
     size_t size = bundle->dataLength;
     if (size < 8 ||
@@ -29,7 +29,7 @@ static int send_world_entry(ENetPeer *peer, const ENetPacket *bundle) {
     uint32_t map_size = (uint32_t)b[4] | (uint32_t)b[5] << 8 |
                         (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
     if (map_size < 60 || map_size > size - 8 || size - 8 - map_size < 61 ||
-        b[8] != 4 || b[12] != 4 || b[8 + map_size] != 4 ||
+        b[8] != 4 || (b[12] != 4 && b[12] != 1) || b[8 + map_size] != 4 ||
         b[12 + map_size] != 1) return -1;
     ENetPacket *map = enet_packet_create(b + 8, map_size, ENET_PACKET_FLAG_RELIABLE);
     ENetPacket *spawn = enet_packet_create(b + 8 + map_size, size - 8 - map_size,
@@ -105,7 +105,7 @@ static int serve(ENetHost *host) {
             }
             if (out->data[0] == 'K') {
                 host->maximumPacketSize = RESPONSE_LIMIT;
-                int sent = send_world_entry(peer, out);
+                int sent = send_ordered_pair(peer, out);
                 host->maximumPacketSize = PACKET_LIMIT;
                 enet_packet_destroy(out);
                 if (sent != 0) return 1;

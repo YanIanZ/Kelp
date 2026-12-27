@@ -6,6 +6,7 @@ use crate::{
 };
 use comfort::prelude::*;
 use std::{
+    collections::VecDeque,
     io,
     os::unix::fs::MetadataExt,
     path::Path,
@@ -25,7 +26,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 64;
 const DEADLINE: Duration = Duration::from_secs(4);
 
-pub(crate) struct Verified(AccountId);
+pub(crate) struct Verified(AccountId, String);
 impl Verified {
     pub(crate) fn id(&self) -> AccountId {
         self.0
@@ -66,7 +67,9 @@ async fn request(
         let old = SecretValue::new(bytes);
         let id = refresh.authorize(&old, Permission::GameplayConnect)?;
         let rotated = refresh.reconnect(&old)?;
-        let ticket = game_ticket(tx, Verified(id)).await?;
+        let root = root.to_owned();
+        let name = tokio::task::spawn_blocking(move || accounts::account_name(&root, id)).await??;
+        let ticket = game_ticket(tx, Verified(id, name)).await?;
         write_ticket(socket, &ticket).await?;
         return write_ticket(socket, &rotated).await;
     }
@@ -89,7 +92,7 @@ async fn request(
         }
         let (id, phc) = accounts::lookup(&root, &name)?;
         PasswordVault::default().verify_password(&password, &phc)?;
-        Ok(Some(Verified(id)))
+        Ok(Some(Verified(id, name.to_ascii_lowercase())))
     })
     .await??;
     if let Some(verified) = account {
@@ -139,6 +142,7 @@ struct Connections {
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
+    names: VecDeque<(AccountId, String)>,
 }
 
 impl Connections {
@@ -218,10 +222,20 @@ impl Connections {
             self.last[i] = Some(tick);
             id
         } else {
-            self.gate.login(peer, 0, wire)?;
+            let account = self.gate.login(peer, 0, wire)?;
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
-                return Ok(response.clone());
+                let name = self
+                    .names
+                    .iter()
+                    .find(|(id, _)| *id == account)
+                    .map(|(_, name)| name.as_str())
+                    .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+                return Ok(crate::logon::ordered_pair(
+                    &crate::logon::account_identity(name),
+                    response,
+                )
+                .into());
             }
             let id = self
                 .gate
@@ -277,7 +291,17 @@ async fn pump(
         if let Ok((verified, reply)) = rx.try_recv() {
             if !reply.is_closed() {
                 changed = true;
-                let _ = reply.send(connections.gate.local_ticket(verified).ok());
+                let id = verified.id();
+                let name = verified.1.clone();
+                let ticket = connections.gate.local_ticket(verified).ok();
+                if ticket.is_some() {
+                    connections.names.retain(|(key, _)| *key != id);
+                    if connections.names.len() == LIMIT {
+                        connections.names.pop_front();
+                    }
+                    connections.names.push_back((id, name));
+                }
+                let _ = reply.send(ticket);
             }
         }
         let now = start.elapsed().as_millis() as u64;
@@ -384,6 +408,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog: catalog.map(|catalog| catalog.packet),
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
+        names: VecDeque::new(),
     };
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
@@ -453,6 +478,7 @@ mod tests {
             catalog: None,
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
+            names: VecDeque::new(),
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));

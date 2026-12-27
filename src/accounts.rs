@@ -146,6 +146,22 @@ pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResul
     Ok(id)
 }
 
+pub(crate) fn account_name(root: &Path, id: AccountId) -> ComfortResult<String> {
+    let path = by_id(root, id);
+    private_file(&path, 2)?;
+    let raw = fs::read_to_string(path).map_err(io_error)?;
+    let mut fields = raw.split(':');
+    if fields.next().and_then(|value| value.parse::<u64>().ok()) != Some(id.get()) {
+        return Err(failed());
+    }
+    let name = fields.next().ok_or_else(failed)?;
+    let (indexed, _) = lookup(root, name)?;
+    if indexed != id {
+        return Err(failed());
+    }
+    Ok(name.to_owned())
+}
+
 /// Returns a sensitive PHC string for in-process verification only.
 pub fn lookup(root: &Path, name: &str) -> ComfortResult<(AccountId, String)> {
     let name = key(name)?;

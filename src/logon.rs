@@ -63,6 +63,7 @@ pub(crate) fn acceptance(protocol: u32, catalog: u32) -> Vec<u8> {
 enum Argument<'a> {
     Text(&'a str),
     Unsigned(u32),
+    Signed(i32),
 }
 
 fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
@@ -79,6 +80,10 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
                 packet.push(5);
                 packet.extend_from_slice(&value.to_le_bytes());
             }
+            Argument::Signed(value) => {
+                packet.push(9);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
             Argument::Text(value) => {
                 packet.push(2);
                 packet.extend_from_slice(&(value.len() as u32).to_le_bytes());
@@ -89,6 +94,24 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
     let length = (packet.len() - 60) as u32;
     packet[56..60].copy_from_slice(&length.to_le_bytes());
     packet
+}
+
+pub(crate) fn account_identity(name: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("SetHasGrowID"),
+        Argument::Signed(1),
+        Argument::Text(name),
+        Argument::Text(""),
+    ])
+}
+
+pub(crate) fn ordered_pair(first: &[u8], second: &[u8]) -> Vec<u8> {
+    let mut reply = Vec::with_capacity(8 + first.len() + second.len());
+    reply.extend_from_slice(b"KLP2");
+    reply.extend_from_slice(&(first.len() as u32).to_le_bytes());
+    reply.extend_from_slice(first);
+    reply.extend_from_slice(second);
+    reply
 }
 
 pub(crate) fn world_entry(
@@ -136,16 +159,19 @@ pub(crate) fn world_entry(
             (x * 32.0) as i32, (y * 32.0) as i32,
         )),
     ]);
-    let mut reply = Vec::with_capacity(8 + map.len() + spawn.len());
-    reply.extend_from_slice(b"KLP2");
-    reply.extend_from_slice(&(map.len() as u32).to_le_bytes());
-    reply.extend(map);
-    reply.extend(spawn);
-    Ok(reply)
+    Ok(ordered_pair(&map, &spawn))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn account_identity_includes_name_but_no_reusable_credential() {
+        let packet = super::account_identity("nemoqa");
+        assert_eq!(packet[60], 4);
+        assert!(packet.windows(6).any(|part| part == b"nemoqa"));
+        assert_eq!(&packet[packet.len() - 6..], &[3, 2, 0, 0, 0, 0]);
+    }
+
     #[test]
     fn catalog_packet_contains_unmodified_payload() {
         let packet = super::catalog_packet(b"test catalog");
