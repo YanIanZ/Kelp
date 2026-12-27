@@ -1,0 +1,2 @@
+# Wureta migration
+Keep the current installation authoritative. Inventory both dirty repositories independently. Follow [snapshot and rollback instructions](docs/DATA.md) on offline copies. The verifier never upgrades a schema. Preserve original configuration separately. No legacy credential or environment variable is imported. See [configuration](CONFIGURATION.md). Block cutover until the [preservation matrix](docs/INVENTORY.md) passes.
