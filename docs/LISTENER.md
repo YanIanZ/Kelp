@@ -52,3 +52,11 @@ On `enter_game`, the native QA path enters the generated KELP world and sends
 the Comfort map followed by the local spawn packet. The independent client
 can assert both with `world` mode. World selection and observer sync remain
 open.
+
+For a remembered WebView login, control operation 3 accepts the same name and
+password as operation 2 and returns two length-prefixed tickets in order:
+game admission, then browser refresh. Operation 4 uses a zero name length and
+a length-prefixed browser refresh token and returns a fresh game ticket and a
+rotated browser token. The browser vault is process-local, separate from game
+admission, and expires grants after 15 minutes. Normal password login without
+remembering revokes any remembered grants for that account.

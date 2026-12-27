@@ -60,6 +60,11 @@ impl Sessions {
             .issue_session(account, vec![Role::Player], TTL_MS, now)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn revoke_account(&mut self, account: AccountId) {
+        self.vault.revoke_all_for_account(account, self.now());
+    }
+
     pub fn authorize(
         &self,
         token: &SecretValue,

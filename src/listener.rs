@@ -2,6 +2,7 @@
 use crate::{
     accounts,
     admission::{Admission, Peer},
+    auth::Sessions,
 };
 use comfort::prelude::*;
 use std::{
@@ -32,18 +33,44 @@ impl Verified {
 }
 type Login = (Verified, oneshot::Sender<Option<SecretValue>>);
 
-// This socket lives in the operator's private directory. Serialize password
-// work and keep it off the engine task. One bounded request per connection.
+async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()> {
+    let bytes = token.expose_bytes();
+    socket.write_u8(u8::try_from(bytes.len())?).await?;
+    socket.write_all(bytes).await?;
+    Ok(())
+}
+
+async fn game_ticket(tx: &mpsc::Sender<Login>, verified: Verified) -> Result<SecretValue> {
+    let (send, recv) = oneshot::channel();
+    tx.send((verified, send))
+        .await
+        .map_err(|_| "listener stopped")?;
+    Ok(recv.await?.ok_or("login rejected")?)
+}
+
+// The private socket has one bounded request per connection. Browser refresh
+// credentials and game tickets belong to separate vaults.
 async fn request(
     socket: &mut UnixStream,
     root: &Path,
     tx: &mpsc::Sender<Login>,
     worker: &Arc<Semaphore>,
+    refresh: &mut Sessions,
 ) -> Result<()> {
     let mut header = [0; 3];
     socket.read_exact(&mut header).await?;
     let [op, n, p] = header;
-    if !matches!(op, 1 | 2) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
+    if op == 4 && n == 0 && (1..=128).contains(&p) {
+        let mut bytes = vec![0; p as usize];
+        socket.read_exact(&mut bytes).await?;
+        let old = SecretValue::new(bytes);
+        let id = refresh.authorize(&old, Permission::GameplayConnect)?;
+        let rotated = refresh.reconnect(&old)?;
+        let ticket = game_ticket(tx, Verified(id)).await?;
+        write_ticket(socket, &ticket).await?;
+        return write_ticket(socket, &rotated).await;
+    }
+    if !matches!(op, 1..=3) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
         return Err("bad request".into());
     }
     let mut name = vec![0; n as usize];
@@ -66,14 +93,18 @@ async fn request(
     })
     .await??;
     if let Some(verified) = account {
-        let (send, recv) = oneshot::channel();
-        tx.send((verified, send))
-            .await
-            .map_err(|_| "listener stopped")?;
-        let token = recv.await?.ok_or("login rejected")?;
-        let bytes = token.expose_bytes();
-        socket.write_u8(u8::try_from(bytes.len())?).await?;
-        socket.write_all(bytes).await?;
+        let id = verified.id();
+        let ticket = game_ticket(tx, verified).await?;
+        let browser_token = if op == 3 {
+            Some(refresh.issue_verified(id)?)
+        } else {
+            refresh.revoke_account(id);
+            None
+        };
+        write_ticket(socket, &ticket).await?;
+        if let Some(token) = &browser_token {
+            write_ticket(socket, token).await?;
+        }
     } else {
         socket.write_u8(1).await?;
     }
@@ -82,12 +113,13 @@ async fn request(
 
 async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Login>) -> Result<()> {
     let worker = Arc::new(Semaphore::new(1));
+    let mut refresh = Sessions::new(LIMIT)?;
     loop {
         let (mut socket, _) = listener.accept().await?;
         if !matches!(
             timeout(
                 Duration::from_secs(10),
-                request(&mut socket, root, &tx, &worker)
+                request(&mut socket, root, &tx, &worker, &mut refresh)
             )
             .await,
             Ok(Ok(()))
@@ -424,17 +456,22 @@ mod tests {
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));
+        let mut refresh = Sessions::new(LIMIT)?;
         let (mut a, mut b) = UnixStream::pair()?;
         let busy = worker.acquire().await?;
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        assert!(request(&mut b, &root, &tx, &worker).await.is_err());
+        assert!(request(&mut b, &root, &tx, &worker, &mut refresh)
+            .await
+            .is_err());
         assert!(accounts::lookup(&root, "Test").is_err());
         drop(busy);
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        request(&mut b, &root, &tx, &worker).await?;
+        request(&mut b, &root, &tx, &worker, &mut refresh).await?;
         assert_eq!(a.read_u8().await?, 1);
         a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
-        assert!(request(&mut b, &root, &tx, &worker).await.is_err());
+        assert!(request(&mut b, &root, &tx, &worker, &mut refresh)
+            .await
+            .is_err());
         assert!(rx.try_recv().is_err());
         a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
         let deliver = async {
@@ -442,7 +479,7 @@ mod tests {
             assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
         };
         let (outcome, ()) = timeout(DEADLINE, async {
-            tokio::join!(request(&mut b, &root, &tx, &worker), deliver)
+            tokio::join!(request(&mut b, &root, &tx, &worker, &mut refresh), deliver)
         })
         .await?;
         outcome?;
