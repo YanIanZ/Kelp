@@ -2,7 +2,15 @@
 use comfort::prelude::*;
 
 pub const MAX_PACKET: usize = 8 * 1024 * 1024;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Client,
+    Server,
+}
+
 pub enum Payload<'a> {
+    // Complete binary body, including the original trailer.
+    Binary(u32, &'a [u8]),
     Text(u32, &'a str),
     Update { header: &'a [u8], extra: &'a [u8] },
 }
@@ -14,6 +22,29 @@ fn word(b: &[u8]) -> u32 {
 }
 
 pub fn decode(channel: u8, b: &[u8]) -> ComfortResult<Payload<'_>> {
+    decode_from(Direction::Client, channel, b)
+}
+
+fn sections(mut body: &[u8], widths: &[usize]) -> bool {
+    let Some(rest) = body.get(4..) else {
+        return false;
+    };
+    body = rest;
+    for &width in widths {
+        let Some((&count, rest)) = body.split_first() else {
+            return false;
+        };
+        let Some(next) = rest.get(usize::from(count) * width..) else {
+            return false;
+        };
+        body = next;
+    }
+    body.len() == 1
+}
+
+/// Direction must be assigned by the transport, never inferred from a packet.
+pub fn decode_from(direction: Direction, channel: u8, b: &[u8]) -> ComfortResult<Payload<'_>> {
+    let server = direction == Direction::Server;
     if channel != 0 || !(4..=MAX_PACKET).contains(&b.len()) {
         return Err(bad());
     }
@@ -36,7 +67,16 @@ pub fn decode(channel: u8, b: &[u8]) -> ComfortResult<Payload<'_>> {
             } else {
                 0
             };
-            if size > tail.len() || !matches!(&tail[size..], [] | [0]) {
+            // Legacy tile_update_frame_for pads the visual to at least 56
+            // bytes and leaves data_size at zero. Only the server emits it.
+            if server && header[0] == 5 && header[12] & 8 != 0 && size == 0 && tail.len() >= 57 {
+                let extra = tail.strip_suffix(&[0]).ok_or_else(bad)?;
+                return Ok(Payload::Update { header, extra });
+            }
+            let suffix = tail.get(size..).ok_or_else(bad)?;
+            // A nonzero trailer is common in legacy server output. Preserve it
+            // in the original event, never include it in the declared payload.
+            if !(matches!(suffix, [] | [0]) || (server && suffix.len() == 1)) {
                 return Err(bad());
             }
             Ok(Payload::Update {
@@ -44,6 +84,17 @@ pub fn decode(channel: u8, b: &[u8]) -> ComfortResult<Payload<'_>> {
                 extra: &tail[..size],
             })
         }
+        kind @ (6 | 7) if server && !body.is_empty() => Ok(Payload::Binary(kind, body)),
+        9 if server && sections(body, &[8, 24]) => Ok(Payload::Binary(9, body)),
+        10 if server && sections(body, &[12, 8, 1, 3, 6, 8]) => Ok(Payload::Binary(10, body)),
+        10 if !server && body.len() >= 5 && body[4] <= 16 => {
+            let end = 5 + 12 * usize::from(body[4]);
+            if !matches!(body.get(end..), Some([] | [0])) {
+                return Err(bad());
+            }
+            Ok(Payload::Binary(10, body))
+        }
+        11 if !server && (5..=9).contains(&body.len()) => Ok(Payload::Binary(11, body)),
         _ => Err(bad()),
     }
 }

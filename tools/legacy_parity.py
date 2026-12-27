@@ -42,8 +42,8 @@ def run(source, items):
             inject(test, "if let Some(packet) = event.take_packet() {",
                    """if let Some(packet) = event.take_packet() {
                     let raw = packet.as_slice();
-                    if raw.len() >= 5 && raw[0] == 4 && matches!(raw[4], 0 | 4) {
-                        kelp::decode(event.channel(),raw).expect("movement/map event rejected");
+                    if raw.len() >= 5 && raw[0] == 4 && matches!(raw[4], 0 | 4 | 5) {
+                        kelp::decode_from(kelp::Direction::Server,event.channel(),raw).expect("movement/map event rejected");
                         let dir = std::env::temp_dir();
                         std::fs::write(dir.join(format!("decoded-{}", raw[4])), []).unwrap();
                     }""")

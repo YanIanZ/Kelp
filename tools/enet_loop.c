@@ -22,6 +22,17 @@ static void verify(ENetEvent *e, unsigned char *data, size_t n, int round, int i
     CHECK(f && fwrite(e->packet->data,1,n,f)==n && fclose(f)==0);
     enet_packet_destroy(e->packet);
 }
+// Lose the first server data datagram after login. Subsequent fragments
+// must wait for retransmission, and the following movement must stay ordered.
+static unsigned faults;
+static int ENET_CALLBACK lose_one(ENetHost *host, ENetEvent *event) {
+    (void)event;
+    // No other message in this session can produce a large datagram.
+    if (host->receivedDataLength < 1000) return 0;
+    host->intercept=NULL;
+    faults++;
+    return 1;
+}
 static void session(ENetHost *server,int round) {
     ENetAddress local=server->address;
     local.port=0;
@@ -56,6 +67,7 @@ static void session(ENetHost *server,int round) {
                 case 1:
                     CHECK(i==0);
                     verify(&e,login,sizeof login,round,1);
+                    if (round==1) client->intercept=lose_one;
                     send_one(e.peer,map,sizeof map);
                     send_one(e.peer,movement,sizeof movement);
                     break;
@@ -90,10 +102,17 @@ int main(void) {
     server->usingNewPacketForServer=1;
     server->checksum=enet_crc32;
     CHECK(enet_host_compress_with_range_coder(server)==0);
+    // Non-compressible deterministic fixture forces multiple MTU-sized packets.
+    unsigned state=42;
+    for(size_t i=62;i<sizeof map;i++) {
+        state=state*1664525u+1013904223u;
+        map[i]=(unsigned char)(state>>24);
+    }
     map[4]=4; map[16]=8; map[57]=32; map[60]=21;
     movement[30]=16; movement[31]=67; movement[34]=32; movement[35]=67;
     session(server,0);
     session(server,1);
+    CHECK(faults==1);
     enet_host_destroy(server);
     enet_deinitialize();
     return 0;
