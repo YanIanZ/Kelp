@@ -1,0 +1,10 @@
+# Blocker assessment at 3645949
+
+| Priority | Existing evidence | Implementation and exit test |
+|---|---|---|
+| P0 | src/main.rs consumes one decompressed motion sample. Comfort CE and the vendored ENet handshake differ. | Keep legacy transport authoritative. Test both ends on loopback, then validate complete packets at the engine boundary. Require real client traces before cutover. |
+| P1 | Replay creates an internal player. No login route. | Bind verified identity to expiring sessions, revoke on disconnect, require explicit privileges and exercise denial paths. |
+| P2 | tools/verify_snapshot.py reads SQLite, JSON and WRLD. No importer. | Export a versioned immutable staging copy and compare it. Verify PostgreSQL independently before conversion. |
+| P3 | docs/INVENTORY.md records preservation decisions. Only motion has a partial replay. | Classify by verified behavior and require fixture parity for each row. |
+| P4 | Inventory shape checks alone cannot prove conservation. | Reconcile per-owner balances and item counts. Require atomic debit/credit, retry and crash tests before writes. |
+| P5 | PERFORMANCE.md measures a legacy decoder only. | Run identical paired workloads with CPU, RSS and latency distributions. No capacity claim from loopback. |
