@@ -70,3 +70,25 @@ client displays the name without a saved password is an acceptance test.
 The native QA listener maps the stock default START and KELP to the same
 server-owned KELP world. Names are ASCII case insensitive. A missing,
 duplicated or unsupported name returns OnFailedToEnterWorld without spawning.
+
+## Native QA observers
+
+Build the Rust server and native helper together. The 12-byte pipe header
+contains a little-endian disconnect mask (8 bytes), direct payload length
+(3 bytes), then an observer count (1 byte). A direct response is followed by
+at most 128 frames, each an 8-byte recipient mask, 2-byte length, and up to
+512 bytes of server-authored data. No native pointers or ticket data appear
+in these frames. Revert both binaries together for rollback.
+
+Only spawned peers in the single KELP QA world participate. A new peer
+receives the map and local avatar before the existing roster. Other players
+receive a remote spawn, accepted movement positions and reliable OnRemove
+when membership ends. Slow peers skip movement at 64 queued commands and
+disconnect at the reliable update ceiling of 256. The replay motion model
+still limits updates to one tile per accepted sample. Multiple worlds require
+world-scoped membership before extending this design.
+
+From Nemo run tests/kelp_qa.py with --observers and a matching Kelp target.
+One client joins KELP and the other START. Both check distinct spawn IDs,
+the entrant sends a sample and the observer checks the server-assigned ID,
+position and departure. This is packet evidence only.

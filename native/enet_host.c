@@ -47,6 +47,39 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     return count >= 2 ? 0 : -1;
 }
 
+// Direct replies precede observer frames, so a joining client sees its map first.
+static int deliver_observers(ENetHost *host, unsigned count) {
+    if (count > 2 * PEER_LIMIT) return -1;
+    for (unsigned n = 0; n < count; n++) {
+        unsigned char header[10], body[512];
+        if (fread(header, 1, sizeof header, stdin) != sizeof header) return -1;
+        unsigned length = header[8] | (unsigned)header[9] << 8;
+        if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
+            body[0] != 4 || (body[4] != 0 && body[4] != 1)) return -1;
+        for (unsigned i = 0; i < PEER_LIMIT; i++) {
+            if (!(header[i/8] & (1u << (i%8)))) continue;
+            ENetPeer *target = &host->peers[i];
+            if (target->state != ENET_PEER_STATE_CONNECTED) continue;
+            if (!body[4] && send_queue_full(target)) continue;
+            // Allow room for a fragmented map and one complete 64-slot roster.
+            if (enet_list_size(&target->sentReliableCommands) +
+                enet_list_size(&target->outgoingSendReliableCommands) +
+                enet_list_size(&target->outgoingCommands) >= 256) {
+                enet_peer_disconnect(target, 0);
+                continue;
+            }
+            ENetPacket *packet = enet_packet_create(body, length,
+                body[4] ? ENET_PACKET_FLAG_RELIABLE : 0);
+            if (!packet) return -1;
+            if (enet_peer_send(target, 0, packet)) {
+                enet_packet_destroy(packet);
+                enet_peer_disconnect(target, 0);
+            }
+        }
+    }
+    return 0;
+}
+
 static int serve(ENetHost *host) {
     unsigned char port[2] = {host->address.port, host->address.port >> 8};
     if (fwrite(port, 1, 2, stdout) != 2) return 1;
@@ -78,12 +111,12 @@ static int serve(ENetHost *host) {
             if (sent != length) return 1;
         }
         if (fflush(stdout)) return 1;
-        // 64-slot disconnect mask followed by a little-endian payload length.
+        // 64-slot disconnect mask then u24 payload length and u8 observer frame count.
         unsigned char reply[12];
         size_t reply_length = fread(reply, 1, sizeof reply, stdin);
         if (reply_length != sizeof reply) return reply_length == 0 && feof(stdin) ? 0 : 1;
         uint32_t response = (uint32_t)reply[8] | (uint32_t)reply[9] << 8 |
-                            (uint32_t)reply[10] << 16 | (uint32_t)reply[11] << 24;
+                            (uint32_t)reply[10] << 16;
         if (response > RESPONSE_LIMIT) return 1;
         if (response) {
             if (!peer || (event.type != ENET_EVENT_TYPE_CONNECT &&
@@ -109,7 +142,7 @@ static int serve(ENetHost *host) {
                 int sent = send_ordered_packets(peer, out);
                 host->maximumPacketSize = PACKET_LIMIT;
                 enet_packet_destroy(out);
-                if (sent != 0) return 1;
+                if (sent != 0 || deliver_observers(host, reply[11])) return 1;
                 continue;
             }
             if (response > PACKET_LIMIT) {
@@ -129,6 +162,7 @@ static int serve(ENetHost *host) {
                 return 1;
             }
         }
+        if (deliver_observers(host, reply[11])) return 1;
     }
 }
 

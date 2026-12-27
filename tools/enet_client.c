@@ -13,11 +13,16 @@ static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
     CHECK(p && enet_peer_send(peer, 0, p) == 0);
 }
 
+#include "observe.h"
+
 int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
     const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
-    const int world = argc == 3 && strcmp(argv[2], "world") == 0;
+    const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
+    const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
+    struct Observation observation = {0};
+    const int world = observing || (argc == 3 && strcmp(argv[2], "world") == 0);
     const int catalog = world || (argc == 3 && strcmp(argv[2], "catalog") == 0);
     const int native_logon = catalog || (argc == 3 && strcmp(argv[2], "logon") == 0);
     if (catalog) alarm(20);
@@ -79,7 +84,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (e.type == ENET_EVENT_TYPE_DISCONNECT) {
-            CHECK(deny ? step == SPAWN : step == CLOSING);
+            CHECK(observing ? observation.moved == 2 : (deny ? step == SPAWN : step == CLOSING));
             break;
         }
         CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
@@ -96,7 +101,9 @@ int main(int argc, char **argv) {
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
             if (step == WORLD_MENU) {
                 static const unsigned char join[] = "\002\0\0\0action|join_request\nname|KELP";
-                send_frame(peer, join, sizeof join);
+                static const unsigned char start[] = "\002\0\0\0action|join_request\nname|START";
+                if (entrant) send_frame(peer, start, sizeof start);
+                else send_frame(peer, join, sizeof join);
                 step = IDENTITY;
             } else if (catalog) {
                 static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
@@ -135,6 +142,10 @@ int main(int argc, char **argv) {
             CHECK(len > 72 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
             CHECK(!memcmp(b + 68, "KELP", 4));
             step = AVATAR;
+        } else if (step == AVATAR && observing) {
+            observe_frame(&observation, peer, b, len, entrant);
+            if (observation.moved && peer->state == ENET_PEER_STATE_DISCONNECTING)
+                observation.moved = 2;
         } else if (step == AVATAR) {
             CHECK(len > 74 && b[0] == 4 && b[4] == 1 && !memcmp(b + 67, "OnSpawn", 7));
             enet_peer_disconnect(peer, 0);

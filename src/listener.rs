@@ -1,4 +1,5 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
+mod observers;
 use crate::{
     accounts,
     admission::{Admission, Peer},
@@ -287,6 +288,7 @@ async fn pump(
     let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
     let mut next = 0;
     let mut tick = 0;
+    let mut view = observers::View::default();
     let mut data = [0u8; 8196];
     let mut trace_budget = if std::env::var_os("KELP_QA_TRACE").is_some() {
         64
@@ -393,12 +395,22 @@ async fn pump(
                 Arc::from([])
             }
         };
+        let frames = if connections.native_logon.is_some() && (action != 0 || closed != 0) {
+            view.update(connections, engine.state(), i, &response)
+        } else {
+            observers::Frames::default()
+        };
         let mut reply = [0u8; 12];
         reply[..8].copy_from_slice(&closed.to_le_bytes());
         reply[8..].copy_from_slice(&u32::try_from(response.len())?.to_le_bytes());
+        if reply[11] != 0 {
+            return Err("reply exceeds 24 bits".into());
+        }
+        reply[11] = frames.count;
         timeout(DEADLINE, async {
             output.write_all(&reply).await?;
-            output.write_all(&response).await
+            output.write_all(&response).await?;
+            output.write_all(&frames.bytes).await
         })
         .await??;
     }

@@ -157,6 +157,11 @@ impl Admission {
         Ok(player)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn player_id(&self, peer: Peer) -> Option<PlayerId> {
+        self.entry(peer).ok()?.player
+    }
+
     /// Apply one motion sample for the authenticated owner only.
     pub fn movement(
         &self,

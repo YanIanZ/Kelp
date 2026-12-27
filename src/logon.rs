@@ -178,18 +178,30 @@ pub(crate) fn world_entry(
     map.extend_from_slice(&[0; 32]);
     let length = (map.len() - 60) as u32;
     map[56..60].copy_from_slice(&length.to_le_bytes());
-    let spawn = variant(&[
-        Argument::Text("OnSpawn"),
-        Argument::Text(&format!(
-            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|\ntype|local",
-            (x * 32.0) as i32, (y * 32.0) as i32,
-        )),
-    ]);
+    let spawn = avatar(player, account_name, x, y, true);
     Ok(ordered_packets(&[
         &account_identity(account_name),
         &map,
         &spawn,
     ]))
+}
+
+pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnRemove"),
+        Argument::Text(&format!("netID|{player}\n")),
+        Argument::Text("pId|1\n"),
+    ])
+}
+
+pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: bool) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSpawn"),
+        Argument::Text(&format!(
+            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
+            (x * 32.0) as i32, (y * 32.0) as i32, if local { "\ntype|local" } else { "" },
+        )),
+    ])
 }
 
 #[cfg(test)]
