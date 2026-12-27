@@ -50,36 +50,98 @@ fn catalog_packet(catalog: &[u8]) -> Vec<u8> {
 
 pub(crate) fn acceptance(protocol: u32, catalog: u32) -> Vec<u8> {
     let properties = format!("proto={protocol}|server_tick=0|game_theme=growtopia");
+    variant(&[
+        Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
+        Argument::Unsigned(catalog),
+        Argument::Text("ubistatic-a.akamaihd.net"),
+        Argument::Text("cache/"),
+        Argument::Text(""),
+        Argument::Text(&properties),
+    ])
+}
+
+enum Argument<'a> {
+    Text(&'a str),
+    Unsigned(u32),
+}
+
+fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
     let mut packet = vec![0; 61];
     packet[0] = 4;
     packet[4] = 1;
     packet[8..12].copy_from_slice(&(-1i32).to_le_bytes());
     packet[16] = 8;
-    packet[60] = 6;
-    for (index, value) in [
-        "OnSuperMainStartAcceptLogonHrdxs47254722215a",
-        "",
-        "ubistatic-a.akamaihd.net",
-        "cache/",
-        "",
-        &properties,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    packet[60] = arguments.len() as u8;
+    for (index, value) in arguments.iter().enumerate() {
         packet.push(index as u8);
-        if index == 1 {
-            packet.push(5);
-            packet.extend_from_slice(&catalog.to_le_bytes());
-        } else {
-            packet.push(2);
-            packet.extend_from_slice(&(value.len() as u32).to_le_bytes());
-            packet.extend_from_slice(value.as_bytes());
+        match value {
+            Argument::Unsigned(value) => {
+                packet.push(5);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Text(value) => {
+                packet.push(2);
+                packet.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                packet.extend_from_slice(value.as_bytes());
+            }
         }
     }
     let length = (packet.len() - 60) as u32;
     packet[56..60].copy_from_slice(&length.to_le_bytes());
     packet
+}
+
+pub(crate) fn world_entry(
+    world: &comfort::prelude::WorldInstance,
+    player: u32,
+    x: f32,
+    y: f32,
+) -> comfort::prelude::ComfortResult<Vec<u8>> {
+    use comfort::prelude::ComfortError;
+    let (width, height) = (world.width_tiles(), world.height_tiles());
+    let count = width
+        .checked_mul(height)
+        .filter(|count| *count <= 65_536)
+        .ok_or_else(|| ComfortError::limit_exceeded("QA world tile count"))?;
+    let name = "KELP";
+    let mut map = vec![0; 60];
+    map[0] = 4;
+    map[4] = 4;
+    map[16] = 8;
+    map.extend_from_slice(&[21, 0, 0, 0, 0, 0, name.len() as u8, 0]);
+    map.extend_from_slice(name.as_bytes());
+    for value in [width, height, count] {
+        map.extend_from_slice(&value.to_le_bytes());
+    }
+    map.extend_from_slice(&[0; 5]);
+    for ty in 0..height {
+        for tx in 0..width {
+            let tile = world
+                .get_tile(tx, ty)
+                .ok_or_else(|| ComfortError::validation("missing world tile"))?;
+            let fg = u16::try_from(tile.fg_raw)
+                .map_err(|_| ComfortError::validation("invalid world item"))?;
+            map.extend_from_slice(&fg.to_le_bytes());
+            map.extend_from_slice(&tile.bg_raw.to_le_bytes());
+            map.extend_from_slice(&[0; 4]);
+        }
+    }
+    map.extend_from_slice(&[0; 32]);
+    let length = (map.len() - 60) as u32;
+    map[56..60].copy_from_slice(&length.to_le_bytes());
+    let spawn = variant(&[
+        Argument::Text("OnSpawn"),
+        Argument::Text(&format!(
+            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|Player{player}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|\ntype|local",
+            (x * 32.0) as i32, (y * 32.0) as i32,
+        )),
+    ]);
+    let mut reply = Vec::with_capacity(8 + map.len() + spawn.len());
+    reply.extend_from_slice(b"KLP2");
+    reply.extend_from_slice(&(map.len() as u32).to_le_bytes());
+    reply.extend(map);
+    reply.extend(spawn);
+    Ok(reply)
 }
 
 #[cfg(test)]

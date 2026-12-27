@@ -21,6 +21,31 @@ static int send_queue_full(ENetPeer *peer) {
            enet_list_size(&peer->outgoingCommands) >= SEND_QUEUE_LIMIT;
 }
 
+static int send_world_entry(ENetPeer *peer, const ENetPacket *bundle) {
+    const unsigned char *b = bundle->data;
+    size_t size = bundle->dataLength;
+    if (size < 8 ||
+        b[0] != 'K' || b[1] != 'L' || b[2] != 'P' || b[3] != '2') return -1;
+    uint32_t map_size = (uint32_t)b[4] | (uint32_t)b[5] << 8 |
+                        (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
+    if (map_size < 60 || map_size > size - 8 || size - 8 - map_size < 61 ||
+        b[8] != 4 || b[12] != 4 || b[8 + map_size] != 4 ||
+        b[12 + map_size] != 1) return -1;
+    ENetPacket *map = enet_packet_create(b + 8, map_size, ENET_PACKET_FLAG_RELIABLE);
+    ENetPacket *spawn = enet_packet_create(b + 8 + map_size, size - 8 - map_size,
+                                           ENET_PACKET_FLAG_RELIABLE);
+    if (!map || !spawn || enet_peer_send(peer, 0, map) != 0) {
+        if (map) enet_packet_destroy(map);
+        if (spawn) enet_packet_destroy(spawn);
+        return -1;
+    }
+    if (enet_peer_send(peer, 0, spawn) != 0) {
+        enet_packet_destroy(spawn);
+        return -1;
+    }
+    return 0;
+}
+
 static int serve(ENetHost *host) {
     unsigned char port[2] = {host->address.port, host->address.port >> 8};
     if (fwrite(port, 1, 2, stdout) != 2) return 1;
@@ -77,6 +102,14 @@ static int serve(ENetHost *host) {
             if (fread(out->data, 1, response, stdin) != response) {
                 enet_packet_destroy(out);
                 return 1;
+            }
+            if (out->data[0] == 'K') {
+                host->maximumPacketSize = RESPONSE_LIMIT;
+                int sent = send_world_entry(peer, out);
+                host->maximumPacketSize = PACKET_LIMIT;
+                enet_packet_destroy(out);
+                if (sent != 0) return 1;
+                continue;
             }
             if (response > PACKET_LIMIT) {
                 if (out->data[0] != 4 || out->data[4] != 16 || catalog_pending[peer->incomingPeerID]) {

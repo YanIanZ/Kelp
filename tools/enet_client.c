@@ -17,7 +17,8 @@ int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
     const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
-    const int catalog = argc == 3 && strcmp(argv[2], "catalog") == 0;
+    const int world = argc == 3 && strcmp(argv[2], "world") == 0;
+    const int catalog = world || (argc == 3 && strcmp(argv[2], "catalog") == 0);
     const int native_logon = catalog || (argc == 3 && strcmp(argv[2], "logon") == 0);
     if (catalog) alarm(20);
     CHECK(argc == 2 || deny || paired || native_logon);
@@ -60,7 +61,7 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, CLOSING } step = CONNECTING;
+    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, MAP, AVATAR, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -106,6 +107,20 @@ int main(int argc, char **argv) {
             }
             CHECK(fgetc(expected) == EOF && !ferror(expected));
             CHECK(fclose(expected) == 0);
+            if (world) {
+                static const unsigned char enter[] = "\002\0\0\0action|enter_game";
+                send_frame(peer, enter, sizeof enter);
+                step = MAP;
+            } else {
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            }
+        } else if (step == MAP) {
+            CHECK(len > 72 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
+            CHECK(!memcmp(b + 68, "KELP", 4));
+            step = AVATAR;
+        } else if (step == AVATAR) {
+            CHECK(len > 74 && b[0] == 4 && b[4] == 1 && !memcmp(b + 67, "OnSpawn", 7));
             enet_peer_disconnect(peer, 0);
             step = CLOSING;
         } else if (native_logon) {

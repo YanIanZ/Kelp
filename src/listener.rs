@@ -106,6 +106,7 @@ struct Connections {
     native_logon: Option<Arc<[u8]>>,
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
+    native_spawned: [bool; LIMIT],
 }
 
 impl Connections {
@@ -116,6 +117,7 @@ impl Connections {
         self.active[i] = false;
         self.last[i] = None;
         self.catalog_sent[i] = false;
+        self.native_spawned[i] = false;
     }
 
     fn event(
@@ -140,9 +142,28 @@ impl Connections {
         }
         let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
         let player = if self.active[i] {
-            if self.native_logon.is_some() {
+            if self.native_logon.is_some() && !self.native_spawned[i] {
                 let (_, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
+                    if text.lines().any(|line| line == "action|enter_game") {
+                        let world_id = WorldId::parse("KELP")?;
+                        let world = state.try_ensure_world(world_id.clone())?;
+                        let floor = world.height_tiles().saturating_sub(1);
+                        let bedrock = ItemId::new(8)
+                            .ok_or_else(|| ComfortError::validation("bedrock item id"))?;
+                        for x in 0..world.width_tiles() {
+                            if world.get_tile(x, floor) != Some(TileCell::solid(bedrock)) {
+                                world.set_tile(x, floor, TileCell::solid(bedrock))?;
+                            }
+                        }
+                        let (x, y) = (4., floor.saturating_sub(2) as f32);
+                        let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
+                        let id = u32::try_from(player.get())
+                            .map_err(|_| ComfortError::limit_exceeded("player id"))?;
+                        let reply = crate::logon::world_entry(&state.worlds[&world_id], id, x, y)?;
+                        self.native_spawned[i] = true;
+                        return Ok(reply.into());
+                    }
                     if text.lines().any(|line| line == "action|refresh_item_data")
                         && !self.catalog_sent[i]
                     {
@@ -330,6 +351,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         native_logon,
         catalog: catalog.map(|catalog| catalog.packet),
         catalog_sent: [false; LIMIT],
+        native_spawned: [false; LIMIT],
     };
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
@@ -398,6 +420,7 @@ mod tests {
             native_logon: None,
             catalog: None,
             catalog_sent: [false; LIMIT],
+            native_spawned: [false; LIMIT],
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));

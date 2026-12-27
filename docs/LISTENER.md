@@ -48,4 +48,7 @@ checksum after ticket redemption. It leaves the session authenticated without sp
 `refresh_item_data`, Kelp sends the catalog verbatim over ENet. The transfer is
 limited to a catalog of at most 8 MiB and to two active QA sessions that have
 requested it. The independent C client supports `logon` and `catalog` modes.
-World selection and map transmission are still open.
+On `enter_game`, the native QA path enters the generated KELP world and sends
+the Comfort map followed by the local spawn packet. The independent client
+can assert both with `world` mode. World selection and observer sync remain
+open.
