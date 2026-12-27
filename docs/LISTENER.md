@@ -66,3 +66,7 @@ The native world-entry sequence includes `SetHasGrowID` before map and spawn wit
 name and an empty credential field. This lets the client process the native
 identity callback without disclosing the password over UDP. Whether the
 client displays the name without a saved password is an acceptance test.
+
+The native QA listener maps the stock default START and KELP to the same
+server-owned KELP world. Names are ASCII case insensitive. A missing,
+duplicated or unsupported name returns OnFailedToEnterWorld without spawning.

@@ -98,6 +98,18 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
     packet
 }
 
+pub(crate) fn qa_destination(text: &str) -> bool {
+    let mut names = text.lines().filter_map(|line| line.strip_prefix("name|"));
+    names
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("KELP") || name.eq_ignore_ascii_case("START"))
+        && names.next().is_none()
+}
+
+pub(crate) fn failed_entry() -> Vec<u8> {
+    variant(&[Argument::Text("OnFailedToEnterWorld")])
+}
+
 pub(crate) fn world_menu(online: usize) -> Vec<u8> {
     variant(&[
         Argument::Text("OnRequestWorldSelectMenu"),
@@ -182,6 +194,19 @@ pub(crate) fn world_entry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn accepted_qa_destinations_are_unambiguous() {
+        for name in ["KELP", "START", "kelp", "Start"] {
+            assert!(super::qa_destination(&format!(
+                "action|join_request\nname|{name}\nflag|0"
+            )));
+        }
+        for invalid in ["", "name|", "name|OTHER", "name|KELP\nname|START"] {
+            assert!(!super::qa_destination(invalid));
+        }
+        assert!(super::failed_entry()[67..].starts_with(b"OnFailedToEnterWorld"));
+    }
+
     #[test]
     fn account_identity_includes_name_but_no_reusable_credential() {
         let packet = super::account_identity("nemoqa");

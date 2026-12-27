@@ -186,12 +186,10 @@ impl Connections {
                     if text.lines().any(|line| line == "action|enter_game") {
                         return Ok(crate::logon::world_menu(state.players.len()).into());
                     }
-                    if text.lines().any(|line| line == "action|join_request")
-                        && text
-                            .lines()
-                            .filter_map(|line| line.strip_prefix("name|"))
-                            .eq(std::iter::once("KELP"))
-                    {
+                    if text.lines().any(|line| line == "action|join_request") {
+                        if !crate::logon::qa_destination(text) {
+                            return Ok(crate::logon::failed_entry().into());
+                        }
                         let world_id = WorldId::parse("KELP")?;
                         let world = state.try_ensure_world(world_id.clone())?;
                         let floor = world.height_tiles().saturating_sub(1);
