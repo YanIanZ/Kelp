@@ -1,0 +1,163 @@
+//! Process-local gameplay sessions. Only the server supplies credential records.
+use comfort::prelude::*;
+use std::time::Instant;
+
+const TTL_MS: u64 = 900_000;
+
+pub struct Sessions {
+    passwords: PasswordVault,
+    vault: AuthGuardVault,
+    epoch: Instant,
+}
+
+fn invalid() -> ComfortError {
+    ComfortError::unauthorized("invalid credentials or session")
+}
+
+fn bearer(token: &SecretValue) -> ComfortResult<&str> {
+    let bytes = token.expose_bytes();
+    if bytes.len() > 128 {
+        return Err(invalid());
+    }
+    std::str::from_utf8(bytes).map_err(|_| invalid())
+}
+
+impl Sessions {
+    /// Comfort enforces a minimum capacity of 64.
+    pub fn new(capacity: usize) -> ComfortResult<Self> {
+        if capacity < 64 {
+            return Err(ComfortError::config("session capacity must be at least 64"));
+        }
+        Ok(Self {
+            passwords: PasswordVault::default(),
+            vault: AuthGuardVault::new(capacity),
+            epoch: Instant::now(),
+        })
+    }
+
+    fn now(&self) -> u64 {
+        self.epoch.elapsed().as_millis() as u64
+    }
+
+    /// The account and PHC hash must come from the same trusted storage row.
+    /// Blocking password verification belongs on a dedicated authentication worker.
+    pub fn login(
+        &mut self,
+        account: AccountId,
+        stored_phc: &str,
+        password: &SecretValue,
+    ) -> ComfortResult<SecretValue> {
+        self.passwords
+            .verify_password(password, stored_phc)
+            .map_err(|_| invalid())?;
+        let now = self.now();
+        self.vault.revoke_all_for_account(account, now);
+        self.vault
+            .issue_session(account, vec![Role::Player], TTL_MS, now)
+    }
+
+    pub fn authorize(
+        &self,
+        token: &SecretValue,
+        permission: Permission,
+    ) -> ComfortResult<AccountId> {
+        self.vault
+            .authorize(bearer(token)?, permission, self.now())
+            .map(|p| p.account_id)
+            .map_err(|_| invalid())
+    }
+
+    /// Rotate once without extending the original login deadline.
+    pub fn reconnect(&mut self, token: &SecretValue) -> ComfortResult<SecretValue> {
+        self.reconnect_at(token, self.now())
+    }
+
+    fn reconnect_at(&mut self, token: &SecretValue, now: u64) -> ComfortResult<SecretValue> {
+        let raw = bearer(token)?;
+        let p = self
+            .vault
+            .authorize(raw, Permission::GameplayConnect, now)
+            .map_err(|_| invalid())?;
+        // Comfort rounds shorter TTLs up to one second.
+        if p.expires_at_ms - now < 1_000 {
+            return Err(invalid());
+        }
+        self.vault.rotate_session(raw, p.expires_at_ms - now, now)
+    }
+
+    pub fn logout(&mut self, token: &SecretValue) -> ComfortResult<bool> {
+        self.vault.revoke_token(bearer(token)?, self.now())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_lifecycle() -> ComfortResult<()> {
+        assert!(Sessions::new(63).is_err());
+        let mut sessions = Sessions::new(64)?;
+        let account = AccountId::new(7).unwrap();
+        let password = SecretValue::new(b"synthetic passphrase".to_vec());
+        let phc = sessions.passwords.hash_password(&password)?;
+        let first = sessions.login(account, &phc, &password)?;
+        let wrong = SecretValue::new(b"incorrect".to_vec());
+        assert!(sessions.login(account, &phc, &wrong).is_err());
+        let connect = Permission::GameplayConnect;
+        assert_eq!(sessions.authorize(&first, connect)?, account);
+        for denied in [
+            Permission::ModModerate,
+            Permission::AdminMetricsRead,
+            Permission::AdminFirewallManage,
+            Permission::AdminCertReload,
+            Permission::AdminShieldOverride,
+        ] {
+            assert!(sessions.authorize(&first, denied).is_err());
+        }
+        let second = sessions.login(account, &phc, &password)?;
+        assert!(sessions.authorize(&first, connect).is_err());
+        let third = sessions.reconnect(&second)?;
+        assert!(sessions.reconnect(&second).is_err());
+        assert!(!sessions.logout(&second)?);
+        assert_eq!(sessions.authorize(&third, connect)?, account);
+        assert!(sessions.logout(&third)?);
+        assert!(sessions.authorize(&third, connect).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_preserves_expiry() -> ComfortResult<()> {
+        let mut sessions = Sessions::new(64)?;
+        let token = sessions.vault.issue_session(
+            AccountId::new(1).unwrap(),
+            vec![Role::Player],
+            TTL_MS,
+            sessions.now(),
+        )?;
+        let deadline = sessions
+            .vault
+            .authenticate(bearer(&token)?, sessions.now())?
+            .expires_at_ms;
+        assert!(sessions.reconnect_at(&token, deadline - 999).is_err());
+        let fresh = sessions.reconnect_at(&token, deadline - 1_000)?;
+        assert_eq!(
+            sessions
+                .vault
+                .authenticate(bearer(&fresh)?, sessions.now())?
+                .expires_at_ms,
+            deadline
+        );
+        assert!(sessions
+            .vault
+            .authenticate(bearer(&fresh)?, deadline)
+            .is_err());
+        assert!(sessions.reconnect(&fresh).is_err());
+        for bytes in [vec![255], vec![0; 129], b"malformed".to_vec()] {
+            assert!(sessions
+                .authorize(&SecretValue::new(bytes), Permission::GameplayConnect)
+                .is_err());
+        }
+        Ok(())
+    }
+}
