@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, IDENTITY, MAP, AVATAR, CLOSING } step = CONNECTING;
+    enum { CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MAP, AVATAR, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -90,6 +90,22 @@ int main(int argc, char **argv) {
             send_frame(peer, login, off + n + 1);
             memset(login, 0, sizeof login);
             step = SPAWN;
+        } else if (step == MENU || step == WORLD_MENU) {
+            static const char callback[] = "OnRequestWorldSelectMenu";
+            CHECK(len >= 67 + sizeof callback - 1 && b[0] == 4 && b[4] == 1);
+            CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
+            if (step == WORLD_MENU) {
+                static const unsigned char join[] = "\002\0\0\0action|join_request\nname|KELP";
+                send_frame(peer, join, sizeof join);
+                step = IDENTITY;
+            } else if (catalog) {
+                static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
+                send_frame(peer, refresh, sizeof refresh);
+                step = CATALOG;
+            } else {
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            }
         } else if (step == CATALOG) {
             const char *path = getenv("KELP_QA_ITEMS");
             CHECK(path && len > 60 && b[0] == 4 && b[4] == 16 && b[16] == 8);
@@ -110,7 +126,7 @@ int main(int argc, char **argv) {
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
                 send_frame(peer, enter, sizeof enter);
-                step = IDENTITY;
+                step = WORLD_MENU;
             } else {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;
@@ -135,14 +151,7 @@ int main(int argc, char **argv) {
             CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 6);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
-            if (catalog) {
-                static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
-                send_frame(peer, refresh, sizeof refresh);
-                step = CATALOG;
-            } else {
-                enet_peer_disconnect(peer, 0);
-                step = CLOSING;
-            }
+            step = MENU;
         } else {
             CHECK(!deny && (step == SPAWN || step == MOVED));
             CHECK(len == 61 && !memcmp(b, move, 5) && b[60] == 0);

@@ -98,6 +98,16 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
     packet
 }
 
+pub(crate) fn world_menu(online: usize) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnRequestWorldSelectMenu"),
+        Argument::Text(&format!(
+            "add_filter|\nadd_heading|Worlds<ROW2>|\nadd_floater|KELP|KELP|{online}|0.5|3529161471\n"
+        )),
+        Argument::Signed(0),
+    ])
+}
+
 pub(crate) fn account_identity(name: &str) -> Vec<u8> {
     variant(&[
         Argument::Text("SetHasGrowID"),

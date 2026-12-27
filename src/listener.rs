@@ -184,6 +184,14 @@ impl Connections {
                 let (_, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
                     if text.lines().any(|line| line == "action|enter_game") {
+                        return Ok(crate::logon::world_menu(state.players.len()).into());
+                    }
+                    if text.lines().any(|line| line == "action|join_request")
+                        && text
+                            .lines()
+                            .filter_map(|line| line.strip_prefix("name|"))
+                            .eq(std::iter::once("KELP"))
+                    {
                         let world_id = WorldId::parse("KELP")?;
                         let world = state.try_ensure_world(world_id.clone())?;
                         let floor = world.height_tiles().saturating_sub(1);
@@ -243,7 +251,9 @@ impl Connections {
                     .map(|(_, name)| name.clone())
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 self.native_names[i] = Some(name);
-                return Ok(response.clone());
+                state.try_ensure_world(WorldId::parse("KELP")?)?;
+                let menu = crate::logon::world_menu(state.players.len());
+                return Ok(crate::logon::ordered_packets(&[response, &menu]).into());
             }
             let id = self
                 .gate
@@ -341,6 +351,11 @@ async fn pump(
                         if text.lines().any(|line| line == "action|refresh_item_data") =>
                     {
                         Some("refresh_item_data")
+                    }
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|join_request") =>
+                    {
+                        Some("join_request")
                     }
                     _ => None,
                 }

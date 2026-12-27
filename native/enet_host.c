@@ -44,7 +44,7 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
         }
         offset += length;
     }
-    return count == 3 ? 0 : -1;
+    return count >= 2 ? 0 : -1;
 }
 
 static int serve(ENetHost *host) {
