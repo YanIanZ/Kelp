@@ -1,0 +1,23 @@
+# Kelp security review
+
+**Release blocked.** This review covers legacy HTTP source in the local working tree. It establishes requirements for Kelp. No live traffic, credentials or production databases were inspected. Runtime enforcement, game transport and the deployed edge remain unverified.
+
+## Trust boundaries and acceptance tests
+
+| Legacy evidence | Migration control | Required evidence before enabling traffic |
+|---|---|---|
+| `rust/src/http/app.rs` uses `handle_scheme` and `read_body` to bound request targets, concurrent readers, duration and cumulative frame bytes. Some screening depends on optional state. | Keep mandatory bounds before routing, including when optional screening is disabled. Start with the legacy 8192-byte target, 1 MiB body and five-second maximum body deadline. | Synthetic boundary tests at limit and limit plus one, fragmented bodies, cancellation and timed-out reads. Verify permits return and no handler runs on rejection. |
+| `rust/src/security/protect.rs` defines route buckets, IP and subnet limits, proxy trust and global connection limits. | Default to socket identity. Require explicit trusted ingress networks and sanitized identity headers. Apply per-origin and aggregate budgets before expensive work. Bound limiter state. | Test direct and trusted ingress, IPv4 and IPv6 normalization, shared addresses, budget exhaustion, expiry and recovery. Confirm route accounting under concurrency. |
+| `rust/src/http/aio.rs` separates HTTPS login formatting in `growid_validate` from game authentication. Legacy login material can contain credentials. | Treat the entire exchange as secret. Require authoritative account verification before creating a principal. Disable guest access by default. Bind sessions to the account, expire and revoke them. Gate any ticket format change on client compatibility. | Synthetic login, invalid credentials, expiration, replay, logout and reconnect tests. Confirm denied sessions cannot read private state or mutate the world. Check traces, metrics and crash reports for synthetic secret markers. |
+| `rust/src/http/app.rs` checks HTTPS and bearer authorization for capture access. | Keep captures outside public routing and release artifacts. Isolate diagnostics and administration on private ingress with individual identity, explicit roles and action-level checks. | Deny anonymous, ordinary player and revoked operator access. Verify audits record actor, action, target, result and request ID without payloads. |
+| HTTP controls only cover the HTTP boundary. | Validate game packet lengths and state transitions before dispatch. Enforce ownership and permissions inside each mutation. Apply independent UDP budgets and bounded queues. | Reject malformed input and unauthorized actions without mutation. Exercise duplicate transfers, disconnect during commit and restart recovery. Verify conserved totals and one durable outcome per transaction. |
+
+## Operations
+
+Require upstream filtering and capacity planning for TCP and UDP. Application limits cannot prevent saturation of the network link. Restrict direct origin access, monitor ingress drops, queue depth and rejection rates, and rehearse upstream escalation before launch.
+
+Inject secrets at runtime from restricted storage. Reject missing required secrets at startup. Rotate on exposure and invalidate affected sessions. Exclude local configuration, captures, account records, backups and keys from Git, images and support bundles.
+
+Before each release, review the locked dependency graph with an advisory scanner, scan the staged artifact for secrets, and record tool versions, findings and remediation owners. Require independent review of security-sensitive changes and regression tests for each fix. Block release on unresolved critical or high findings.
+
+Report concerns privately to the maintainer through repository security advisories when enabled. Include the affected revision and redacted observations. Keep credentials, captures and personal data out of public issues.
