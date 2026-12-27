@@ -8,3 +8,6 @@ pub mod protocol;
 pub mod accounts;
 #[cfg(unix)]
 pub mod listener;
+
+#[cfg(unix)]
+mod logon;

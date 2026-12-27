@@ -103,6 +103,7 @@ struct Connections {
     peers: [Option<Peer>; LIMIT],
     active: [bool; LIMIT],
     last: [Option<u64>; LIMIT],
+    native_logon: Option<Vec<u8>>,
 }
 
 impl Connections {
@@ -136,6 +137,10 @@ impl Connections {
         }
         let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
         let player = if self.active[i] {
+            if self.native_logon.is_some() {
+                self.gate.receive(peer, 0, wire)?;
+                return Ok(vec![]);
+            }
             // Keep one authoritative movement per simulation step.
             if self.last[i] == Some(tick) {
                 return Ok(vec![]);
@@ -145,6 +150,10 @@ impl Connections {
             id
         } else {
             self.gate.login(peer, 0, wire)?;
+            if let Some(response) = &self.native_logon {
+                self.active[i] = true;
+                return Ok(response.clone());
+            }
             let id = self
                 .gate
                 .spawn(state, peer, WorldId::parse("KELP")?, 4., 5.)?;
@@ -219,7 +228,29 @@ async fn pump(
             tick += 1;
         }
         let awaiting_login = action == 3 && !connections.active[i];
+        let native_stage =
+            if action == 3 && connections.active[i] && connections.native_logon.is_some() {
+                match crate::protocol::decode(0, &data[..n]) {
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|enter_game") =>
+                    {
+                        Some("enter_game")
+                    }
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|refresh_item_data") =>
+                    {
+                        Some("refresh_item_data")
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
         let result = connections.event(engine.state_mut(), action, i, &data[..n], tick);
+        if let Some(stage) = native_stage.filter(|_| trace_budget > 0) {
+            trace_budget -= 1;
+            eprintln!("qa stage={stage} slot={i}");
+        }
         if trace_budget > 0 && (action == 1 || action == 2 || awaiting_login) {
             trace_budget -= 1;
             let protocol = if awaiting_login {
@@ -265,11 +296,16 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let protocol =
         std::env::var("KELP_QA_PROTOCOL").map_or(Ok(228), |value| value.parse::<u32>())?;
     let port = std::env::var("KELP_QA_PORT").map_or(Ok(0), |value| value.parse::<u16>())?;
+    let native_logon = std::env::var_os("KELP_QA_ITEMS")
+        .map(|path| crate::logon::catalog_checksum(Path::new(&path)))
+        .transpose()?
+        .map(|checksum| crate::logon::acceptance(protocol, checksum));
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
         active: [false; LIMIT],
         last: [None; LIMIT],
+        native_logon,
     };
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
@@ -335,6 +371,7 @@ mod tests {
             peers: [None; LIMIT],
             active: [false; LIMIT],
             last: [None; LIMIT],
+            native_logon: None,
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));

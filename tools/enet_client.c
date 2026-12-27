@@ -16,7 +16,8 @@ int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
     const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
-    CHECK(argc == 2 || deny || paired);
+    const int native_logon = argc == 3 && strcmp(argv[2], "logon") == 0;
+    CHECK(argc == 2 || deny || paired || native_logon);
     char *end;
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
@@ -85,6 +86,13 @@ int main(int argc, char **argv) {
             send_frame(peer, login, off + n + 1);
             memset(login, 0, sizeof login);
             step = SPAWN;
+        } else if (native_logon) {
+            static const char callback[] = "OnSuperMainStartAcceptLogonHrdxs47254722215a";
+            CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
+            CHECK(b[0] == 4 && b[4] == 1 && b[60] == 6);
+            CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
+            enet_peer_disconnect(peer, 0);
+            step = CLOSING;
         } else {
             CHECK(!deny && (step == SPAWN || step == MOVED));
             CHECK(len == 61 && !memcmp(b, move, 5) && b[60] == 0);

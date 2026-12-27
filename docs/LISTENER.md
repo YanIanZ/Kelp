@@ -41,3 +41,10 @@ For local Growtopia 5.63 compatibility checks, set `KELP_QA_PROTOCOL=230`.
 The default remains 228. Set `KELP_QA_PORT` to retain a loopback UDP port between
 restarts. `KELP_QA_TRACE=1` records up to 64 peer and login outcome events to
 stderr, with slot, numeric protocol when parsed and result only.
+
+Set `KELP_QA_ITEMS` to a local item catalog to exercise native logon
+initialization. This mode sends the client's logon callback with the catalog
+checksum after ticket redemption. It leaves the session authenticated without
+spawning a player. Item update delivery, world selection and map transmission
+are still open. The independent C client supports a `logon` mode to verify
+this callback.
