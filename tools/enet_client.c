@@ -1,0 +1,94 @@
+// Independent loopback client for the trusted ENet fork. Ticket arrives on stdin.
+#include <enet/enet.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "client check failed at line %d\n", __LINE__); exit(1); } } while (0)
+
+static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
+    ENetPacket *p = enet_packet_create(bytes, n, ENET_PACKET_FLAG_RELIABLE);
+    CHECK(p && enet_peer_send(peer, 0, p) == 0);
+}
+
+int main(int argc, char **argv) {
+    alarm(5);
+    CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "deny") == 0));
+    const int deny = argc == 3;
+    char *end;
+    long port = strtol(argv[1], &end, 10);
+    CHECK(!*end && port > 0 && port <= 65535);
+
+    static const unsigned char prefix[] = "\002\0\0\0protocol|228\nltoken|";
+    unsigned char login[sizeof prefix + 128] = {0};
+    size_t off = sizeof prefix - 1;
+    memcpy(login, prefix, off);
+    size_t n = fread(login + off, 1, 129, stdin);
+    CHECK(feof(stdin) && !ferror(stdin) && n && n <= 128);
+    for (size_t i = off; i < off + n; ++i)
+        CHECK(login[i] >= 33 && login[i] <= 126);
+
+    CHECK(enet_initialize() == 0);
+    ENetAddress local = {0};
+    CHECK(enet_address_set_host(&local, "127.0.0.1") == 0);
+    ENetHost *host = enet_host_create(&local, 1, 1, 0, 0);
+    CHECK(host);
+    host->usingNewPacket = 1;
+    host->checksum = enet_crc32;
+    CHECK(enet_host_compress_with_range_coder(host) == 0);
+    ENetAddress remote = local;
+    remote.port = (enet_uint16)port;
+    ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
+    CHECK(peer);
+
+    enum { CONNECTING, HELLO, SPAWN, MOVED, CLOSING } step = CONNECTING;
+    unsigned char move[61] = {4};
+    move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
+    // Little-endian IEEE 754 pixel coordinates (144, 160).
+    move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
+    unsigned char owner[4] = {0};
+    for (;;) {
+        ENetEvent e;
+        int rc = enet_host_service(host, &e, 10);
+        CHECK(rc >= 0);
+        if (!rc) continue;
+        CHECK(e.peer == peer);
+        if (e.type == ENET_EVENT_TYPE_CONNECT) {
+            CHECK(step == CONNECTING);
+            step = HELLO;
+            continue;
+        }
+        if (e.type == ENET_EVENT_TYPE_DISCONNECT) {
+            CHECK(deny ? step == SPAWN : step == CLOSING);
+            break;
+        }
+        CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
+        const unsigned char *b = e.packet->data;
+        size_t len = e.packet->dataLength;
+        if (step == HELLO) {
+            CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));
+            send_frame(peer, login, off + n + 1);
+            memset(login, 0, sizeof login);
+            step = SPAWN;
+        } else {
+            CHECK(!deny && (step == SPAWN || step == MOVED));
+            CHECK(len == 61 && !memcmp(b, move, 5) && b[60] == 0);
+            CHECK(memcmp(b + 8, "\0\0\0\0", 4) && memcmp(b + 8, move + 8, 4));
+            if (step == SPAWN) {
+                CHECK(!memcmp(b + 28, "\0\0\0\103\0\0\040\103", 8));
+                memcpy(owner, b + 8, 4);
+                send_frame(peer, move, sizeof move);
+                step = MOVED;
+            } else {
+                CHECK(!memcmp(owner, b + 8, 4) && !memcmp(b + 28, move + 28, 8));
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            }
+        }
+        enet_packet_destroy(e.packet);
+    }
+    enet_host_destroy(host);
+    enet_deinitialize();
+    return 0;
+}

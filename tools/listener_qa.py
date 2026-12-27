@@ -1,0 +1,81 @@
+"""Exercise Kelp and the local ENet child from an independent client."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import secrets
+import select
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def request(root, op, password, name=b"LocalTester"):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(12)
+        stream.connect(str(root / "control.sock"))
+        stream.sendall(bytes([op, len(name), len(password)]) + name + password)
+        header = stream.recv(1)
+        require(header, "missing response")
+        if op == 1 or header == bytes([0]):
+            return header[0]
+        token = stream.recv(header[0], socket.MSG_WAITALL)
+        require(len(token) == header[0], "truncated ticket")
+        return token
+
+
+@contextmanager
+def listener(binary, root, host):
+    with subprocess.Popen([binary, "loopback", root, host],
+                          stdout=subprocess.PIPE) as process:
+        try:
+            require(select.select([process.stdout], [], [], 10)[0], "startup timeout")
+            status = json.loads(process.stdout.readline())
+            require(status["event"] == "ready", "missing readiness")
+            yield str(status["port"])
+        finally:
+            if process.poll() is None:
+                process.send_signal(signal.SIGINT)
+            try:
+                require(process.wait(timeout=6) == 0, "unclean server shutdown")
+            except subprocess.TimeoutExpired:
+                process.kill()
+                raise
+    require(not (root / "control.sock").exists(), "stale socket")
+
+
+def run(transport):
+    target = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
+    binary = Path(target) / "debug/kelp-server"
+    host = transport / "enet_host"
+    client = transport / "enet_client"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "new"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        with listener(binary, root, host) as port:
+            require(request(root, 1, password) == 1, "registration")
+            require(request(root, 1, password, b"localtester") == 0, "duplicate")
+            require(request(root, 2, b"incorrect password") == 0, "password rejection")
+            token = request(root, 2, password)
+            require(isinstance(token, bytes), "missing token")
+            subprocess.run([client, port, "deny"], input=b"invalid", check=True, timeout=7)
+            subprocess.run([client, port], input=token, check=True, timeout=7)
+            subprocess.run([client, port, "deny"], input=token, check=True, timeout=7)
+            pending = request(root, 2, password)
+        with listener(binary, root, host) as port:
+            subprocess.run([client, port, "deny"], input=pending, check=True, timeout=7)
+            token = request(root, 2, password, b"localtester")
+            subprocess.run([client, port], input=token, check=True, timeout=7)
+    print("Fresh registration, login, ENet movement, rejection, restart and shutdown passed.")
+
+
+if __name__ == "__main__":
+    run(Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve())

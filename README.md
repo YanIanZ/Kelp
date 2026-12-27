@@ -1,5 +1,5 @@
 # Kelp Server
-Rust migration workspace for Comfort Framework. Experimental offline runtime. No public listener or production data import.
+Rust migration workspace for Comfort Framework. Experimental [Unix loopback listener](docs/LISTENER.md) with new Kelp accounts. Public deployment remains blocked.
 
 Run `cargo run --locked` to tick until Ctrl-C. Use `cargo run --locked -- replay < motion.bin` to process one decoded movement payload in an isolated world.
 

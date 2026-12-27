@@ -8,7 +8,7 @@ Tokens expire 15 minutes after login using elapsed process time. Reconnect rotat
 
 Run `cargo test --locked --lib auth::`. Tests use synthetic credentials, including failed reauthentication, privilege denial, rotation, expiry and revocation.
 
-No client login route or persistent credential import is enabled. Before deployment require protected transport, bounded request admission, account lookup with uniform failure handling, rate limits, audit export and a tested migration path for legacy credentials. Session state is local to one worker and cannot coordinate replicas.
+The [local control socket](LISTENER.md) registers and verifies new Kelp accounts. No old credentials are imported. Before deployment require protected transport, bounded request admission, account lookup with uniform failure handling, rate limits, audit export and tested recovery for the new account store. Session state is local to one worker and cannot coordinate replicas.
 
 ## Connection ownership
 

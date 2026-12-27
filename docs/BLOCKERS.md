@@ -13,8 +13,8 @@ The evidence column records the baseline at 3645949. Exit tests reflect the curr
 
 ## Evidence added on the feature branch
 
-- P0 passes [local fork loopback](PROTOCOL.md) and application boundary tests. No replacement listener.
-- P1 passes [process-local lifecycle](AUTH.md) tests. Secure new registration and ticket issuance remain open. Legacy identities and credentials are excluded.
+- P0 passes [local fork loopback](PROTOCOL.md) and application boundary tests. A separate [loopback service](LISTENER.md) supports local ticket admission and movement.
+- P1 passes [process-local lifecycle](AUTH.md) tests. Registration, saved credentials and ticket issuance pass local QA. Remote login remains open. Legacy identities and credentials are excluded.
 - P2 has optional [legacy offline archive tools](STAGING.md). They do not establish recovery of Kelp storage. Legacy conversion is outside the release gates.
 - P3 classifications are in [the preservation matrix](INVENTORY.md). No end-to-end gameplay row passes yet.
 - P4 tests a four-worker Comfort in-memory ledger with 32 requests, 16 keys and funds for ten transfers. Ten commits and ten replays conserve the two balances. No item delivery, escrow, crash durability or vending claim.

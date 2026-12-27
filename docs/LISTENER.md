@@ -1,0 +1,38 @@
+# Local UDP listener
+
+The Unix QA mode runs a persistent ENet host on an ephemeral IPv4 loopback port. Use an unprivileged test account on a trusted machine. Supply a reviewed local legacy source tree. The native helper executes with the operator's filesystem privileges. Its separate process isolates C faults but does not sandbox the code. The ENet fork emits a packed-member alignment warning in protocol.c on macOS.
+
+## Reproduce the external test
+
+From the Kelp workspace with Cargo, Python 3, Bash and a C compiler installed, set LEGACY to the absolute path of the trusted legacy Rust repository.
+
+```sh
+cargo build --locked
+bash tools/build_transport.sh "$LEGACY"
+python3 -B tools/listener_qa.py
+```
+
+The test creates a temporary account store, starts the actual binary, registers a new account, tests name collisions and wrong passwords and exchanges a one-use ticket for a connection. An independent native client verifies that motion carries the server's player ID. It tests replay rejection, SIGINT cleanup, restart, invalidation of a pending ticket and login using the saved account. Only synthetic credentials are used. No legacy database or asset is needed.
+
+## Manual service
+
+Choose an unused short physical path in a private operator-controlled directory outside Git. Its parent must exist. Use the same path on restart and skip initialization.
+
+```sh
+cargo run --locked -- init-accounts "$KELP_QA_ROOT"
+cargo run --locked -- loopback "$KELP_QA_ROOT" target/transport/enet_host
+```
+
+The process prints the port in a ready event. Stop with SIGINT. Never expose or forward this port. No public login or game client integration is enabled. A stale control.sock after a crash prevents restart. Verify no owner is still running before moving the stale socket aside. The listener never replaces an existing socket.
+
+The mode-0700 store uses a format marker and mode-0600 records. Two hard links index each record by account ID and normalized name. Preserve the links, owner, modes and marker in any offline backup. A crash before name publication can leave an unreferenced ID. New account IDs come from OS randomness. Existing directories are refused by initialization. The runtime loads no Wureta credentials, profiles, inventories or roles.
+
+## Local control protocol
+
+The private Unix socket control.sock accepts one request per connection. Three unsigned bytes specify operation, name length and password length. Send the name and password bytes next. Names contain 3–20 ASCII letters or digits and compare case-insensitively. Passwords are 12–128 bytes. Operation 1 registers an account and returns byte 1. Operation 2 verifies the password and returns a length byte followed by the single-use ticket. A zero response indicates rejection. Treat connection failure as indeterminate. Password work happens on a blocking worker and can finish after a ten-second control timeout. Retry login before repeating registration. See tools/listener_qa.py for a caller that never prints the ticket.
+
+Use synthetic accounts only. The socket trusts the OS account. Registration is serialized and paced, with no production lockout policy or remote identity proof. UDP packets are not encrypted. Client tickets are valid until consumed, revoked or expired. A new login invalidates earlier sessions.
+
+## Runtime limits
+
+Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A four-second IPC timeout stops the runtime. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. Login uses protocol 228. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Other gameplay messages are unsupported. The QA world is empty and ephemeral. On disconnect or expiry the player and spatial entry are removed. No inventory or world save occurs. Native client map loading, multi-player broadcasts, full gameplay and load validation remain open.
