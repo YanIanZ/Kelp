@@ -31,6 +31,7 @@ fn coordinates(packet: &[u8]) -> ComfortResult<(f32, f32)> {
 }
 
 fn apply(state: &mut EngineState, id: PlayerId, packet: &[u8]) -> ComfortResult<()> {
+    kelp_server::protocol::decode(0, packet)?;
     let (x, y) = coordinates(packet)?;
     let p = state
         .players
