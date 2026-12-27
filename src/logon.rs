@@ -49,7 +49,9 @@ fn catalog_packet(catalog: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn acceptance(protocol: u32, catalog: u32) -> Vec<u8> {
-    let properties = format!("proto={protocol}|server_tick=0|game_theme=growtopia");
+    let properties = format!(
+        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
+    );
     variant(&[
         Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
         Argument::Unsigned(catalog),
@@ -105,18 +107,20 @@ pub(crate) fn account_identity(name: &str) -> Vec<u8> {
     ])
 }
 
-pub(crate) fn ordered_pair(first: &[u8], second: &[u8]) -> Vec<u8> {
-    let mut reply = Vec::with_capacity(8 + first.len() + second.len());
-    reply.extend_from_slice(b"KLP2");
-    reply.extend_from_slice(&(first.len() as u32).to_le_bytes());
-    reply.extend_from_slice(first);
-    reply.extend_from_slice(second);
+pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
+    let mut reply = Vec::new();
+    reply.extend_from_slice(b"KLP3");
+    for packet in packets {
+        reply.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        reply.extend_from_slice(packet);
+    }
     reply
 }
 
 pub(crate) fn world_entry(
     world: &comfort::prelude::WorldInstance,
     player: u32,
+    account_name: &str,
     x: f32,
     y: f32,
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
@@ -155,11 +159,15 @@ pub(crate) fn world_entry(
     let spawn = variant(&[
         Argument::Text("OnSpawn"),
         Argument::Text(&format!(
-            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|Player{player}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|\ntype|local",
+            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|\ntype|local",
             (x * 32.0) as i32, (y * 32.0) as i32,
         )),
     ]);
-    Ok(ordered_pair(&map, &spawn))
+    Ok(ordered_packets(&[
+        &account_identity(account_name),
+        &map,
+        &spawn,
+    ]))
 }
 
 #[cfg(test)]
@@ -183,7 +191,7 @@ mod tests {
     #[test]
     fn acceptance_packet_fits_ipc_and_uses_variant_contract() {
         let response = super::acceptance(230, 0x12345678);
-        assert!(response.len() <= 255);
+        assert!(response.len() <= 8196);
         assert_eq!(&response[..5], &[4, 0, 0, 0, 1]);
         assert_eq!(
             u32::from_le_bytes(response[56..60].try_into().unwrap()) as usize,

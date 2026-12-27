@@ -143,6 +143,7 @@ struct Connections {
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
     names: VecDeque<(AccountId, String)>,
+    native_names: [Option<String>; LIMIT],
 }
 
 impl Connections {
@@ -154,6 +155,7 @@ impl Connections {
         self.last[i] = None;
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
+        self.native_names[i] = None;
     }
 
     fn event(
@@ -196,7 +198,16 @@ impl Connections {
                         let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
                         let id = u32::try_from(player.get())
                             .map_err(|_| ComfortError::limit_exceeded("player id"))?;
-                        let reply = crate::logon::world_entry(&state.worlds[&world_id], id, x, y)?;
+                        let account_name = self.native_names[i]
+                            .as_deref()
+                            .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+                        let reply = crate::logon::world_entry(
+                            &state.worlds[&world_id],
+                            id,
+                            account_name,
+                            x,
+                            y,
+                        )?;
                         self.native_spawned[i] = true;
                         return Ok(reply.into());
                     }
@@ -229,13 +240,10 @@ impl Connections {
                     .names
                     .iter()
                     .find(|(id, _)| *id == account)
-                    .map(|(_, name)| name.as_str())
+                    .map(|(_, name)| name.clone())
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
-                return Ok(crate::logon::ordered_pair(
-                    &crate::logon::account_identity(name),
-                    response,
-                )
-                .into());
+                self.native_names[i] = Some(name);
+                return Ok(response.clone());
             }
             let id = self
                 .gate
@@ -409,6 +417,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
+        native_names: std::array::from_fn(|_| None),
     };
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
@@ -479,6 +488,7 @@ mod tests {
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
+            native_names: std::array::from_fn(|_| None),
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));

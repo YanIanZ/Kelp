@@ -21,29 +21,30 @@ static int send_queue_full(ENetPeer *peer) {
            enet_list_size(&peer->outgoingCommands) >= SEND_QUEUE_LIMIT;
 }
 
-static int send_ordered_pair(ENetPeer *peer, const ENetPacket *bundle) {
+static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     const unsigned char *b = bundle->data;
-    size_t size = bundle->dataLength;
-    if (size < 8 ||
-        b[0] != 'K' || b[1] != 'L' || b[2] != 'P' || b[3] != '2') return -1;
-    uint32_t map_size = (uint32_t)b[4] | (uint32_t)b[5] << 8 |
-                        (uint32_t)b[6] << 16 | (uint32_t)b[7] << 24;
-    if (map_size < 60 || map_size > size - 8 || size - 8 - map_size < 61 ||
-        b[8] != 4 || (b[12] != 4 && b[12] != 1) || b[8 + map_size] != 4 ||
-        b[12 + map_size] != 1) return -1;
-    ENetPacket *map = enet_packet_create(b + 8, map_size, ENET_PACKET_FLAG_RELIABLE);
-    ENetPacket *spawn = enet_packet_create(b + 8 + map_size, size - 8 - map_size,
-                                           ENET_PACKET_FLAG_RELIABLE);
-    if (!map || !spawn || enet_peer_send(peer, 0, map) != 0) {
-        if (map) enet_packet_destroy(map);
-        if (spawn) enet_packet_destroy(spawn);
+    const size_t size = bundle->dataLength;
+    if (size < 4 || b[0] != 'K' || b[1] != 'L' || b[2] != 'P' || b[3] != '3')
         return -1;
+    size_t offset = 4;
+    unsigned count = 0;
+    while (offset < size) {
+        if (size - offset < 4 || ++count > 3) return -1;
+        const unsigned char *head = b + offset;
+        uint32_t length = (uint32_t)head[0] | (uint32_t)head[1] << 8 |
+                          (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;
+        offset += 4;
+        if (length < 60 || length > size - offset || b[offset] != 4 ||
+            (b[offset + 4] != 1 && b[offset + 4] != 4)) return -1;
+        ENetPacket *packet = enet_packet_create(b + offset, length, ENET_PACKET_FLAG_RELIABLE);
+        if (!packet) return -1;
+        if (enet_peer_send(peer, 0, packet) != 0) {
+            enet_packet_destroy(packet);
+            return -1;
+        }
+        offset += length;
     }
-    if (enet_peer_send(peer, 0, spawn) != 0) {
-        enet_packet_destroy(spawn);
-        return -1;
-    }
-    return 0;
+    return count == 3 ? 0 : -1;
 }
 
 static int serve(ENetHost *host) {
@@ -105,7 +106,7 @@ static int serve(ENetHost *host) {
             }
             if (out->data[0] == 'K') {
                 host->maximumPacketSize = RESPONSE_LIMIT;
-                int sent = send_ordered_pair(peer, out);
+                int sent = send_ordered_packets(peer, out);
                 host->maximumPacketSize = PACKET_LIMIT;
                 enet_packet_destroy(out);
                 if (sent != 0) return 1;

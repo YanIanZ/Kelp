@@ -61,7 +61,7 @@ rotated browser token. The browser vault is process-local, separate from game
 admission, and expires grants after 15 minutes. Normal password login without
 remembering revokes any remembered grants for that account.
 
-The native logon sequence includes `SetHasGrowID` with the verified account
+The native world-entry sequence includes `SetHasGrowID` before map and spawn with the verified account
 name and an empty credential field. This lets the client process the native
 identity callback without disclosing the password over UDP. Whether the
 client displays the name without a saved password is an acceptance test.

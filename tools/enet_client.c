@@ -61,13 +61,12 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, MAP, AVATAR, CLOSING } step = CONNECTING;
+    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, IDENTITY, MAP, AVATAR, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
     move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
     unsigned char owner[4] = {0};
-    int identity_seen = 0;
     for (;;) {
         ENetEvent e;
         int rc = enet_host_service(host, &e, 10);
@@ -111,7 +110,7 @@ int main(int argc, char **argv) {
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
                 send_frame(peer, enter, sizeof enter);
-                step = MAP;
+                step = IDENTITY;
             } else {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;
@@ -124,13 +123,13 @@ int main(int argc, char **argv) {
             CHECK(len > 74 && b[0] == 4 && b[4] == 1 && !memcmp(b + 67, "OnSpawn", 7));
             enet_peer_disconnect(peer, 0);
             step = CLOSING;
-        } else if (native_logon && !identity_seen) {
+        } else if (step == IDENTITY) {
             static const char callback[] = "SetHasGrowID";
-            CHECK(step == SPAWN && len >= 67 + sizeof callback - 1 + 6);
+            CHECK(len >= 67 + sizeof callback - 1 + 6);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 4);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
             CHECK(!memcmp(b + len - 6, "\003\002\0\0\0\0", 6));
-            identity_seen = 1;
+            step = MAP;
         } else if (native_logon) {
             static const char callback[] = "OnSuperMainStartAcceptLogonHrdxs47254722215a";
             CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
