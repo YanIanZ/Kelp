@@ -46,6 +46,15 @@ class Preflight(unittest.TestCase):
         (self.root / "accounts.db-wal").touch()
         self.verify(1)
 
+    def test_compressed(self):
+        path = self.world.with_suffix(".wrld")
+        header = bytes([87, 82, 76, 68, 1, 1, 0, 0, 2, 0, 0, 0])
+        for raw, status in [(b"{}", 0), (b"[]", 1), (b"{} ", 1)]:
+            path.write_bytes(header + subprocess.check_output(["zstd", "-qc"], input=raw))
+            self.verify(status)
+        path.write_bytes(path.read_bytes()[:-2])
+        self.verify(1)
+
     def test_bad_world(self):
         self.world.write_text("[]")
         self.verify(1)

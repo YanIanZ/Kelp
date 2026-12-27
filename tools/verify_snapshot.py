@@ -1,5 +1,6 @@
 """Read-only SQLite and world preflight for trusted offline snapshots."""
 import argparse
+import subprocess
 import hashlib
 import json
 import sqlite3
@@ -48,12 +49,23 @@ def check_accounts(path):
 
 
 def check_world(path):
-    with path.open("rb") as stream:
+    with path.open("rb", buffering=0) as stream:
         if path.suffix.lower() == ".wrld":
             header = stream.read(16)
             require(header[:6] == b"WRLD\x01\x01")
             require(0 < int.from_bytes(header[8:12], "little") <= 64 * 1024**2)
             require(header[12:] == b"\x28\xb5\x2f\xfd" and stream.read(1))
+            expected = int.from_bytes(header[8:12], "little")
+            stream.seek(12)
+            with subprocess.Popen(["zstd", "-qdc", "-M64MB"], stdin=stream,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                try:
+                    payload = proc.stdout.read(expected + 1)
+                    require(len(payload) == expected and proc.wait(timeout=10) == 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+            require(isinstance(document(payload.decode("utf8")), dict))
         else:
             require(path.stat().st_size <= 64 * 1024**2)
             require(isinstance(document(stream.read().decode("utf8")), dict))
@@ -61,7 +73,7 @@ def check_world(path):
 
 def digest(path):
     h = hashlib.sha256()
-    with path.open("rb") as stream:
+    with path.open("rb", buffering=0) as stream:
         for chunk in iter(lambda: stream.read(1024**2), b""):
             h.update(chunk)
     return h.digest()
@@ -90,12 +102,12 @@ def main():
         accounts, files = inspect(args.snapshot)
         if args.compare:
             require((accounts, files) == inspect(args.compare))
-    except (OSError, ValueError, sqlite3.Error, RecursionError):
+    except (subprocess.TimeoutExpired, OSError, ValueError, sqlite3.Error, RecursionError):
         print("Preflight failed. Check offline export, schema, records and copy integrity.",
               file=sys.stderr)
         return 1
     print(json.dumps({"accounts": accounts, "world_files": len(files) - 1,
-                      "wrld_payloads_verified": False}))
+                      "world_json_checked": True}))
     return 0
 
 
