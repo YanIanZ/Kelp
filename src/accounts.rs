@@ -117,6 +117,9 @@ fn by_id(root: &Path, id: AccountId) -> PathBuf {
 pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResult<AccountId> {
     let name = key(name)?;
     validate(root)?;
+    if !(12..=128).contains(&password.expose_bytes().len()) {
+        return Err(ComfortError::validation("expected 12-128 password bytes"));
+    }
     let phc = PasswordVault::default().hash_password(password)?;
     let id = random_id()?;
     let record = by_id(root, id);
@@ -177,7 +180,8 @@ mod tests {
         let root = fresh();
         initialize(&root)?;
         assert!(initialize(&root).is_err());
-        let pass = SecretValue::new(b"qa-password".to_vec());
+        assert!(register(&root, "Test01", &SecretValue::new(b"short".to_vec())).is_err());
+        let pass = SecretValue::new(b"qa-password-long".to_vec());
         for bad in ["..", "../abc", "a/b", "Ábc", "abc ", "ab"] {
             assert!(register(&root, bad, &pass).is_err());
         }

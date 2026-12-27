@@ -42,6 +42,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = ComfortEngine::new(config(&version)?)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        #[cfg(unix)]
+        [cmd, root] if cmd == "init-accounts" => kelp_server::accounts::initialize(root.as_ref())?,
+        #[cfg(unix)]
+        [cmd, root, host] if cmd == "loopback" => {
+            kelp_server::listener::run(&mut engine, root.as_ref(), host.as_ref()).await?
+        }
         [cmd] if cmd == "replay" => {
             let mut packet = Vec::new();
             io::stdin().take(62).read_to_end(&mut packet)?;
@@ -61,7 +67,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.run_until_shutdown().await?;
             signal.await??;
         }
-        _ => return Err("usage: kelp-server [replay]".into()),
+        _ => {
+            return Err(
+                "usage: kelp-server [replay | init-accounts ROOT | loopback ROOT HOST]".into(),
+            )
+        }
     }
     Ok(())
 }

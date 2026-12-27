@@ -58,6 +58,14 @@ impl Admission {
         self.sessions.login(id, phc, password)
     }
 
+    #[cfg(unix)]
+    pub(crate) fn local_ticket(
+        &mut self,
+        verified: crate::listener::Verified,
+    ) -> ComfortResult<SecretValue> {
+        self.sessions.issue_verified(verified.id())
+    }
+
     pub fn connect(&mut self, slot: u32) -> ComfortResult<Peer> {
         if self.entries.len() >= self.limit || self.entries.contains_key(&slot) {
             return Err(denied());

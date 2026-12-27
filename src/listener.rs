@@ -1,0 +1,327 @@
+//! Unix-only QA listener. The ENet child has no access to account data via IPC.
+use crate::{
+    accounts,
+    admission::{Admission, Peer},
+};
+use comfort::prelude::*;
+use std::{
+    io,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    process::{ChildStdin, ChildStdout, Command},
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LIMIT: usize = 64;
+const DEADLINE: Duration = Duration::from_secs(4);
+
+pub(crate) struct Verified(AccountId);
+impl Verified {
+    pub(crate) fn id(&self) -> AccountId {
+        self.0
+    }
+}
+type Login = (Verified, oneshot::Sender<Option<SecretValue>>);
+
+// This socket lives in the operator's private directory. Serialize password
+// work and keep it off the engine task. One bounded request per connection.
+async fn request(socket: &mut UnixStream, root: &Path, tx: &mpsc::Sender<Login>) -> Result<()> {
+    let mut header = [0; 3];
+    socket.read_exact(&mut header).await?;
+    let [op, n, p] = header;
+    if !matches!(op, 1 | 2) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
+        return Err("bad request".into());
+    }
+    let mut name = vec![0; n as usize];
+    let mut password = vec![0; p as usize];
+    socket.read_exact(&mut name).await?;
+    socket.read_exact(&mut password).await?;
+    let password = SecretValue::new(password);
+    let name = String::from_utf8(name)?;
+    let root = root.to_owned();
+    let account = tokio::task::spawn_blocking(move || -> ComfortResult<Option<Verified>> {
+        if op == 1 {
+            accounts::register(&root, &name, &password)?;
+            return Ok(None);
+        }
+        let (id, phc) = accounts::lookup(&root, &name)?;
+        PasswordVault::default().verify_password(&password, &phc)?;
+        Ok(Some(Verified(id)))
+    })
+    .await??;
+    if let Some(verified) = account {
+        let (send, recv) = oneshot::channel();
+        tx.send((verified, send))
+            .await
+            .map_err(|_| "listener stopped")?;
+        let token = recv.await?.ok_or("login rejected")?;
+        let bytes = token.expose_bytes();
+        socket.write_u8(u8::try_from(bytes.len())?).await?;
+        socket.write_all(bytes).await?;
+    } else {
+        socket.write_u8(1).await?;
+    }
+    Ok(())
+}
+
+async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Login>) -> Result<()> {
+    loop {
+        let (mut socket, _) = listener.accept().await?;
+        if !matches!(
+            timeout(Duration::from_secs(10), request(&mut socket, root, &tx)).await,
+            Ok(Ok(()))
+        ) {
+            let _ = socket.try_write(&[0]);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+struct Connections {
+    gate: Admission,
+    peers: [Option<Peer>; LIMIT],
+    active: [bool; LIMIT],
+    last: [Option<u64>; LIMIT],
+}
+
+impl Connections {
+    fn forget(&mut self, state: &mut EngineState, i: usize) {
+        if let Some(peer) = self.peers[i].take() {
+            let _ = self.gate.disconnect(state, peer);
+        }
+        self.active[i] = false;
+        self.last[i] = None;
+    }
+
+    fn event(
+        &mut self,
+        state: &mut EngineState,
+        action: u8,
+        i: usize,
+        wire: &[u8],
+        tick: u64,
+    ) -> ComfortResult<Vec<u8>> {
+        match action {
+            0 => return Ok(vec![]),
+            1 => {
+                self.peers[i] = Some(self.gate.connect(i as u32)?);
+                return Ok(vec![1, 0, 0, 0, 0]);
+            }
+            2 => {
+                self.forget(state, i);
+                return Ok(vec![]);
+            }
+            _ => {}
+        }
+        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
+        let player = if self.active[i] {
+            // Keep one authoritative movement per simulation step.
+            if self.last[i] == Some(tick) {
+                return Ok(vec![]);
+            }
+            let id = self.gate.movement(state, peer, 0, wire)?;
+            self.last[i] = Some(tick);
+            id
+        } else {
+            self.gate.login(peer, 0, wire)?;
+            let id = self
+                .gate
+                .spawn(state, peer, WorldId::parse("KELP")?, 4., 5.)?;
+            self.active[i] = true;
+            id
+        };
+        let body = &state.players[&player].body;
+        let mut movement = vec![0; 61];
+        movement[0] = 4;
+        let id =
+            u32::try_from(player.get()).map_err(|_| ComfortError::limit_exceeded("player id"))?;
+        movement[8..12].copy_from_slice(&id.to_le_bytes());
+        movement[28..32].copy_from_slice(&(body.x * 32.).to_le_bytes());
+        movement[32..36].copy_from_slice(&(body.y * 32.).to_le_bytes());
+        Ok(movement)
+    }
+}
+
+async fn pump(
+    engine: &mut ComfortEngine,
+    connections: &mut Connections,
+    mut input: ChildStdout,
+    mut output: ChildStdin,
+    mut rx: mpsc::Receiver<Login>,
+) -> Result<()> {
+    let port = timeout(DEADLINE, input.read_u16_le()).await??;
+    if port == 0 {
+        return Err("invalid UDP port".into());
+    }
+    println!("{{\"event\":\"ready\",\"port\":{port}}}");
+    let start = Instant::now();
+    let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
+    let mut next = 0;
+    let mut tick = 0;
+    let mut data = [0u8; 8196];
+    loop {
+        let mut head = [0; 5];
+        timeout(DEADLINE, input.read_exact(&mut head)).await??;
+        let [action, slot, channel, lo, hi] = head;
+        let i = usize::from(slot);
+        let n = usize::from(u16::from_le_bytes([lo, hi]));
+        if action > 3 || i >= LIMIT || channel != 0 || n > data.len() || (action != 3 && n != 0) {
+            return Err(io::Error::from(io::ErrorKind::InvalidData).into());
+        }
+        timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
+        let mut changed = false;
+        if let Ok((verified, reply)) = rx.try_recv() {
+            if !reply.is_closed() {
+                changed = true;
+                let _ = reply.send(connections.gate.local_ticket(verified).ok());
+            }
+        }
+        let now = start.elapsed().as_millis() as u64;
+        let mut closed = 0u64;
+        if changed || now >= next {
+            for expired in connections.gate.expire(engine.state_mut()) {
+                if let Some(index) = connections.peers.iter().position(|p| *p == Some(expired)) {
+                    connections.forget(engine.state_mut(), index);
+                    closed |= 1u64 << index;
+                }
+            }
+        }
+        if now >= next {
+            engine.step_tick(now)?;
+            engine.state_mut().events.clear();
+            next = now + step.max(1);
+            tick += 1;
+        }
+        let response = match connections.event(engine.state_mut(), action, i, &data[..n], tick) {
+            Ok(response) => response,
+            Err(_) => {
+                connections.forget(engine.state_mut(), i);
+                closed |= 1u64 << i;
+                vec![]
+            }
+        };
+        let mut reply = closed.to_le_bytes().to_vec();
+        reply.push(u8::try_from(response.len())?);
+        reply.extend(response);
+        timeout(DEADLINE, output.write_all(&reply)).await??;
+    }
+}
+
+pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result<()> {
+    accounts::validate(root)?;
+    // A local socket pair exposes this process's OS credentials without an FFI boundary.
+    let (local, _remote) = UnixStream::pair()?;
+    if local.peer_cred()?.uid() != std::fs::metadata(root)?.uid() {
+        return Err("account directory must belong to the operator".into());
+    }
+    let mut connections = Connections {
+        gate: Admission::new(LIMIT, 228)?,
+        peers: [None; LIMIT],
+        active: [false; LIMIT],
+        last: [None; LIMIT],
+    };
+    let path = root.join("control.sock");
+    let listener = UnixListener::bind(&path)?;
+    let bound = std::fs::symlink_metadata(&path)?;
+    let result = async {
+        let mut child = Command::new(host.canonicalize()?)
+            .env_clear()
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let (tx, rx) = mpsc::channel(1);
+        let input = child.stdout.take().ok_or("child stdout")?;
+        let output = child.stdin.take().ok_or("child stdin")?;
+        engine.start()?;
+        let status = tokio::select! {
+            result=pump(engine,&mut connections,input,output,rx)=>result,
+            result=control(listener,root,tx)=>result,
+            signal=tokio::signal::ctrl_c()=>signal.map_err(Into::into),
+        };
+        for i in 0..LIMIT {
+            connections.forget(engine.state_mut(), i);
+        }
+        let stopped = engine.shutdown();
+        if timeout(Duration::from_secs(1), child.wait()).await.is_err() {
+            child.kill().await?;
+        }
+        stopped?;
+        status
+    }
+    .await;
+    if let Ok(now) = std::fs::symlink_metadata(&path) {
+        if (now.dev(), now.ino()) == (bound.dev(), bound.ino()) {
+            std::fs::remove_file(path)?;
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn control_to_world() -> Result<()> {
+        let parent = std::env::temp_dir().canonicalize()?;
+        let root = parent.join(format!(
+            "kelp-control-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        accounts::initialize(&root)?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let mut slots = Connections {
+            gate: Admission::new(LIMIT, 228)?,
+            peers: [None; LIMIT],
+            active: [false; LIMIT],
+            last: [None; LIMIT],
+        };
+        let (tx, mut rx) = mpsc::channel(1);
+        let (mut a, mut b) = UnixStream::pair()?;
+        a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+        request(&mut b, &root, &tx).await?;
+        assert_eq!(a.read_u8().await?, 1);
+        a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
+        assert!(request(&mut b, &root, &tx).await.is_err());
+        assert!(rx.try_recv().is_err());
+        a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
+        let deliver = async {
+            let (verified, reply) = rx.recv().await.unwrap();
+            assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
+        };
+        let (outcome, ()) = timeout(DEADLINE, async {
+            tokio::join!(request(&mut b, &root, &tx), deliver)
+        })
+        .await?;
+        outcome?;
+        let mut login = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        let n = usize::from(a.read_u8().await?);
+        let offset = login.len();
+        login.resize(offset + n, 0);
+        a.read_exact(&mut login[offset..]).await?;
+        assert_eq!(slots.event(state, 1, 0, &[], 0)?, [1, 0, 0, 0, 0]);
+        let position = slots.event(state, 3, 0, &login, 0)?;
+        assert_eq!(position.len(), 61);
+        slots.event(state, 1, 1, &[], 0)?;
+        assert!(slots.event(state, 3, 1, &login, 0).is_err());
+        assert_eq!(slots.event(state, 3, 0, &position, 1)?.len(), 61);
+        assert!(slots.event(state, 3, 0, &position, 1)?.is_empty());
+        slots.event(state, 2, 0, &[], 2)?;
+        assert!(state.players.is_empty());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

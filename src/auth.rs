@@ -50,6 +50,10 @@ impl Sessions {
         self.passwords
             .verify_password(password, stored_phc)
             .map_err(|_| invalid())?;
+        self.issue_verified(account)
+    }
+
+    pub(crate) fn issue_verified(&mut self, account: AccountId) -> ComfortResult<SecretValue> {
         let now = self.now();
         self.vault.revoke_all_for_account(account, now);
         self.vault
