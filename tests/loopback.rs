@@ -4,9 +4,9 @@ use std::{
     io::{Read, Write},
     process::{Command, Stdio},
 };
-#[test]
+#[tokio::test]
 #[ignore = "requires local ENet source via tools/loopback.sh"]
-fn enet_events() {
+async fn enet_events() {
     let dir = std::path::PathBuf::from(std::env::var_os("KELP_FIXTURES").unwrap());
     let mut gate = Admission::new(64, 228).unwrap();
     let id = AccountId::new(7).unwrap();
@@ -27,6 +27,8 @@ fn enet_events() {
         rx.read_exact(&mut buf).unwrap();
         buf
     };
+    let mut engine = ComfortEngine::new(ComfortConfig::default()).unwrap();
+    engine.start().unwrap();
     for round in 0..2 {
         let peer = gate.connect(0).unwrap();
         let ticket = gate.issue(id, &phc, &pass).unwrap();
@@ -38,15 +40,36 @@ fn enet_events() {
         let login = event();
         assert_eq!(gate.login(peer, 0, &login).unwrap(), id);
         tx.write_all(&[1]).unwrap();
+        let player = gate
+            .spawn(
+                engine.state_mut(),
+                peer,
+                WorldId::parse("TEST").unwrap(),
+                4.,
+                5.,
+            )
+            .unwrap();
         let movement = event();
+        assert_eq!(
+            gate.movement(engine.state_mut(), peer, 0, &movement)
+                .unwrap(),
+            player
+        );
+        engine.step_tick(round * 20).unwrap();
+        assert_eq!(engine.state().players[&player].body.x, 4.5);
         assert_eq!(gate.receive(peer, 0, &movement).unwrap().0, id);
         tx.write_all(&[1]).unwrap();
-        gate.disconnect(peer).unwrap();
+        gate.disconnect(engine.state_mut(), peer).unwrap();
+        assert!(engine.state().players.is_empty());
         assert!(gate.receive(peer, 0, &movement).is_err());
         let read = |index| std::fs::read(dir.join(format!("{round}-{index}.bin"))).unwrap();
-        assert!(matches!(decode(0, &read(0)), Ok(Payload::Text(1, ""))));
+        assert!(matches!(
+            decode_from(Direction::Server, 0, &read(0)),
+            Ok(Payload::Text(1, ""))
+        ));
         let map = read(2);
-        let Payload::Update { header, extra } = decode(0, &map).unwrap() else {
+        let Payload::Update { header, extra } = decode_from(Direction::Server, 0, &map).unwrap()
+        else {
             panic!()
         };
         assert_eq!((header[0], extra.len(), extra[0]), (4, 8192, 21));
@@ -64,6 +87,7 @@ fn enet_events() {
             .unwrap()
             .contains("\"x\":4.5,\"y\":5,"));
     }
+    engine.shutdown().unwrap();
     drop(tx);
     assert!(transport.wait().unwrap().success());
 }

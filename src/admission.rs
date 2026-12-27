@@ -20,6 +20,7 @@ struct Entry {
     generation: u64,
     opened: Instant,
     grant: Option<SecretValue>,
+    player: Option<PlayerId>,
 }
 
 pub struct Admission {
@@ -72,6 +73,7 @@ impl Admission {
                 generation,
                 opened: Instant::now(),
                 grant: None,
+                player: None,
             },
         );
         Ok(Peer { slot, generation })
@@ -128,9 +130,62 @@ impl Admission {
         Ok((account, payload))
     }
 
-    pub fn disconnect(&mut self, peer: Peer) -> ComfortResult<()> {
+    /// The world and spawn come from trusted server state after access checks.
+    pub fn spawn(
+        &mut self,
+        state: &mut EngineState,
+        peer: Peer,
+        world: WorldId,
+        x: f32,
+        y: f32,
+    ) -> ComfortResult<PlayerId> {
+        self.authorize(peer, Permission::GameplayConnect)?;
+        if self.entry(peer)?.player.is_some() {
+            return Err(denied());
+        }
+        let session = SessionId::new(peer.generation).ok_or_else(denied)?;
+        let player = state.spawn_player(session, world, x, y)?;
+        self.entries.get_mut(&peer.slot).ok_or_else(denied)?.player = Some(player);
+        Ok(player)
+    }
+
+    /// Apply one motion sample for the authenticated owner only.
+    pub fn movement(
+        &self,
+        state: &mut EngineState,
+        peer: Peer,
+        channel: u8,
+        wire: &[u8],
+    ) -> ComfortResult<PlayerId> {
+        self.authorize(peer, Permission::GameplayConnect)?;
+        if channel != 0 {
+            return Err(denied());
+        }
+        let player = self.entry(peer)?.player.ok_or_else(denied)?;
+        if state.players.get(&player).map(|p| p.session_id) != SessionId::new(peer.generation) {
+            return Err(denied());
+        }
+        crate::motion::apply(state, player, wire)?;
+        Ok(player)
+    }
+
+    fn release(state: &mut EngineState, entry: &Entry) {
+        if let Some(id) = entry.player {
+            if let Some(p) = state.players.get(&id) {
+                if Some(p.session_id) == SessionId::new(entry.generation) {
+                    if let Some(world) = state.worlds.get_mut(&p.world_id) {
+                        world.interest_mut().remove_player(id);
+                    }
+                    state.players.remove(&id);
+                }
+            }
+        }
+    }
+
+    pub fn disconnect(&mut self, state: &mut EngineState, peer: Peer) -> ComfortResult<()> {
         self.entry(peer)?;
         let entry = self.entries.remove(&peer.slot).ok_or_else(denied)?;
+        Self::release(state, &entry);
         if let Some(grant) = entry.grant {
             self.sessions.logout(&grant)?;
         }
@@ -138,7 +193,7 @@ impl Admission {
     }
 
     /// Invoke from the transport timer and close each returned connection.
-    pub fn expire(&mut self) -> Vec<Peer> {
+    pub fn expire(&mut self, state: &mut EngineState) -> Vec<Peer> {
         let mut closed = Vec::new();
         self.entries.retain(|&slot, e| {
             let active = match &e.grant {
@@ -149,6 +204,7 @@ impl Admission {
                 None => e.opened.elapsed() < Duration::from_secs(10),
             };
             if !active {
+                Self::release(state, e);
                 closed.push(Peer {
                     slot,
                     generation: e.generation,
@@ -163,23 +219,25 @@ impl Admission {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn deadline_and_budget() -> ComfortResult<()> {
+    #[tokio::test]
+    async fn deadline_and_budget() -> ComfortResult<()> {
         let mut gate = Admission::new(64, 228)?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
         let first = gate.connect(0)?;
         let mut other = Admission::new(64, 228)?;
         let foreign = other.connect(0)?;
-        assert!(gate.disconnect(foreign).is_err());
-        assert!(other.disconnect(first).is_err());
+        assert!(gate.disconnect(state, foreign).is_err());
+        assert!(other.disconnect(state, first).is_err());
         for n in 1..64 {
             gate.connect(n)?;
         }
         assert!(gate.connect(64).is_err());
         gate.entries.get_mut(&0).unwrap().opened -= Duration::from_secs(11);
-        assert!(gate.expire() == vec![first]);
+        assert!(gate.expire(state) == vec![first]);
         let new = gate.connect(0)?;
-        assert!(gate.disconnect(first).is_err());
-        gate.disconnect(new)?;
+        assert!(gate.disconnect(state, first).is_err());
+        gate.disconnect(state, new)?;
         Ok(())
     }
 }
