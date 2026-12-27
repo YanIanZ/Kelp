@@ -1,0 +1,2 @@
+# Packet baseline
+Run sh tools/benchmark.sh /path/to/src/net/proto.rs against the audited game tree. Rust 1.99 -O, five million synthetic zero motion headers in five batches. Legacy unpack took 5.15, 7.14, 9.24, 10.02 and 54.89 ns per packet. High variance precludes speed claims. This excludes transport and validation. Before release repeat paired runs on an isolated host with representative frames. Record idle CPU/RSS, connection churn, tick and movement p99, cold/warm world loads, inventory throughput and concurrent transfer durability at identical populations.
