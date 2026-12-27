@@ -6,7 +6,7 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
-enum { PEER_LIMIT = 64, PACKET_LIMIT = 8196, SEND_QUEUE_LIMIT = 64 };
+enum { PEER_LIMIT = 64, PACKET_LIMIT = 8196, SEND_QUEUE_LIMIT = 64, RESPONSE_LIMIT = 8 * 1024 * 1024 + 60 };
 
 static int limit_process(void) {
     const struct rlimit no_core = {0, 0};
@@ -24,6 +24,7 @@ static int send_queue_full(ENetPeer *peer) {
 static int serve(ENetHost *host) {
     unsigned char port[2] = {host->address.port, host->address.port >> 8};
     if (fwrite(port, 1, 2, stdout) != 2) return 1;
+    unsigned char catalog_pending[PEER_LIMIT] = {0};
     for (;;) {
         ENetEvent event = {0};
         int rc = enet_host_service(host, &event, 10);
@@ -31,8 +32,10 @@ static int serve(ENetHost *host) {
         ENetPeer *peer = rc ? event.peer : NULL;
         ENetPacket *packet = event.type == ENET_EVENT_TYPE_RECEIVE ? event.packet : NULL;
         size_t length = packet ? packet->dataLength : 0;
+        if (peer && event.type != ENET_EVENT_TYPE_RECEIVE)
+            catalog_pending[peer->incomingPeerID] = 0;
         if (packet && (length > PACKET_LIMIT || event.channelID != 0 ||
-                       send_queue_full(peer))) {
+                       (!catalog_pending[peer->incomingPeerID] && send_queue_full(peer)))) {
             enet_packet_destroy(packet);
             enet_peer_disconnect_now(peer, 0);
             event.type = ENET_EVENT_TYPE_DISCONNECT;
@@ -49,24 +52,45 @@ static int serve(ENetHost *host) {
             if (sent != length) return 1;
         }
         if (fflush(stdout)) return 1;
-        // The reply contains a 64-slot disconnect mask and one optional response.
-        unsigned char reply[9], bytes[255];
+        // 64-slot disconnect mask followed by a little-endian payload length.
+        unsigned char reply[12];
         size_t reply_length = fread(reply, 1, sizeof reply, stdin);
         if (reply_length != sizeof reply) return reply_length == 0 && feof(stdin) ? 0 : 1;
-        if (reply[8]) {
+        uint32_t response = (uint32_t)reply[8] | (uint32_t)reply[9] << 8 |
+                            (uint32_t)reply[10] << 16 | (uint32_t)reply[11] << 24;
+        if (response > RESPONSE_LIMIT) return 1;
+        if (response) {
             if (!peer || (event.type != ENET_EVENT_TYPE_CONNECT &&
                           event.type != ENET_EVENT_TYPE_RECEIVE)) return 1;
             unsigned slot = peer->incomingPeerID;
-            if ((reply[slot/8] & (1u << (slot%8))) ||
-                fread(bytes, 1, reply[8], stdin) != reply[8]) return 1;
+            if (reply[slot/8] & (1u << (slot%8))) return 1;
         }
         for (unsigned i=0; i<PEER_LIMIT; ++i) {
-            if (reply[i/8] & (1u << (i%8))) enet_peer_disconnect_now(&host->peers[i], 0);
+            if (reply[i/8] & (1u << (i%8))) {
+                enet_peer_disconnect_now(&host->peers[i], 0);
+                catalog_pending[i] = 0;
+            }
         }
-        if (reply[8]) {
-            ENetPacket *out = enet_packet_create(bytes, reply[8], ENET_PACKET_FLAG_RELIABLE);
+        if (response) {
+            ENetPacket *out = enet_packet_create(NULL, response, ENET_PACKET_FLAG_RELIABLE);
             if (!out) return 1;
-            if (enet_peer_send(peer, 0, out) != 0) {
+            if (fread(out->data, 1, response, stdin) != response) {
+                enet_packet_destroy(out);
+                return 1;
+            }
+            if (response > PACKET_LIMIT) {
+                if (out->data[0] != 4 || out->data[4] != 16 || catalog_pending[peer->incomingPeerID]) {
+                    enet_packet_destroy(out);
+                    return 1;
+                }
+                catalog_pending[peer->incomingPeerID] = 1;
+            }
+            // enet_peer_send also checks this limit. Raise it only for this send;
+            // inbound fragment reassembly always runs with PACKET_LIMIT.
+            host->maximumPacketSize = RESPONSE_LIMIT;
+            int sent = enet_peer_send(peer, 0, out);
+            host->maximumPacketSize = PACKET_LIMIT;
+            if (sent != 0) {
                 enet_packet_destroy(out);
                 return 1;
             }

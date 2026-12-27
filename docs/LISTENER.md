@@ -44,7 +44,8 @@ stderr, with slot, numeric protocol when parsed and result only.
 
 Set `KELP_QA_ITEMS` to a local item catalog to exercise native logon
 initialization. This mode sends the client's logon callback with the catalog
-checksum after ticket redemption. It leaves the session authenticated without
-spawning a player. Item update delivery, world selection and map transmission
-are still open. The independent C client supports a `logon` mode to verify
-this callback.
+checksum after ticket redemption. It leaves the session authenticated without spawning a player. On
+`refresh_item_data`, Kelp sends the catalog verbatim over ENet. The transfer is
+limited to a catalog of at most 8 MiB and to two active QA sessions that have
+requested it. The independent C client supports `logon` and `catalog` modes.
+World selection and map transmission are still open.

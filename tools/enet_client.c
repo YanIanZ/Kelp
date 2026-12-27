@@ -2,6 +2,7 @@
 #include <enet/enet.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -16,7 +17,9 @@ int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
     const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
-    const int native_logon = argc == 3 && strcmp(argv[2], "logon") == 0;
+    const int catalog = argc == 3 && strcmp(argv[2], "catalog") == 0;
+    const int native_logon = catalog || (argc == 3 && strcmp(argv[2], "logon") == 0);
+    if (catalog) alarm(20);
     CHECK(argc == 2 || deny || paired || native_logon);
     char *end;
     long port = strtol(argv[1], &end, 10);
@@ -57,7 +60,7 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, CLOSING } step = CONNECTING;
+    enum { CONNECTING, HELLO, SPAWN, MOVED, CATALOG, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -86,13 +89,38 @@ int main(int argc, char **argv) {
             send_frame(peer, login, off + n + 1);
             memset(login, 0, sizeof login);
             step = SPAWN;
+        } else if (step == CATALOG) {
+            const char *path = getenv("KELP_QA_ITEMS");
+            CHECK(path && len > 60 && b[0] == 4 && b[4] == 16 && b[16] == 8);
+            uint32_t size = (uint32_t)b[56] | (uint32_t)b[57] << 8 |
+                            (uint32_t)b[58] << 16 | (uint32_t)b[59] << 24;
+            CHECK(size == len - 60);
+            FILE *expected = fopen(path, "rb");
+            CHECK(expected);
+            unsigned char chunk[4096];
+            for (size_t offset = 60; offset < len;) {
+                size_t count = len - offset < sizeof chunk ? len - offset : sizeof chunk;
+                CHECK(fread(chunk, 1, count, expected) == count);
+                CHECK(!memcmp(chunk, b + offset, count));
+                offset += count;
+            }
+            CHECK(fgetc(expected) == EOF && !ferror(expected));
+            CHECK(fclose(expected) == 0);
+            enet_peer_disconnect(peer, 0);
+            step = CLOSING;
         } else if (native_logon) {
             static const char callback[] = "OnSuperMainStartAcceptLogonHrdxs47254722215a";
             CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 6);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
-            enet_peer_disconnect(peer, 0);
-            step = CLOSING;
+            if (catalog) {
+                static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
+                send_frame(peer, refresh, sizeof refresh);
+                step = CATALOG;
+            } else {
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            }
         } else {
             CHECK(!deny && (step == SPAWN || step == MOVED));
             CHECK(len == 61 && !memcmp(b, move, 5) && b[60] == 0);

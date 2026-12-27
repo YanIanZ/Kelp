@@ -103,7 +103,9 @@ struct Connections {
     peers: [Option<Peer>; LIMIT],
     active: [bool; LIMIT],
     last: [Option<u64>; LIMIT],
-    native_logon: Option<Vec<u8>>,
+    native_logon: Option<Arc<[u8]>>,
+    catalog: Option<Arc<[u8]>>,
+    catalog_sent: [bool; LIMIT],
 }
 
 impl Connections {
@@ -113,6 +115,7 @@ impl Connections {
         }
         self.active[i] = false;
         self.last[i] = None;
+        self.catalog_sent[i] = false;
     }
 
     fn event(
@@ -122,28 +125,41 @@ impl Connections {
         i: usize,
         wire: &[u8],
         tick: u64,
-    ) -> ComfortResult<Vec<u8>> {
+    ) -> ComfortResult<Arc<[u8]>> {
         match action {
-            0 => return Ok(vec![]),
+            0 => return Ok(Arc::from([])),
             1 => {
                 self.peers[i] = Some(self.gate.connect(i as u32)?);
-                return Ok(vec![1, 0, 0, 0, 0]);
+                return Ok(Arc::from([1, 0, 0, 0, 0]));
             }
             2 => {
                 self.forget(state, i);
-                return Ok(vec![]);
+                return Ok(Arc::from([]));
             }
             _ => {}
         }
         let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
         let player = if self.active[i] {
             if self.native_logon.is_some() {
-                self.gate.receive(peer, 0, wire)?;
-                return Ok(vec![]);
+                let (_, payload) = self.gate.receive(peer, 0, wire)?;
+                if let crate::protocol::Payload::Text(_, text) = payload {
+                    if text.lines().any(|line| line == "action|refresh_item_data")
+                        && !self.catalog_sent[i]
+                    {
+                        if self.catalog_sent.iter().filter(|sent| **sent).count() >= 2 {
+                            return Err(ComfortError::limit_exceeded("QA catalog transfer slots"));
+                        }
+                        self.catalog_sent[i] = true;
+                        if let Some(packet) = &self.catalog {
+                            return Ok(packet.clone());
+                        }
+                    }
+                }
+                return Ok(Arc::from([]));
             }
             // Keep one authoritative movement per simulation step.
             if self.last[i] == Some(tick) {
-                return Ok(vec![]);
+                return Ok(Arc::from([]));
             }
             let id = self.gate.movement(state, peer, 0, wire)?;
             self.last[i] = Some(tick);
@@ -168,7 +184,7 @@ impl Connections {
         movement[8..12].copy_from_slice(&id.to_le_bytes());
         movement[28..32].copy_from_slice(&(body.x * 32.).to_le_bytes());
         movement[32..36].copy_from_slice(&(body.y * 32.).to_le_bytes());
-        Ok(movement)
+        Ok(movement.into())
     }
 }
 
@@ -276,13 +292,17 @@ async fn pump(
             Err(_) => {
                 connections.forget(engine.state_mut(), i);
                 closed |= 1u64 << i;
-                vec![]
+                Arc::from([])
             }
         };
-        let mut reply = closed.to_le_bytes().to_vec();
-        reply.push(u8::try_from(response.len())?);
-        reply.extend(response);
-        timeout(DEADLINE, output.write_all(&reply)).await??;
+        let mut reply = [0u8; 12];
+        reply[..8].copy_from_slice(&closed.to_le_bytes());
+        reply[8..].copy_from_slice(&u32::try_from(response.len())?.to_le_bytes());
+        timeout(DEADLINE, async {
+            output.write_all(&reply).await?;
+            output.write_all(&response).await
+        })
+        .await??;
     }
 }
 
@@ -296,16 +316,20 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let protocol =
         std::env::var("KELP_QA_PROTOCOL").map_or(Ok(228), |value| value.parse::<u32>())?;
     let port = std::env::var("KELP_QA_PORT").map_or(Ok(0), |value| value.parse::<u16>())?;
-    let native_logon = std::env::var_os("KELP_QA_ITEMS")
-        .map(|path| crate::logon::catalog_checksum(Path::new(&path)))
-        .transpose()?
-        .map(|checksum| crate::logon::acceptance(protocol, checksum));
+    let catalog = std::env::var_os("KELP_QA_ITEMS")
+        .map(|path| crate::logon::load_catalog(Path::new(&path)))
+        .transpose()?;
+    let native_logon = catalog
+        .as_ref()
+        .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum).into());
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
         active: [false; LIMIT],
         last: [None; LIMIT],
         native_logon,
+        catalog: catalog.map(|catalog| catalog.packet),
+        catalog_sent: [false; LIMIT],
     };
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
@@ -372,6 +396,8 @@ mod tests {
             active: [false; LIMIT],
             last: [None; LIMIT],
             native_logon: None,
+            catalog: None,
+            catalog_sent: [false; LIMIT],
         };
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));
@@ -402,7 +428,7 @@ mod tests {
         let offset = login.len();
         login.resize(offset + n, 0);
         a.read_exact(&mut login[offset..]).await?;
-        assert_eq!(slots.event(state, 1, 0, &[], 0)?, [1, 0, 0, 0, 0]);
+        assert_eq!(&*slots.event(state, 1, 0, &[], 0)?, &[1, 0, 0, 0, 0]);
         let position = slots.event(state, 3, 0, &login, 0)?;
         assert_eq!(position.len(), 61);
         slots.event(state, 1, 1, &[], 0)?;
