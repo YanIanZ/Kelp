@@ -25,3 +25,10 @@ The evidence column records the baseline at 3645949. Exit tests reflect the curr
 The offline compatibility tests now exercise directional event validation, a lost fragment, complete ordered map recovery, a one-time Comfort ticket, movement authorization, disconnect and slot reuse. Pending connections and established sessions have separate timeouts. Cross-owner handles and replayed tickets are rejected. See [capture coverage](PROTOCOL.md) and [connection ownership](AUTH.md).
 
 The shipped server command still has no public listener. Native-client runs against Kelp, protected ticket distribution and recovery of fresh Kelp storage are outstanding. Keep the existing service authoritative.
+
+### PR #2 exit criteria and follow-up order
+
+1. Validate the private QA listener with the local ENet fork, including lost fragments, replay rejection, restart and a saved fresh account.
+2. M1 needs an authorized target client and a reproducible test environment for handshake, map entry, observer traffic and concurrent reconnects. The independent C client covers the helper protocol only.
+3. M2 needs a client-supported protected credential channel, helper filesystem isolation and abuse controls before public exposure.
+4. M3 needs an independent PostgreSQL schema and recovery tests for fresh Kelp records.

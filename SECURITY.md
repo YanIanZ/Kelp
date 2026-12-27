@@ -21,3 +21,7 @@ Inject secrets at runtime from restricted storage. Reject missing required secre
 Before each release, review the locked dependency graph with an advisory scanner, scan the staged artifact for secrets, and record tool versions, findings and remediation owners. Require independent review of security-sensitive changes and regression tests for each fix. Block release on unresolved critical or high findings.
 
 Report concerns privately to the maintainer through repository security advisories when enabled. Include the affected revision and redacted observations. Keep credentials, captures and personal data out of public issues.
+
+## PR #2 local listener
+
+The private account directory and Unix socket trust the operator identity. The helper exchanges bounded frames over inherited pipes and binds IPv4 loopback. It rejects root and mismatched effective identities, disables core dumps and limits open descriptors. The helper still shares the operator UID and filesystem permissions. Public exposure requires OS-enforced separation from account files and verified protected credential exchange. Single-use UDP tickets are visible to observers of the plaintext transport until redeemed or expired.

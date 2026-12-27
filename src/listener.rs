@@ -9,13 +9,14 @@ use std::{
     os::unix::fs::MetadataExt,
     path::Path,
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
     process::{ChildStdin, ChildStdout, Command},
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, Semaphore},
     time::timeout,
 };
 
@@ -33,7 +34,12 @@ type Login = (Verified, oneshot::Sender<Option<SecretValue>>);
 
 // This socket lives in the operator's private directory. Serialize password
 // work and keep it off the engine task. One bounded request per connection.
-async fn request(socket: &mut UnixStream, root: &Path, tx: &mpsc::Sender<Login>) -> Result<()> {
+async fn request(
+    socket: &mut UnixStream,
+    root: &Path,
+    tx: &mpsc::Sender<Login>,
+    worker: &Arc<Semaphore>,
+) -> Result<()> {
     let mut header = [0; 3];
     socket.read_exact(&mut header).await?;
     let [op, n, p] = header;
@@ -47,7 +53,9 @@ async fn request(socket: &mut UnixStream, root: &Path, tx: &mpsc::Sender<Login>)
     let password = SecretValue::new(password);
     let name = String::from_utf8(name)?;
     let root = root.to_owned();
+    let permit = worker.clone().try_acquire_owned()?;
     let account = tokio::task::spawn_blocking(move || -> ComfortResult<Option<Verified>> {
+        let _permit = permit;
         if op == 1 {
             accounts::register(&root, &name, &password)?;
             return Ok(None);
@@ -73,10 +81,15 @@ async fn request(socket: &mut UnixStream, root: &Path, tx: &mpsc::Sender<Login>)
 }
 
 async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Login>) -> Result<()> {
+    let worker = Arc::new(Semaphore::new(1));
     loop {
         let (mut socket, _) = listener.accept().await?;
         if !matches!(
-            timeout(Duration::from_secs(10), request(&mut socket, root, &tx)).await,
+            timeout(
+                Duration::from_secs(10),
+                request(&mut socket, root, &tx, &worker)
+            )
+            .await,
             Ok(Ok(()))
         ) {
             let _ = socket.try_write(&[0]);
@@ -290,12 +303,18 @@ mod tests {
             last: [None; LIMIT],
         };
         let (tx, mut rx) = mpsc::channel(1);
+        let worker = Arc::new(Semaphore::new(1));
         let (mut a, mut b) = UnixStream::pair()?;
+        let busy = worker.acquire().await?;
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        request(&mut b, &root, &tx).await?;
+        assert!(request(&mut b, &root, &tx, &worker).await.is_err());
+        assert!(accounts::lookup(&root, "Test").is_err());
+        drop(busy);
+        a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+        request(&mut b, &root, &tx, &worker).await?;
         assert_eq!(a.read_u8().await?, 1);
         a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
-        assert!(request(&mut b, &root, &tx).await.is_err());
+        assert!(request(&mut b, &root, &tx, &worker).await.is_err());
         assert!(rx.try_recv().is_err());
         a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
         let deliver = async {
@@ -303,7 +322,7 @@ mod tests {
             assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
         };
         let (outcome, ()) = timeout(DEADLINE, async {
-            tokio::join!(request(&mut b, &root, &tx), deliver)
+            tokio::join!(request(&mut b, &root, &tx, &worker), deliver)
         })
         .await?;
         outcome?;

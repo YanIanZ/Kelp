@@ -41,9 +41,12 @@ fn create(path: &Path, bytes: &[u8]) -> ComfortResult<()> {
         .mode(0o600)
         .open(path)
         .map_err(io_error)?;
-    file.write_all(bytes)
-        .and_then(|_| file.sync_all())
-        .map_err(io_error)
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        // Only remove the entry after this call has exclusively created it.
+        let _ = fs::remove_file(path);
+        return Err(io_error(error));
+    }
+    Ok(())
 }
 
 fn sync(root: &Path) -> ComfortResult<()> {
@@ -61,6 +64,12 @@ pub fn initialize(root: &Path) -> ComfortResult<()> {
         .map_err(io_error)?;
     create(&root.join(MARKER), VERSION)?;
     sync(root)?;
+    // The marker and the parent directory entry must both survive a crash.
+    let parent = root
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    sync(parent)?;
     validate(root)
 }
 
@@ -128,6 +137,7 @@ pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResul
     if let Err(e) = fs::hard_link(&record, root.join(format!("user-{name}"))) {
         if e.kind() == io::ErrorKind::AlreadyExists {
             fs::remove_file(record).map_err(io_error)?;
+            sync(root)?;
             return Err(ComfortError::conflict("name unavailable"));
         }
         return Err(failed());
@@ -217,5 +227,23 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(validate(&root).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_registration_publishes_one_record() -> ComfortResult<()> {
+        let root = fresh();
+        initialize(&root)?;
+        let password = SecretValue::new(b"qa-password-long".to_vec());
+        let results = std::thread::scope(|scope| {
+            let first = scope.spawn(|| register(&root, "Test01", &password));
+            let second = scope.spawn(|| register(&root, "test01", &password));
+            [first.join().unwrap(), second.join().unwrap()]
+        });
+        let registered: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
+        assert_eq!(registered.len(), 1);
+        assert_eq!(lookup(&root, "TEST01")?.0, registered[0]);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
+        fs::remove_dir_all(root).unwrap();
+        Ok(())
     }
 }

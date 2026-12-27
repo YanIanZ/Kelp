@@ -1,14 +1,18 @@
-# Acceptance gates
-All gates remain open until evidence is reviewed in a milestone PR.
+# Release gates
 
-Start with independent Kelp accounts, worlds and economy. No legacy player transfer is planned. The [preservation matrix](docs/INVENTORY.md) tracks behavior. Exercise it with synthetic fixtures. Optional offline legacy archive checks are outside the release gates.
+PR #1 established offline migration discovery. PR #2 extends it with private UDP and fresh local account QA. Review PR #2 before starting another milestone PR. All production gates below remain open.
 
-- [ ] M0 Freeze both dirty sources, reconcile C++ and Rust inventories, capture reproducible workloads and verify redistribution rights.
-- [ ] M1 Approve engine ownership, transport boundary, fresh schemas and ownership constraints and failure contracts.
-- [ ] M2 Start from validated versioned config, test shutdown and structured telemetry under failure.
-- [ ] M3 Validate new registration, authenticated handshake, reconnect, queue pressure, restore and health under overload.
-- [ ] M4 Replay every player, world and item row in docs/INVENTORY.md. Reject dangling ownership and name-based inheritance. Assert conservation through concurrent trades and crashes.
-- [ ] M5 Test callback budgets, least privilege, moderation audit, social and event persistence.
-- [ ] M6 Replay end to end with isolated fixtures and compare persisted state before retiring any old process.
-- [ ] M7 Review threats independently, audit dependencies and meet agreed latency and memory budgets on paired runs.
-- [ ] M8 Restore Kelp backups into isolation, rehearse rollback, verify clean deployment, release notes and owner signoff.
+| Milestone | Required evidence |
+|---|---|
+| M0 Audit | Repository, dependency, CI and preservation review with prioritized blockers. |
+| M1 Networking | Authorized real clients connect, transfer fragmented maps, move and reconnect concurrently under controlled loss and reordering. |
+| M2 Authentication | Protected credential exchange, expiring and revocable sessions, abuse controls and independently reviewed helper isolation. |
+| M3 Persistence | Fresh PostgreSQL schema with migrations, bounded async access, transaction recovery and rehearsed backup restore. |
+| M4 World runtime | Comfort owns persistent world lifecycle, multi-world multiplayer visibility and reconnect cleanup. |
+| M5 Items | Item serialization, inventory and atomic pickup tested under contention and crashes. |
+| M6 Economy | Durable and auditable currency and item transfers conserve value under retry, contention and crashes. |
+| M7 Gameplay | Each row of the [preservation matrix](docs/INVENTORY.md) has behavioral, integration and applicable persistence evidence. |
+| M8 Moderation | Authoritative validation, deterministic abuse controls, audited staff permissions and false-positive tests. |
+| M9 Infrastructure | TLS and HTTP controls, private administration and upstream origin filtering tested. |
+| M10 Performance | Comparable measurements for verified active populations from 100 through 20,000. |
+| M11 Release | Full validation, recovery, security review, operating docs and owner approval before release. |
