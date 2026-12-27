@@ -21,7 +21,12 @@ int main(int argc, char **argv) {
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
 
-    static const unsigned char prefix[] = "\002\0\0\0protocol|228\nltoken|";
+    unsigned char prefix[] = "\002\0\0\0protocol|228\nltoken|";
+    const char *protocol = getenv("KELP_QA_PROTOCOL");
+    if (protocol && strcmp(protocol, "228")) {
+        CHECK(strcmp(protocol, "230") == 0);
+        memcpy(prefix + 13, "230", 3);
+    }
     unsigned char login[sizeof prefix + 128] = {0};
     size_t off = sizeof prefix - 1;
     memcpy(login, prefix, off);

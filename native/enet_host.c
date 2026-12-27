@@ -74,10 +74,17 @@ static int serve(ENetHost *host) {
     }
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     if (limit_process()) return 1;
     if (enet_initialize()) return 1;
     ENetAddress addr = {0};
+    if (argc > 2) return 1;
+    if (argc == 2) {
+        char *end;
+        long port = strtol(argv[1], &end, 10);
+        if (*end || port < 1 || port > 65535) return 1;
+        addr.port = (enet_uint16)port;
+    }
     if (enet_address_set_host(&addr, "127.0.0.1")) return 1;
     ENetHost *host = enet_host_create(&addr, PEER_LIMIT, 1, 0, 0);
     if (!host || !host->address.port) return 1;

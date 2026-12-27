@@ -180,6 +180,11 @@ async fn pump(
     let mut next = 0;
     let mut tick = 0;
     let mut data = [0u8; 8196];
+    let mut trace_budget = if std::env::var_os("KELP_QA_TRACE").is_some() {
+        64
+    } else {
+        0
+    };
     loop {
         let mut head = [0; 5];
         timeout(DEADLINE, input.read_exact(&mut head)).await??;
@@ -213,7 +218,29 @@ async fn pump(
             next = now + step.max(1);
             tick += 1;
         }
-        let response = match connections.event(engine.state_mut(), action, i, &data[..n], tick) {
+        let awaiting_login = action == 3 && !connections.active[i];
+        let result = connections.event(engine.state_mut(), action, i, &data[..n], tick);
+        if trace_budget > 0 && (action == 1 || action == 2 || awaiting_login) {
+            trace_budget -= 1;
+            let protocol = if awaiting_login {
+                crate::protocol::login_fields(&data[..n])
+                    .ok()
+                    .map(|(version, _)| version)
+            } else {
+                None
+            };
+            eprintln!(
+                "{}",
+                match protocol {
+                    Some(version) => format!(
+                        "qa event={action} slot={i} protocol={version} accepted={}",
+                        result.is_ok()
+                    ),
+                    None => format!("qa event={action} slot={i} accepted={}", result.is_ok()),
+                }
+            );
+        }
+        let response = match result {
             Ok(response) => response,
             Err(_) => {
                 connections.forget(engine.state_mut(), i);
@@ -235,8 +262,11 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     if local.peer_cred()?.uid() != std::fs::metadata(root)?.uid() {
         return Err("account directory must belong to the operator".into());
     }
+    let protocol =
+        std::env::var("KELP_QA_PROTOCOL").map_or(Ok(228), |value| value.parse::<u32>())?;
+    let port = std::env::var("KELP_QA_PORT").map_or(Ok(0), |value| value.parse::<u16>())?;
     let mut connections = Connections {
-        gate: Admission::new(LIMIT, 228)?,
+        gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
         active: [false; LIMIT],
         last: [None; LIMIT],
@@ -245,7 +275,11 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let listener = UnixListener::bind(&path)?;
     let bound = std::fs::symlink_metadata(&path)?;
     let result = async {
-        let mut child = Command::new(host.canonicalize()?)
+        let mut command = Command::new(host.canonicalize()?);
+        if port != 0 {
+            command.arg(port.to_string());
+        }
+        let mut child = command
             .env_clear()
             .kill_on_drop(true)
             .stdin(Stdio::piped())

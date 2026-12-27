@@ -36,3 +36,8 @@ Use synthetic accounts only. The socket trusts the OS account. Registration is s
 ## Runtime limits
 
 Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A four-second IPC timeout stops the runtime. The helper disconnects a receiving peer when its ENet send queues have 64 or more commands. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. Login uses protocol 228. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Other gameplay messages are unsupported. The QA world is empty and ephemeral. On disconnect or expiry the player and spatial entry are removed. No inventory or world save occurs. Native client map loading, multi-player broadcasts, full gameplay and load validation remain open.
+
+For local Growtopia 5.63 compatibility checks, set `KELP_QA_PROTOCOL=230`.
+The default remains 228. Set `KELP_QA_PORT` to retain a loopback UDP port between
+restarts. `KELP_QA_TRACE=1` records up to 64 peer and login outcome events to
+stderr, with slot, numeric protocol when parsed and result only.
