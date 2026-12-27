@@ -12,7 +12,7 @@ bash tools/build_transport.sh "$LEGACY"
 python3 -B tools/listener_qa.py
 ```
 
-The test creates a temporary account store, starts the actual binary, registers a new account, tests name collisions and wrong passwords and exchanges a one-use ticket for a connection. An independent native client verifies that motion carries the server's player ID. It tests replay rejection, SIGINT cleanup, restart, invalidation of a pending ticket and login using the saved account. Only synthetic credentials are used. No legacy database or asset is needed.
+The test creates a temporary account store, starts the actual binary, registers a new account, tests name collisions and wrong passwords and exchanges a one-use ticket for a connection. An independent native client verifies that motion carries the server's player ID. It tests replay rejection, SIGINT cleanup, restart, invalidation of a pending ticket and login using the saved account. Two independent C clients also authenticate concurrently and verify separate server-issued player IDs and movement responses. Only synthetic credentials are used. No legacy database or asset is needed.
 
 ## Manual service
 

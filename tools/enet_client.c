@@ -14,8 +14,9 @@ static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
 
 int main(int argc, char **argv) {
     alarm(5);
-    CHECK(argc == 2 || (argc == 3 && strcmp(argv[2], "deny") == 0));
-    const int deny = argc == 3;
+    const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
+    const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
+    CHECK(argc == 2 || deny || paired);
     char *end;
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
@@ -24,8 +25,16 @@ int main(int argc, char **argv) {
     unsigned char login[sizeof prefix + 128] = {0};
     size_t off = sizeof prefix - 1;
     memcpy(login, prefix, off);
-    size_t n = fread(login + off, 1, 129, stdin);
-    CHECK(feof(stdin) && !ferror(stdin) && n && n <= 128);
+    size_t n;
+    if (paired) {
+        int length = getchar();
+        CHECK(length > 0 && length <= 128);
+        n = (size_t)length;
+        CHECK(fread(login + off, 1, n, stdin) == n);
+    } else {
+        n = fread(login + off, 1, 129, stdin);
+        CHECK(feof(stdin) && !ferror(stdin) && n && n <= 128);
+    }
     for (size_t i = off; i < off + n; ++i)
         CHECK(login[i] >= 33 && login[i] <= 126);
 
@@ -78,6 +87,10 @@ int main(int argc, char **argv) {
             if (step == SPAWN) {
                 CHECK(!memcmp(b + 28, "\0\0\0\103\0\0\040\103", 8));
                 memcpy(owner, b + 8, 4);
+                if (paired) {
+                    CHECK(fwrite(owner, 1, sizeof owner, stdout) == sizeof owner);
+                    CHECK(fflush(stdout) == 0 && getchar() == 1);
+                }
                 send_frame(peer, move, sizeof move);
                 step = MOVED;
             } else {

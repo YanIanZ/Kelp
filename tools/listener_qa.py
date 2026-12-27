@@ -1,5 +1,5 @@
 """Exercise Kelp and the local ENet child from an independent client."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import secrets
@@ -50,6 +50,32 @@ def listener(binary, root, host):
     require(not (root / "control.sock").exists(), "stale socket")
 
 
+def concurrent_movement(client, port, tokens):
+    with ExitStack() as stack:
+        clients = [
+            stack.enter_context(subprocess.Popen(
+                [client, port, "paired"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE))
+            for _ in tokens
+        ]
+        for process, token in zip(clients, tokens):
+            require(isinstance(token, bytes), "missing concurrent ticket")
+            process.stdin.write(bytes([len(token)]) + token)
+            process.stdin.flush()
+        owners = []
+        for process in clients:
+            require(select.select([process.stdout], [], [], 5)[0], "spawn timeout")
+            owner = process.stdout.read(4)
+            require(len(owner) == 4, "missing spawned player")
+            owners.append(owner)
+        require(len(set(owners)) == len(clients), "shared player identity")
+        for process in clients:
+            process.stdin.write(bytes([1]))
+            process.stdin.close()
+        for process in clients:
+            require(process.wait(timeout=6) == 0, "concurrent movement failed")
+
+
 def run(transport):
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
@@ -69,12 +95,18 @@ def run(transport):
             subprocess.run([client, port, "deny"], input=b"invalid", check=True, timeout=7)
             subprocess.run([client, port], input=token, check=True, timeout=7)
             subprocess.run([client, port, "deny"], input=token, check=True, timeout=7)
+            second = b"OtherTester"
+            require(request(root, 1, password, second) == 1, "second registration")
+            concurrent_movement(client, port, [
+                request(root, 2, password),
+                request(root, 2, password, second),
+            ])
             pending = request(root, 2, password)
         with listener(binary, root, host) as port:
             subprocess.run([client, port, "deny"], input=pending, check=True, timeout=7)
             token = request(root, 2, password, b"localtester")
             subprocess.run([client, port], input=token, check=True, timeout=7)
-    print("Fresh registration, login, ENet movement, rejection, restart and shutdown passed.")
+    print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
 
 if __name__ == "__main__":
