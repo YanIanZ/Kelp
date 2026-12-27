@@ -9,3 +9,11 @@ Tokens expire 15 minutes after login using elapsed process time. Reconnect rotat
 Run `cargo test --locked --lib auth::`. Tests use synthetic credentials, including failed reauthentication, privilege denial, rotation, expiry and revocation.
 
 No client login route or persistent credential import is enabled. Before deployment require protected transport, bounded request admission, account lookup with uniform failure handling, rate limits, audit export and a tested migration path for legacy credentials. Session state is local to one worker and cannot coordinate replicas.
+
+## Connection ownership
+
+Admission owns the session vault and a bounded slot table. The transport calls connect once per peer and retains the returned handle with each queued operation. A process-wide generation makes delayed events invalid across slot reuse and transport replacement. A connection has ten seconds to authenticate. Run expire from the transport timer, close returned peers, and call disconnect for normal termination. The owner must have its own rate limits before granting slots or performing password work.
+
+In the integration test, a trusted local issuer verifies a synthetic password and supplies a Comfort ticket. The test client sends it once in the legacy protocol and ltoken fields on channel zero. The server validates the configured protocol, checks gameplay permission and rotates the ticket. Its replacement stays on the server. Reconnect requires fresh issuance. The ENet driver waits for successful validation before sending a map, then passes the returning movement through the same admission table. Synthetic tickets travel through anonymous pipes and loopback only.
+
+A live legacy login endpoint still needs its own credential migration and protected issuance flow. Never send a reusable password envelope or a production bearer over plain UDP. This test does not enable public login.

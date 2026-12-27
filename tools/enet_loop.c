@@ -6,7 +6,13 @@
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"failed at line %d: %s\n",__LINE__,#expr); exit(1); } } while (0)
 
 static unsigned char hello[] = {1,0,0,0,0};
-static unsigned char login[] = "\002\0\0\0protocol|211\nltoken|fixture";
+static unsigned char login[256];
+static size_t login_size;
+static void pipe_event(const unsigned char *bytes, size_t size) {
+    CHECK(size < 256);
+    CHECK(putchar((int)size)!=EOF && fwrite(bytes,1,size,stdout)==size);
+    CHECK(fflush(stdout)==0 && getchar()==1);
+}
 static unsigned char movement[61] = {4};
 static unsigned char map[8252] = {4};
 static void send_one(ENetPeer *peer, unsigned char *data, size_t n) {
@@ -16,6 +22,11 @@ static void send_one(ENetPeer *peer, unsigned char *data, size_t n) {
 static void verify(ENetEvent *e, unsigned char *data, size_t n, int round, int index) {
     CHECK(e->channelID==0 && e->packet->dataLength==n);
     CHECK(memcmp(e->packet->data,data,n)==0);
+    if (index==1 || index==4) {
+        pipe_event(e->packet->data,n);
+        enet_packet_destroy(e->packet);
+        return;
+    }
     char name[32];
     snprintf(name,sizeof name,"%d-%d.bin",round,index);
     FILE *f=fopen(name,"wb");
@@ -34,6 +45,10 @@ static int ENET_CALLBACK lose_one(ENetHost *host, ENetEvent *event) {
     return 1;
 }
 static void session(ENetHost *server,int round) {
+    int size=getchar();
+    CHECK(size>0 && size<256);
+    login_size=(size_t)size;
+    CHECK(fread(login,1,login_size,stdin)==login_size);
     ENetAddress local=server->address;
     local.port=0;
     ENetHost *client=enet_host_create(&local,1,1,0,0);
@@ -62,11 +77,11 @@ static void session(ENetHost *server,int round) {
                 case 0:
                     CHECK(i==1);
                     verify(&e,hello,sizeof hello,round,0);
-                    send_one(e.peer,login,sizeof login);
+                    send_one(e.peer,login,login_size);
                     break;
                 case 1:
                     CHECK(i==0);
-                    verify(&e,login,sizeof login,round,1);
+                    verify(&e,login,login_size,round,1);
                     if (round==1) client->intercept=lose_one;
                     send_one(e.peer,map,sizeof map);
                     send_one(e.peer,movement,sizeof movement);

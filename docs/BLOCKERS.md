@@ -17,3 +17,9 @@
 - P3 classifications are in [the preservation matrix](INVENTORY.md). No end-to-end gameplay row passes yet.
 - P4 tests a four-worker Comfort in-memory ledger with 32 requests, 16 keys and funds for ten transfers. Ten commits and ten replays conserve the two balances. No item delivery, escrow, crash durability or vending claim.
 - P5 compares [coordinate extraction](../PERFORMANCE.md). The production workload suite remains open.
+
+## Transport and authentication checkpoint
+
+The offline compatibility tests now exercise directional event validation, a lost fragment, complete ordered map recovery, a one-time Comfort ticket, movement authorization, disconnect and slot reuse. Pending connections and established sessions have separate timeouts. Cross-owner handles and replayed tickets are rejected. See [capture coverage](PROTOCOL.md) and [connection ownership](AUTH.md).
+
+The shipped server command still has no public listener. Native-client runs against Kelp, protected ticket distribution and production data conversion are outstanding. Keep the existing service authoritative.

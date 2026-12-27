@@ -18,7 +18,7 @@ The client decoder rejects unsupported kinds, unexpected trailing data, non-UTF8
 
 Run `bash tools/loopback.sh /trusted/path/to/legacy-rust` from the Kelp root with Bash, Unix cc and Cargo. This compiles the supplied C sources outside the source tree. Only use audited inputs. The fork emits a packed-member alignment warning in protocol.c. Review portability before deployment.
 
-Two sessions reuse one server slot. The test verifies hello, synthetic login text, fragmented 8192-byte synthetic map body, adjacent movement, returned client movement and disconnect. It compares bytes before decoding and drives the replay binary through a Comfort tick. The ordinary Cargo suite skips this external fixture test. The driver uses the same fork at both ends. Real client handshake, token acceptance, map rendering, actual multi-user state, packet loss, reordering and stale datagram rejection remain open.
+Two sessions reuse one server slot. The test verifies hello, synthetic login text, fragmented 8192-byte synthetic map body, adjacent movement, returned client movement and disconnect. It compares bytes before decoding and drives the replay binary through a Comfort tick. The ordinary Cargo suite skips this external fixture test. Rust issues a fresh synthetic ticket per connection and authenticates each returned login via Admission before allowing map transfer. The driver uses the same fork at both ends. Real client handshake, token acceptance, map rendering, actual multi-user state, packet loss, reordering and stale datagram rejection remain open.
 
 ## Legacy regression harness
 

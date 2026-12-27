@@ -101,6 +101,10 @@ pub fn decode_from(direction: Direction, channel: u8, b: &[u8]) -> ComfortResult
 
 // This only extracts the opaque credential. Verification belongs to the issuer.
 pub fn login_token(packet: &[u8]) -> ComfortResult<&str> {
+    login_fields(packet).map(|(_, token)| token)
+}
+
+pub fn login_fields(packet: &[u8]) -> ComfortResult<(u32, &str)> {
     let Payload::Text(_, text) = decode(0, packet)? else {
         return Err(bad());
     };
@@ -125,8 +129,7 @@ pub fn login_token(packet: &[u8]) -> ComfortResult<&str> {
             _ => {}
         }
     }
-    protocol.ok_or_else(bad)?;
-    token.ok_or_else(bad)
+    Ok((protocol.ok_or_else(bad)?, token.ok_or_else(bad)?))
 }
 
 #[cfg(test)]
