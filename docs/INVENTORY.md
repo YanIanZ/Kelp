@@ -85,4 +85,3 @@ The following local Rust file stems enumerate the discovery scope, including nes
 
 - `.` — `items_dat`, `join_trace`, `load_test`, `official_worlds`, `postgres`, `relay_capture`, `served_cache_sidebar`, `server_birthcert_blast`, `server_birthcert_migrate`, `server_console`, `server_drops_persist`, `server_eitem`, `server_eitem_punch`, `server_entrance`, `server_friends`, `server_gems`, `server_ghost`, `server_guest`, `server_jim_titles`, `server_login`, `server_mailbox`, `server_movement`, `server_pickup`, `server_profile`, `server_questline`, `server_role_quest`, `server_sidebar`, `server_staff`, `server_store`, `server_store_checkout`, `server_store_tiles`, `server_supporter`, `server_tesseract`, `server_title_aurora`, `server_trade`
 - `common` — `mod`
-

@@ -5,6 +5,7 @@ import hashlib
 import json
 import sqlite3
 import sys
+from threading import Timer
 from contextlib import closing
 from pathlib import Path
 
@@ -59,10 +60,14 @@ def check_world(path):
             stream.seek(12)
             with subprocess.Popen(["zstd", "-qdc", "-M64MB"], stdin=stream,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                deadline = Timer(10, proc.kill)
+                deadline.start()
                 try:
                     payload = proc.stdout.read(expected + 1)
                     require(len(payload) == expected and proc.wait(timeout=10) == 0)
                 finally:
+                    deadline.cancel()
+                    deadline.join()
                     if proc.poll() is None:
                         proc.kill()
             require(isinstance(document(payload.decode("utf8")), dict))
