@@ -83,7 +83,10 @@ in these frames. Revert both binaries together for rollback.
 Only spawned peers sharing the same world participate. A new peer
 receives the map and local avatar before the existing roster. Other players
 receive a remote spawn, accepted movement positions and reliable OnRemove
-when membership ends. Slow peers skip movement at 64 queued commands and
+when membership ends. The first position per sender and observer after either
+enters a world shares the reliable channel with spawn and removal. The helper
+resets both directions of its 64-slot delivery mask on ordered entry bundles.
+Slow peers skip subsequent movement at 64 queued commands and
 disconnect at the reliable update ceiling of 256. The replay motion model
 still limits updates to one tile per accepted sample. KELP and REEF maintain independent recipient masks.
 

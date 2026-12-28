@@ -29,3 +29,6 @@ Comfort ledger recovery fixture and an authenticated simulation benchmark.
 Added bounded multi-process ENet movement and PostgreSQL crash recovery
 tests. Recorded Ubuntu release measurements through 5,000 simulated
 sessions and 48 paced ENet clients, including the failed 48-client burst.
+
+Made the first position update reliable for each observer after world entry.
+Added a dropped-datagram regression for the spawn, movement and removal sequence.

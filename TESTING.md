@@ -62,3 +62,9 @@ batch. The single-address Shield budgets remain enabled in both modes.
 The scale harness enables `KELP_QA_SHIELD_METRICS=1` for the child
 listener. It emits aggregate admission and rejection counters on shutdown.
 A rejection counter measures requests, so it may differ from client count.
+
+The observer loss regression sets `ENET_QA_DROP_AFTER_SPAWN=1` on the
+synthetic observer. It discards one raw datagram after the other player's
+spawn, before ENet can acknowledge it. The test requires the discard to
+occur and checks the first position before removal. The default QA script
+also runs both protocol versions without intentional loss.

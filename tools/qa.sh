@@ -22,5 +22,6 @@ python3 -B tools/listener_qa.py "$target/transport"
     for version in 228 230; do
         python3 -B tests/kelp_qa.py "$target" --observers --protocol "$version"
     done
+    ENET_QA_DROP_AFTER_SPAWN=1 python3 -B tests/kelp_qa.py "$target" --observers --protocol 230
 )
 bash tools/postgres_qa.sh

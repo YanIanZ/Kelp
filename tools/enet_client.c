@@ -15,6 +15,15 @@ static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
 
 #include "observe.h"
 
+// Drop one datagram after a remote spawn, before ENet can acknowledge it.
+static int dropped_after_spawn;
+static int ENET_CALLBACK drop_next(ENetHost *host, ENetEvent *event) {
+    (void)event;
+    host->intercept = NULL;
+    dropped_after_spawn = 1;
+    return 1;
+}
+
 int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
@@ -25,6 +34,7 @@ int main(int argc, char **argv) {
     if (sustained) alarm(15);
     const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
     const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
+    const int loss = observing && !entrant && getenv("ENET_QA_DROP_AFTER_SPAWN");
     struct Observation observation = {0};
     const int world = observing || (argc == 3 && strcmp(argv[2], "world") == 0);
     const int catalog = world || (argc == 3 && strcmp(argv[2], "catalog") == 0);
@@ -90,6 +100,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if (e.type == ENET_EVENT_TYPE_DISCONNECT) {
+            CHECK(!loss || dropped_after_spawn);
             CHECK(observing ? observation.moved == 2 : (deny ? step == SPAWN : step == CLOSING));
             break;
         }
@@ -154,7 +165,9 @@ int main(int argc, char **argv) {
             CHECK(world_height >= 4 && world_height < 10000);
             step = AVATAR;
         } else if (step == AVATAR && observing) {
+            unsigned previous = observation.other;
             observe_frame(&observation, peer, b, len, entrant);
+            if (loss && !previous && observation.other) host->intercept = drop_next;
             if (observation.moved && peer->state == ENET_PEER_STATE_DISCONNECTING)
                 observation.moved = 2;
         } else if (step == AVATAR) {

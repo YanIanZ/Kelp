@@ -97,3 +97,19 @@ position and the corresponding inventory quantity. The repeat run measured
 An immediate database shutdown interrupted a separate uncommitted update.
 After recovery all paired rows, totals and the world marker matched.
 The separate Comfort ledger fixture also verified retry and restore.
+
+### Direct Ubuntu host retest
+
+The listener and gateway bound ephemeral IPv4 loopback ports in the host
+network namespace. The ENet helper retained a private filesystem and PID
+namespace. With 60 ms admission spacing, 2, 16, 32 and 48 client batches
+passed. At 48 clients the release listener verified 1,440 movements in
+5.971 s after 7.477 s of ticket issuance. The socket reported zero drops.
+All Shield rejection counters stayed at zero across the four batches.
+
+The separate PostgreSQL-enabled listener passed Nemo 228 and 230 with
+a synthetic 128 KiB catalog. The pre-fix observer failed when a datagram
+was discarded after spawn. The repaired helper passed the same test on
+Ubuntu and twice from macOS through an SSH relay using protocol 230.
+The relay carried UDP payloads over an ordered stream. Public UDP and
+Internet-facing TLS routing remain untested.

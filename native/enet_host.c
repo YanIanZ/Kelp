@@ -47,8 +47,18 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     return count >= 2 ? 0 : -1;
 }
 
+// One 64-bit recipient mask per movement source. The first position after
+// either endpoint enters a world must be ordered with spawn and removal.
+static uint64_t motion_started[PEER_LIMIT];
+
+static void reset_motion(unsigned slot) {
+    motion_started[slot] = 0;
+    for (unsigned i = 0; i < PEER_LIMIT; ++i)
+        motion_started[i] &= ~(UINT64_C(1) << slot);
+}
+
 // Direct replies precede observer frames, so a joining client sees its map first.
-static int deliver_observers(ENetHost *host, unsigned count) {
+static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *source) {
     if (count > 2 * PEER_LIMIT) return -1;
     for (unsigned n = 0; n < count; n++) {
         unsigned char header[10], body[512];
@@ -60,7 +70,10 @@ static int deliver_observers(ENetHost *host, unsigned count) {
             if (!(header[i/8] & (1u << (i%8)))) continue;
             ENetPeer *target = &host->peers[i];
             if (target->state != ENET_PEER_STATE_CONNECTED) continue;
-            if (!body[4] && send_queue_full(target)) continue;
+            const uint64_t recipient = UINT64_C(1) << i;
+            if (!body[4] && (!source || source->incomingPeerID >= PEER_LIMIT)) return -1;
+            const int reliable = body[4] || !(motion_started[source->incomingPeerID] & recipient);
+            if (!reliable && send_queue_full(target)) continue;
             // Allow room for a fragmented map and one complete 64-slot roster.
             if (enet_list_size(&target->sentReliableCommands) +
                 enet_list_size(&target->outgoingSendReliableCommands) +
@@ -69,11 +82,13 @@ static int deliver_observers(ENetHost *host, unsigned count) {
                 continue;
             }
             ENetPacket *packet = enet_packet_create(body, length,
-                body[4] ? ENET_PACKET_FLAG_RELIABLE : 0);
+                reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
             if (!packet) return -1;
             if (enet_peer_send(target, 0, packet)) {
                 enet_packet_destroy(packet);
                 enet_peer_disconnect(target, 0);
+            } else if (!body[4]) {
+                motion_started[source->incomingPeerID] |= recipient;
             }
         }
     }
@@ -146,11 +161,12 @@ static int serve(ENetHost *host) {
                 return 1;
             }
             if (out->data[0] == 'K') {
+                reset_motion(peer->incomingPeerID);
                 host->maximumPacketSize = RESPONSE_LIMIT;
                 int sent = send_ordered_packets(peer, out);
                 host->maximumPacketSize = PACKET_LIMIT;
                 enet_packet_destroy(out);
-                if (sent != 0 || deliver_observers(host, reply[11])) return 1;
+                if (sent != 0 || deliver_observers(host, reply[11], peer)) return 1;
                 continue;
             }
             if (response > PACKET_LIMIT) {
@@ -172,7 +188,7 @@ static int serve(ENetHost *host) {
                 return 1;
             }
         }
-        if (deliver_observers(host, reply[11])) return 1;
+        if (deliver_observers(host, reply[11], peer)) return 1;
     }
 }
 
