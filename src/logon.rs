@@ -197,7 +197,7 @@ pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: boo
         Argument::Text("OnSpawn"),
         Argument::Text(&format!(
             "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
-            (x * 32.0) as i32, (y * 32.0) as i32, if local { "\ntype|local" } else { "" },
+            (x * 32.0) as i32, (y * 32.0 + crate::listener::terrain::Y_OFFSET).round() as i32, if local { "\ntype|local" } else { "" },
         )),
     ])
 }

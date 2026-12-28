@@ -1,6 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod observers;
 mod store;
+pub(crate) mod terrain;
 use crate::logon::directory::{destination, Directory, Page};
 use crate::{
     accounts,
@@ -258,16 +259,9 @@ impl Connections {
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let world = state.try_ensure_world(world_id.clone())?;
-                        let floor = world.height_tiles().saturating_sub(1);
-                        let bedrock = ItemId::new(8)
-                            .ok_or_else(|| ComfortError::validation("bedrock item id"))?;
-                        for x in 0..world.width_tiles() {
-                            if world.get_tile(x, floor) != Some(TileCell::solid(bedrock)) {
-                                world.set_tile(x, floor, TileCell::solid(bedrock))?;
-                            }
-                        }
-                        let (x, y) = (4., floor.saturating_sub(2) as f32);
+                        let Some((x, y)) = terrain::landing(state, &world_id)? else {
+                            return Ok(crate::logon::failed_entry().into());
+                        };
                         let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
                         let id = u32::try_from(player.get())
                             .map_err(|_| ComfortError::limit_exceeded("player id"))?;
@@ -326,6 +320,15 @@ impl Connections {
             if self.last[i] == Some(tick) {
                 return Ok(Arc::from([]));
             }
+            let mut adjusted = [0; 61];
+            let wire = if self.native_spawned[i] && matches!(wire.len(), 60 | 61) {
+                adjusted[..wire.len()].copy_from_slice(wire);
+                let y = f32::from_le_bytes(wire[32..36].try_into().unwrap()) - terrain::Y_OFFSET;
+                adjusted[32..36].copy_from_slice(&y.to_le_bytes());
+                &adjusted[..wire.len()]
+            } else {
+                wire
+            };
             let id = match self.gate.movement(state, peer, 0, wire) {
                 Ok(id) => id,
                 Err(error) if self.native_spawned[i] && error.kind() == ErrorKind::Validation => {
@@ -354,7 +357,6 @@ impl Connections {
                     return Ok(crate::logon::handoff(port, pair, &name).into());
                 }
                 self.native_names[i] = Some(name);
-                state.try_ensure_world(WorldId::parse("KELP")?)?;
                 return self.native_menu(state, i, Some(response));
             }
             let id = self
@@ -370,7 +372,12 @@ impl Connections {
             u32::try_from(player.get()).map_err(|_| ComfortError::limit_exceeded("player id"))?;
         movement[8..12].copy_from_slice(&id.to_le_bytes());
         movement[28..32].copy_from_slice(&(body.x * 32.).to_le_bytes());
-        movement[32..36].copy_from_slice(&(body.y * 32.).to_le_bytes());
+        let offset = if self.native_spawned[i] {
+            terrain::Y_OFFSET
+        } else {
+            0.
+        };
+        movement[32..36].copy_from_slice(&(body.y * 32. + offset).to_le_bytes());
         Ok(movement.into())
     }
 }

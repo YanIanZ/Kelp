@@ -30,6 +30,7 @@ static void observe_frame(struct Observation *o, ENetPeer *peer, const unsigned 
         CHECK(net && pos && sscanf(net, "netID|%u", &id) == 1 && id);
         if (!o->local) {
             CHECK(strstr(fields, "type|local"));
+            CHECK(sscanf(pos, "posXY|%f|%f", &o->x, &o->y) == 2);
             o->local = id;
             puts("local");
             fflush(stdout);
@@ -37,7 +38,10 @@ static void observe_frame(struct Observation *o, ENetPeer *peer, const unsigned 
         }
         CHECK(!o->other && id != o->local && !strstr(fields, "type|local"));
         o->other = id;
-        CHECK(sscanf(pos, "posXY|%f|%f", &o->x, &o->y) == 2);
+        float rx, ry;
+        CHECK(sscanf(pos, "posXY|%f|%f", &rx, &ry) == 2);
+        CHECK(rx != o->x || ry != o->y);
+        if (!entrant) { o->x = rx; o->y = ry; }
         o->x += 8.0f;
         if (entrant) {
             unsigned char movement[61] = {4};

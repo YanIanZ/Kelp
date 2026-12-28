@@ -50,3 +50,8 @@ Pinned Comfort security/1.4-internal at c63b015. Package metadata still reports 
 ## World directory
 
 Fixed the misplaced player count in world selection. Added filter buttons, ranked active worlds, green owned listings and creation with ASCII alphanumeric names.
+
+## Native world generation
+
+Added repeatable rolling terrain, layered stone, soil and caves. Players
+spawn separately near the center and use the current terrain on re-entry.

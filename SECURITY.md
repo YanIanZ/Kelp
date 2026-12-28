@@ -75,3 +75,8 @@ The internal build requires access to Comfort commit c63b015. Keep the Git sourc
 ## World directory
 
 The server validates the original world name before Comfort normalization. Special characters including underscore, hyphen and whitespace are rejected. The runtime creator tag only controls menu presentation. It grants no moderation or building privileges.
+
+Native terrain generation validates dimensions before populating up to
+65,536 tiles. The server chooses spawn coordinates and rejects landings
+that overlap solid tiles or existing players. Movement remains subject to
+the authenticated peer, one-tile displacement bound and Comfort collision.

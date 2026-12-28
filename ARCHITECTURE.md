@@ -68,3 +68,10 @@ login and browser resume load the stored spelling for the menu and spawn.
 ## World directory
 
 The listener directory records the verified creator account after successful spawn. It derives occupancy from Comfort players each time the menu opens. Observer rosters follow active world IDs and are removed after the last player leaves. The directory is bounded and process-local.
+
+## Terrain and spawn
+
+Kelp generates tiles once per new native world through Comfort's tile API.
+Comfort owns collisions, membership and movement. Native positions use
+32 pixels per tile with a vertical offset to align avatar feet. The same
+conversion applies to local spawn, observers and authoritative movement.

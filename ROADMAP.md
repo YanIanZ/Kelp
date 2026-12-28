@@ -48,3 +48,8 @@ Before public CI or release, verify availability of the pinned Comfort revision 
 ## World directory
 
 Verify category actions, colors and count formatting on the stock client. Persist ownership together with world contents before making permanent claims available.
+
+## Player and terrain acceptance
+
+Check foot alignment, slopes, jumping and remote movement on stock clients.
+Persist terrain revisions and validate saved positions before restoring them.

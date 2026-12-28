@@ -121,3 +121,17 @@ game credential revocation and removal of expired players from Comfort.
 Transport notification follows asynchronously. Replays fail (0).
 A lost response leaves the caller uncertain. Discard browser credentials
 and require fresh authentication. No public logout route is added here.
+
+## Native terrain and player entry
+
+The first successful world allocation uses the normalized name as its seed.
+Default geometry is 128 by 64 tiles. The center has a flat landing above
+soil, stone and cave pockets. Two bedrock rows close the bottom. The current
+adapter expects a compatible catalog with soil 2, bedrock 8, rock 10 and
+background 14. Only numeric references are generated.
+
+Entry searches outward from the center for an unoccupied supported body.
+A full or obstructed surface returns OnFailedToEnterWorld. The native
+30-pixel avatar and Comfort's 1.8-tile body share a foot position.
+Re-entry keeps current tiles but chooses a new safe landing. No saved
+position is loaded. Restart regenerates the base terrain and loses edits.
