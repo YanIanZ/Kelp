@@ -37,7 +37,7 @@ impl Store {
             });
             timeout(
                 DEADLINE,
-                client.query_one("SELECT version FROM kelp.migration WHERE version=1", &[]),
+                client.query_one("SELECT version FROM kelp.migration WHERE version=2", &[]),
             )
             .await??;
             Ok(Self::Postgres(client))
@@ -57,7 +57,10 @@ impl Store {
             Self::Postgres(db) => {
                 let id = i64::try_from(id.get())?;
                 Ok(db
-                    .query_one("SELECT username FROM kelp.account WHERE id=$1", &[&id])
+                    .query_one(
+                        "SELECT COALESCE(display_name,username) FROM kelp.account WHERE id=$1",
+                        &[&id],
+                    )
                     .await?
                     .try_get(0)?)
             }
@@ -71,7 +74,7 @@ impl Store {
         password: SecretValue,
         worker: &Arc<Semaphore>,
     ) -> Result<Option<Verified>> {
-        let name = accounts::key(&name)?;
+        let index_name = accounts::key(&name)?;
         let permit = worker.clone().try_acquire_owned()?;
         match self {
             Self::Files(root) => {
@@ -83,9 +86,9 @@ impl Store {
                             accounts::register(&root, &name, &password)?;
                             return Ok(None);
                         }
-                        let (id, phc) = accounts::lookup(&root, &name)?;
+                        let (id, phc, display) = accounts::lookup_record(&root, &index_name)?;
                         PasswordVault::default().verify_password(&password, &phc)?;
-                        Ok(Some(Verified(id, name)))
+                        Ok(Some(Verified(id, display)))
                     })
                     .await??,
                 )
@@ -99,9 +102,9 @@ impl Store {
                 .await??;
                 db.execute(
                     "WITH new_account AS (
-                    INSERT INTO kelp.account(username,password_phc) VALUES ($1,$2) RETURNING id
+                    INSERT INTO kelp.account(username,password_phc,display_name) VALUES ($1,$2,$3) RETURNING id
                 ) INSERT INTO kelp.player(id) SELECT id FROM new_account",
-                    &[&name, &hash],
+                    &[&index_name, &hash, &name],
                 )
                 .await?;
                 Ok(None)
@@ -110,13 +113,14 @@ impl Store {
             Self::Postgres(db) => {
                 let row = db
                     .query_one(
-                        "SELECT id,password_phc FROM kelp.account WHERE username=$1",
-                        &[&name],
+                        "SELECT id,password_phc,COALESCE(display_name,username) FROM kelp.account WHERE username=$1",
+                        &[&index_name],
                     )
                     .await?;
                 let raw: i64 = row.try_get(0)?;
                 let id = AccountId::new(u64::try_from(raw)?).ok_or("invalid account")?;
                 let hash: String = row.try_get(1)?;
+                let name: String = row.try_get(2)?;
                 tokio::task::spawn_blocking(move || {
                     let _permit = permit;
                     PasswordVault::default().verify_password(&password, &hash)

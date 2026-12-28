@@ -124,7 +124,7 @@ fn by_id(root: &Path, id: AccountId) -> PathBuf {
 /// Reserve a unique ID, then publish its fully written record by name using
 /// an exclusive hard link. Interrupted unpublished IDs are never reused.
 pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResult<AccountId> {
-    let name = key(name)?;
+    let index_name = key(name)?;
     validate(root)?;
     if !(12..=128).contains(&password.expose_bytes().len()) {
         return Err(ComfortError::validation("expected 12-128 password bytes"));
@@ -134,7 +134,7 @@ pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResul
     let record = by_id(root, id);
     create(&record, format!("{}:{name}:{phc}", id.get()).as_bytes())?;
     sync(root)?;
-    if let Err(e) = fs::hard_link(&record, root.join(format!("user-{name}"))) {
+    if let Err(e) = fs::hard_link(&record, root.join(format!("user-{index_name}"))) {
         if e.kind() == io::ErrorKind::AlreadyExists {
             fs::remove_file(record).map_err(io_error)?;
             sync(root)?;
@@ -164,6 +164,10 @@ pub(crate) fn account_name(root: &Path, id: AccountId) -> ComfortResult<String> 
 
 /// Returns a sensitive PHC string for in-process verification only.
 pub fn lookup(root: &Path, name: &str) -> ComfortResult<(AccountId, String)> {
+    lookup_record(root, name).map(|(id, phc, _)| (id, phc))
+}
+
+pub(crate) fn lookup_record(root: &Path, name: &str) -> ComfortResult<(AccountId, String, String)> {
     let name = key(name)?;
     validate(root)?;
     let path = root.join(format!("user-{name}"));
@@ -178,7 +182,7 @@ pub fn lookup(root: &Path, name: &str) -> ComfortResult<(AccountId, String)> {
     let stored = fields.next().ok_or_else(failed)?;
     let phc = fields.next().ok_or_else(failed)?;
     let index = private_file(&by_id(root, id), 2)?;
-    if stored != name
+    if key(stored)? != name
         || fields.next().is_some()
         || !phc.starts_with("$argon2id$")
         || (index.dev(), index.ino()) != (meta.dev(), meta.ino())
@@ -186,7 +190,7 @@ pub fn lookup(root: &Path, name: &str) -> ComfortResult<(AccountId, String)> {
     {
         return Err(failed());
     }
-    Ok((id, phc.to_owned()))
+    Ok((id, phc.to_owned(), stored.to_owned()))
 }
 
 #[cfg(test)]
@@ -212,6 +216,7 @@ mod tests {
             assert!(register(&root, bad, &pass).is_err());
         }
         let id = register(&root, "Test01", &pass)?;
+        assert_eq!(account_name(&root, id)?, "Test01");
         assert!(register(&root, "test01", &pass).is_err());
         let (saved, phc) = lookup(&root, "TEST01")?;
         assert_eq!(saved, id);

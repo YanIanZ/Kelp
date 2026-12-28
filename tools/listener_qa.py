@@ -202,7 +202,7 @@ def run(transport):
             subprocess.run([client, port], input=token, check=True, timeout=7)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(128 * 1024))
-        env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="localtester")
+        env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="LocalTester")
         with listener(binary, root, host, env) as port:
             # Disconnect at the first menu, before requesting items or joining a world.
             ticket, refresh = control_v1(root, 3, password, b"LocalTester")

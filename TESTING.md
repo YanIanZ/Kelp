@@ -13,8 +13,9 @@ operator. The suite creates disposable accounts and a private PostgreSQL
 cluster. It does not contact public game servers or import old data.
 
 For a separate local database, build with `cargo build --locked --features postgres`.
-Apply `migrations/001_fresh.sql` once to an empty kelp_qa database with
-`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql`.
+Apply both migrations once to an empty kelp_qa database with
+`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql`.
+Existing Kelp v1 QA databases need only 002. Older names keep the spelling previously stored.
 Set PGUSER and KELP_PG_SOCKET to a trusted database role and an absolute
 Unix socket directory. The listener still requires a fresh private root
 for control.sock. Do not alternate file and database backends for a deployment.

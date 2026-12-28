@@ -19,11 +19,11 @@ trap cleanup EXIT
 initdb -D "$tmp/db" -A trust --no-locale -E UTF8 > /dev/null
 pg_ctl -D "$tmp/db" -l "$tmp/log" -o "-k $tmp -c listen_addresses='' -c unix_socket_permissions=0700" -w start
 createdb kelp_qa
-psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql
+psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql
 KELP_PG_SOCKET="$tmp" python3 -B tools/listener_qa.py
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.player JOIN kelp.account USING (id)") == 2 ]]
 createdb fresh
-psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql
+psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql -f migrations/002_growid.sql
 psql -Xq -v ON_ERROR_STOP=1 -d fresh <<'SQL'
 SET search_path = kelp, pg_catalog;
 -- Inert test records, no login allowed.
@@ -42,9 +42,9 @@ for db in fresh restored; do
 SET search_path=kelp,pg_catalog;
 SELECT count(*),
        (SELECT quantity FROM inventory), (SELECT encode(snapshot,'hex') FROM world),
-       (SELECT count(*) FROM account), (SELECT version FROM migration) FROM player;
+       (SELECT count(*) FROM account), (SELECT max(version) FROM migration) FROM player;
 SQL
 )
-    [[ $result == '2|3|0102|2|1' ]]
+    [[ $result == '2|3|0102|2|2' ]]
 done
 echo "Fresh migration, concurrent retry, conflict, rollback and restore passed"
