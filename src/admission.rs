@@ -191,10 +191,7 @@ impl Admission {
         if let Some(id) = entry.player {
             if let Some(p) = state.players.get(&id) {
                 if Some(p.session_id) == SessionId::new(entry.generation) {
-                    if let Some(world) = state.worlds.get_mut(&p.world_id) {
-                        world.interest_mut().remove_player(id);
-                    }
-                    state.players.remove(&id);
+                    state.despawn_player(id);
                 }
             }
         }

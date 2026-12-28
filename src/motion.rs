@@ -28,6 +28,13 @@ pub fn apply(state: &mut EngineState, id: PlayerId, packet: &[u8]) -> ComfortRes
     if dx * dx + dy * dy > 1. {
         return Err(ComfortError::validation("replay step exceeds one tile"));
     }
-    state.move_player(id, dx, dy)?;
+    // Admission checks the transport owner. This wire format has no trusted
+    // sequence, so permit only one move per authoritative simulation tick.
+    let sequence = state
+        .current_tick
+        .0
+        .checked_add(1)
+        .ok_or_else(|| ComfortError::limit_exceeded("movement sequence"))?;
+    state.move_intent(p.session_id, id, sequence, dx, dy)?;
     Ok(())
 }
