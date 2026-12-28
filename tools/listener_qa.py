@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def require(ok, message):
@@ -121,6 +122,49 @@ def concurrent_movement(client, port, tokens):
             require(process.wait(timeout=6) == 0, "concurrent movement failed")
 
 
+def impaired_world(client, port, token, env):
+    """Single-client loopback relay. No capture files or external addresses."""
+    server = ("127.0.0.1", int(port))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as relay:
+        relay.bind(("127.0.0.1", 0))
+        relay.settimeout(0.05)
+        endpoint = str(relay.getsockname()[1])
+        with subprocess.Popen([client, endpoint, "world"], stdin=subprocess.PIPE, env=env) as child:
+            child.stdin.write(token)
+            child.stdin.close()
+            deadline = time.monotonic() + 22
+            peer = held = None
+            fragments = duplicates = 0
+            while child.poll() is None and time.monotonic() < deadline:
+                try:
+                    data, source = relay.recvfrom(65535)
+                except socket.timeout:
+                    continue
+                if source == server:
+                    require(peer is not None, "missing client")
+                    if len(data) >= 1000:
+                        fragments += 1
+                        if fragments == 1:
+                            continue
+                        if fragments == 2:
+                            held = data
+                            continue
+                    relay.sendto(data, peer)
+                    if held is not None and fragments == 3:
+                        relay.sendto(held, peer)
+                        held = None
+                elif source[0] == "127.0.0.1" and peer in (None, source):
+                    peer = source
+                    relay.sendto(data, server)
+                    if fragments >= 4:
+                        relay.sendto(data, server)
+                        duplicates += 1
+            if child.poll() is None:
+                child.kill()
+            require(child.wait() == 0, "impaired world transfer failed")
+            require(fragments >= 4 and held is None and duplicates, "faults not exercised")
+
+
 def run(transport):
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
@@ -158,8 +202,7 @@ def run(transport):
         with listener(binary, root, host, env) as port:
             token = request(root, 2, password)
             require(isinstance(token, bytes), "native ticket")
-            subprocess.run([client, port, "world"], input=token, env=env,
-                           check=True, timeout=22)
+            impaired_world(client, port, token, env)
     print("Native catalog, map, movement, exit and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
