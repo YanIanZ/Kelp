@@ -140,6 +140,20 @@ pub(crate) fn world_menu(state: &comfort::prelude::EngineState) -> Vec<u8> {
     ])
 }
 
+pub(crate) fn handoff(port: u16, [user, token]: [i32; 2], name: &str) -> Vec<u8> {
+    use Argument::{Signed, Text};
+    let redirect = variant(&[
+        Text("OnSendToServer"),
+        Signed(port.into()),
+        Signed(token),
+        Signed(user),
+        Text("127.0.0.1|0|0"),
+        Signed(1),
+        Text(name),
+    ]);
+    ordered_packets(&[&account_identity(name), &redirect])
+}
+
 pub(crate) fn account_identity(name: &str) -> Vec<u8> {
     variant(&[
         Argument::Text("SetHasGrowID"),
@@ -199,11 +213,7 @@ pub(crate) fn world_entry(
     let length = (map.len() - 60) as u32;
     map[56..60].copy_from_slice(&length.to_le_bytes());
     let spawn = avatar(player, account_name, x, y, true);
-    Ok(ordered_packets(&[
-        &account_identity(account_name),
-        &map,
-        &spawn,
-    ]))
+    Ok(ordered_packets(&[&map, &spawn]))
 }
 
 pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {

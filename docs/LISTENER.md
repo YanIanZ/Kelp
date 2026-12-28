@@ -50,7 +50,7 @@ limited to a catalog of at most 8 MiB and to two active QA sessions that have
 requested it. The independent C client supports `logon` and `catalog` modes.
 Native QA sends a world-selection menu with the generated KELP world. The menu
 is sent after logon and again on `enter_game` when the client completes item
-initialization. `join_request` for KELP sends the verified identity, Comfort map,
+initialization. `join_request` for KELP sends the Comfort map
 and local spawn in order. The independent client can assert this flow with
 `world` mode. Observer synchronization remains open.
 
@@ -62,7 +62,7 @@ rotated browser token. The browser vault is process-local, separate from game
 admission, and expires grants after 15 minutes. Normal password login without
 remembering revokes any remembered grants for that account.
 
-The native world-entry sequence includes `SetHasGrowID` before map and spawn with the verified account
+Every native menu includes `SetHasGrowID` before world selection with the verified account
 name and an empty credential field. This lets the client process the native
 identity callback without disclosing the password over UDP. Whether the
 client displays the name without a saved password is an acceptance test.

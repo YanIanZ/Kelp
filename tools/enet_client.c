@@ -80,7 +80,9 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
+    int redirect = native_logon && getenv("KELP_QA_HANDOFF") && !strcmp(getenv("KELP_QA_HANDOFF"), "1");
+    char verified[21] = {0};
+    enum { REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -111,7 +113,33 @@ int main(int argc, char **argv) {
             CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));
             send_frame(peer, login, off + n + 1);
             memset(login, 0, sizeof login);
-            step = SPAWN;
+            step = redirect ? IDENTITY : SPAWN;
+        } else if (step == REDIRECT) {
+            CHECK(len == 130 + strlen(verified));
+            CHECK(b[0] == 4 && b[4] == 1 && b[60] == 7);
+            CHECK(!memcmp(b + 67, "OnSendToServer", 14));
+            uint32_t fields[3];
+            for (size_t j = 0; j < 3; ++j) {
+                size_t pos = 81 + 6*j;
+                CHECK(b[pos] == j+1 && b[pos+1] == 9);
+                memcpy(&fields[j], b + pos + 2, 4);
+                CHECK(fields[j] && fields[j] <= INT32_MAX);
+            }
+            CHECK(fields[0] == port);
+            CHECK(!memcmp(b+99, "\004\002\015\0\0\0" "127.0.0.1|0|0", 19));
+            CHECK(!memcmp(b+118, "\005\011\001\0\0\0\006\002", 8));
+            CHECK(b[126] == strlen(verified) && !memcmp(b+127, "\0\0\0", 3));
+            CHECK(!memcmp(b+130, verified, strlen(verified)));
+            memcpy(login, prefix, 17);
+            off = 17;
+            int written = snprintf((char *)login+off, sizeof login-off, "user|%u\ntoken|%u", fields[2], fields[1]);
+            CHECK(written > 0 && (size_t)written < sizeof login-off);
+            n = (size_t)written;
+            enet_peer_disconnect_now(peer, 0);
+            peer = enet_host_connect(host, &remote, 1, 0);
+            CHECK(peer);
+            redirect = 0;
+            step = CONNECTING;
         } else if (step == MENU || step == WORLD_MENU) {
             static const char callback[] = "OnRequestWorldSelectMenu";
             CHECK(len >= 67 + sizeof callback - 1 && b[0] == 4 && b[4] == 1);
@@ -123,7 +151,7 @@ int main(int argc, char **argv) {
                 if (returned) send_frame(peer, reef, sizeof reef);
                 else if (entrant) send_frame(peer, start, sizeof start);
                 else send_frame(peer, join, sizeof join);
-                step = IDENTITY;
+                step = MAP;
             } else if (catalog) {
                 static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
                 send_frame(peer, refresh, sizeof refresh);
@@ -152,7 +180,7 @@ int main(int argc, char **argv) {
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
                 send_frame(peer, enter, sizeof enter);
-                step = WORLD_MENU;
+                step = MENU_IDENTITY;
             } else {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;
@@ -188,20 +216,35 @@ int main(int argc, char **argv) {
             static const unsigned char leave[] = "\002\0\0\0action|quit_to_exit";
             send_frame(peer, leave, sizeof leave);
             returned = 1;
-            step = WORLD_MENU;
-        } else if (step == IDENTITY) {
+            step = MENU_IDENTITY;
+        } else if (step == IDENTITY || step == MENU_IDENTITY) {
             static const char callback[] = "SetHasGrowID";
-            CHECK(len >= 67 + sizeof callback - 1 + 6);
+            size_t flag = 67 + sizeof callback - 1;
+            size_t name = flag + 12;
+            CHECK(len >= name + 3 + 6 && len <= name + 20 + 6);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 4);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
+            CHECK(!memcmp(b + flag, "\001\011\001\0\0\0\002\002", 8));
+            CHECK(b[name-4] == len - name - 6 && !memcmp(b + name-3, "\0\0\0", 3));
             CHECK(!memcmp(b + len - 6, "\003\002\0\0\0\0", 6));
-            step = MAP;
+            const char *expected = getenv("KELP_QA_EXPECT_NAME");
+            if (expected) {
+                CHECK(strlen(expected) == len - name - 6);
+                CHECK(!memcmp(b + name, expected, strlen(expected)));
+            }
+            if (redirect) {
+                memcpy(verified, b+name, len-name-6);
+                step = REDIRECT;
+            } else {
+                if (*verified) CHECK(strlen(verified) == len-name-6 && !memcmp(verified,b+name,strlen(verified)));
+                step = step == IDENTITY ? MENU : WORLD_MENU;
+            }
         } else if (native_logon) {
             static const char callback[] = "OnSuperMainStartAcceptLogonHrdxs47254722215a";
             CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 6);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
-            step = MENU;
+            step = IDENTITY;
         } else {
             CHECK(!deny && (step == SPAWN || step == MOVED));
             CHECK(len == 61 && !memcmp(b, move, 5) && b[60] == 0);

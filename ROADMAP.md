@@ -30,3 +30,7 @@ gameplay wire synchronization, independent sandbox review, production abuse
 limits, real-client transition recovery, and capacity evidence with actual
 ENet clients. A 500-session in-process run exceeded the 50 ms tick budget.
 Keep higher tiers experimental.
+
+## World selection QA
+
+Verify the stock 5.63 login panel at world selection and after a cold restart using a disposable profile. WebKit restart and synthetic ENet handoff cover separate parts of this gate.

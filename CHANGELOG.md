@@ -32,3 +32,7 @@ sessions and 48 paced ENet clients, including the failed 48-client burst.
 
 Made the first position update reliable for each observer after world entry.
 Added a dropped-datagram regression for the spawn, movement and removal sequence.
+
+## World selection QA
+
+Send verified GrowID before every world menu. Add opt-in synthetic ENet handoff and reject replay, expiration and revocation.

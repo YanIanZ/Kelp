@@ -31,7 +31,14 @@ struct Entry {
     edited: Option<TickNumber>,
 }
 
+struct Transfer {
+    pair: [i32; 2],
+    issued: Instant,
+    grant: SecretValue,
+}
+
 pub struct Admission {
+    transfers: Vec<Transfer>,
     sessions: Sessions,
     entries: HashMap<u32, Entry>,
     limit: usize,
@@ -49,6 +56,7 @@ impl Admission {
         }
         Ok(Self {
             sessions: Sessions::new(limit)?,
+            transfers: Vec::new(),
             entries: HashMap::new(),
             limit,
             protocol,
@@ -129,6 +137,91 @@ impl Admission {
         let grant = self.sessions.reconnect(&token)?;
         self.entries.get_mut(&peer.slot).ok_or_else(denied)?.grant = Some(grant);
         Ok(account)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn redirect(&mut self, peer: Peer) -> ComfortResult<[i32; 2]> {
+        use std::io::Read;
+        if self.transfers.len() >= self.limit || self.entry(peer)?.player.is_some() {
+            return Err(denied());
+        }
+        let mut bytes = [0; 8];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut bytes))
+            .map_err(|_| denied())?;
+        let [a, b, c, d, e, f, g, h] = bytes;
+        let pair = [
+            i32::from_le_bytes([a, b, c, d]),
+            i32::from_le_bytes([e, f, g, h]),
+        ]
+        .map(|n| n & i32::MAX);
+        if pair.contains(&0) || self.transfers.iter().any(|x| x.pair == pair) {
+            return Err(denied());
+        }
+        let grant = self
+            .entries
+            .get_mut(&peer.slot)
+            .and_then(|e| e.grant.take())
+            .ok_or_else(denied)?;
+        self.transfers.push(Transfer {
+            pair,
+            issued: Instant::now(),
+            grant,
+        });
+        Ok(pair)
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn redirected_login(
+        &mut self,
+        peer: Peer,
+        wire: &[u8],
+    ) -> ComfortResult<(AccountId, bool)> {
+        let Payload::Text(_, text) = protocol::decode(0, wire)? else {
+            return Err(denied());
+        };
+        if text.lines().any(|line| line.starts_with("ltoken|")) {
+            if text.lines().any(|line| {
+                line.starts_with("token|")
+                    || line.starts_with("user|")
+                    || line.starts_with("tankIDPass|")
+            }) {
+                return Err(denied());
+            }
+            return self.login(peer, 0, wire).map(|id| (id, false));
+        }
+        let entry = self.entry(peer)?;
+        if entry.grant.is_some() || entry.opened.elapsed() >= Duration::from_secs(10) {
+            return Err(denied());
+        }
+        // Synthetic QA envelope only. No password or fallback identity.
+        let mut lines = text.lines();
+        let mut field = |prefix: &str| {
+            lines
+                .next()
+                .and_then(|s| s.strip_prefix(prefix))
+                .and_then(|s| s.parse::<i32>().ok())
+                .ok_or_else(denied)
+        };
+        if field("protocol|")? as u32 != self.protocol {
+            return Err(denied());
+        }
+        let pair = [field("user|")?, field("token|")?];
+        if lines.next().is_some() {
+            return Err(denied());
+        }
+        let index = self
+            .transfers
+            .iter()
+            .position(|x| x.pair == pair && x.issued.elapsed() < Duration::from_secs(10))
+            .ok_or_else(denied)?;
+        let grant = self.transfers.swap_remove(index).grant;
+        let account = self
+            .sessions
+            .authorize(&grant, Permission::GameplayConnect)?;
+        self.entries.get_mut(&peer.slot).ok_or_else(denied)?.grant =
+            Some(self.sessions.reconnect(&grant)?);
+        Ok((account, true))
     }
 
     pub fn authorize(&self, peer: Peer, permission: Permission) -> ComfortResult<AccountId> {
@@ -243,6 +336,14 @@ impl Admission {
 
     /// Invoke from the transport timer and close each returned connection.
     pub fn expire(&mut self, state: &mut EngineState) -> Vec<Peer> {
+        self.transfers.retain(|x| {
+            if x.issued.elapsed() >= Duration::from_secs(10) {
+                let _ = self.sessions.logout(&x.grant);
+                false
+            } else {
+                true
+            }
+        });
         let mut closed = Vec::new();
         self.entries.retain(|&slot, e| {
             let active = match &e.grant {
@@ -268,6 +369,50 @@ impl Admission {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn single_use_handoff() -> ComfortResult<()> {
+        let mut gate = Admission::new(64, 230)?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = AccountId::new(7).unwrap();
+        for case in ["valid", "expired", "revoked"] {
+            let original = gate.connect(0)?;
+            gate.entries.get_mut(&0).unwrap().grant = Some(gate.sessions.issue_verified(id)?);
+            let [user, token] = gate.redirect(original)?;
+            assert!(gate
+                .authorize(original, Permission::GameplayConnect)
+                .is_err());
+            gate.disconnect(engine.state_mut(), original)?;
+            let peer = gate.connect(0)?;
+            let wire = format!("\x02\0\0\0protocol|230\nuser|{user}\ntoken|{token}");
+            for bad in [
+                format!("{wire}\ntoken|{token}"),
+                wire.replace("protocol|230", "protocol|228"),
+                wire.replace(&format!("user|{user}"), "user|0"),
+            ] {
+                assert!(gate.redirected_login(peer, bad.as_bytes()).is_err());
+            }
+            match case {
+                "expired" => gate.transfers[0].issued -= Duration::from_secs(11),
+                "revoked" => gate.revoke_account(id),
+                _ => (),
+            }
+            let result = gate.redirected_login(peer, wire.as_bytes());
+            if case == "valid" {
+                assert_eq!(result?, (id, true));
+            } else {
+                assert!(result.is_err());
+            }
+            gate.expire(engine.state_mut());
+            assert!(gate.transfers.is_empty());
+            gate.disconnect(engine.state_mut(), peer)?;
+            let replay = gate.connect(0)?;
+            assert!(gate.redirected_login(replay, wire.as_bytes()).is_err());
+            gate.disconnect(engine.state_mut(), replay)?;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn deadline_and_budget() -> ComfortResult<()> {
         let mut gate = Admission::new(64, 228)?;

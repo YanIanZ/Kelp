@@ -153,6 +153,7 @@ struct Connections {
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
     names: VecDeque<(AccountId, String)>,
+    redirect_port: Option<u16>,
     native_names: [Option<String>; LIMIT],
 }
 
@@ -195,6 +196,27 @@ impl Connections {
         }
     }
 
+    // Some clients open the first menu directly. Others initialize the
+    // catalog and request it again with enter_game. Use the verified slot
+    // identity for both paths, even when the client never joins a world.
+    fn native_menu(
+        &self,
+        state: &EngineState,
+        i: usize,
+        acceptance: Option<&[u8]>,
+    ) -> ComfortResult<Arc<[u8]>> {
+        let name = self.native_names[i]
+            .as_deref()
+            .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+        let identity = crate::logon::account_identity(name);
+        let menu = crate::logon::world_menu(state);
+        Ok(match acceptance {
+            Some(login) => crate::logon::ordered_packets(&[login, &identity, &menu]),
+            None => crate::logon::ordered_packets(&[&identity, &menu]),
+        }
+        .into())
+    }
+
     fn event(
         &mut self,
         state: &mut EngineState,
@@ -221,7 +243,7 @@ impl Connections {
                 let (_, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
                     if text.lines().any(|line| line == "action|enter_game") {
-                        return Ok(crate::logon::world_menu(state).into());
+                        return self.native_menu(state, i, None);
                     }
                     if text.lines().any(|line| line == "action|join_request") {
                         let Some(destination) = crate::logon::qa_destination(text) else {
@@ -280,7 +302,7 @@ impl Connections {
                                 self.gate.leave_world(state, peer)?;
                                 self.native_spawned[i] = false;
                                 self.last[i] = None;
-                                Ok(crate::logon::world_menu(state).into())
+                                self.native_menu(state, i, None)
                             }
                             (Some("quit"), None) => {
                                 Err(ComfortError::unauthorized("peer requested disconnect"))
@@ -305,7 +327,11 @@ impl Connections {
             self.last[i] = Some(tick);
             id
         } else {
-            let account = self.gate.login(peer, 0, wire)?;
+            let (account, redirected) = if self.redirect_port.is_some() {
+                self.gate.redirected_login(peer, wire)?
+            } else {
+                (self.gate.login(peer, 0, wire)?, false)
+            };
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
                 let name = self
@@ -314,10 +340,13 @@ impl Connections {
                     .find(|(id, _)| *id == account)
                     .map(|(_, name)| name.clone())
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+                if let Some(port) = self.redirect_port.filter(|_| !redirected) {
+                    let pair = self.gate.redirect(peer)?;
+                    return Ok(crate::logon::handoff(port, pair, &name).into());
+                }
                 self.native_names[i] = Some(name);
                 state.try_ensure_world(WorldId::parse("KELP")?)?;
-                let menu = crate::logon::world_menu(state);
-                return Ok(crate::logon::ordered_packets(&[response, &menu]).into());
+                return self.native_menu(state, i, Some(response));
             }
             let id = self
                 .gate
@@ -345,6 +374,10 @@ async fn pump(
     mut rx: mpsc::Receiver<Control>,
 ) -> Result<()> {
     let port = timeout(DEADLINE, input.read_u16_le()).await??;
+    if connections.native_logon.is_some() && std::env::var("KELP_QA_HANDOFF").as_deref() == Ok("1")
+    {
+        connections.redirect_port = Some(port);
+    }
     if port == 0 {
         return Err("invalid UDP port".into());
     }
@@ -524,6 +557,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
+        redirect_port: None,
         native_names: std::array::from_fn(|_| None),
     };
     let store = Store::open(root).await?;
@@ -616,6 +650,7 @@ mod tests {
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
+            redirect_port: None,
             native_names: std::array::from_fn(|_| None),
         })
     }
@@ -650,7 +685,24 @@ mod tests {
             slots.event(state, 1, i, &[], 0)?;
             let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
             wire.extend(token.expose_bytes());
-            slots.event(state, 3, i, &wire, 0)?;
+            let accepted = slots.event(state, 3, i, &wire, 0)?;
+            let identity = crate::logon::account_identity(&format!("test{i}"));
+            let menu = crate::logon::world_menu(state);
+            assert_eq!(
+                &*accepted,
+                crate::logon::ordered_packets(&[
+                    &crate::logon::acceptance(228, 0),
+                    &identity,
+                    &menu,
+                ])
+            );
+            let entered =
+                slots.event(state, 3, i, b"\x02\0\0\0action|enter_game\nname|spoof", 0)?;
+            assert_eq!(
+                &*entered,
+                crate::logon::ordered_packets(&[&identity, &menu])
+            );
+            assert!(!slots.native_spawned[i]);
             let mut join = b"\x02\0\0\0action|join_request\nname|".to_vec();
             join.extend(world.as_bytes());
             let response = slots.event(state, 3, i, &join, 1)?;

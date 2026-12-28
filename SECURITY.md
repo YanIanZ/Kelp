@@ -58,3 +58,7 @@ PostgreSQL QA accepts only a trusted local Unix socket. No connection
 credentials go to the native child. Use a separate account root and a fresh
 database. Keep the socket directory private and restrict SQL privileges.
 The temporary cluster uses local trust inside a mode-0700 directory.
+
+## World selection QA
+
+KELP_QA_HANDOFF=1 is for isolated synthetic accounts only. The two positive 31-bit aliases travel together over plaintext loopback UDP. Their combined value authorizes one transfer for up to ten seconds. Pending transfers are limited to the admission capacity and vanish on restart. Never expose this transport publicly or use either field as a durable login.

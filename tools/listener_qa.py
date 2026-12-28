@@ -202,12 +202,14 @@ def run(transport):
             subprocess.run([client, port], input=token, check=True, timeout=7)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(128 * 1024))
-        env = dict(os.environ, KELP_QA_ITEMS=str(catalog))
+        env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="localtester")
         with listener(binary, root, host, env) as port:
-            token = request(root, 2, password)
-            require(isinstance(token, bytes), "native ticket")
+            # Disconnect at the first menu, before requesting items or joining a world.
+            ticket, refresh = control_v1(root, 3, password, b"LocalTester")
+            subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
+            token, _ = control_v1(root, 4, refresh)
             impaired_world(client, port, token, env)
-    print("Native catalog, map, movement, exit and re-entry passed.")
+    print("GrowID before world selection, refresh, catalog, map, movement and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
 

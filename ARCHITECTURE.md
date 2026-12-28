@@ -50,3 +50,7 @@ The REEF workshop stages changes in a cloned Comfort inventory before
 committing the tile. The original brick is available in service tests only.
 Exposing it requires item registration, authorized client definitions,
 observer updates and durable recovery.
+
+## World selection QA
+
+Nemo handles browser login. In native loopback QA with KELP_QA_HANDOFF=1, Kelp consumes the game ticket, detaches the Comfort grant and sends SetHasGrowID plus OnSendToServer. A second connection presents protocol, user and token in that order. Kelp consumes the random pair, rotates the grant and sends acceptance, identity and menu. No new control operation is involved.
