@@ -24,3 +24,41 @@ The synthetic UDP relay drops one large server datagram, reverses the next
 two large datagrams and duplicates subsequent client traffic. It requires
 the generated catalog to match byte for byte, then checks map entry,
 movement, world exit and a second map named REEF.
+
+## Linux capacity and crash tests
+
+Use a disposable workspace and a private network namespace with only
+loopback enabled. The ENet helper runs under the operator's identity on
+Linux. Keep credentials and production data out of the namespace. The
+tests below never need public listeners. Run as an unprivileged account.
+
+```sh
+cargo build --locked --release --bin kelp-server --example session_load
+bash tools/build_transport.sh "$LEGACY" target/transport
+python3 -B tools/enet_scale.py target --maximum 48
+bash tools/postgres_recovery.sh
+```
+
+The ENet test starts a new account store, generates a credential per
+client and redeems a fresh ticket for each batch. Each process waits for
+all peer IDs before moving. It checks 30 alternating positions and their
+server-assigned owner IDs. The 100 ms pause starts after each response.
+Batch timing covers process startup through disconnect. On Linux the test
+samples the server's UDP socket memory about every 20 ms. Kernel socket
+memory and drops do not measure internal ENet queues. The default maximum
+is 16. Run the native observer tests separately with `tools/qa.sh`.
+
+The crash test needs PostgreSQL tools including pgbench. Choose a short
+private, disk-backed TMPDIR. It starts a new Unix-socket-only cluster,
+applies the fresh schema and commits 2,000 paired position and inventory
+updates. It stops only this cluster in immediate mode while a separate
+transaction is open. After WAL recovery it checks all rows, totals and
+the synthetic world payload. The temporary cluster is removed at exit.
+This exercises SQL recovery independently of the game save path.
+
+Admissions in enet_scale.py are spaced 60 ms apart by default. Add
+`--burst` to exercise simultaneous admission. A rejected peer fails the
+batch. The single-address Shield budgets remain enabled in both modes.
+The scale harness enables `KELP_QA_SHIELD_METRICS=1` for the child
+listener. It emits aggregate admission and rejection counters on shutdown.
+A rejection counter measures requests, so it may differ from client count.

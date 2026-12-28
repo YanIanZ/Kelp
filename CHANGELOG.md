@@ -25,3 +25,7 @@ Pinned Comfort 1792ba9. Routed movement and despawn through Comfort integrity
 and lifecycle APIs. Added REEF, separate observer rosters, macOS helper
 confinement, a server-side workshop, optional PostgreSQL registration, a
 Comfort ledger recovery fixture and an authenticated simulation benchmark.
+
+Added bounded multi-process ENet movement and PostgreSQL crash recovery
+tests. Recorded Ubuntu release measurements through 5,000 simulated
+sessions and 48 paced ENet clients, including the failed 48-client burst.
