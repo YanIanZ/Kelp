@@ -21,6 +21,7 @@ struct Entry {
     opened: Instant,
     grant: Option<SecretValue>,
     player: Option<PlayerId>,
+    edited: Option<TickNumber>,
 }
 
 pub struct Admission {
@@ -87,6 +88,7 @@ impl Admission {
                 opened: Instant::now(),
                 grant: None,
                 player: None,
+                edited: None,
             },
         );
         Ok(Peer { slot, generation })
@@ -185,6 +187,25 @@ impl Admission {
         }
         crate::motion::apply(state, player, wire)?;
         Ok(player)
+    }
+
+    pub fn edit_tile(
+        &mut self,
+        state: &mut EngineState,
+        peer: Peer,
+        x: u32,
+        y: u32,
+        action: crate::building::Edit,
+    ) -> ComfortResult<()> {
+        self.authorize(peer, Permission::GameplayConnect)?;
+        let entry = self.entry(peer)?;
+        if entry.edited == Some(state.current_tick) {
+            return Err(denied());
+        }
+        let player = entry.player.ok_or_else(denied)?;
+        let session = SessionId::new(peer.generation).ok_or_else(denied)?;
+        self.entries.get_mut(&peer.slot).ok_or_else(denied)?.edited = Some(state.current_tick);
+        crate::building::edit(state, player, session, x, y, action)
     }
 
     fn release(state: &mut EngineState, entry: &Entry) {
