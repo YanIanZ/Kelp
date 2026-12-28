@@ -15,3 +15,10 @@ tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync"
 # Exercise real password parameters within local IPC deadlines in debug QA.
 [profile.dev.package.argon2]
 opt-level = 3
+
+[features]
+postgres = ["comfort/postgres"]
+
+[[example]]
+name = "postgres_qa"
+required-features = ["postgres"]

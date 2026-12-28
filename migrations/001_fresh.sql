@@ -19,8 +19,7 @@ CREATE TABLE player (
     id bigint PRIMARY KEY REFERENCES account,
     world_name text REFERENCES world,
     x integer NOT NULL DEFAULT 0 CHECK (x >= 0),
-    y integer NOT NULL DEFAULT 0 CHECK (y >= 0),
-    balance bigint NOT NULL DEFAULT 0 CHECK (balance >= 0)
+    y integer NOT NULL DEFAULT 0 CHECK (y >= 0)
 );
 CREATE TABLE inventory (
     owner_id bigint REFERENCES player,
@@ -28,33 +27,6 @@ CREATE TABLE inventory (
     quantity integer NOT NULL CHECK (quantity BETWEEN 1 AND 1000000),
     PRIMARY KEY (owner_id, item_id)
 );
-CREATE TABLE transfer (
-    request_id uuid PRIMARY KEY,
-    sender bigint NOT NULL REFERENCES player,
-    recipient bigint NOT NULL REFERENCES player,
-    amount bigint NOT NULL CHECK (amount > 0),
-    recorded_at timestamptz NOT NULL DEFAULT now(),
-    CHECK (sender <> recipient)
-);
--- Trusted server verifies actor ownership before invoking. Never grant to clients.
-CREATE FUNCTION move_funds(k uuid, src bigint, dst bigint, qty bigint)
-RETURNS boolean LANGUAGE plpgsql SET search_path = pg_catalog, kelp AS $$
-BEGIN
-    PERFORM id FROM player WHERE id IN (src, dst) ORDER BY id FOR UPDATE;
-    INSERT INTO transfer(request_id,sender,recipient,amount) VALUES(k,src,dst,qty)
-        ON CONFLICT (request_id) DO NOTHING;
-    IF NOT FOUND THEN
-        IF NOT EXISTS (SELECT FROM transfer WHERE request_id=k AND sender=src
-                       AND recipient=dst AND amount=qty) THEN
-            RAISE EXCEPTION 'conflicting retry';
-        END IF;
-        RETURN false;
-    END IF;
-    UPDATE player SET balance=balance-qty WHERE id=src AND balance>=qty;
-    IF NOT FOUND THEN RAISE EXCEPTION 'insufficient balance'; END IF;
-    UPDATE player SET balance=balance+qty WHERE id=dst;
-    RETURN true;
-END $$;
-REVOKE ALL ON FUNCTION move_funds(uuid,bigint,bigint,bigint) FROM PUBLIC;
+-- Comfort PostgresStorage owns balances, transaction receipts and audits.
 INSERT INTO migration(version) VALUES (1);
 COMMIT;
