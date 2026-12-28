@@ -9,6 +9,7 @@ license-file = "LICENSE"
 publish = false
 
 [dependencies]
+tokio-postgres = { version = "0.7", optional = true }
 comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "1792ba9da7a2272ca5f1b455194c168d6529ed8c", default-features = false, features = ["minimal"] }
 tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync", "process", "net", "time", "io-util"] }
 
@@ -17,7 +18,7 @@ tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync"
 opt-level = 3
 
 [features]
-postgres = ["comfort/postgres"]
+postgres = ["comfort/postgres", "dep:tokio-postgres"]
 
 [[example]]
 name = "postgres_qa"

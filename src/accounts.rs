@@ -100,7 +100,7 @@ pub fn validate(root: &Path) -> ComfortResult<()> {
     Ok(())
 }
 
-fn key(name: &str) -> ComfortResult<String> {
+pub(crate) fn key(name: &str) -> ComfortResult<String> {
     if !(3..=20).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err(ComfortError::validation(
             "expected 3-20 ASCII letters or digits",

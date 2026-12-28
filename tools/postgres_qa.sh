@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
-cargo build -j 2 --locked --features postgres --example postgres_qa
+cargo build -j 2 --locked --features postgres --bin kelp-server --example postgres_qa
 target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 tmp=$(mktemp -d /tmp/kelp-pg.XXXXXX)
 tmp=$(cd "$tmp" && pwd -P)
@@ -18,6 +18,10 @@ cleanup() {
 trap cleanup EXIT
 initdb -D "$tmp/db" -A trust --no-locale -E UTF8 > /dev/null
 pg_ctl -D "$tmp/db" -l "$tmp/log" -o "-k $tmp -c listen_addresses='' -c unix_socket_permissions=0700" -w start
+createdb kelp_qa
+psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql
+KELP_PG_SOCKET="$tmp" python3 -B tools/listener_qa.py
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.player JOIN kelp.account USING (id)") == 2 ]]
 createdb fresh
 psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql
 psql -Xq -v ON_ERROR_STOP=1 -d fresh <<'SQL'

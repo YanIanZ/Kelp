@@ -1,5 +1,6 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod observers;
+mod store;
 use crate::{
     accounts,
     admission::{Admission, Peer},
@@ -15,6 +16,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use store::Store;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
@@ -57,7 +59,7 @@ async fn game_ticket(tx: &mpsc::Sender<Control>, verified: Verified) -> Result<S
 // credentials and game tickets belong to separate vaults.
 async fn request(
     socket: &mut UnixStream,
-    root: &Path,
+    store: &Store,
     tx: &mpsc::Sender<Control>,
     worker: &Arc<Semaphore>,
     refresh: &mut Sessions,
@@ -88,8 +90,7 @@ async fn request(
             return Ok(());
         }
         let rotated = refresh.reconnect(&old)?;
-        let root = root.to_owned();
-        let name = tokio::task::spawn_blocking(move || accounts::account_name(&root, id)).await??;
+        let name = store.name(id).await?;
         let ticket = game_ticket(tx, Verified(id, name)).await?;
         write_ticket(socket, &ticket).await?;
         return write_ticket(socket, &rotated).await;
@@ -103,19 +104,7 @@ async fn request(
     socket.read_exact(&mut password).await?;
     let password = SecretValue::new(password);
     let name = String::from_utf8(name)?;
-    let root = root.to_owned();
-    let permit = worker.clone().try_acquire_owned()?;
-    let account = tokio::task::spawn_blocking(move || -> ComfortResult<Option<Verified>> {
-        let _permit = permit;
-        if op == 1 {
-            accounts::register(&root, &name, &password)?;
-            return Ok(None);
-        }
-        let (id, phc) = accounts::lookup(&root, &name)?;
-        PasswordVault::default().verify_password(&password, &phc)?;
-        Ok(Some(Verified(id, name.to_ascii_lowercase())))
-    })
-    .await??;
+    let account = store.authenticate(op == 1, name, password, worker).await?;
     if let Some(verified) = account {
         let id = verified.id();
         let ticket = game_ticket(tx, verified).await?;
@@ -135,7 +124,7 @@ async fn request(
     Ok(())
 }
 
-async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Control>) -> Result<()> {
+async fn control(listener: UnixListener, store: Store, tx: mpsc::Sender<Control>) -> Result<()> {
     let worker = Arc::new(Semaphore::new(1));
     let mut refresh = Sessions::new(LIMIT)?;
     loop {
@@ -143,7 +132,7 @@ async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Control>)
         if !matches!(
             timeout(
                 Duration::from_secs(10),
-                request(&mut socket, root, &tx, &worker, &mut refresh)
+                request(&mut socket, &store, &tx, &worker, &mut refresh)
             )
             .await,
             Ok(Ok(()))
@@ -508,6 +497,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         names: VecDeque::new(),
         native_names: std::array::from_fn(|_| None),
     };
+    let store = Store::open(root).await?;
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
     let bound = std::fs::symlink_metadata(&path)?;
@@ -549,7 +539,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         engine.start()?;
         let status = tokio::select! {
             result=pump(engine,&mut connections,input,output,rx)=>result,
-            result=control(listener,root,tx)=>result,
+            result=control(listener,store,tx)=>result,
             signal=tokio::signal::ctrl_c()=>signal.map_err(Into::into),
         };
         for i in 0..LIMIT {
@@ -644,6 +634,7 @@ mod tests {
                 .as_nanos()
         ));
         accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let mut slots = connections()?;
@@ -653,16 +644,16 @@ mod tests {
         let (mut a, mut b) = UnixStream::pair()?;
         let busy = worker.acquire().await?;
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        assert!(request(&mut b, &root, &tx, &worker, &mut refresh)
+        assert!(request(&mut b, &store, &tx, &worker, &mut refresh)
             .await
             .is_err());
         assert!(accounts::lookup(&root, "Test").is_err());
         drop(busy);
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        request(&mut b, &root, &tx, &worker, &mut refresh).await?;
+        request(&mut b, &store, &tx, &worker, &mut refresh).await?;
         assert_eq!(a.read_u8().await?, 1);
         a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
-        assert!(request(&mut b, &root, &tx, &worker, &mut refresh)
+        assert!(request(&mut b, &store, &tx, &worker, &mut refresh)
             .await
             .is_err());
         assert!(rx.try_recv().is_err());
@@ -675,7 +666,7 @@ mod tests {
         };
         // Match the control socket budget, including password verification.
         let (outcome, ()) = timeout(Duration::from_secs(10), async {
-            tokio::join!(request(&mut b, &root, &tx, &worker, &mut refresh), deliver)
+            tokio::join!(request(&mut b, &store, &tx, &worker, &mut refresh), deliver)
         })
         .await?;
         outcome?;
