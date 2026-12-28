@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 tokio-postgres = { version = "0.7", optional = true }
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "1792ba9da7a2272ca5f1b455194c168d6529ed8c", default-features = false, features = ["minimal"] }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "c63b015b7bffbd0d0045d15755e833cc04e92930", default-features = false, features = ["minimal"] }
 tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync", "process", "net", "time", "io-util"] }
 
 # Exercise real password parameters within local IPC deadlines in debug QA.

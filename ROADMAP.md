@@ -40,3 +40,7 @@ Verify the stock 5.63 login panel at world selection and after a cold restart us
 Verify that a stock client with a fresh cache requests the advertised
 catalog from Nemo and reaches the world menu. Confirm mixed-case GrowID
 after a cold restart. Repeat after changing the catalog checksum.
+
+## Internal Comfort QA
+
+Before public CI or release, verify availability of the pinned Comfort revision from an approved source. Repeat regression tests if the revision changes.

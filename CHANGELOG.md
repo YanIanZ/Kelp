@@ -42,3 +42,7 @@ Send verified GrowID before every world menu. Add opt-in synthetic ENet handoff 
 Added optional versioned Nemo CDN routing alongside ENet item refresh.
 New GrowIDs retain their registered capitalization across login and resume.
 Apply migration 002 to Kelp PostgreSQL v1 before starting this build.
+
+## Internal Comfort QA
+
+Pinned Comfort security/1.4-internal at c63b015. Package metadata still reports 1.2.0-rc.1.

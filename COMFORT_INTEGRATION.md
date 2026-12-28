@@ -1,5 +1,16 @@
 # Framework assessment
-Use public Comfort main revision 1792ba9. Local candidate branches contain additional changes. Recheck against the lockfile before enabling any adapter.
+Internal QA uses security/1.4-internal at c63b015b7bffbd0d0045d15755e833cc04e92930.
+Use the same source for Nemo. On a new machine with a trusted local clone
+containing the commit, point Git at that clone for this fetch only.
+
+```sh
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$COMFORT_ROOT.insteadOf" \
+GIT_CONFIG_VALUE_0=https://github.com/YanIanZ/Comfort.git \
+CARGO_NET_GIT_FETCH_WITH_CLI=true cargo fetch --locked
+```
+
+Set COMFORT_ROOT to the absolute clone path. Repeat inside each project.
+The previous tested public baseline was 1792ba9.
 
 | Source | Contract | Kelp decision |
 |---|---|---|

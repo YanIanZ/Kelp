@@ -67,3 +67,7 @@ The item checksum selects a catalog version and provides no authenticity
 guarantee. Publish only authorized assets from trusted immutable paths.
 The optional CDN host is operator configuration. Client fields cannot
 select the server file or change registered GrowID spelling.
+
+## Internal Comfort QA
+
+The internal build requires access to Comfort commit c63b015. Keep the Git source and lockfile aligned. The branch name does not establish release status.
