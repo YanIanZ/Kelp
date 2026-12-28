@@ -54,3 +54,13 @@ observer updates and durable recovery.
 ## World selection QA
 
 Nemo handles browser login. In native loopback QA with KELP_QA_HANDOFF=1, Kelp consumes the game ticket, detaches the Comfort grant and sends SetHasGrowID plus OnSendToServer. A second connection presents protocol, user and token in that order. Kelp consumes the random pair, rotates the grant and sends acceptance, identity and menu. No new control operation is involved.
+
+## Catalog and registered names
+
+Kelp announces the item checksum, optional Nemo host and versioned cache
+prefix during logon. Nemo serves the corresponding HTTPS snapshot. Kelp
+also handles ENet refresh requests from its in-memory snapshot.
+
+The account index uses lowercase ASCII. Registration preserves display
+spelling in the file record or PostgreSQL display_name column. Both direct
+login and browser resume load the stored spelling for the menu and spawn.

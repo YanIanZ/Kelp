@@ -244,6 +244,26 @@ int main(int argc, char **argv) {
             CHECK(step == SPAWN && len >= 67 + sizeof callback - 1);
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 6);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
+            const char *hash = getenv("KELP_QA_EXPECT_HASH");
+            if (hash) {
+                size_t pos = 67 + sizeof callback - 1;
+                CHECK(len >= pos + 6);
+                uint32_t checksum;
+                memcpy(&checksum, b + pos + 2, 4);
+                CHECK(checksum == strtoul(hash, NULL, 10));
+                pos += 6;
+                char path[64];
+                snprintf(path, sizeof path, "cache/gtps-v26-%u/", checksum);
+                const char *args[] = {getenv("KELP_QA_CDN_HOST"), path};
+                for (size_t i = 0; i < 2; ++i) {
+                    CHECK(args[i] && len >= pos + 6 + strlen(args[i]));
+                    CHECK(b[pos] == i+2 && b[pos+1] == 2);
+                    uint32_t size;
+                    memcpy(&size, b+pos+2, 4);
+                    CHECK(size == strlen(args[i]) && !memcmp(b+pos+6, args[i], size));
+                    pos += 6 + size;
+                }
+            }
             step = IDENTITY;
         } else {
             CHECK(!deny && (step == SPAWN || step == MOVED));

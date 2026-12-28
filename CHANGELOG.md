@@ -36,3 +36,9 @@ Added a dropped-datagram regression for the spawn, movement and removal sequence
 ## World selection QA
 
 Send verified GrowID before every world menu. Add opt-in synthetic ENet handoff and reject replay, expiration and revocation.
+
+## Item delivery and GrowID
+
+Added optional versioned Nemo CDN routing alongside ENet item refresh.
+New GrowIDs retain their registered capitalization across login and resume.
+Apply migration 002 to Kelp PostgreSQL v1 before starting this build.

@@ -48,15 +48,19 @@ fn catalog_packet(catalog: &[u8]) -> Vec<u8> {
     packet
 }
 
-pub(crate) fn acceptance(protocol: u32, catalog: u32) -> Vec<u8> {
+pub(crate) fn acceptance(protocol: u32, catalog: u32, cdn: Option<&str>) -> Vec<u8> {
+    let prefix = match cdn {
+        Some(_) => format!("cache/gtps-v26-{catalog}/"),
+        None => "cache/".to_owned(),
+    };
     let properties = format!(
         r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
     );
     variant(&[
         Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
         Argument::Unsigned(catalog),
-        Argument::Text("ubistatic-a.akamaihd.net"),
-        Argument::Text("cache/"),
+        Argument::Text(cdn.unwrap_or("ubistatic-a.akamaihd.net")),
+        Argument::Text(&prefix),
         Argument::Text(""),
         Argument::Text(&properties),
     ])
@@ -268,7 +272,7 @@ mod tests {
 
     #[test]
     fn acceptance_packet_fits_ipc_and_uses_variant_contract() {
-        let response = super::acceptance(230, 0x12345678);
+        let response = super::acceptance(230, 0x12345678, Some("localhost"));
         assert!(response.len() <= 8196);
         assert_eq!(&response[..5], &[4, 0, 0, 0, 1]);
         assert_eq!(

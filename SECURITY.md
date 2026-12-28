@@ -62,3 +62,8 @@ The temporary cluster uses local trust inside a mode-0700 directory.
 ## World selection QA
 
 KELP_QA_HANDOFF=1 is for isolated synthetic accounts only. The two positive 31-bit aliases travel together over plaintext loopback UDP. Their combined value authorizes one transfer for up to ten seconds. Pending transfers are limited to the admission capacity and vanish on restart. Never expose this transport publicly or use either field as a durable login.
+
+The item checksum selects a catalog version and provides no authenticity
+guarantee. Publish only authorized assets from trusted immutable paths.
+The optional CDN host is operator configuration. Client fields cannot
+select the server file or change registered GrowID spelling.

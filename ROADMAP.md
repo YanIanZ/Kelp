@@ -34,3 +34,9 @@ Keep higher tiers experimental.
 ## World selection QA
 
 Verify the stock 5.63 login panel at world selection and after a cold restart using a disposable profile. WebKit restart and synthetic ENet handoff cover separate parts of this gate.
+
+## Catalog acceptance
+
+Verify that a stock client with a fresh cache requests the advertised
+catalog from Nemo and reaches the world menu. Confirm mixed-case GrowID
+after a cold restart. Repeat after changing the catalog checksum.

@@ -544,9 +544,29 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let catalog = std::env::var_os("KELP_QA_ITEMS")
         .map(|path| crate::logon::load_catalog(Path::new(&path)))
         .transpose()?;
+    let cdn = std::env::var_os("KELP_QA_CDN_HOST")
+        .map(std::ffi::OsString::into_string)
+        .transpose()
+        .map_err(|_| "invalid CDN host")?;
+    if let Some(host) = &cdn {
+        if catalog.is_none()
+            || host.len() > 253
+            || host.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err("expected a CDN hostname and KELP_QA_ITEMS".into());
+        }
+    }
     let native_logon = catalog
         .as_ref()
-        .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum).into());
+        .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum, cdn.as_deref()).into());
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
@@ -675,7 +695,7 @@ mod tests {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let mut slots = connections()?;
-        slots.native_logon = Some(crate::logon::acceptance(228, 0).into());
+        slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
         let mut view = observers::View::default();
         for (i, world) in ["KELP", "REEF", "START"].into_iter().enumerate() {
             let id = AccountId::new(i as u64 + 1).unwrap();
@@ -691,7 +711,7 @@ mod tests {
             assert_eq!(
                 &*accepted,
                 crate::logon::ordered_packets(&[
-                    &crate::logon::acceptance(228, 0),
+                    &crate::logon::acceptance(228, 0, None),
                     &identity,
                     &menu,
                 ])
