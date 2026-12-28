@@ -1,6 +1,6 @@
 # Local UDP listener
 
-The Unix QA mode runs a persistent ENet host on an ephemeral IPv4 loopback port. Use an unprivileged test account on a trusted machine. The helper rejects root and mismatched real and effective user or group IDs. It disables core dumps and caps the descriptor limit at 32. Supply a reviewed local legacy source tree. The native helper executes with the operator's filesystem privileges. Its separate process isolates C faults but does not sandbox the code. The ENet fork emits a packed-member alignment warning in protocol.c on macOS.
+The Unix QA mode runs a persistent ENet host on an ephemeral IPv4 loopback port. Use an unprivileged test account on a trusted machine. The helper rejects root and mismatched real and effective user or group IDs. It disables core dumps and caps the descriptor limit at 32. Supply a reviewed local legacy source tree. macOS launches the helper via native/helper.sb. Other Unix platforms require external isolation. The ENet fork emits a packed-member alignment warning in protocol.c on macOS.
 
 ## Reproduce the external test
 
@@ -67,7 +67,7 @@ name and an empty credential field. This lets the client process the native
 identity callback without disclosing the password over UDP. Whether the
 client displays the name without a saved password is an acceptance test.
 
-The native QA listener maps the stock default START and KELP to the same
+REEF is a separate destination. The native QA listener maps START and KELP to the same
 server-owned KELP world. Names are ASCII case insensitive. A missing,
 duplicated or unsupported name returns OnFailedToEnterWorld without spawning.
 
@@ -80,13 +80,12 @@ at most 128 frames, each an 8-byte recipient mask, 2-byte length, and up to
 512 bytes of server-authored data. No native pointers or ticket data appear
 in these frames. Revert both binaries together for rollback.
 
-Only spawned peers in the single KELP QA world participate. A new peer
+Only spawned peers sharing the same world participate. A new peer
 receives the map and local avatar before the existing roster. Other players
 receive a remote spawn, accepted movement positions and reliable OnRemove
 when membership ends. Slow peers skip movement at 64 queued commands and
 disconnect at the reliable update ceiling of 256. The replay motion model
-still limits updates to one tile per accepted sample. Multiple worlds require
-world-scoped membership before extending this design.
+still limits updates to one tile per accepted sample. KELP and REEF maintain independent recipient masks.
 
 From Nemo run tests/kelp_qa.py with --observers and a matching Kelp target.
 One client joins KELP and the other START. Both check distinct spawn IDs,

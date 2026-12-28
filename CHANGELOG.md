@@ -20,3 +20,8 @@ before opening gameplay connections.
 
 Added private control v1 with account-wide logout by current refresh token.
 The existing Nemo request format remains compatible for operations 1–4.
+
+Pinned Comfort 1792ba9. Routed movement and despawn through Comfort integrity
+and lifecycle APIs. Added REEF, separate observer rosters, macOS helper
+confinement, a server-side workshop, optional PostgreSQL registration, a
+Comfort ledger recovery fixture and an authenticated simulation benchmark.

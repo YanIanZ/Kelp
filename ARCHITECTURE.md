@@ -10,7 +10,7 @@
 | IPC and scheduling | `src/listener.rs` validates framed pipe traffic, services control requests and drives Comfort ticks. |
 | Input | `src/protocol.rs` parses directional frames. `src/motion.rs` applies decoded movement through Comfort state. |
 | Identity | `src/accounts.rs` stores fresh QA credentials. `src/auth.rs` owns tickets and sessions. `src/admission.rs` binds verified sessions to peers and Comfort players. |
-| Ownership | Comfort owns the live player and spatial state. QA has one ephemeral world. |
+| Ownership | Comfort owns the live player and spatial state. QA has two ephemeral worlds. |
 
 ## Implementation dependencies
 
@@ -22,13 +22,31 @@
 
 See [release blockers](docs/BLOCKERS.md) for the evidence required at each boundary.
 
-## Single-world QA lifecycle
+## QA world lifecycle
 
-After ticket redemption, a native peer can select KELP or its START alias.
+After ticket redemption, a native peer can select KELP (also START) or REEF.
 Comfort owns the player and interest index. The listener publishes membership
 only after constructing the entry bundle. A unique `quit_to_exit` action
 removes the player from both structures and resets movement throttling while
 retaining the authenticated peer. A later join spawns through Comfort again.
 The observer view diffs membership after each event and expiration. Its
-64-bit recipient mask applies only to this single world. Multi-world routing
-requires partitioning recipients by authoritative world before enabling it.
+64-bit recipient mask is computed independently for each world. Movement
+uses Comfort move_intent with one sequence per simulation tick. Disconnect
+and world exit use despawn_player to release interest and integrity state.
+
+## Storage and gameplay
+
+The login worker uses a single account backend for the lifetime of a listener.
+Files are the default. With the postgres feature and KELP_PG_SOCKET, a
+local Unix connection to kelp_qa uses a single statement for registration
+and creation of the player row. Connection failure prevents startup.
+Comfort PostgresStorage owns receipts, audit entries and balances in the
+database exercise. Player coordinates, world snapshot and inventory tables
+are schema foundations. Live world snapshots and player inventory saves
+remain disconnected from the network runtime.
+
+Admission::edit_tile validates the session and enforces one attempt per tick.
+The REEF workshop stages changes in a cloned Comfort inventory before
+committing the tile. The original brick is available in service tests only.
+Exposing it requires item registration, authorized client definitions,
+observer updates and durable recovery.

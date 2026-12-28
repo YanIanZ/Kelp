@@ -21,9 +21,12 @@ PR #1 established offline migration discovery. PR #2 extends it with private UDP
 
 Main 3645949 → PR #2 2cc2e3b → PR #3 ffcd159 → local observer work d98f538.
 Both PR heads had successful CI. Local work requires separate validation.
-Comfort main 1792ba9 (PR #32) is a candidate. Keep 14b1526 until comparable
-regression results and review evidence are available.
+Comfort 1792ba9 passed the Rust, native and Nemo regression suites.
+Local coverage includes REEF isolation, macOS sandbox rejection, protected
+Nemo v1 logout, PostgreSQL login, ledger retries and backup recovery.
 
-Next gates include multi-world recipient isolation, loss and replay during
-re-entry, helper confinement, Nemo adoption of control v1 logout, and fresh
-PostgreSQL recovery. Keep the 100-session tier gated on correctness.
+Remaining alpha gates include persistent world and inventory integration,
+gameplay wire synchronization, independent sandbox review, production abuse
+limits, real-client transition recovery, and capacity evidence with actual
+ENet clients. A 500-session in-process run exceeded the 50 ms tick budget.
+Keep higher tiers experimental.

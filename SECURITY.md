@@ -30,9 +30,11 @@ The private account directory and Unix socket trust the operator identity. The h
 
 The ENet catalog exception to the 64-command input backpressure check ends
 when ENet releases the fragmented packet. The exception still applies during
-transfer. The same-user helper is not a filesystem sandbox. A separate OS
-identity or equivalent isolation and independent denial-of-access tests are
-required before exposure. The reference ENet fork also produces a packed
+transfer. On macOS a deny-by-default sandbox restricts the helper to
+loopback UDP and denies account access and process forks. The independent
+probe checks reads, writes, fork and connection to a live control socket.
+Other Unix targets still require external containment. The macOS profile
+requires platform-specific review before public use. The reference ENet fork also produces a packed
 member alignment warning in protocol.c during local builds.
 
 Debug builds optimize Argon2 while retaining the same password parameters.
@@ -43,4 +45,16 @@ The ten-second control deadline and four-second helper deadline remain distinct.
 Only the current refresh token authorizes control v1 logout. Kelp queues
 revocation on the same bounded channel that issues tickets. The runtime
 invalidates pending and active grants before acknowledging cleanup.
-Nemo still needs to adopt v1 and enforce browser logout protections.
+Nemo 18d705b adopted v1. The gateway fixture covers protected logout and revoked credentials.
+
+## Shield and local storage
+
+The Rust pump calls Comfort Shield for loopback connection admission,
+pre-authentication packets and authenticated session budgets. Disconnect
+and timer events remain available under rate limiting. The current IPC does
+not convey a remote address. Public use requires verified source attribution.
+
+PostgreSQL QA accepts only a trusted local Unix socket. No connection
+credentials go to the native child. Use a separate account root and a fresh
+database. Keep the socket directory private and restrict SQL privileges.
+The temporary cluster uses local trust inside a mode-0700 directory.
