@@ -1,6 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod observers;
 mod store;
+use crate::logon::directory::{destination, Directory, Page};
 use crate::{
     accounts,
     admission::{Admission, Peer},
@@ -153,6 +154,7 @@ struct Connections {
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
     names: VecDeque<(AccountId, String)>,
+    directory: Directory,
     redirect_port: Option<u16>,
     native_names: [Option<String>; LIMIT],
 }
@@ -209,7 +211,9 @@ impl Connections {
             .as_deref()
             .ok_or_else(|| ComfortError::not_found("verified account name"))?;
         let identity = crate::logon::account_identity(name);
-        let menu = crate::logon::world_menu(state);
+        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("missing peer"))?;
+        let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
+        let menu = self.directory.menu(state, account, Page::Home);
         Ok(match acceptance {
             Some(login) => crate::logon::ordered_packets(&[login, &identity, &menu]),
             None => crate::logon::ordered_packets(&[&identity, &menu]),
@@ -240,16 +244,20 @@ impl Connections {
         let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
         let player = if self.active[i] {
             if self.native_logon.is_some() && !self.native_spawned[i] {
-                let (_, payload) = self.gate.receive(peer, 0, wire)?;
+                let (account, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
+                    if let Some(page) = Page::button(text) {
+                        return Ok(self.directory.menu(state, account, page).into());
+                    }
                     if text.lines().any(|line| line == "action|enter_game") {
                         return self.native_menu(state, i, None);
                     }
                     if text.lines().any(|line| line == "action|join_request") {
-                        let Some(destination) = crate::logon::qa_destination(text) else {
+                        let Some(world_id) =
+                            destination(text).filter(|id| self.directory.allowed(id, account))
+                        else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let world_id = WorldId::parse(destination)?;
                         let world = state.try_ensure_world(world_id.clone())?;
                         let floor = world.height_tiles().saturating_sub(1);
                         let bedrock = ItemId::new(8)
@@ -273,6 +281,7 @@ impl Connections {
                             x,
                             y,
                         )?;
+                        self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
                         return Ok(reply.into());
                     }
@@ -577,6 +586,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
+        directory: Directory::default(),
         redirect_port: None,
         native_names: std::array::from_fn(|_| None),
     };
@@ -670,6 +680,7 @@ mod tests {
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
+            directory: Directory::default(),
             redirect_port: None,
             native_names: std::array::from_fn(|_| None),
         })
@@ -692,12 +703,17 @@ mod tests {
 
     #[tokio::test]
     async fn world_visibility() -> Result<()> {
+        visibility(["KELP", "REEF", "START"]).await?;
+        visibility(["Cove42", "REEF", "COVE42"]).await
+    }
+
+    async fn visibility(worlds: [&str; 3]) -> Result<()> {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let mut slots = connections()?;
         slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
         let mut view = observers::View::default();
-        for (i, world) in ["KELP", "REEF", "START"].into_iter().enumerate() {
+        for (i, world) in worlds.into_iter().enumerate() {
             let id = AccountId::new(i as u64 + 1).unwrap();
             let name = format!("test{i}");
             let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
@@ -707,7 +723,7 @@ mod tests {
             wire.extend(token.expose_bytes());
             let accepted = slots.event(state, 3, i, &wire, 0)?;
             let identity = crate::logon::account_identity(&format!("test{i}"));
-            let menu = crate::logon::world_menu(state);
+            let menu = slots.directory.menu(state, id, Page::Home);
             assert_eq!(
                 &*accepted,
                 crate::logon::ordered_packets(&[
@@ -736,6 +752,24 @@ mod tests {
                 bytes = &bytes[10 + len..];
             }
         }
+        if worlds[0] == "Cove42" {
+            let owner = AccountId::new(1).unwrap();
+            let visitor = AccountId::new(3).unwrap();
+            let busy = slots.directory.menu(state, visitor, Page::Busy);
+            let busy = String::from_utf8_lossy(&busy);
+            assert!(
+                busy.find("add_floater|COVE42|2|").unwrap()
+                    < busy.find("add_floater|REEF|1|").unwrap()
+            );
+            assert!(
+                !String::from_utf8_lossy(&slots.directory.menu(state, visitor, Page::Mine))
+                    .contains("COVE42")
+            );
+            assert!(
+                String::from_utf8_lossy(&slots.directory.menu(state, owner, Page::Mine))
+                    .contains("add_floater|COVE42|2|0.45|1185555199")
+            );
+        }
         let mut movement = [0; 61];
         movement[0] = 4;
         let frames = view.update(&slots, state, 0, &movement);
@@ -747,6 +781,38 @@ mod tests {
         assert_eq!(frames.count, 1);
         assert_eq!(&frames.bytes[..8], &4u64.to_le_bytes());
         assert_eq!(state.players.len(), 2);
+        if worlds[0] == "Cove42" {
+            let mine = slots.event(
+                state,
+                3,
+                0,
+                b"\x02\0\0\0action|world_button\nbuttonClicked|w3_",
+                3,
+            )?;
+            assert!(String::from_utf8_lossy(&mine).contains("add_floater|COVE42|1|0.45|1185555199"));
+            let before = state.worlds.len();
+            for name in [
+                "",
+                "A-B",
+                "123_456",
+                "a.b",
+                " A",
+                "A ",
+                "a|b",
+                "á",
+                "🪸",
+                "A/B",
+                "A#1",
+                "A\nname|B",
+                "1234567890123456789012345",
+            ] {
+                let join = format!("\x02\0\0\0action|join_request\nname|{name}");
+                let denied = slots.event(state, 3, 0, join.as_bytes(), 4)?;
+                assert_eq!(&*denied, crate::logon::failed_entry());
+                assert_eq!(state.worlds.len(), before);
+                assert!(!slots.native_spawned[0]);
+            }
+        }
         Ok(())
     }
 

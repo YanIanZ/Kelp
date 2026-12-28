@@ -64,3 +64,7 @@ also handles ENet refresh requests from its in-memory snapshot.
 The account index uses lowercase ASCII. Registration preserves display
 spelling in the file record or PostgreSQL display_name column. Both direct
 login and browser resume load the stored spelling for the menu and spawn.
+
+## World directory
+
+The listener directory records the verified creator account after successful spawn. It derives occupancy from Comfort players each time the menu opens. Observer rosters follow active world IDs and are removed after the last player leaves. The directory is bounded and process-local.

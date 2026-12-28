@@ -4,7 +4,7 @@ use comfort::prelude::*;
 
 #[derive(Default)]
 pub(super) struct View {
-    rosters: [Roster; 2],
+    rosters: std::collections::BTreeMap<WorldId, Roster>,
 }
 
 struct Roster {
@@ -47,11 +47,15 @@ impl View {
         response: &[u8],
     ) -> Frames {
         let mut out = Frames::default();
-        for (world, roster) in ["KELP", "REEF"].into_iter().zip(&mut self.rosters) {
-            let frames = roster.update(world, peers, state, slot, response);
+        for player in state.players.values() {
+            self.rosters.entry(player.world_id.clone()).or_default();
+        }
+        self.rosters.retain(|world, roster| {
+            let frames = roster.update(world.as_str(), peers, state, slot, response);
             out.count += frames.count;
             out.bytes.extend(frames.bytes);
-        }
+            roster.ids.iter().any(Option::is_some)
+        });
         out
     }
 }

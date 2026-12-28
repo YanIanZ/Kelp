@@ -46,3 +46,7 @@ Apply migration 002 to Kelp PostgreSQL v1 before starting this build.
 ## Internal Comfort QA
 
 Pinned Comfort security/1.4-internal at c63b015. Package metadata still reports 1.2.0-rc.1.
+
+## World directory
+
+Fixed the misplaced player count in world selection. Added filter buttons, ranked active worlds, green owned listings and creation with ASCII alphanumeric names.

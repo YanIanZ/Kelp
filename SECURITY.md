@@ -71,3 +71,7 @@ select the server file or change registered GrowID spelling.
 ## Internal Comfort QA
 
 The internal build requires access to Comfort commit c63b015. Keep the Git source and lockfile aligned. The branch name does not establish release status.
+
+## World directory
+
+The server validates the original world name before Comfort normalization. Special characters including underscore, hyphen and whitespace are rejected. The runtime creator tag only controls menu presentation. It grants no moderation or building privileges.

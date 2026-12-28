@@ -8,6 +8,13 @@
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "client check failed at line %d\n", __LINE__); exit(1); } } while (0)
 
+static int contains_text(const unsigned char *data, size_t len, const char *text) {
+    size_t n = strlen(text);
+    for (size_t i = 0; i + n <= len; ++i)
+        if (!memcmp(data + i, text, n)) return 1;
+    return 0;
+}
+
 static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
     ENetPacket *p = enet_packet_create(bytes, n, ENET_PACKET_FLAG_RELIABLE);
     CHECK(p && enet_peer_send(peer, 0, p) == 0);
@@ -82,14 +89,15 @@ int main(int argc, char **argv) {
 
     int redirect = native_logon && getenv("KELP_QA_HANDOFF") && !strcmp(getenv("KELP_QA_HANDOFF"), "1");
     char verified[21] = {0};
-    enum { REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
     move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
     unsigned char owner[4] = {0};
     uint32_t world_height = 0;
-    int returned = 0;
+    int returned = 0, filtered = 0;
+    const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
     for (;;) {
         ENetEvent e;
         int rc = enet_host_service(host, &e, 10);
@@ -140,15 +148,46 @@ int main(int argc, char **argv) {
             CHECK(peer);
             redirect = 0;
             step = CONNECTING;
+        } else if (step == CATEGORIES) {
+            CHECK(contains_text(b, len, "add_button|Popular Now|w2_|"));
+            CHECK(contains_text(b, len, "add_button|My Worlds|w3_|"));
+            static const unsigned char popular[] = "\002\0\0\0action|world_button\nbuttonClicked|w2_";
+            send_frame(peer, popular, sizeof popular);
+            step = BUSY;
+        } else if (step == BUSY) {
+            CHECK(contains_text(b, len, "OnRequestWorldSelectMenu"));
+            CHECK(contains_text(b, len, "add_filter|"));
+            static const unsigned char invalid[] = "\002\0\0\0action|join_request\nname|BAD_NAME!";
+            send_frame(peer, invalid, sizeof invalid);
+            step = INVALID_NAME;
+        } else if (step == INVALID_NAME) {
+            CHECK(contains_text(b, len, "OnFailedToEnterWorld"));
+            static const unsigned char home[] = "\002\0\0\0action|world_button\nbuttonClicked|w1_";
+            send_frame(peer, home, sizeof home);
+            step = WORLD_MENU;
         } else if (step == MENU || step == WORLD_MENU) {
             static const char callback[] = "OnRequestWorldSelectMenu";
             CHECK(len >= 67 + sizeof callback - 1 && b[0] == 4 && b[4] == 1);
             CHECK(!memcmp(b + 67, callback, sizeof callback - 1));
-            if (step == WORLD_MENU) {
+            CHECK(contains_text(b, len, "add_filter|"));
+            if (step == WORLD_MENU && !observing && !filtered) {
+                static const unsigned char filter[] = "\002\0\0\0action|world_button\nbuttonClicked|_catselect_";
+                send_frame(peer, filter, sizeof filter);
+                filtered = 1;
+                step = CATEGORIES;
+            } else if (step == WORLD_MENU) {
                 static const unsigned char join[] = "\002\0\0\0action|join_request\nname|KELP";
                 static const unsigned char start[] = "\002\0\0\0action|join_request\nname|START";
                 static const unsigned char reef[] = "\002\0\0\0action|join_request\nname|REEF";
-                if (returned) send_frame(peer, reef, sizeof reef);
+                static const unsigned char create[] = "\002\0\0\0action|join_request\nname|Qa42";
+                if (returned) {
+                    if (create_world) {
+                        CHECK(contains_text(b, len, "add_heading|My Worlds:"));
+                        CHECK(contains_text(b, len, "add_floater|QA42|0|0.45|1185555199"));
+                    }
+                    send_frame(peer, reef, sizeof reef);
+                }
+                else if (create_world) send_frame(peer, create, sizeof create);
                 else if (entrant) send_frame(peer, start, sizeof start);
                 else send_frame(peer, join, sizeof join);
                 step = MAP;
@@ -187,7 +226,7 @@ int main(int argc, char **argv) {
             }
         } else if (step == MAP) {
             CHECK(len > 79 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
-            CHECK(!memcmp(b + 68, returned ? "REEF" : "KELP", 4));
+            CHECK(!memcmp(b + 68, returned ? "REEF" : (create_world ? "QA42" : "KELP"), 4));
             world_height = (uint32_t)b[76] | (uint32_t)b[77] << 8 |
                            (uint32_t)b[78] << 16 | (uint32_t)b[79] << 24;
             CHECK(world_height >= 4 && world_height < 10000);

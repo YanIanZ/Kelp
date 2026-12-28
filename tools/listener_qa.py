@@ -208,8 +208,8 @@ def run(transport):
             ticket, refresh = control_v1(root, 3, password, b"LocalTester")
             subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
             token, _ = control_v1(root, 4, refresh)
-            impaired_world(client, port, token, env)
-    print("GrowID before world selection, refresh, catalog, map, movement and re-entry passed.")
+            impaired_world(client, port, token, dict(env, KELP_QA_CREATE_WORLD="1"))
+    print("GrowID before world selection, categories, invalid names, green owned world, catalog, map, movement and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
 

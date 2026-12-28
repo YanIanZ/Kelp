@@ -44,3 +44,7 @@ after a cold restart. Repeat after changing the catalog checksum.
 ## Internal Comfort QA
 
 Before public CI or release, verify availability of the pinned Comfort revision from an approved source. Repeat regression tests if the revision changes.
+
+## World directory
+
+Verify category actions, colors and count formatting on the stock client. Persist ownership together with world contents before making permanent claims available.

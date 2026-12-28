@@ -52,7 +52,7 @@ Native QA sends a world-selection menu with the generated KELP world. The menu
 is sent after logon and again on `enter_game` when the client completes item
 initialization. `join_request` for KELP sends the Comfort map
 and local spawn in order. The independent client can assert this flow with
-`world` mode. Observer synchronization remains open.
+`world` mode. Observer rosters follow active Comfort worlds.
 
 For a remembered WebView login, control operation 3 accepts the same name and
 password as operation 2 and returns two length-prefixed tickets in order:
@@ -68,8 +68,18 @@ identity callback without disclosing the password over UDP. Whether the
 client displays the name without a saved password is an acceptance test.
 
 REEF is a separate destination. The native QA listener maps START and KELP to the same
-server-owned KELP world. Names are ASCII case insensitive. A missing,
-duplicated or unsupported name returns OnFailedToEnterWorld without spawning.
+server-owned KELP world. Names are ASCII case insensitive. A missing, duplicated or invalid name returns OnFailedToEnterWorld without spawning.
+Names contain 1–24 ASCII letters or digits and are stored uppercase.
+START, KELP and REEF are reserved. Other names create worlds on first entry.
+The first successful entrant owns the runtime listing. Rejoining with another
+account never transfers ownership. Four created worlds per account and 32
+per process are allowed. Existing destinations remain joinable at capacity.
+
+Home groups active destinations, green owned worlds and empty destinations.
+The category button opens Home, Popular Now, My Worlds and All Worlds.
+Counts are snapshots of spawned players, refreshed on each menu request.
+Ties sort alphabetically. Empty destinations are omitted from Popular Now.
+Ownership and world contents expire when the listener stops.
 
 ## Native QA observers
 
@@ -88,7 +98,7 @@ enters a world shares the reliable channel with spawn and removal. The helper
 resets both directions of its 64-slot delivery mask on ordered entry bundles.
 Slow peers skip subsequent movement at 64 queued commands and
 disconnect at the reliable update ceiling of 256. The replay motion model
-still limits updates to one tile per accepted sample. KELP and REEF maintain independent recipient masks.
+still limits updates to one tile per accepted sample. Each active world has an independent recipient mask.
 
 From Nemo run tests/kelp_qa.py with --observers and a matching Kelp target.
 One client joins KELP and the other START. Both check distinct spawn IDs,
