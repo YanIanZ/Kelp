@@ -19,7 +19,10 @@ int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
     const int logout = argc == 3 && !strcmp(argv[2], "logout");
-    const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
+    const int sustained = argc == 3 && !strcmp(argv[2], "sustained");
+    const int paired = sustained || (argc == 3 && !strcmp(argv[2], "paired"));
+    unsigned replies = 0;
+    if (sustained) alarm(15);
     const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
     const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
     struct Observation observation = {0};
@@ -207,8 +210,15 @@ int main(int argc, char **argv) {
                 }
             } else {
                 CHECK(!memcmp(owner, b + 8, 4) && !memcmp(b + 28, move + 28, 8));
-                enet_peer_disconnect(peer, 0);
-                step = CLOSING;
+                if (sustained && ++replies < 30) {
+                    // Wait two ticks before alternating between 128 and 144 px.
+                    usleep(100000);
+                    move[30] ^= 0x10;
+                    send_frame(peer, move, sizeof move);
+                } else {
+                    enet_peer_disconnect(peer, 0);
+                    step = CLOSING;
+                }
             }
         }
         enet_packet_destroy(e.packet);

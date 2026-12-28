@@ -96,11 +96,12 @@ def listener(binary, root, host, env=None):
     require(not (root / "control.sock").exists(), "stale socket")
 
 
-def concurrent_movement(client, port, tokens):
+def concurrent_movement(client, port, tokens, *, sustained=False, paced=False):
+    mode = "sustained" if sustained else "paired"
     with ExitStack() as stack:
         clients = [
             stack.enter_context(subprocess.Popen(
-                [client, port, "paired"], stdin=subprocess.PIPE,
+                [client, port, mode], stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE))
             for _ in tokens
         ]
@@ -108,6 +109,9 @@ def concurrent_movement(client, port, tokens):
             require(isinstance(token, bytes), "missing concurrent ticket")
             process.stdin.write(bytes([len(token)]) + token)
             process.stdin.flush()
+            if paced:
+                # Stagger admissions. All clients still share the movement barrier.
+                time.sleep(0.06)
         owners = []
         for process in clients:
             require(select.select([process.stdout], [], [], 5)[0], "spawn timeout")
@@ -119,7 +123,7 @@ def concurrent_movement(client, port, tokens):
             process.stdin.write(bytes([1]))
             process.stdin.close()
         for process in clients:
-            require(process.wait(timeout=6) == 0, "concurrent movement failed")
+            require(process.wait(timeout=16 if sustained else 6) == 0, "concurrent movement failed")
 
 
 def impaired_world(client, port, token, env):

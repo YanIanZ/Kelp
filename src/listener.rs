@@ -574,6 +574,17 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
         }
+        if std::env::var_os("KELP_QA_SHIELD_METRICS").is_some() {
+            let (shield, sessions) = engine.shield().snapshot_with_session_metrics();
+            eprintln!(
+                "qa shield admitted={} rejected_ip={} rejected_subnet={} rejected_global={} rejected_session={}",
+                shield.admitted_total,
+                shield.dropped_ip_rate,
+                shield.dropped_subnet_rate,
+                shield.dropped_pre_auth_shed,
+                sessions.dropped_session_rate,
+            );
+        }
         let stopped = engine.shutdown();
         if timeout(Duration::from_secs(1), child.wait()).await.is_err() {
             child.kill().await?;
