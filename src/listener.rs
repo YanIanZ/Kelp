@@ -168,6 +168,33 @@ impl Connections {
         self.native_names[i] = None;
     }
 
+    // The QA helper binds only to IPv4 loopback. Public routing must
+    // carry the verified source through IPC before enabling other addresses.
+    fn screen(
+        &self,
+        shield: &ShieldEngine,
+        action: u8,
+        slot: usize,
+        now: u64,
+    ) -> ComfortResult<()> {
+        let source = std::net::Ipv4Addr::LOCALHOST.into();
+        match action {
+            1 => shield.check_connection_admission(
+                source,
+                self.peers.iter().flatten().count(),
+                LIMIT,
+                now,
+            ),
+            3 if self.active[slot] => {
+                let peer =
+                    self.peers[slot].ok_or_else(|| ComfortError::unauthorized("unknown peer"))?;
+                shield.check_authenticated_session(peer.session()?, source, 1, now)
+            }
+            3 => shield.check_pre_auth(source, 1, now),
+            _ => Ok(()),
+        }
+    }
+
     fn event(
         &mut self,
         state: &mut EngineState,
@@ -411,7 +438,9 @@ async fn pump(
             } else {
                 None
             };
-        let result = connections.event(engine.state_mut(), action, i, &data[..n], tick);
+        let result = connections
+            .screen(engine.shield(), action, i, now)
+            .and_then(|_| connections.event(engine.state_mut(), action, i, &data[..n], tick));
         if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
             trace_budget -= 1;
             eprintln!("qa stage=authenticated_packet_rejected slot={i}");
@@ -578,6 +607,21 @@ mod tests {
             names: VecDeque::new(),
             native_names: std::array::from_fn(|_| None),
         })
+    }
+
+    #[tokio::test]
+    async fn shield_rejects_bursts_but_allows_cleanup() -> Result<()> {
+        let engine = ComfortEngine::new(ComfortConfig::default())?;
+        let mut slots = connections()?;
+        let shield = engine.shield();
+        slots.screen(shield, 1, 0, 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, 0).is_err()));
+        slots.peers[0] = Some(slots.gate.connect(0)?);
+        slots.active[0] = true;
+        slots.screen(shield, 3, 0, 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, 0).is_err()));
+        slots.screen(shield, 2, 0, 0)?;
+        Ok(())
     }
 
     #[tokio::test]

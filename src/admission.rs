@@ -16,6 +16,13 @@ pub struct Peer {
     generation: u64,
 }
 
+impl Peer {
+    #[cfg(unix)]
+    pub(crate) fn session(self) -> ComfortResult<SessionId> {
+        SessionId::new(self.generation).ok_or_else(denied)
+    }
+}
+
 struct Entry {
     generation: u64,
     opened: Instant,
