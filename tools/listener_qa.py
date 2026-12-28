@@ -1,6 +1,7 @@
 """Exercise Kelp and the local ENet child from an independent client."""
 from contextlib import ExitStack, contextmanager
 import json
+import os
 from pathlib import Path
 import secrets
 import select
@@ -31,9 +32,9 @@ def request(root, op, password, name=b"LocalTester"):
 
 
 @contextmanager
-def listener(binary, root, host):
+def listener(binary, root, host, env=None):
     with subprocess.Popen([binary, "loopback", root, host],
-                          stdout=subprocess.PIPE) as process:
+                          stdout=subprocess.PIPE, env=env) as process:
         try:
             require(select.select([process.stdout], [], [], 10)[0], "startup timeout")
             status = json.loads(process.stdout.readline())
@@ -106,6 +107,15 @@ def run(transport):
             subprocess.run([client, port, "deny"], input=pending, check=True, timeout=7)
             token = request(root, 2, password, b"localtester")
             subprocess.run([client, port], input=token, check=True, timeout=7)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(secrets.token_bytes(128 * 1024))
+        env = dict(os.environ, KELP_QA_ITEMS=str(catalog))
+        with listener(binary, root, host, env) as port:
+            token = request(root, 2, password)
+            require(isinstance(token, bytes), "native ticket")
+            subprocess.run([client, port, "world"], input=token, env=env,
+                           check=True, timeout=22)
+    print("Native catalog, map, movement, exit and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
 

@@ -195,6 +195,12 @@ impl Admission {
         }
     }
 
+    pub(crate) fn leave_world(&mut self, state: &mut EngineState, peer: Peer) -> ComfortResult<()> {
+        Self::release(state, self.entry(peer)?);
+        self.entries.get_mut(&peer.slot).ok_or_else(denied)?.player = None;
+        Ok(())
+    }
+
     pub fn disconnect(&mut self, state: &mut EngineState, peer: Peer) -> ComfortResult<()> {
         self.entry(peer)?;
         let entry = self.entries.remove(&peer.slot).ok_or_else(denied)?;

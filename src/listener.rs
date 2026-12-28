@@ -232,11 +232,40 @@ impl Connections {
                 }
                 return Ok(Arc::from([]));
             }
+            if self.native_spawned[i] {
+                let (_, payload) = self.gate.receive(peer, 0, wire)?;
+                match payload {
+                    crate::protocol::Payload::Update { header, .. } if header[0] == 0 => {}
+                    crate::protocol::Payload::Text(_, text) => {
+                        let mut actions =
+                            text.lines().filter_map(|line| line.strip_prefix("action|"));
+                        return match (actions.next(), actions.next()) {
+                            (Some("quit_to_exit"), None) => {
+                                self.gate.leave_world(state, peer)?;
+                                self.native_spawned[i] = false;
+                                self.last[i] = None;
+                                Ok(crate::logon::world_menu(state.players.len()).into())
+                            }
+                            (Some("quit"), None) => {
+                                Err(ComfortError::unauthorized("peer requested disconnect"))
+                            }
+                            _ => Ok(Arc::from([])),
+                        };
+                    }
+                    _ => return Ok(Arc::from([])),
+                }
+            }
             // Keep one authoritative movement per simulation step.
             if self.last[i] == Some(tick) {
                 return Ok(Arc::from([]));
             }
-            let id = self.gate.movement(state, peer, 0, wire)?;
+            let id = match self.gate.movement(state, peer, 0, wire) {
+                Ok(id) => id,
+                Err(error) if self.native_spawned[i] && error.kind() == ErrorKind::Validation => {
+                    return Ok(Arc::from([]));
+                }
+                Err(error) => return Err(error),
+            };
             self.last[i] = Some(tick);
             id
         } else {
@@ -363,6 +392,10 @@ async fn pump(
                 None
             };
         let result = connections.event(engine.state_mut(), action, i, &data[..n], tick);
+        if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
+            trace_budget -= 1;
+            eprintln!("qa stage=authenticated_packet_rejected slot={i}");
+        }
         if let Some(stage) = native_stage.filter(|_| trace_budget > 0) {
             trace_budget -= 1;
             eprintln!("qa stage={stage} slot={i}");
@@ -539,7 +572,8 @@ mod tests {
             let (verified, reply) = rx.recv().await.unwrap();
             assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
         };
-        let (outcome, ()) = timeout(DEADLINE, async {
+        // Match the control socket budget, including password verification.
+        let (outcome, ()) = timeout(Duration::from_secs(10), async {
             tokio::join!(request(&mut b, &root, &tx, &worker, &mut refresh), deliver)
         })
         .await?;

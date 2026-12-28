@@ -21,3 +21,14 @@
 - Stable authoritative gameplay and transaction telemetry are prerequisites for production moderation and comparable capacity tests.
 
 See [release blockers](docs/BLOCKERS.md) for the evidence required at each boundary.
+
+## Single-world QA lifecycle
+
+After ticket redemption, a native peer can select KELP or its START alias.
+Comfort owns the player and interest index. The listener publishes membership
+only after constructing the entry bundle. A unique `quit_to_exit` action
+removes the player from both structures and resets movement throttling while
+retaining the authenticated peer. A later join spawns through Comfort again.
+The observer view diffs membership after each event and expiration. Its
+64-bit recipient mask applies only to this single world. Multi-world routing
+requires partitioning recipients by authoritative world before enabling it.

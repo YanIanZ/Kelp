@@ -16,3 +16,14 @@ PR #1 established offline migration discovery. PR #2 extends it with private UDP
 | M9 Infrastructure | TLS and HTTP controls, private administration and upstream origin filtering tested. |
 | M10 Performance | Comparable measurements for verified active populations from 100 through 20,000. |
 | M11 Release | Full validation, recovery, security review, operating docs and owner approval before release. |
+
+## Reconciliation for 0.2.0-alpha
+
+Main 3645949 → PR #2 2cc2e3b → PR #3 ffcd159 → local observer work d98f538.
+Both PR heads had successful CI. Local work requires separate validation.
+Comfort main 1792ba9 (PR #32) is a candidate. Keep 14b1526 until comparable
+regression results and review evidence are available.
+
+Next gates include multi-world recipient isolation, loss and replay during
+re-entry, helper confinement, versioned Nemo IPC with logout, and fresh
+PostgreSQL recovery. Keep the 100-session tier gated on correctness.

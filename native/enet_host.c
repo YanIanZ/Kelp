@@ -80,10 +80,18 @@ static int deliver_observers(ENetHost *host, unsigned count) {
     return 0;
 }
 
+// ENet retains a packet until all fragments are acknowledged or discarded.
+// Static storage outlives serve() during enet_host_destroy().
+static unsigned char catalog_pending[PEER_LIMIT];
+
+static void ENET_CALLBACK catalog_released(ENetPacket *packet) {
+    unsigned char *pending = packet->userData;
+    *pending = 0;
+}
+
 static int serve(ENetHost *host) {
     unsigned char port[2] = {host->address.port, host->address.port >> 8};
     if (fwrite(port, 1, 2, stdout) != 2) return 1;
-    unsigned char catalog_pending[PEER_LIMIT] = {0};
     for (;;) {
         ENetEvent event = {0};
         int rc = enet_host_service(host, &event, 10);
@@ -151,6 +159,8 @@ static int serve(ENetHost *host) {
                     return 1;
                 }
                 catalog_pending[peer->incomingPeerID] = 1;
+                out->userData = &catalog_pending[peer->incomingPeerID];
+                out->freeCallback = catalog_released;
             }
             // enet_peer_send also checks this limit. Raise it only for this send;
             // inbound fragment reassembly always runs with PACKET_LIMIT.

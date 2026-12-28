@@ -25,3 +25,15 @@ Report concerns privately to the maintainer through repository security advisori
 ## PR #2 local listener
 
 The private account directory and Unix socket trust the operator identity. The helper exchanges bounded frames over inherited pipes and binds IPv4 loopback. It rejects root and mismatched effective identities, disables core dumps and limits open descriptors. The helper still shares the operator UID and filesystem permissions. Public exposure requires OS-enforced separation from account files and verified protected credential exchange. Single-use UDP tickets are visible to observers of the plaintext transport until redeemed or expired.
+
+## Loopback transport limits
+
+The ENet catalog exception to the 64-command input backpressure check ends
+when ENet releases the fragmented packet. The exception still applies during
+transfer. The same-user helper is not a filesystem sandbox. A separate OS
+identity or equivalent isolation and independent denial-of-access tests are
+required before exposure. The reference ENet fork also produces a packed
+member alignment warning in protocol.c during local builds.
+
+Debug builds optimize Argon2 while retaining the same password parameters.
+The ten-second control deadline and four-second helper deadline remain distinct.

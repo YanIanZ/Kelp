@@ -12,3 +12,8 @@ Bound local password workers across request timeouts and added Clippy to PR vali
 Hardened native helper startup, IPC replies and per-peer send backpressure. Synced QA account directory metadata and covered concurrent registration.
 
 Extended local ENet QA to verify two simultaneously authenticated clients with distinct server-assigned player IDs and movement responses.
+
+Extended native loopback QA with movement, authenticated world exit and
+re-entry, and a generated fragmented catalog. Restored normal queue checks
+after ENet releases a catalog. Updated admission QA to issue game tickets
+before opening gameplay connections.

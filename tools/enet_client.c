@@ -66,12 +66,14 @@ int main(int argc, char **argv) {
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);
 
-    enum { CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MAP, AVATAR, CLOSING } step = CONNECTING;
+    enum { CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
     move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
     unsigned char owner[4] = {0};
+    uint32_t world_height = 0;
+    int returned = 0;
     for (;;) {
         ENetEvent e;
         int rc = enet_host_service(host, &e, 10);
@@ -139,8 +141,11 @@ int main(int argc, char **argv) {
                 step = CLOSING;
             }
         } else if (step == MAP) {
-            CHECK(len > 72 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
+            CHECK(len > 79 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
             CHECK(!memcmp(b + 68, "KELP", 4));
+            world_height = (uint32_t)b[76] | (uint32_t)b[77] << 8 |
+                           (uint32_t)b[78] << 16 | (uint32_t)b[79] << 24;
+            CHECK(world_height >= 4 && world_height < 10000);
             step = AVATAR;
         } else if (step == AVATAR && observing) {
             observe_frame(&observation, peer, b, len, entrant);
@@ -148,8 +153,23 @@ int main(int argc, char **argv) {
                 observation.moved = 2;
         } else if (step == AVATAR) {
             CHECK(len > 74 && b[0] == 4 && b[4] == 1 && !memcmp(b + 67, "OnSpawn", 7));
-            enet_peer_disconnect(peer, 0);
-            step = CLOSING;
+            if (returned) {
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            } else {
+                float x = 136.f, y = (world_height - 3) * 32.f;
+                memcpy(move + 28, &x, sizeof x);
+                memcpy(move + 32, &y, sizeof y);
+                send_frame(peer, move, sizeof move);
+                step = NATIVE_MOVEMENT;
+            }
+        } else if (step == NATIVE_MOVEMENT) {
+            CHECK(len == 61 && b[0] == 4 && !b[4]);
+            CHECK(memcmp(b + 8, move + 8, 4) && !memcmp(b + 28, move + 28, 8));
+            static const unsigned char leave[] = "\002\0\0\0action|quit_to_exit";
+            send_frame(peer, leave, sizeof leave);
+            returned = 1;
+            step = WORLD_MENU;
         } else if (step == IDENTITY) {
             static const char callback[] = "SetHasGrowID";
             CHECK(len >= 67 + sizeof callback - 1 + 6);
