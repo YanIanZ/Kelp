@@ -98,23 +98,43 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
     packet
 }
 
-pub(crate) fn qa_destination(text: &str) -> bool {
+pub(crate) fn qa_destination(text: &str) -> Option<&'static str> {
     let mut names = text.lines().filter_map(|line| line.strip_prefix("name|"));
-    names
-        .next()
-        .is_some_and(|name| name.eq_ignore_ascii_case("KELP") || name.eq_ignore_ascii_case("START"))
-        && names.next().is_none()
+    let name = names.next()?;
+    if names.next().is_some()
+        || text
+            .lines()
+            .filter(|line| line.starts_with("action|"))
+            .count()
+            != 1
+    {
+        return None;
+    }
+    if name.eq_ignore_ascii_case("START") || name.eq_ignore_ascii_case("KELP") {
+        Some("KELP")
+    } else if name.eq_ignore_ascii_case("REEF") {
+        Some("REEF")
+    } else {
+        None
+    }
 }
 
 pub(crate) fn failed_entry() -> Vec<u8> {
     variant(&[Argument::Text("OnFailedToEnterWorld")])
 }
 
-pub(crate) fn world_menu(online: usize) -> Vec<u8> {
+pub(crate) fn world_menu(state: &comfort::prelude::EngineState) -> Vec<u8> {
+    let online = |name: &str| {
+        state
+            .players
+            .values()
+            .filter(|p| p.world_id.as_str() == name)
+            .count()
+    };
     variant(&[
         Argument::Text("OnRequestWorldSelectMenu"),
         Argument::Text(&format!(
-            "add_filter|\nadd_heading|Worlds<ROW2>|\nadd_floater|KELP|KELP|{online}|0.5|3529161471\n"
+            "add_filter|\nadd_heading|Worlds<ROW2>|\nadd_floater|KELP|KELP|{}|0.5|3529161471\nadd_floater|REEF|REEF|{}|0.5|3529161471\n", online("KELP"), online("REEF")
         )),
         Argument::Signed(0),
     ])
@@ -152,7 +172,7 @@ pub(crate) fn world_entry(
         .checked_mul(height)
         .filter(|count| *count <= 65_536)
         .ok_or_else(|| ComfortError::limit_exceeded("QA world tile count"))?;
-    let name = "KELP";
+    let name = world.id.as_str();
     let mut map = vec![0; 60];
     map[0] = 4;
     map[4] = 4;
@@ -209,12 +229,13 @@ mod tests {
     #[test]
     fn accepted_qa_destinations_are_unambiguous() {
         for name in ["KELP", "START", "kelp", "Start"] {
-            assert!(super::qa_destination(&format!(
-                "action|join_request\nname|{name}\nflag|0"
-            )));
+            assert!(
+                super::qa_destination(&format!("action|join_request\nname|{name}\nflag|0"))
+                    .is_some()
+            );
         }
         for invalid in ["", "name|", "name|OTHER", "name|KELP\nname|START"] {
-            assert!(!super::qa_destination(invalid));
+            assert!(super::qa_destination(invalid).is_none());
         }
         assert!(super::failed_entry()[67..].starts_with(b"OnFailedToEnterWorld"));
     }

@@ -1,12 +1,17 @@
-//! Native QA has exactly one world. Player membership is authoritative in Rust.
+//! Each configured world has an independent authoritative roster.
 use super::{Connections, LIMIT};
 use comfort::prelude::*;
 
+#[derive(Default)]
 pub(super) struct View {
+    rosters: [Roster; 2],
+}
+
+struct Roster {
     ids: [Option<PlayerId>; LIMIT],
 }
 
-impl Default for View {
+impl Default for Roster {
     fn default() -> Self {
         Self { ids: [None; LIMIT] }
     }
@@ -41,6 +46,25 @@ impl View {
         slot: usize,
         response: &[u8],
     ) -> Frames {
+        let mut out = Frames::default();
+        for (world, roster) in ["KELP", "REEF"].into_iter().zip(&mut self.rosters) {
+            let frames = roster.update(world, peers, state, slot, response);
+            out.count += frames.count;
+            out.bytes.extend(frames.bytes);
+        }
+        out
+    }
+}
+
+impl Roster {
+    fn update(
+        &mut self,
+        world: &str,
+        peers: &Connections,
+        state: &EngineState,
+        slot: usize,
+        response: &[u8],
+    ) -> Frames {
         let mut slots = [None; LIMIT];
         let mut members = 0u64;
         for (i, entry) in slots.iter_mut().enumerate() {
@@ -50,7 +74,11 @@ impl View {
             let Some(id) = peers.peers[i].and_then(|peer| peers.gate.player_id(peer)) else {
                 continue;
             };
-            if state.players.contains_key(&id) {
+            if state
+                .players
+                .get(&id)
+                .is_some_and(|p| p.world_id.as_str() == world)
+            {
                 *entry = Some(id);
                 members |= 1 << i;
             }

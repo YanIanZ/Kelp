@@ -205,13 +205,13 @@ impl Connections {
                 let (_, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
                     if text.lines().any(|line| line == "action|enter_game") {
-                        return Ok(crate::logon::world_menu(state.players.len()).into());
+                        return Ok(crate::logon::world_menu(state).into());
                     }
                     if text.lines().any(|line| line == "action|join_request") {
-                        if !crate::logon::qa_destination(text) {
+                        let Some(destination) = crate::logon::qa_destination(text) else {
                             return Ok(crate::logon::failed_entry().into());
-                        }
-                        let world_id = WorldId::parse("KELP")?;
+                        };
+                        let world_id = WorldId::parse(destination)?;
                         let world = state.try_ensure_world(world_id.clone())?;
                         let floor = world.height_tiles().saturating_sub(1);
                         let bedrock = ItemId::new(8)
@@ -264,7 +264,7 @@ impl Connections {
                                 self.gate.leave_world(state, peer)?;
                                 self.native_spawned[i] = false;
                                 self.last[i] = None;
-                                Ok(crate::logon::world_menu(state.players.len()).into())
+                                Ok(crate::logon::world_menu(state).into())
                             }
                             (Some("quit"), None) => {
                                 Err(ComfortError::unauthorized("peer requested disconnect"))
@@ -300,7 +300,7 @@ impl Connections {
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 self.native_names[i] = Some(name);
                 state.try_ensure_world(WorldId::parse("KELP")?)?;
-                let menu = crate::logon::world_menu(state.players.len());
+                let menu = crate::logon::world_menu(state);
                 return Ok(crate::logon::ordered_packets(&[response, &menu]).into());
             }
             let id = self
@@ -575,6 +575,64 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
 mod tests {
     use super::*;
 
+    fn connections() -> Result<Connections> {
+        Ok(Connections {
+            gate: Admission::new(LIMIT, 228)?,
+            peers: [None; LIMIT],
+            active: [false; LIMIT],
+            last: [None; LIMIT],
+            native_logon: None,
+            catalog: None,
+            catalog_sent: [false; LIMIT],
+            native_spawned: [false; LIMIT],
+            names: VecDeque::new(),
+            native_names: std::array::from_fn(|_| None),
+        })
+    }
+
+    #[tokio::test]
+    async fn world_visibility() -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let mut slots = connections()?;
+        slots.native_logon = Some(crate::logon::acceptance(228, 0).into());
+        let mut view = observers::View::default();
+        for (i, world) in ["KELP", "REEF", "START"].into_iter().enumerate() {
+            let id = AccountId::new(i as u64 + 1).unwrap();
+            let name = format!("test{i}");
+            let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
+            slots.names.push_back((id, name));
+            slots.event(state, 1, i, &[], 0)?;
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(token.expose_bytes());
+            slots.event(state, 3, i, &wire, 0)?;
+            let mut join = b"\x02\0\0\0action|join_request\nname|".to_vec();
+            join.extend(world.as_bytes());
+            let response = slots.event(state, 3, i, &join, 1)?;
+            let frames = view.update(&slots, state, i, &response);
+            assert_eq!(frames.count, if i == 2 { 2 } else { 0 });
+            let mut bytes = frames.bytes.as_slice();
+            while !bytes.is_empty() {
+                let recipients = u64::from_le_bytes(bytes[..8].try_into()?);
+                assert!(matches!(recipients, 1 | 4));
+                let len = u16::from_le_bytes(bytes[8..10].try_into()?) as usize;
+                bytes = &bytes[10 + len..];
+            }
+        }
+        let mut movement = [0; 61];
+        movement[0] = 4;
+        let frames = view.update(&slots, state, 0, &movement);
+        assert_eq!(frames.count, 1);
+        assert_eq!(&frames.bytes[..8], &4u64.to_le_bytes());
+        assert_eq!(view.update(&slots, state, 1, &movement).count, 0);
+        slots.event(state, 3, 0, b"\x02\0\0\0action|quit_to_exit", 2)?;
+        let frames = view.update(&slots, state, 0, &[]);
+        assert_eq!(frames.count, 1);
+        assert_eq!(&frames.bytes[..8], &4u64.to_le_bytes());
+        assert_eq!(state.players.len(), 2);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn control_to_world() -> Result<()> {
         let parent = std::env::temp_dir().canonicalize()?;
@@ -588,18 +646,7 @@ mod tests {
         accounts::initialize(&root)?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
-        let mut slots = Connections {
-            gate: Admission::new(LIMIT, 228)?,
-            peers: [None; LIMIT],
-            active: [false; LIMIT],
-            last: [None; LIMIT],
-            native_logon: None,
-            catalog: None,
-            catalog_sent: [false; LIMIT],
-            native_spawned: [false; LIMIT],
-            names: VecDeque::new(),
-            native_names: std::array::from_fn(|_| None),
-        };
+        let mut slots = connections()?;
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));
         let mut refresh = Sessions::new(LIMIT)?;

@@ -105,7 +105,9 @@ int main(int argc, char **argv) {
             if (step == WORLD_MENU) {
                 static const unsigned char join[] = "\002\0\0\0action|join_request\nname|KELP";
                 static const unsigned char start[] = "\002\0\0\0action|join_request\nname|START";
-                if (entrant) send_frame(peer, start, sizeof start);
+                static const unsigned char reef[] = "\002\0\0\0action|join_request\nname|REEF";
+                if (returned) send_frame(peer, reef, sizeof reef);
+                else if (entrant) send_frame(peer, start, sizeof start);
                 else send_frame(peer, join, sizeof join);
                 step = IDENTITY;
             } else if (catalog) {
@@ -143,7 +145,7 @@ int main(int argc, char **argv) {
             }
         } else if (step == MAP) {
             CHECK(len > 79 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
-            CHECK(!memcmp(b + 68, "KELP", 4));
+            CHECK(!memcmp(b + 68, returned ? "REEF" : "KELP", 4));
             world_height = (uint32_t)b[76] | (uint32_t)b[77] << 8 |
                            (uint32_t)b[78] << 16 | (uint32_t)b[79] << 24;
             CHECK(world_height >= 4 && world_height < 10000);
