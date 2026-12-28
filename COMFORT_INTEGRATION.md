@@ -1,5 +1,5 @@
 # Framework assessment
-Use public Comfort main revision 14b1526. Local candidate branches contain additional changes. Recheck against the lockfile before enabling any adapter.
+Use public Comfort main revision 1792ba9. Local candidate branches contain additional changes. Recheck against the lockfile before enabling any adapter.
 
 | Source | Contract | Kelp decision |
 |---|---|---|

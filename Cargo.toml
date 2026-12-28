@@ -9,7 +9,7 @@ license-file = "LICENSE"
 publish = false
 
 [dependencies]
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "14b15264301b8e79d8c22a4cdcb5ae3de5be501f", default-features = false, features = ["minimal"] }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "1792ba9da7a2272ca5f1b455194c168d6529ed8c", default-features = false, features = ["minimal"] }
 tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync", "process", "net", "time", "io-util"] }
 
 # Exercise real password parameters within local IPC deadlines in debug QA.
