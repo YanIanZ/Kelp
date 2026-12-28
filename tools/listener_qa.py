@@ -31,6 +31,50 @@ def request(root, op, password, name=b"LocalTester"):
         return token
 
 
+def control_v1(root, op, secret, name=b""):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+        stream.settimeout(12)
+        stream.connect(str(root / "control.sock"))
+        stream.sendall(bytes([255, 1, op, len(name), len(secret)]) + name + secret)
+        status = stream.recv(1)
+        require(status, "missing control response")
+        if status == bytes([0]) or op == 5:
+            return status[0]
+
+        def token(header):
+            require(header and 1 <= header[0] <= 128, "bad token length")
+            value = stream.recv(header[0], socket.MSG_WAITALL)
+            require(len(value) == header[0], "short token")
+            return value
+
+        return token(status), token(stream.recv(1))
+
+
+def check_logout(root, client, port, password):
+    for header in (bytes([255, 2, 5]), bytes([255, 1, 5, 0, 129]), bytes([5, 0, 1])):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+            stream.settimeout(3)
+            stream.connect(str(root / "control.sock"))
+            stream.sendall(header)
+            require(stream.recv(1) == bytes([0]), "invalid control header accepted")
+    name = b"LocalTester"
+    _, refresh = control_v1(root, 3, password, name)
+    pending, current = control_v1(root, 4, refresh)
+    require(control_v1(root, 4, refresh) == 0, "refresh replay")
+    require(control_v1(root, 5, current) == 1, "pending logout")
+    require(control_v1(root, 4, current) == 0, "refresh after logout")
+    require(control_v1(root, 5, current) == 0, "logout replay")
+    subprocess.run([client, port, "deny"], input=pending, check=True, timeout=7)
+    ticket, refresh = control_v1(root, 3, password, name)
+    with subprocess.Popen([client, port, "logout"], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as active:
+        active.stdin.write(ticket)
+        active.stdin.close()
+        require(active.stdout.readline() == b"spawned\n", "logout client did not spawn")
+        require(control_v1(root, 5, refresh) == 1, "active logout")
+        require(active.wait(timeout=6) == 0, "peer not disconnected")
+
+
 @contextmanager
 def listener(binary, root, host, env=None):
     with subprocess.Popen([binary, "loopback", root, host],
@@ -102,6 +146,7 @@ def run(transport):
                 request(root, 2, password),
                 request(root, 2, password, second),
             ])
+            check_logout(root, client, port, password)
             pending = request(root, 2, password)
         with listener(binary, root, host) as port:
             subprocess.run([client, port, "deny"], input=pending, check=True, timeout=7)

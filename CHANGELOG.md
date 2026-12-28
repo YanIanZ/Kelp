@@ -17,3 +17,6 @@ Extended native loopback QA with movement, authenticated world exit and
 re-entry, and a generated fragmented catalog. Restored normal queue checks
 after ENet releases a catalog. Updated admission QA to issue game tickets
 before opening gameplay connections.
+
+Added private control v1 with account-wide logout by current refresh token.
+The existing Nemo request format remains compatible for operations 1–4.

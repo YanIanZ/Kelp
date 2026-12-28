@@ -59,6 +59,11 @@ impl Admission {
     }
 
     #[cfg(unix)]
+    pub(crate) fn revoke_account(&mut self, id: AccountId) {
+        self.sessions.revoke_account(id);
+    }
+
+    #[cfg(unix)]
     pub(crate) fn local_ticket(
         &mut self,
         verified: crate::listener::Verified,

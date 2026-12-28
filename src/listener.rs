@@ -33,7 +33,10 @@ impl Verified {
         self.0
     }
 }
-type Login = (Verified, oneshot::Sender<Option<SecretValue>>);
+enum Control {
+    Login(Verified, oneshot::Sender<Option<SecretValue>>),
+    Logout(AccountId, oneshot::Sender<()>),
+}
 
 async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()> {
     let bytes = token.expose_bytes();
@@ -42,9 +45,9 @@ async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()
     Ok(())
 }
 
-async fn game_ticket(tx: &mpsc::Sender<Login>, verified: Verified) -> Result<SecretValue> {
+async fn game_ticket(tx: &mpsc::Sender<Control>, verified: Verified) -> Result<SecretValue> {
     let (send, recv) = oneshot::channel();
-    tx.send((verified, send))
+    tx.send(Control::Login(verified, send))
         .await
         .map_err(|_| "listener stopped")?;
     Ok(recv.await?.ok_or("login rejected")?)
@@ -55,18 +58,35 @@ async fn game_ticket(tx: &mpsc::Sender<Login>, verified: Verified) -> Result<Sec
 async fn request(
     socket: &mut UnixStream,
     root: &Path,
-    tx: &mpsc::Sender<Login>,
+    tx: &mpsc::Sender<Control>,
     worker: &Arc<Semaphore>,
     refresh: &mut Sessions,
 ) -> Result<()> {
     let mut header = [0; 3];
     socket.read_exact(&mut header).await?;
+    let versioned = header[0] == 0xff;
+    if versioned {
+        if header[1] != 1 {
+            return Err("unsupported control version".into());
+        }
+        header[0] = header[2];
+        socket.read_exact(&mut header[1..]).await?;
+    }
     let [op, n, p] = header;
-    if op == 4 && n == 0 && (1..=128).contains(&p) {
+    if (op == 4 || (versioned && op == 5)) && n == 0 && (1..=128).contains(&p) {
         let mut bytes = vec![0; p as usize];
         socket.read_exact(&mut bytes).await?;
         let old = SecretValue::new(bytes);
         let id = refresh.authorize(&old, Permission::GameplayConnect)?;
+        if op == 5 {
+            let (reply, done) = oneshot::channel();
+            let permit = tx.reserve().await.map_err(|_| "listener stopped")?;
+            refresh.revoke_account(id);
+            permit.send(Control::Logout(id, reply));
+            done.await?;
+            socket.write_u8(1).await?;
+            return Ok(());
+        }
         let rotated = refresh.reconnect(&old)?;
         let root = root.to_owned();
         let name = tokio::task::spawn_blocking(move || accounts::account_name(&root, id)).await??;
@@ -115,7 +135,7 @@ async fn request(
     Ok(())
 }
 
-async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Login>) -> Result<()> {
+async fn control(listener: UnixListener, root: &Path, tx: mpsc::Sender<Control>) -> Result<()> {
     let worker = Arc::new(Semaphore::new(1));
     let mut refresh = Sessions::new(LIMIT)?;
     loop {
@@ -306,7 +326,7 @@ async fn pump(
     connections: &mut Connections,
     mut input: ChildStdout,
     mut output: ChildStdin,
-    mut rx: mpsc::Receiver<Login>,
+    mut rx: mpsc::Receiver<Control>,
 ) -> Result<()> {
     let port = timeout(DEADLINE, input.read_u16_le()).await??;
     if port == 0 {
@@ -335,8 +355,15 @@ async fn pump(
         }
         timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
         let mut changed = false;
-        if let Ok((verified, reply)) = rx.try_recv() {
-            if !reply.is_closed() {
+        let mut logged_out = None;
+        match rx.try_recv() {
+            Ok(Control::Logout(id, reply)) => {
+                connections.gate.revoke_account(id);
+                connections.names.retain(|(key, _)| *key != id);
+                changed = true;
+                logged_out = Some(reply);
+            }
+            Ok(Control::Login(verified, reply)) if !reply.is_closed() => {
                 changed = true;
                 let id = verified.id();
                 let name = verified.1.clone();
@@ -350,6 +377,7 @@ async fn pump(
                 }
                 let _ = reply.send(ticket);
             }
+            _ => {}
         }
         let now = start.elapsed().as_millis() as u64;
         let mut closed = 0u64;
@@ -360,6 +388,9 @@ async fn pump(
                     closed |= 1u64 << index;
                 }
             }
+        }
+        if let Some(reply) = logged_out {
+            let _ = reply.send(());
         }
         if now >= next {
             engine.step_tick(now)?;
@@ -569,7 +600,9 @@ mod tests {
         assert!(rx.try_recv().is_err());
         a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
         let deliver = async {
-            let (verified, reply) = rx.recv().await.unwrap();
+            let Some(Control::Login(verified, reply)) = rx.recv().await else {
+                panic!("expected login")
+            };
             assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
         };
         // Match the control socket budget, including password verification.

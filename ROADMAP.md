@@ -25,5 +25,5 @@ Comfort main 1792ba9 (PR #32) is a candidate. Keep 14b1526 until comparable
 regression results and review evidence are available.
 
 Next gates include multi-world recipient isolation, loss and replay during
-re-entry, helper confinement, versioned Nemo IPC with logout, and fresh
+re-entry, helper confinement, Nemo adoption of control v1 logout, and fresh
 PostgreSQL recovery. Keep the 100-session tier gated on correctness.

@@ -92,3 +92,20 @@ From Nemo run tests/kelp_qa.py with --observers and a matching Kelp target.
 One client joins KELP and the other START. Both check distinct spawn IDs,
 the entrant sends a sample and the observer checks the server-assigned ID,
 position and departure. This is packet evidence only.
+
+## Private control v1
+
+Prefix the existing control request with two bytes `ff 01` (hex).
+The remaining header is three unsigned bytes for operation, name length,
+and secret length, followed by name then secret. Operations 1–4 retain
+their original responses. A name is at most 20 bytes and a secret at most
+128. The largest response contains two length-prefixed 128-byte tokens.
+Unsupported versions fail closed. Existing unprefixed Nemo clients can
+still use operations 1–4.
+
+Operation 5 is v1 only. Send a zero name length and the current refresh
+token. A one-byte success (1) acknowledges account-wide refresh and
+game credential revocation and removal of expired players from Comfort.
+Transport notification follows asynchronously. Replays fail (0).
+A lost response leaves the caller uncertain. Discard browser credentials
+and require fresh authentication. No public logout route is added here.

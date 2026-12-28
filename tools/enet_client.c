@@ -18,6 +18,7 @@ static void send_frame(ENetPeer *peer, const unsigned char *bytes, size_t n) {
 int main(int argc, char **argv) {
     alarm(5);
     const int deny = argc == 3 && strcmp(argv[2], "deny") == 0;
+    const int logout = argc == 3 && !strcmp(argv[2], "logout");
     const int paired = argc == 3 && strcmp(argv[2], "paired") == 0;
     const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
     const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
@@ -26,7 +27,7 @@ int main(int argc, char **argv) {
     const int catalog = world || (argc == 3 && strcmp(argv[2], "catalog") == 0);
     const int native_logon = catalog || (argc == 3 && strcmp(argv[2], "logon") == 0);
     if (catalog) alarm(20);
-    CHECK(argc == 2 || deny || paired || native_logon);
+    CHECK(argc == 2 || deny || paired || logout || native_logon);
     char *end;
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
@@ -194,8 +195,14 @@ int main(int argc, char **argv) {
                     CHECK(fwrite(owner, 1, sizeof owner, stdout) == sizeof owner);
                     CHECK(fflush(stdout) == 0 && getchar() == 1);
                 }
-                send_frame(peer, move, sizeof move);
-                step = MOVED;
+                if (logout) {
+                    puts("spawned");
+                    fflush(stdout);
+                    step = CLOSING; // Only the server may initiate this disconnect.
+                } else {
+                    send_frame(peer, move, sizeof move);
+                    step = MOVED;
+                }
             } else {
                 CHECK(!memcmp(owner, b + 8, 4) && !memcmp(b + 28, move + 28, 8));
                 enet_peer_disconnect(peer, 0);

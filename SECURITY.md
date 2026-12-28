@@ -37,3 +37,10 @@ member alignment warning in protocol.c during local builds.
 
 Debug builds optimize Argon2 while retaining the same password parameters.
 The ten-second control deadline and four-second helper deadline remain distinct.
+
+## Logout scope
+
+Only the current refresh token authorizes control v1 logout. Kelp queues
+revocation on the same bounded channel that issues tickets. The runtime
+invalidates pending and active grants before acknowledging cleanup.
+Nemo still needs to adopt v1 and enforce browser logout protections.
