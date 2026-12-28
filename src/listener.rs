@@ -512,7 +512,28 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let listener = UnixListener::bind(&path)?;
     let bound = std::fs::symlink_metadata(&path)?;
     let result = async {
-        let mut command = Command::new(host.canonicalize()?);
+        let host = host.canonicalize()?;
+        #[cfg(target_os = "macos")]
+        let mut command = {
+            let mut cmd = Command::new("/usr/bin/sandbox-exec");
+            let root = root.canonicalize()?;
+            cmd.arg("-D")
+                .arg(format!(
+                    "HOST={}",
+                    host.to_str().ok_or("invalid helper path")?
+                ))
+                .arg("-D")
+                .arg(format!(
+                    "ACCOUNTS={}",
+                    root.to_str().ok_or("invalid account path")?
+                ))
+                .arg("-p")
+                .arg(include_str!("../native/helper.sb"))
+                .arg(&host);
+            cmd
+        };
+        #[cfg(not(target_os = "macos"))]
+        let mut command = Command::new(host);
         if port != 0 {
             command.arg(port.to_string());
         }
