@@ -55,3 +55,5 @@ Fixed the misplaced player count in world selection. Added filter buttons, ranke
 
 Added repeatable rolling terrain, layered stone, soil and caves. Players
 spawn separately near the center and use the current terrain on re-entry.
+
+Internal QA advanced to Comfort security/1.4-internal revision 418e75e.

@@ -1,5 +1,5 @@
 # Framework assessment
-Internal QA uses security/1.4-internal at c63b015b7bffbd0d0045d15755e833cc04e92930.
+Internal QA uses security/1.4-internal at 418e75ed4737acd5c3f8c304ab103724640cbf5a.
 Use the same source for Nemo. On a new machine with a trusted local clone
 containing the commit, point Git at that clone for this fetch only.
 
