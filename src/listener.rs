@@ -150,6 +150,7 @@ struct Connections {
     peers: [Option<Peer>; LIMIT],
     active: [bool; LIMIT],
     last: [Option<u64>; LIMIT],
+    respawn_after: [u64; LIMIT],
     native_logon: Option<Arc<[u8]>>,
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
@@ -167,6 +168,7 @@ impl Connections {
         }
         self.active[i] = false;
         self.last[i] = None;
+        self.respawn_after[i] = 0;
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
         self.native_names[i] = None;
@@ -222,6 +224,18 @@ impl Connections {
         .into())
     }
 
+    fn leave_to_menu(
+        &mut self,
+        state: &mut EngineState,
+        i: usize,
+        peer: Peer,
+    ) -> ComfortResult<Arc<[u8]>> {
+        self.gate.leave_world(state, peer)?;
+        self.native_spawned[i] = false;
+        self.last[i] = None;
+        self.native_menu(state, i, None)
+    }
+
     fn event(
         &mut self,
         state: &mut EngineState,
@@ -274,6 +288,11 @@ impl Connections {
                             account_name,
                             x,
                             y,
+                            state
+                                .players
+                                .values()
+                                .filter(|p| p.world_id == world_id)
+                                .count(),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -296,16 +315,46 @@ impl Connections {
             if self.native_spawned[i] {
                 let (_, payload) = self.gate.receive(peer, 0, wire)?;
                 match payload {
+                    crate::protocol::Payload::Update { header, extra }
+                        if header[0] == 7 && extra.is_empty() && header[12] & 8 == 0 =>
+                    {
+                        let x = u32::from_le_bytes(header[44..48].try_into().unwrap());
+                        let y = u32::from_le_bytes(header[48..52].try_into().unwrap());
+                        if self
+                            .gate
+                            .player_id(peer)
+                            .is_some_and(|id| terrain::at_exit(state, id, x, y))
+                        {
+                            return self.leave_to_menu(state, i, peer);
+                        }
+                        return Ok(Arc::from([]));
+                    }
                     crate::protocol::Payload::Update { header, .. } if header[0] == 0 => {}
                     crate::protocol::Payload::Text(_, text) => {
                         let mut actions =
                             text.lines().filter_map(|line| line.strip_prefix("action|"));
                         return match (actions.next(), actions.next()) {
-                            (Some("quit_to_exit"), None) => {
-                                self.gate.leave_world(state, peer)?;
-                                self.native_spawned[i] = false;
-                                self.last[i] = None;
-                                self.native_menu(state, i, None)
+                            (Some("quit_to_exit"), None) => self.leave_to_menu(state, i, peer),
+                            (Some("respawn"), None) if tick >= self.respawn_after[i] => {
+                                let id = self
+                                    .gate
+                                    .player_id(peer)
+                                    .ok_or_else(|| ComfortError::not_found("player"))?;
+                                let world = &state
+                                    .players
+                                    .get(&id)
+                                    .ok_or_else(|| ComfortError::not_found("player"))?
+                                    .world_id;
+                                let Some((x, y)) = terrain::safe_position(state, world, Some(id))?
+                                else {
+                                    return Ok(Arc::from([]));
+                                };
+                                state.teleport_player(id, x, y)?;
+                                self.respawn_after[i] = tick.saturating_add(
+                                    u64::from(state.config.engine.tick_rate_hz.max(1)) * 2,
+                                );
+                                self.last[i] = Some(tick);
+                                Ok(crate::logon::reposition(id.get() as u32, x, y).into())
                             }
                             (Some("quit"), None) => {
                                 Err(ComfortError::unauthorized("peer requested disconnect"))
@@ -588,6 +637,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         peers: [None; LIMIT],
         active: [false; LIMIT],
         last: [None; LIMIT],
+        respawn_after: [0; LIMIT],
         native_logon,
         catalog: catalog.map(|catalog| catalog.packet),
         catalog_sent: [false; LIMIT],
@@ -682,6 +732,7 @@ mod tests {
             peers: [None; LIMIT],
             active: [false; LIMIT],
             last: [None; LIMIT],
+            respawn_after: [0; LIMIT],
             native_logon: None,
             catalog: None,
             catalog_sent: [false; LIMIT],
@@ -777,6 +828,19 @@ mod tests {
                     .contains("add_floater|COVE42|2|0.45|1185555199")
             );
         }
+        let respawn = b"\x02\0\0\0action|respawn";
+        let position = slots.event(state, 3, 0, respawn, 2)?;
+        assert_eq!(position.get(67..75), Some(b"OnSetPos".as_slice()));
+        let sent = view.update(&slots, state, 0, &position);
+        assert_eq!(sent.count, 1);
+        assert_eq!(&sent.bytes[..8], &4u64.to_le_bytes());
+        assert!(slots.event(state, 3, 0, respawn, 3)?.is_empty());
+        let mut forged = [0u8; 61];
+        forged[0] = 4;
+        forged[4] = 7;
+        forged[48..56].fill(255);
+        assert!(slots.event(state, 3, 0, &forged, 3)?.is_empty());
+        assert!(slots.native_spawned[0]);
         let mut movement = [0; 61];
         movement[0] = 4;
         let frames = view.update(&slots, state, 0, &movement);

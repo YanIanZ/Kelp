@@ -53,3 +53,9 @@ Verify category actions, colors and count formatting on the stock client. Persis
 
 Check foot alignment, slopes, jumping and remote movement on stock clients.
 Persist terrain revisions and validate saved positions before restoring them.
+
+## Entrance and player follow-up
+
+Check the EXIT label, activation, and respawn with a stock client.
+Persistent checkpoints, hazard damage, saved inventory and restored
+positions remain separate work.

@@ -70,6 +70,7 @@ enum Argument<'a> {
     Text(&'a str),
     Unsigned(u32),
     Signed(i32),
+    Point(f32, f32),
 }
 
 fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
@@ -85,6 +86,11 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
             Argument::Unsigned(value) => {
                 packet.push(5);
                 packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Point(x, y) => {
+                packet.push(3);
+                packet.extend_from_slice(&x.to_le_bytes());
+                packet.extend_from_slice(&y.to_le_bytes());
             }
             Argument::Signed(value) => {
                 packet.push(9);
@@ -147,6 +153,7 @@ pub(crate) fn world_entry(
     account_name: &str,
     x: f32,
     y: f32,
+    population: usize,
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
     let (width, height) = (world.width_tiles(), world.height_tiles());
@@ -174,14 +181,33 @@ pub(crate) fn world_entry(
                 .map_err(|_| ComfortError::validation("invalid world item"))?;
             map.extend_from_slice(&fg.to_le_bytes());
             map.extend_from_slice(&tile.bg_raw.to_le_bytes());
-            map.extend_from_slice(&[0; 4]);
+            if tile.fg_raw == crate::listener::terrain::EXIT {
+                map.extend_from_slice(&0x0001_0000u32.to_le_bytes());
+                map.extend_from_slice(b"\x01\x04\x00EXIT\x00");
+            } else {
+                map.extend_from_slice(&[0; 4]);
+            }
         }
     }
     map.extend_from_slice(&[0; 32]);
     let length = (map.len() - 60) as u32;
     map[56..60].copy_from_slice(&length.to_le_bytes());
     let spawn = avatar(player, account_name, x, y, true);
-    Ok(ordered_packets(&[&map, &spawn]))
+    let players = if population == 1 { "player" } else { "players" };
+    let notice=variant(&[
+        Argument::Text("OnConsoleMessage"),
+        Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
+    ]);
+    Ok(ordered_packets(&[&map, &spawn, &notice]))
+}
+
+pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {
+    let mut packet = variant(&[
+        Argument::Text("OnSetPos"),
+        Argument::Point(x * 32., y * 32. + crate::listener::terrain::Y_OFFSET),
+    ]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
 }
 
 pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {

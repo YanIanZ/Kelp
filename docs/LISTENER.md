@@ -135,3 +135,15 @@ A full or obstructed surface returns OnFailedToEnterWorld. The native
 30-pixel avatar and Comfort's 1.8-tile body share a foot position.
 Re-entry keeps current tiles but chooses a new safe landing. No saved
 position is loaded. Restart regenerates the base terrain and loses edits.
+
+## Main exit and respawn
+
+The native entry bundle sends the map, local avatar and an entry notice
+with the current population. Each new world has a passable EXIT on
+protected bedrock at the central landing. The catalog must also support
+main door 6. The map v21 tile includes its door metadata.
+
+Activate the door within 1.5 tiles to return to selection. The normal
+quit-to-exit action remains available anywhere. Respawn chooses an
+unoccupied surface near the entrance, ignores client coordinates and
+retains the current player ID. The cooldown is two simulation seconds.

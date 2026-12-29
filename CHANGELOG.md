@@ -57,3 +57,8 @@ Added repeatable rolling terrain, layered stone, soil and caves. Players
 spawn separately near the center and use the current terrain on re-entry.
 
 Internal QA advanced to Comfort security/1.4-internal revision 418e75e.
+
+## Entrance and respawn
+
+Added a main exit on a bedrock pedestal, a population notice after spawn,
+and rate-limited respawn with reliable same-world position updates.

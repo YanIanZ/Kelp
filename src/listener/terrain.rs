@@ -1,6 +1,7 @@
 //! Deterministic Kelp terrain, written only into new Comfort world instances.
 use comfort::prelude::*;
 
+pub(crate) const EXIT: u32 = 6;
 const DIRT: u32 = 2;
 const ROCK: u32 = 10;
 const BEDROCK: u32 = 8;
@@ -88,7 +89,35 @@ fn generate(world: &mut WorldInstance) -> ComfortResult<()> {
             }
         }
     }
+    let mut pedestal = bedrock;
+    pedestal.flags.0 |= TileFlags::PROTECTED.0;
+    world.set_tile(w / 2, base, pedestal)?;
+    world.set_tile(
+        w / 2,
+        base - 1,
+        TileCell {
+            fg_raw: EXIT,
+            bg_raw: 0,
+            flags: TileFlags(TileFlags::INTERACTABLE.0 | TileFlags::PROTECTED.0),
+        },
+    )?;
     Ok(())
+}
+
+pub(super) fn at_exit(state: &EngineState, player: PlayerId, x: u32, y: u32) -> bool {
+    let Some(p) = state.players.get(&player) else {
+        return false;
+    };
+    let Some(tile) = state
+        .worlds
+        .get(&p.world_id)
+        .and_then(|world| world.get_tile(x, y))
+    else {
+        return false;
+    };
+    let dx = p.body.x + p.body.width / 2. - (x as f32 + 0.5);
+    let dy = p.body.y + p.body.height - (y as f32 + 1.);
+    tile.fg_raw == EXIT && tile.flags.contains(TileFlags::INTERACTABLE) && dx * dx + dy * dy <= 2.25
 }
 
 // Comfort's default avatar collider is 0.8 by 1.8 tiles. The native rectangle
@@ -104,7 +133,18 @@ pub(super) fn landing(state: &mut EngineState, id: &WorldId) -> ComfortResult<Op
             return Err(error);
         }
     }
-    let world = &state.worlds[id];
+    safe_position(state, id, None)
+}
+
+pub(super) fn safe_position(
+    state: &EngineState,
+    id: &WorldId,
+    ignore: Option<PlayerId>,
+) -> ComfortResult<Option<(f32, f32)>> {
+    let world = state
+        .worlds
+        .get(id)
+        .ok_or_else(|| ComfortError::not_found("missing world"))?;
     let width = world.width_tiles();
     for i in 0..width {
         let x = if i % 2 == 0 {
@@ -124,9 +164,10 @@ pub(super) fn landing(state: &mut EngineState, id: &WorldId) -> ComfortResult<Op
         if world.intersects_solid(body) {
             continue;
         }
-        let occupied = state.players.values().any(|p| {
+        let occupied = state.players.iter().any(|(pid, p)| {
             let b = &p.body;
-            &p.world_id == id
+            Some(*pid) != ignore
+                && &p.world_id == id
                 && b.x < body.x + body.width
                 && body.x < b.x + b.width
                 && b.y < body.y + body.height

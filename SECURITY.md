@@ -80,3 +80,8 @@ Native terrain generation validates dimensions before populating up to
 65,536 tiles. The server chooses spawn coordinates and rejects landings
 that overlap solid tiles or existing players. Movement remains subject to
 the authenticated peer, one-tile displacement bound and Comfort collision.
+
+Door activation checks the player's current world, tile coordinates,
+interactive tile type and distance from the authoritative player body.
+Respawn accepts no destination from the client. The cooldown is per peer
+and persists across world transitions within that connection.

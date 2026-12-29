@@ -89,14 +89,14 @@ int main(int argc, char **argv) {
 
     int redirect = native_logon && getenv("KELP_QA_HANDOFF") && !strcmp(getenv("KELP_QA_HANDOFF"), "1");
     char verified[21] = {0};
-    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, RESPAWN, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
     move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
     unsigned char owner[4] = {0};
     uint32_t world_height = 0, spawn_x = 0, spawn_y = 0;
-    int returned = 0, filtered = 0;
+    int returned = 0, filtered = 0, welcomed = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
     for (;;) {
         ENetEvent e;
@@ -117,7 +117,11 @@ int main(int argc, char **argv) {
         CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
         const unsigned char *b = e.packet->data;
         size_t len = e.packet->dataLength;
-        if (step == HELLO) {
+        if (len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
+            CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
+            CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
+            welcomed = 1;
+        } else if (step == HELLO) {
             CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));
             send_frame(peer, login, off + n + 1);
             memset(login, 0, sizeof login);
@@ -225,6 +229,7 @@ int main(int argc, char **argv) {
                 step = CLOSING;
             }
         } else if (step == MAP) {
+            welcomed = 0;
             CHECK(len > 79 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
             CHECK(!memcmp(b + 68, returned ? "REEF" : (create_world ? "QA42" : "KELP"), 4));
             world_height = (uint32_t)b[76] | (uint32_t)b[77] << 8 |
@@ -233,18 +238,25 @@ int main(int argc, char **argv) {
             uint32_t width;
             memcpy(&width, b+72, 4);
             CHECK(width >= 16 && width <= 65536 && world_height <= 65536/width);
-            CHECK(len == 89 + 8 * width * world_height + 32);
+            CHECK(len == 89 + 8 * width * world_height + 8 + 32);
             unsigned soil = 0, stone = 0, pockets = 0;
-            uint32_t top = world_height;
+            uint32_t top = world_height, door_row = 0;
             for (uint32_t i=0; i<width*world_height; ++i) {
-                const unsigned char *cell = b+89+8*i;
+                const unsigned char *cell = b+89+8*i+(door_row ? 8 : 0);
+                if (cell[0] == 6) {
+                    CHECK(!door_row && i % width == width/2 && i/width > 0);
+                    CHECK(!memcmp(cell+4, "\0\0\1\0\1\4\0EXIT\0", 12));
+                    door_row = i / width;
+                    continue;
+                }
+                CHECK(cell[6] == 0);
                 if (i / width >= world_height-2) CHECK(cell[0] == 8);
                 if (cell[0] == 2) ++soil;
                 if (cell[0] == 10) ++stone;
                 if (!cell[0] && cell[2] == 14) ++pockets;
-                if (i % width == width/2 && cell[0] && top == world_height) top = i/width;
+                if (i % width == width/2 && cell[0] && top == world_height) { CHECK(cell[0] == 8); top = i/width; }
             }
-            CHECK(soil && stone && pockets && top >= 2 && top < world_height-2);
+            CHECK(door_row + 1 == top && soil && stone && pockets && top >= 2 && top < world_height-2);
             spawn_x = (width/2)*32;
             spawn_y = top*32-30;
             step = AVATAR;
@@ -270,10 +282,25 @@ int main(int argc, char **argv) {
                 step = NATIVE_MOVEMENT;
             }
         } else if (step == NATIVE_MOVEMENT) {
+            CHECK(welcomed);
             CHECK(len == 61 && b[0] == 4 && !b[4]);
             CHECK(memcmp(b + 8, move + 8, 4) && !memcmp(b + 28, move + 28, 8));
-            static const unsigned char leave[] = "\002\0\0\0action|quit_to_exit";
-            send_frame(peer, leave, sizeof leave);
+            static const unsigned char respawn[] = "\002\0\0\0action|respawn";
+            send_frame(peer, respawn, sizeof respawn);
+            memcpy(move+8, b+8, 4);
+            step = RESPAWN;
+        } else if (step == RESPAWN) {
+            CHECK(len == 85 && b[4] == 1 && !memcmp(b+67, "OnSetPos", 8));
+            CHECK(!memcmp(b+8, move+8, 4) && b[75] == 1 && b[76] == 3);
+            float x, y;
+            memcpy(&x, b+77, 4);
+            memcpy(&y, b+81, 4);
+            CHECK(x == spawn_x && y == spawn_y);
+            unsigned char door[61] = {4,0,0,0,7};
+            uint32_t tx = spawn_x/32, ty = spawn_y/32;
+            memcpy(door+48, &tx, 4);
+            memcpy(door+52, &ty, 4);
+            send_frame(peer, door, sizeof door);
             returned = 1;
             step = MENU_IDENTITY;
         } else if (step == IDENTITY || step == MENU_IDENTITY) {

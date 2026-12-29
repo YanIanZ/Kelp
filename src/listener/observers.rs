@@ -124,7 +124,10 @@ impl Roster {
                 }
             }
         }
-        if slots[slot].is_some() && response.len() == 61 && response.starts_with(&[4, 0, 0, 0, 0]) {
+        let movement = response.len() == 61 && response.starts_with(&[4, 0, 0, 0, 0]);
+        let respawn =
+            response.get(67..75) == Some(b"OnSetPos") && response.starts_with(&[4, 0, 0, 0, 1]);
+        if slots[slot].is_some() && (movement || respawn) {
             out.push(members & !(1u64 << slot), response);
         }
         out

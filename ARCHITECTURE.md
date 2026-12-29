@@ -75,3 +75,14 @@ Kelp generates tiles once per new native world through Comfort's tile API.
 Comfort owns collisions, membership and movement. Native positions use
 32 pixels per tile with a vertical offset to align avatar feet. The same
 conversion applies to local spawn, observers and authoritative movement.
+
+## Wureta world and player comparison
+
+The read-only Wureta references are src/world/world.rs, src/server/player/presence.rs,
+src/server/player/player_cmds.rs and src/server/blocks/block_doors_ports_door.rs.
+Wureta defaults to 100 by 60 tiles, randomized door placement, six bottom
+bedrock rows, a deep lava band and checkpoint-aware respawn. Both servers
+accept 1–24 ASCII alphanumeric world names. Kelp keeps 128 by 64 tiles,
+seeded caverns and a central entrance with two bottom bedrock layers.
+Kelp uses Comfort teleportation to update the player and spatial index
+together. Observer delivery is restricted to the player's world.
