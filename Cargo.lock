@@ -178,7 +178,7 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 [[package]]
 name = "comfort"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "comfort-adapter-postgres",
  "comfort-core",
@@ -192,7 +192,7 @@ dependencies = [
 [[package]]
 name = "comfort-adapter-postgres"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -208,7 +208,7 @@ dependencies = [
 [[package]]
 name = "comfort-core"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "bytes",
  "serde",
@@ -221,7 +221,7 @@ dependencies = [
 [[package]]
 name = "comfort-engine"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -238,7 +238,7 @@ dependencies = [
 [[package]]
 name = "comfort-net"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -249,7 +249,7 @@ dependencies = [
 [[package]]
 name = "comfort-protocol"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -258,7 +258,7 @@ dependencies = [
 [[package]]
 name = "comfort-security"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "argon2",
  "base64",
@@ -281,7 +281,7 @@ dependencies = [
 [[package]]
 name = "comfort-storage"
 version = "1.2.0-rc.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c#e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612#1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612"
 dependencies = [
  "base64",
  "bytes",

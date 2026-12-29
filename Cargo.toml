@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 tokio-postgres = { version = "0.7", optional = true }
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c", default-features = false, features = ["minimal"] }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612", default-features = false, features = ["minimal"] }
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

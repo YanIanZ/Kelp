@@ -166,3 +166,5 @@ prevents a start.
 A browser logout after 15 minutes ends its game session, and never a newer one. Clients
 can log in again without a form with `KELP_QA_NATIVE_RESUME=1`. The handoff uses one random
 token instead of two numbers, so the helper and the test clients have to be rebuilt.
+
+Pinned Comfort 1c00bbb, which fixes verified backups. Stored data is not affected.

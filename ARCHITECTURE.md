@@ -2,7 +2,7 @@
 
 ## Current runtime
 
-`src/main.rs` starts ComfortEngine, offers a single-frame replay, and exposes a Unix-only QA listener. Cargo pins Comfort at `e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c`. The listener uses Comfort's lifecycle, tick, spawn, motion and spatial state APIs. Kelp owns the legacy protocol adapter and maps ENet slots to authenticated sessions.
+`src/main.rs` starts ComfortEngine, offers a single-frame replay, and exposes a Unix-only QA listener. Cargo pins Comfort at `1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612`. The listener uses Comfort's lifecycle, tick, spawn, motion and spatial state APIs. Kelp owns the legacy protocol adapter and maps ENet slots to authenticated sessions.
 
 | Boundary | Implementation |
 |---|---|

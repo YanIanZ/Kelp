@@ -1,5 +1,5 @@
 # Framework assessment
-This branch uses the unreleased Comfort 1.6 runtime at e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c,
+This branch uses the unreleased Comfort 1.6 runtime at 1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612,
 published on the branch `engineering/v1.6-runtime` of `YanIanZ/Comfort`. It is not a
 release. Cargo fetches it without further setup. Read the
 [storage warning](docs/reports/COMPATIBILITY_AUDIT.md) before opening existing data.

@@ -6,7 +6,9 @@ changed in Comfort or Nemo.
 ## Comfort 1.6 development
 
 Since 2026-12-30 the pin is `e1d92ab`. Its runtime crates and PostgreSQL adapter have the
-same content as `566315e`, except for two examples, so what follows still applies.
+same content as `566315e`, except for two examples, so what follows still applies. Later that day it moved to
+`1c00bbb`, which only changes how verified backups read the log. Kelp does not use them.
+The store format is the same, and an older build of Kelp still opens it.
 
 This branch pins `566315e`, the newest commit of the local branch
 `engineering/post-1.5-development` in `comfort-next`, 41 commits after the
