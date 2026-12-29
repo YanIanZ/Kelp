@@ -43,12 +43,12 @@ failed login, since the control protocol has no reason codes.
 
 | Severity | Finding | Planned |
 |---|---|---|
-| Low | Browser refresh tokens still end 15 minutes after login. A browser logout after that no longer reaches a session that is still playing. Disconnecting or a new login does | 0.4.0, with Nemo |
+| Low | A browser logout after 15 minutes works in Kelp, but Nemo's cookie ends at the same time | [Nemo](NEMO_REQUESTS.md) |
 | Low | Auctions, offers and trades still wait within a step, see the [audit](FOUNDATION_AUDIT.md) | The market is frozen |
 | Unknown | `tools/listener_qa.py` failed once at the Store page while PostgreSQL QA was compiling. It then passed 45 times, also under load. The cause is not proven, finding 10 is a candidate | Watch |
 
 No defect was found in `permissions::access`, the account files, the packet decoder,
-the network helper or its macOS sandbox. Linux has no such sandbox.
+the network helper or its macOS sandbox. Linux has one since 2026-12-30.
 
 ## CI
 
@@ -164,3 +164,7 @@ Not measured: Linux, a remote or large database, the network under this load. Re
 the file log with
 `cargo test --release --lib storage_load -- --ignored --nocapture`, and `storage_log`
 for the size of the log.
+
+## Long run
+
+In progress when this was written. No results yet.

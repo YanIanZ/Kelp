@@ -29,14 +29,13 @@ off by default. "Manual QA" is UNVERIFIED for every row, so it has no column.
 
 ## Flags
 
-Storage, terrain and dialogs are always on since 2026-12-30.
+Storage, terrain, dialogs and rights in worlds are always on since 2026-12-30.
 
 All take the value `toolkit` unless noted.
 
 | Variable | Needs | Effect |
 |---|---|---|
 | `KELP_QA_TERRAIN=features` | | Adds strata, dungeons and islands to new worlds |
-| `KELP_QA_PERMISSIONS` | | Owners decide who builds |
 | `KELP_QA_SOCIAL` | | Chat, friends, reports |
 | `KELP_QA_MARKET` | | Auctions, offers, trades. Test credits become transferable |
 | `KELP_QA_OPERATORS` | | Comma-separated existing accounts with staff commands |

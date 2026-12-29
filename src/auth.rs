@@ -25,6 +25,12 @@ fn bearer(token: &SecretValue) -> ComfortResult<&str> {
     std::str::from_utf8(bytes).map_err(|_| invalid())
 }
 
+/// Compares secrets without telling by the time taken where they differ.
+#[cfg(unix)]
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |all, (a, b)| all | (a ^ b)) == 0
+}
+
 impl Sessions {
     /// Comfort enforces a minimum capacity of 64.
     pub fn new(capacity: usize) -> ComfortResult<Self> {

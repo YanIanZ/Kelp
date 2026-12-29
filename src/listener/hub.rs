@@ -31,13 +31,12 @@ const MAX_QUEUE: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Features {
-    pub permissions: bool,
     pub social: bool,
     pub market: bool,
 }
 impl Features {
     pub fn any(self) -> bool {
-        self.permissions || self.social || self.market
+        self.social || self.market
     }
 }
 
@@ -123,7 +122,6 @@ pub(super) struct Hub {
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
-    has_operators: bool,
     /// Recipient of a world, then world, owner and end of the offer.
     transfers: BTreeMap<AccountId, (WorldId, AccountId, u64)>,
     /// By the account that started the trade.
@@ -539,26 +537,24 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
         );
         out.push(needs(void, VOID));
     }
-    if features.permissions {
-        let fill = command(
-            "fill",
-            "Fill or clear a rectangle using your bag",
-            [
-                Argument::one_of("block", &["dirt", "rock", "air"]),
-                Argument::position("from"),
-                Argument::position("to"),
-            ],
-            |c| {
-                let block = match c.text("block")? {
-                    "dirt" => Some(2),
-                    "rock" => Some(10),
-                    _ => None,
-                };
-                Ok(Ask::Fill(block, c.position("from")?, c.position("to")?))
-            },
-        );
-        out.push(needs(fill, FILL));
-    }
+    let fill = command(
+        "fill",
+        "Fill or clear a rectangle using your bag",
+        [
+            Argument::one_of("block", &["dirt", "rock", "air"]),
+            Argument::position("from"),
+            Argument::position("to"),
+        ],
+        |c| {
+            let block = match c.text("block")? {
+                "dirt" => Some(2),
+                "rock" => Some(10),
+                _ => None,
+            };
+            Ok(Ask::Fill(block, c.position("from")?, c.position("to")?))
+        },
+    );
+    out.push(needs(fill, FILL));
     out
 }
 
@@ -571,9 +567,7 @@ impl Hub {
             [Argument::text("command").optional()],
             |c| Ok(Ask::Help(c.try_text("command").unwrap_or("").into())),
         ))?;
-        if features.permissions {
-            commands.register(world_commands())?;
-        }
+        commands.register(world_commands())?;
         if features.social {
             social_commands()
                 .into_iter()
@@ -605,7 +599,6 @@ impl Hub {
             next_purge: 0,
             groups: Groups::default(),
             permissions,
-            has_operators: false,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -620,12 +613,7 @@ impl Hub {
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
         let role = crate::base::DefId::parse(OPERATOR)?;
-        self.has_operators = true;
         self.permissions.assign_role(None, account, &role, None, 0)
-    }
-    /// Whether typed lines are read at all.
-    pub fn listens(&self) -> bool {
-        self.features.any() || self.has_operators
     }
     /// Uses the time of day, because bans outlive the process.
     pub fn banned(&self, account: AccountId, now: u64) -> bool {
@@ -701,8 +689,7 @@ impl Connections {
         if !self.hub.banned(account, now) {
             return;
         }
-        self.gate.revoke_account(account);
-        self.names.retain(|k| k.id != account);
+        self.revoke(account);
         self.hub.transfers.remove(&account);
     }
     /// Deletes moderation records past their retention, at start and then hourly.
@@ -1794,11 +1781,7 @@ mod tests {
     async fn answers_and_their_effects_wait_for_the_store() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, _, [owner, other, _]) = setup(&dir).await;
-        let options = ledger::Options {
-            enforce: true,
-            ..ledger::Options::default()
-        };
-        slots.ledger = ledger::Ledger::unreliable(options).await?;
+        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
         (slots.writers[0], slots.writers[1]) = (Some(owner), Some(other));
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
@@ -1845,11 +1828,7 @@ mod tests {
     async fn answers_follow_the_account_and_come_once() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [owner, other, _]) = setup(&dir).await;
-        let options = ledger::Options {
-            enforce: true,
-            ..ledger::Options::default()
-        };
-        slots.ledger = ledger::Ledger::unreliable(options).await?;
+        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("MINE")?;

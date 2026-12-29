@@ -95,9 +95,8 @@ def listener(binary, root, host, env=None, crash=False):
             except subprocess.TimeoutExpired:
                 process.kill()
                 raise
-    if crash:
-        (root / "control.sock").unlink()
-    require(not (root / "control.sock").exists(), "stale socket")
+    # The next start has to cope with what a crash leaves behind.
+    require(crash == (root / "control.sock").exists(), "stale socket")
 
 
 def concurrent_movement(client, port, tokens, *, sustained=False, paced=False):

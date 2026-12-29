@@ -18,8 +18,7 @@ import time
 
 from listener_qa import listener, request, require
 
-ON = {"KELP_QA_PERMISSIONS": "toolkit", "KELP_QA_SOCIAL": "toolkit",
-      "KELP_QA_MARKET": "toolkit"}
+ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit"}
 FIST, DIRT, ROCK = 18, 2, 10
 
 
@@ -489,20 +488,19 @@ def run(transport, binary):
                 [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
             require("reconciled" in report and "Transfer" in report, report)
             require(f"auction {auction}" in report, "running auction in the ledger")
-        # The same data without the new flags: worlds are open again as before, and
-        # typed lines are not interpreted.
-        plain = {k: v for k, v in env.items()
-                 if k not in ("KELP_QA_PERMISSIONS", "KELP_QA_SOCIAL", "KELP_QA_MARKET")}
+        # Without any switch owned worlds are protected all the same, and commands for
+        # them work. Chat does not, so other lines are ignored.
+        plain = {k: v for k, v in env.items() if k not in ON}
         with listener(binary, root, host, plain) as port:
             require(request(root, 2, password, b"Bravo") == 0, "ban lost without flags")
             a = connect(port, "Alpha")
             a.join("HARBOR")
-            a.edits(FIST, *spot, True)
+            a.edits(FIST, *spot, False)
+            a.ask("/world info", "belongs to Charlie", panel=True)
             lines = len(a.lines)
-            a.type("/world info")
             a.type("hello")
             a.read(0.5)
-            require(len(a.lines) == lines and not a.panels, "commands without a flag")
+            require(len(a.lines) == lines, "chat without a flag")
             a.quit()
         older = os.environ.get("KELP_QA_OLDER")
         if older and local:
@@ -514,17 +512,17 @@ def run(transport, binary):
             require((root / "ledger.wal").read_bytes() == before, "older build changed the ledger")
             (root / "control.sock").unlink(missing_ok=True)
             print("Older build refuses stored permissions without changing them.")
-        # Asking for the removed storage must not silently give another one.
-        broken = dict(env, KELP_QA_STORAGE="files")
+        # Protection cannot be switched off, not even by mistake.
+        broken = dict(env, KELP_QA_PERMISSIONS="off")
         refused = subprocess.run([binary, "loopback", root, host], env=broken, timeout=10,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        require(refused.returncode != 0 and b"KELP_QA_STORAGE" in refused.stderr, "bad flags accepted")
+        require(refused.returncode != 0 and b"KELP_QA_PERMISSIONS" in refused.stderr, "bad flags accepted")
         unknown = subprocess.run([binary, "loopback", root, host], timeout=10,
                                  env=dict(env, KELP_QA_OPERATORS="Nobody"),
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         require(unknown.returncode != 0, "operator without an account accepted")
         print(f"Restarts: rights, log, auction, friends and balances {balances} kept.")
-        print("Flags: the same data works without them.")
+        print("Without switches: owned worlds stay protected.")
 
 
 if __name__ == "__main__":

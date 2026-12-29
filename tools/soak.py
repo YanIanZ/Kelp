@@ -38,8 +38,7 @@ def main(binary, transport, minutes):
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(4096))
-        env = {"PATH": "/usr/bin:/bin", "KELP_QA_ITEMS": str(catalog), "KELP_QA_SOCIAL": "toolkit",
-               "KELP_QA_PERMISSIONS": "toolkit"}
+        env = {"PATH": "/usr/bin:/bin", "KELP_QA_ITEMS": str(catalog), "KELP_QA_SOCIAL": "toolkit"}
 
         def connect(port, name):
             token = request(root, 2, password, name.encode())

@@ -1,7 +1,9 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod arrivals;
+mod browsers;
 mod dialogs;
 mod generated;
+mod helper;
 mod hub;
 pub(crate) mod ledger;
 mod observers;
@@ -104,17 +106,23 @@ impl Pace {
     }
 }
 
-/// What an account keeps outside of worlds, read with its login.
-type Kept = (Option<Checkpoint>, dialogs::Style);
+/// What an account keeps outside of worlds, read with its login, and the number of
+/// that login.
+type Kept = (Option<Checkpoint>, dialogs::Style, u64);
 struct Known {
     id: AccountId,
     name: String,
     point: Option<Checkpoint>,
     style: dialogs::Style,
+    login: u64,
 }
+/// Grants that clients keep to log in again without a form, one for each account.
+type Remembered = Arc<std::sync::Mutex<Sessions>>;
+
 enum Control {
     Login(Verified, Box<Kept>, oneshot::Sender<Option<SecretValue>>),
-    Logout(AccountId, oneshot::Sender<()>),
+    /// Ends sessions of logins up to a number.
+    Logout(AccountId, u64, oneshot::Sender<()>),
 }
 
 async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()> {
@@ -128,10 +136,11 @@ async fn game_ticket(
     store: &Store,
     tx: &mpsc::Sender<Control>,
     verified: Verified,
+    login: u64,
 ) -> Result<SecretValue> {
     let (send, recv) = oneshot::channel();
     let id = verified.id();
-    let kept = (store.checkpoint(id).await?, store.style(id).await?);
+    let kept = (store.checkpoint(id).await?, store.style(id).await?, login);
     tx.send(Control::Login(verified, Box::new(kept), send))
         .await
         .map_err(|_| "listener stopped")?;
@@ -147,6 +156,8 @@ enum Request {
     },
     Refresh(SecretValue),
     Logout(SecretValue),
+    /// A name and the grant its client kept.
+    Resume(String, SecretValue),
 }
 
 // The private socket has one bounded request per connection. Reading it needs no
@@ -173,6 +184,15 @@ async fn read_request(socket: &mut UnixStream) -> Result<Request> {
             Request::Refresh(token)
         });
     }
+    if versioned && op == 6 && (3..=20).contains(&n) && (1..=128).contains(&p) {
+        let (mut name, mut grant) = (vec![0; n as usize], vec![0; p as usize]);
+        socket.read_exact(&mut name).await?;
+        socket.read_exact(&mut grant).await?;
+        return Ok(Request::Resume(
+            String::from_utf8(name)?,
+            SecretValue::new(grant),
+        ));
+    }
     if !matches!(op, 1..=3) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
         return Err("bad request".into());
     }
@@ -188,15 +208,25 @@ async fn read_request(socket: &mut UnixStream) -> Result<Request> {
     })
 }
 
-// Browser refresh credentials and game tickets belong to separate vaults.
-async fn answer(
-    socket: &mut UnixStream,
-    request: Request,
-    store: &Store,
-    tx: &mpsc::Sender<Control>,
-    worker: &Arc<Semaphore>,
-    refresh: &mut Sessions,
-) -> Result<()> {
+fn locked(vault: &Remembered) -> Result<std::sync::MutexGuard<'_, Sessions>> {
+    vault.lock().map_err(|_| "remembered logins".into())
+}
+
+/// Shared by all requests of the control socket.
+struct Desk<'a> {
+    store: &'a Store,
+    tx: mpsc::Sender<Control>,
+    worker: Arc<Semaphore>,
+    browsers: browsers::Browsers,
+    remembered: Option<Remembered>,
+    /// A logout was accepted but is not confirmed. The client must not be told that
+    /// its session is unknown.
+    unconfirmed: bool,
+}
+
+// Browser tokens, remembered grants and game tickets belong to separate vaults.
+async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) -> Result<()> {
+    let (store, tx) = (desk.store, &desk.tx);
     let (register, remember, name, password) = match request {
         Request::Password {
             register,
@@ -205,32 +235,51 @@ async fn answer(
             password,
         } => (register, remember, name, password),
         Request::Logout(token) => {
-            let id = refresh.authorize(&token, Permission::GameplayConnect)?;
+            let (id, login) = desk.browsers.ending(&token)?;
+            desk.unconfirmed = true;
             let (reply, done) = oneshot::channel();
             let permit = tx.reserve().await.map_err(|_| "listener stopped")?;
-            refresh.revoke_account(id);
-            permit.send(Control::Logout(id, reply));
+            desk.browsers.forget(id);
+            permit.send(Control::Logout(id, login, reply));
             done.await?;
             socket.write_u8(1).await?;
             return Ok(());
         }
         Request::Refresh(old) => {
-            let id = refresh.authorize(&old, Permission::GameplayConnect)?;
-            let rotated = refresh.reconnect(&old)?;
+            let (id, login, rotated) = desk.browsers.rotate(&old)?;
             let name = store.name(id).await?;
-            let ticket = game_ticket(store, tx, Verified(id, name)).await?;
+            let ticket = game_ticket(store, tx, Verified(id, name), login).await?;
             write_ticket(socket, &ticket).await?;
             return write_ticket(socket, &rotated).await;
         }
+        Request::Resume(name, grant) => {
+            let vault = desk.remembered.as_ref().ok_or("nothing is remembered")?;
+            let id = locked(vault)?.authorize(&grant, Permission::GameplayConnect)?;
+            if !name.eq_ignore_ascii_case(&store.name(id).await?) {
+                return Err("remembered login of another account".into());
+            }
+            // Spent now, unless a logout or ban was faster.
+            if !locked(vault)?.logout(&grant)? {
+                return Err("remembered login was used".into());
+            }
+            let login = desk.browsers.next();
+            return write_ticket(socket, &desk.browsers.remember(id, login)?).await;
+        }
     };
-    let account = store.authenticate(register, name, password, worker).await?;
+    let account = store
+        .authenticate(register, name, password, &desk.worker)
+        .await?;
     if let Some(verified) = account {
         let id = verified.id();
-        let ticket = game_ticket(store, tx, verified).await?;
+        if let Some(vault) = &desk.remembered {
+            locked(vault)?.revoke_account(id);
+        }
+        let login = desk.browsers.next();
+        let ticket = game_ticket(store, tx, verified, login).await?;
         let browser_token = if remember {
-            Some(refresh.issue_verified(id)?)
+            Some(desk.browsers.remember(id, login)?)
         } else {
-            refresh.revoke_account(id);
+            desk.browsers.forget(id);
             None
         };
         write_ticket(socket, &ticket).await?;
@@ -241,6 +290,16 @@ async fn answer(
         socket.write_u8(1).await?;
     }
     Ok(())
+}
+
+/// Answers one request in time. Zero means refused. Without any answer the client
+/// cannot know what happened, which is the truth about an unconfirmed logout.
+async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, limit: Duration) {
+    desk.unconfirmed = false;
+    let result = timeout(limit, answer(&mut socket, request, desk)).await;
+    if !desk.unconfirmed && !matches!(result, Ok(Ok(()))) {
+        let _ = socket.try_write(&[0]);
+    }
 }
 
 /// Reads one request, or refuses the client. The pause keeps a client that sends
@@ -255,13 +314,11 @@ async fn receive(mut socket: UnixStream) -> Option<(UnixStream, Request)> {
     None
 }
 
-async fn control(listener: UnixListener, store: &Store, tx: mpsc::Sender<Control>) -> Result<()> {
-    let worker = Arc::new(Semaphore::new(1));
-    let mut refresh = Sessions::new(LIMIT)?;
+async fn control(listener: UnixListener, mut desk: Desk<'_>) -> Result<()> {
     let mut readers = JoinSet::new();
     loop {
         // Requests are read side by side but answered one after another.
-        let (mut socket, request) = tokio::select! {
+        let (socket, request) = tokio::select! {
             Some(read) = readers.join_next() => match read {
                 Ok(Some(read)) => read,
                 _ => continue,
@@ -278,16 +335,7 @@ async fn control(listener: UnixListener, store: &Store, tx: mpsc::Sender<Control
                 continue;
             }
         };
-        if !matches!(
-            timeout(
-                Duration::from_secs(10),
-                answer(&mut socket, request, store, &tx, &worker, &mut refresh)
-            )
-            .await,
-            Ok(Ok(()))
-        ) {
-            let _ = socket.try_write(&[0]);
-        }
+        serve(socket, request, &mut desk, Duration::from_secs(10)).await;
         tokio::time::sleep(PAUSE).await;
     }
 }
@@ -326,6 +374,7 @@ struct Connections {
     tool_after: [u64; LIMIT],
     directory: Directory,
     redirect_port: Option<u16>,
+    remembered: Option<Remembered>,
     native_names: [Option<String>; LIMIT],
 }
 
@@ -349,6 +398,7 @@ impl Connections {
             name,
             point: kept.0,
             style: kept.1,
+            login: kept.2,
         });
         Some(ticket)
     }
@@ -415,15 +465,54 @@ impl Connections {
         let name = self.native_names[i]
             .as_deref()
             .ok_or_else(|| ComfortError::not_found("verified account name"))?;
-        let identity = crate::logon::account_identity(name);
         let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("missing peer"))?;
         let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
         let menu = self.directory.menu(state, account, Page::Home);
+        if self.remembered.is_some() {
+            // Coming back to the menu must not replace what the client has kept.
+            let Some(login) = acceptance else {
+                return Ok(menu.into());
+            };
+            let identity = self.identity(account, name)?;
+            let secured = crate::logon::account_secured();
+            return Ok(crate::logon::ordered_packets(&[login, &identity, &secured, &menu]).into());
+        }
+        let identity = self.identity(account, name)?;
         Ok(match acceptance {
             Some(login) => crate::logon::ordered_packets(&[login, &identity, &menu]),
             None => crate::logon::ordered_packets(&[&identity, &menu]),
         }
         .into())
+    }
+
+    fn identity(&self, account: AccountId, name: &str) -> ComfortResult<Vec<u8>> {
+        let internal = || ComfortError::internal("remembered logins");
+        let mut resume = String::new();
+        if let Some(vault) = &self.remembered {
+            let grant = vault
+                .lock()
+                .map_err(|_| internal())?
+                .issue_verified(account)?;
+            let text = std::str::from_utf8(grant.expose_bytes()).map_err(|_| internal())?;
+            resume = format!("K1.{text}");
+        }
+        Ok(crate::logon::account_identity(name, &resume))
+    }
+
+    /// Ends sessions, unused tickets, handoffs and what the client has kept.
+    fn revoke(&mut self, account: AccountId) {
+        self.gate.revoke_account(account);
+        self.names.retain(|k| k.id != account);
+        if let Some(Ok(mut vault)) = self.remembered.as_ref().map(|v| v.lock()) {
+            vault.revoke_account(account);
+        }
+    }
+    /// A logout of an earlier login leaves later ones alone.
+    fn log_out(&mut self, account: AccountId, login: u64) {
+        let newer = |k: &Known| k.id == account && k.login > login;
+        if !self.names.iter().any(newer) {
+            self.revoke(account);
+        }
     }
 
     fn respawn(
@@ -676,8 +765,10 @@ impl Connections {
                     .map(|k| (k.name.clone(), k.point.clone(), k.style.clone()))
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 if let Some(port) = self.redirect_port.filter(|_| !redirected) {
-                    let pair = self.gate.redirect(peer)?;
-                    return Ok(crate::logon::handoff(port, pair, &name).into());
+                    let token = self.gate.redirect(peer)?;
+                    let identity = self.identity(account, &name)?;
+                    let redirect = crate::logon::redirect(port, &token, &name);
+                    return Ok(crate::logon::ordered_packets(&[&identity, &redirect]).into());
                 }
                 self.points[i] = point;
                 self.styles[i] = style;
@@ -712,6 +803,7 @@ async fn pump(
     store: &Store,
     engine: &mut ComfortEngine,
     connections: &mut Connections,
+    child: &tokio::process::Child,
     mut input: ChildStdout,
     mut output: ChildStdin,
     mut rx: mpsc::Receiver<Control>,
@@ -724,6 +816,7 @@ async fn pump(
     if port == 0 {
         return Err("invalid UDP port".into());
     }
+    helper::check(child).await?;
     println!("{{\"event\":\"ready\",\"port\":{port}}}");
     let start = Instant::now();
     let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
@@ -749,9 +842,8 @@ async fn pump(
         let mut changed = false;
         let mut logged_out = None;
         match rx.try_recv() {
-            Ok(Control::Logout(id, reply)) => {
-                connections.gate.revoke_account(id);
-                connections.names.retain(|k| k.id != id);
+            Ok(Control::Logout(id, login, reply)) => {
+                connections.log_out(id, login);
                 changed = true;
                 logged_out = Some(reply);
             }
@@ -773,9 +865,6 @@ async fn pump(
                     closed |= 1u64 << index;
                 }
             }
-        }
-        if let Some(reply) = logged_out {
-            let _ = reply.send(());
         }
         if due > tick {
             engine.step_tick(now)?;
@@ -907,14 +996,19 @@ async fn pump(
             output.write_all(&frames.bytes).await
         })
         .await??;
+        // Confirmed once the helper was told to close the connection.
+        if let Some(reply) = logged_out {
+            let _ = reply.send(());
+        }
     }
 }
 
-/// Storage, terrain and dialogs have a single implementation. Their old switches are
+/// Storage, terrain and dialogs have a single implementation, and rights in worlds are
+/// always enforced. Their old switches are
 /// accepted with the value that selected it, so that existing scripts keep working, and
 /// refused with any other. Returns whether new worlds get additional terrain.
 fn retired_switches(value: impl Fn(&str) -> Option<String>) -> Result<bool> {
-    for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS"] {
+    for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS", "KELP_QA_PERMISSIONS"] {
         if value(name).is_some_and(|v| v != "toolkit") {
             return Err(format!("{name} no longer selects anything, remove it").into());
         }
@@ -982,7 +1076,6 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let more_terrain = retired_switches(|name| std::env::var(name).ok())?;
     let on = |name: &str| std::env::var(name).as_deref() == Ok("toolkit");
     let features = hub::Features {
-        permissions: on("KELP_QA_PERMISSIONS"),
         social: on("KELP_QA_SOCIAL"),
         market: on("KELP_QA_MARKET"),
     };
@@ -994,11 +1087,15 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
     }
     let options = ledger::Options {
-        enforce: features.permissions,
         market: features.market,
         features: more_terrain,
     };
     let ledger = ledger::Ledger::open(root, options).await?;
+    let remembered = match std::env::var("KELP_QA_NATIVE_RESUME").as_deref() {
+        Ok("1") if native_logon.is_some() => Some(Remembered::new(Sessions::new(LIMIT)?.into())),
+        Ok("1") => return Err("KELP_QA_NATIVE_RESUME needs KELP_QA_ITEMS".into()),
+        _ => None,
+    };
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
@@ -1031,13 +1128,12 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         tool_after: [0; LIMIT],
         directory: Directory::default(),
         redirect_port: None,
+        remembered,
         native_names: std::array::from_fn(|_| None),
     };
     for (id, owner) in connections.ledger.owners().await {
-        if features.permissions {
-            if let Some(land) = connections.ledger.land(&id).await {
-                connections.directory.set_listed(&id, land.settings.listed);
-            }
+        if let Some(land) = connections.ledger.land(&id).await {
+            connections.directory.set_listed(&id, land.settings.listed);
         }
         connections.directory.entered(id, owner);
     }
@@ -1058,31 +1154,11 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         }
     }
     let path = root.join("control.sock");
-    let listener = UnixListener::bind(&path)?;
+    let listener = helper::bind_control(&path)?;
     let bound = std::fs::symlink_metadata(&path)?;
     let result = async {
         let host = host.canonicalize()?;
-        #[cfg(target_os = "macos")]
-        let mut command = {
-            let mut cmd = Command::new("/usr/bin/sandbox-exec");
-            let root = root.canonicalize()?;
-            cmd.arg("-D")
-                .arg(format!(
-                    "HOST={}",
-                    host.to_str().ok_or("invalid helper path")?
-                ))
-                .arg("-D")
-                .arg(format!(
-                    "ACCOUNTS={}",
-                    root.to_str().ok_or("invalid account path")?
-                ))
-                .arg("-p")
-                .arg(include_str!("../native/helper.sb"))
-                .arg(&host);
-            cmd
-        };
-        #[cfg(not(target_os = "macos"))]
-        let mut command = Command::new(host);
+        let mut command = helper::command(root, &host)?;
         if port != 0 {
             command.arg(port.to_string());
         }
@@ -1096,10 +1172,18 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         let input = child.stdout.take().ok_or("child stdout")?;
         let output = child.stdin.take().ok_or("child stdin")?;
         engine.start()?;
+        let desk = Desk {
+            store: &store,
+            tx,
+            worker: Arc::new(Semaphore::new(1)),
+            browsers: browsers::Browsers::new(LIMIT)?,
+            remembered: connections.remembered.clone(),
+            unconfirmed: false,
+        };
         let status = tokio::select! {
-            result=pump(&store,engine,&mut connections,input,output,rx)=>result,
-            result=control(listener,&store,tx)=>result,
-            signal=tokio::signal::ctrl_c()=>signal.map_err(Into::into),
+            result=pump(&store,engine,&mut connections,&child,input,output,rx)=>result,
+            result=control(listener,desk)=>result,
+            result=helper::stop_requested()=>result,
         };
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
@@ -1142,15 +1226,19 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
 mod tests {
     use super::*;
 
-    async fn request(
-        socket: &mut UnixStream,
-        store: &Store,
-        tx: &mpsc::Sender<Control>,
-        worker: &Arc<Semaphore>,
-        refresh: &mut Sessions,
-    ) -> Result<()> {
+    fn desk(store: &Store, tx: mpsc::Sender<Control>) -> Result<Desk<'_>> {
+        Ok(Desk {
+            store,
+            tx,
+            worker: Arc::new(Semaphore::new(1)),
+            browsers: browsers::Browsers::new(LIMIT)?,
+            remembered: Some(Remembered::new(Sessions::new(LIMIT)?.into())),
+            unconfirmed: false,
+        })
+    }
+    async fn request(socket: &mut UnixStream, desk: &mut Desk<'_>) -> Result<()> {
         let request = read_request(socket).await?;
-        answer(socket, request, store, tx, worker, refresh).await
+        answer(socket, request, desk).await
     }
 
     pub(super) async fn connections() -> Result<Connections> {
@@ -1186,6 +1274,7 @@ mod tests {
             tool_after: [0; LIMIT],
             directory: Directory::default(),
             redirect_port: None,
+            remembered: None,
             native_names: std::array::from_fn(|_| None),
         })
     }
@@ -1244,7 +1333,12 @@ mod tests {
             retired_switches(move |n| (n == name).then(|| value.into())).ok()
         };
         assert_eq!(retired_switches(|_| None).ok(), Some(false));
-        for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS", "KELP_QA_TERRAIN"] {
+        for name in [
+            "KELP_QA_STORAGE",
+            "KELP_QA_DIALOGS",
+            "KELP_QA_PERMISSIONS",
+            "KELP_QA_TERRAIN",
+        ] {
             assert_eq!(with(name, "toolkit"), Some(false));
             assert_eq!(with(name, "classic"), None);
         }
@@ -1288,12 +1382,13 @@ mod tests {
                 name,
                 point: None,
                 style: dialogs::Style::default(),
+                login: 0,
             });
             slots.event(state, 1, i, &[], 0)?;
             let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
             wire.extend(token.expose_bytes());
             let accepted = slots.event(state, 3, i, &wire, 0)?;
-            let identity = crate::logon::account_identity(&format!("test{i}"));
+            let identity = crate::logon::account_identity(&format!("test{i}"), "");
             let menu = slots.directory.menu(state, id, Page::Home);
             assert_eq!(
                 &*accepted,
@@ -1403,6 +1498,142 @@ mod tests {
         Ok(())
     }
 
+    /// Nemo on one side and the game on the other, without sockets for players.
+    struct House<'a> {
+        desk: Desk<'a>,
+        rx: mpsc::Receiver<Control>,
+        slots: Connections,
+        engine: ComfortEngine,
+    }
+    impl House<'_> {
+        /// One request as Nemo sends it, and the bytes that come back.
+        async fn call(&mut self, op: u8, name: &str, secret: &[u8]) -> Result<Vec<u8>> {
+            let (mut nemo, kelp) = UnixStream::pair()?;
+            let mut frame = vec![0xff, 1, op, name.len() as u8, secret.len() as u8];
+            frame.extend(name.bytes().chain(secret.iter().copied()));
+            nemo.write_all(&frame).await?;
+            let (request, socket) = {
+                let mut kelp = kelp;
+                (read_request(&mut kelp).await?, kelp)
+            };
+            let served = serve(socket, request, &mut self.desk, Duration::from_secs(20));
+            tokio::pin!(served);
+            loop {
+                tokio::select! {
+                    () = &mut served => break,
+                    Some(message) = self.rx.recv() => match message {
+                        Control::Login(verified, kept, reply) => {
+                            let _ = reply.send(self.slots.admit(verified, *kept, 1));
+                        }
+                        Control::Logout(id, login, reply) => {
+                            self.slots.log_out(id, login);
+                            let _ = reply.send(());
+                        }
+                    },
+                }
+            }
+            let mut answer = Vec::new();
+            nemo.read_to_end(&mut answer).await?;
+            Ok(answer)
+        }
+        /// Ticket and browser token of an answer.
+        fn split(answer: &[u8]) -> (Vec<u8>, Vec<u8>) {
+            let n = usize::from(answer[0]);
+            assert!(n > 1, "refused");
+            (answer[1..=n].to_vec(), answer[n + 2..].to_vec())
+        }
+        /// Connects with a ticket and tells whether that worked.
+        fn play(&mut self, slot: usize, ticket: &[u8]) -> bool {
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(ticket);
+            let state = self.engine.state_mut();
+            self.slots.forget(state, slot);
+            self.slots.event(state, 1, slot, &[], 0).unwrap();
+            self.slots.event(state, 3, slot, &wire, 0).is_ok()
+        }
+        fn plays(&self, slot: usize) -> bool {
+            let peer = self.slots.peers[slot];
+            peer.is_some_and(|p| {
+                let gate = &self.slots.gate;
+                gate.authorize(p, Permission::GameplayConnect).is_ok()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn logins_and_logouts_end_exactly_what_they_should() -> Result<()> {
+        const PASSWORD: &[u8] = b"synthetic passphrase";
+        let dir = ledger::tests::Dir::new();
+        let root = dir.0.canonicalize()?.join("accounts");
+        accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
+        accounts::register(&root, "Player", &SecretValue::new(PASSWORD.to_vec()))?;
+        let id = accounts::lookup_record(&root, "player")?.0;
+        let (tx, rx) = mpsc::channel(1);
+        let desk = desk(&store, tx)?;
+        let mut slots = connections().await?;
+        slots.remembered = desk.remembered.clone();
+        let engine = ComfortEngine::new(ComfortConfig::default())?;
+        let mut h = House {
+            desk,
+            rx,
+            slots,
+            engine,
+        };
+        // The ticket works once. The browser may ask for another one, also once.
+        let (ticket, browser) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        assert!(h.play(0, &ticket) && !h.play(1, &ticket));
+        let (ticket, second) = House::split(&h.call(4, "", &browser).await?);
+        assert_eq!(h.call(4, "", &browser).await?, [0]);
+        assert!(!h.plays(0) && h.play(0, &ticket));
+
+        // Long after the token has ended, its logout still reaches the game.
+        h.desk.browsers.pass(60);
+        assert_eq!(h.call(4, "", &second).await?, [0]);
+        assert!(h.plays(0));
+        assert_eq!(h.call(5, "", &second).await?, [1]);
+        assert!(!h.plays(0));
+        assert_eq!(h.call(5, "", &second).await?, [0], "nothing left to end");
+
+        // The logout of an earlier browser leaves a newer login alone, and so does
+        // one that was accepted before the newer login and is handled after it.
+        let (_, old) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        let (accepted, number) = h.desk.browsers.ending(&SecretValue::new(old.clone()))?;
+        let (ticket, new) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        assert!(h.play(0, &ticket));
+        assert_eq!(h.call(5, "", &old).await?, [0]);
+        h.slots.log_out(accepted, number);
+        assert!(h.plays(0));
+        // A login without a browser ends the rights of every browser.
+        let answer = h.call(2, "Player", PASSWORD).await?;
+        assert!(h.play(0, &answer[1..]));
+        assert_eq!(h.call(5, "", &new).await?, [0]);
+        assert!(h.plays(0));
+
+        // What the client keeps works once, for its own name, and not after a ban.
+        let grant = |h: &House| -> Result<Vec<u8>> {
+            let vault = h.desk.remembered.as_ref().unwrap();
+            Ok(locked(vault)?.issue_verified(id)?.expose_bytes().to_vec())
+        };
+        let kept = grant(&h)?;
+        assert_eq!(h.call(6, "Other", &kept).await?, [0]);
+        let answer = h.call(6, "pLAYER", &kept).await?;
+        assert_eq!(h.call(6, "Player", &kept).await?, [0]);
+        let (ticket, browser) = House::split(&h.call(4, "", &answer[1..]).await?);
+        assert!(h.play(0, &ticket));
+        let kept = grant(&h)?;
+        h.slots.revoke(id);
+        assert!(!h.plays(0));
+        assert_eq!(h.call(6, "Player", &kept).await?, [0]);
+
+        // Without the game nobody can confirm a logout, so nobody claims to.
+        h.rx.close();
+        assert!(h.call(5, "", &browser).await?.is_empty());
+        assert_eq!(h.call(3, "Player", PASSWORD).await?, [0]);
+        assert_eq!(h.call(3, "Player", b"a wrong passphrase").await?, [0]);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn silent_control_clients_do_not_delay_a_login() -> Result<()> {
         // The usual directory is too long for the name of a socket on macOS.
@@ -1437,7 +1668,7 @@ mod tests {
         };
         let outcome = timeout(Duration::from_secs(40), async {
             tokio::select! {
-                result = control(listener, &store, tx) => result,
+                result = control(listener, desk(&store, tx)?) => result,
                 result = clients => result,
             }
         })
@@ -1462,23 +1693,19 @@ mod tests {
         let state = engine.state_mut();
         let mut slots = connections().await?;
         let (tx, mut rx) = mpsc::channel(1);
-        let worker = Arc::new(Semaphore::new(1));
-        let mut refresh = Sessions::new(LIMIT)?;
+        let mut desk = desk(&store, tx)?;
+        let worker = desk.worker.clone();
         let (mut a, mut b) = UnixStream::pair()?;
         let busy = worker.acquire().await?;
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        assert!(request(&mut b, &store, &tx, &worker, &mut refresh)
-            .await
-            .is_err());
+        assert!(request(&mut b, &mut desk).await.is_err());
         assert!(accounts::lookup(&root, "Test").is_err());
         drop(busy);
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-        request(&mut b, &store, &tx, &worker, &mut refresh).await?;
+        request(&mut b, &mut desk).await?;
         assert_eq!(a.read_u8().await?, 1);
         a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
-        assert!(request(&mut b, &store, &tx, &worker, &mut refresh)
-            .await
-            .is_err());
+        assert!(request(&mut b, &mut desk).await.is_err());
         assert!(rx.try_recv().is_err());
         a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
         let deliver = async {
@@ -1489,7 +1716,7 @@ mod tests {
         };
         // Match the control socket budget, including password verification.
         let (outcome, ()) = timeout(Duration::from_secs(10), async {
-            tokio::join!(request(&mut b, &store, &tx, &worker, &mut refresh), deliver)
+            tokio::join!(request(&mut b, &mut desk), deliver)
         })
         .await?;
         outcome?;

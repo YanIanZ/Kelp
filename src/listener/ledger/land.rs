@@ -50,9 +50,6 @@ impl Ledger {
         id: &WorldId,
         change: Policy,
     ) -> ComfortResult<(PolicyRecord, u64)> {
-        if !self.options.enforce {
-            return Err(ComfortError::conflict("world permissions are off"));
-        }
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
         Self::room(state)?;
@@ -83,9 +80,6 @@ impl Ledger {
         block: Option<u16>,
         keep: impl Fn(u32, u32) -> bool,
     ) -> ComfortResult<(Vec<Changed>, u64)> {
-        if !self.options.enforce {
-            return Err(ComfortError::conflict("world permissions are off"));
-        }
         if rect.area() > MAX_FILL as u64 {
             return Err(ComfortError::limit_exceeded("at most 64 tiles at once"));
         }
@@ -157,11 +151,6 @@ mod tests {
     use comfort::prelude::{ComfortConfig, ComfortEngine};
     use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
-    const ON: Options = Options {
-        enforce: true,
-        market: false,
-        features: false,
-    };
     fn role(target: u64, level: Access) -> Policy {
         let target = who(target);
         Policy::Access(AccessChange::SetLevel { target, level })
@@ -218,7 +207,7 @@ mod tests {
     #[tokio::test]
     async fn only_listed_players_build_and_revocation_is_immediate() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         dirt(&ledger, 5).await;
         let id = enter(&ledger, "MINE", Some(1)).await?;
         let (yes, no) = ((true, true), (false, false));
@@ -264,7 +253,7 @@ mod tests {
             .is_err());
         // Everything is known again after a crash, including who did it.
         drop(ledger);
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         let land = ledger.land(&id).await.unwrap();
         assert_eq!(land.access.owner(), Some(who(4)));
         let numbers: Vec<_> = land.audit.iter().map(|r| r.number).collect();
@@ -278,9 +267,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unowned_worlds_and_the_disabled_flag_change_nothing() -> ComfortResult<()> {
+    async fn unowned_worlds_are_open_and_owned_ones_protected_by_default() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         dirt(&ledger, 2).await;
         let shared = enter(&ledger, "REEF", None).await?;
         assert_eq!(build(&ledger, 2, &shared, 0).await, (true, true));
@@ -289,20 +278,26 @@ mod tests {
             .manage(who(1), &shared, change.clone())
             .await
             .is_err());
+        // Protected without any option, also after a restart and after a crash.
         let id = enter(&ledger, "MINE", Some(1)).await?;
+        assert_eq!(build(&ledger, 2, &id, 0).await, (false, false));
+        ledger.manage(who(1), &id, change).await?;
         ledger.close().await?;
         drop(ledger);
-        // Same store without the flag: as before, everyone builds everywhere.
         let ledger = dir.open_with(Options::default()).await;
         assert_eq!(build(&ledger, 2, &id, 0).await, (true, true));
-        assert!(ledger.manage(who(1), &id, change).await.is_err());
+        ledger.manage(who(1), &id, role(2, Access::Visit)).await?;
+        drop(ledger);
+        let ledger = dir.open_with(Options::default()).await;
+        assert_eq!(build(&ledger, 2, &id, 0).await, (false, false));
+        assert_eq!(build(&ledger, 1, &id, 0).await, (true, true));
         Ok(())
     }
 
     #[tokio::test]
     async fn concurrent_changes_are_applied_one_after_another() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = std::sync::Arc::new(dir.open_with(ON).await);
+        let ledger = std::sync::Arc::new(dir.open_with(Options::default()).await);
         dirt(&ledger, 3).await;
         let id = enter(&ledger, "MINE", Some(1)).await?;
         ledger.manage(who(1), &id, role(2, Access::Manage)).await?;
@@ -345,7 +340,7 @@ mod tests {
             AtomicU8::new(0),
             Default::default(),
         );
-        let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
+        let ledger = Ledger::start(Backend::Faulty(Box::new(store)), Options::default()).await?;
         let fault = |n| match &*ledger.backend {
             Backend::Faulty(f) => f.1.store(n, Relaxed),
             _ => unreachable!(),
@@ -379,7 +374,7 @@ mod tests {
     #[tokio::test]
     async fn filling_moves_items_and_needs_rights_everywhere() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         dirt(&ledger, 2).await;
         let id = enter(&ledger, "MINE", Some(1)).await?;
         let shared = enter(&ledger, "REEF", None).await?;
@@ -408,7 +403,7 @@ mod tests {
             .await?;
         assert_eq!((done.len(), held(ledger.bag(who(1)).await?.0)), (6, 4));
         drop(ledger);
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         let done = ledger.fill(who(1), &id, rect(4, 2), None, never).await?;
         assert_eq!((done.len(), held(ledger.bag(who(1)).await?.0)), (6, 10));
         assert!(ledger
@@ -421,7 +416,7 @@ mod tests {
     #[tokio::test]
     async fn the_log_is_bounded_and_shows_gaps() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = dir.open_with(ON).await;
+        let ledger = dir.open_with(Options::default()).await;
         let id = enter(&ledger, "MINE", Some(1)).await?;
         let total = World::MAX_AUDIT as u64 + 5;
         for n in 0..total {
@@ -434,7 +429,12 @@ mod tests {
         }
         ledger.close().await?;
         drop(ledger);
-        let land = dir.open_with(ON).await.land(&id).await.unwrap();
+        let land = dir
+            .open_with(Options::default())
+            .await
+            .land(&id)
+            .await
+            .unwrap();
         assert_eq!(land.audit.len(), World::MAX_AUDIT);
         assert_eq!(
             (land.audit[0].number, land.audit.last().unwrap().number),

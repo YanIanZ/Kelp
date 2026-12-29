@@ -32,7 +32,8 @@ struct Entry {
 }
 
 struct Transfer {
-    pair: [i32; 2],
+    /// Known only to the client that is told to reconnect.
+    token: String,
     issued: Instant,
     grant: SecretValue,
 }
@@ -139,81 +140,71 @@ impl Admission {
         Ok(account)
     }
 
+    /// Moves a login to the connection that presents the returned token within ten
+    /// seconds. This connection is good for nothing from now on.
     #[cfg(unix)]
-    pub(crate) fn redirect(&mut self, peer: Peer) -> ComfortResult<[i32; 2]> {
+    pub(crate) fn redirect(&mut self, peer: Peer) -> ComfortResult<String> {
         use std::io::Read;
         if self.transfers.len() >= self.limit || self.entry(peer)?.player.is_some() {
             return Err(denied());
         }
-        let mut bytes = [0; 8];
+        let mut bytes = [0; 16];
         std::fs::File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut bytes))
             .map_err(|_| denied())?;
-        let [a, b, c, d, e, f, g, h] = bytes;
-        let pair = [
-            i32::from_le_bytes([a, b, c, d]),
-            i32::from_le_bytes([e, f, g, h]),
-        ]
-        .map(|n| n & i32::MAX);
-        if pair.contains(&0) || self.transfers.iter().any(|x| x.pair == pair) {
-            return Err(denied());
-        }
-        let grant = self
-            .entries
-            .get_mut(&peer.slot)
-            .and_then(|e| e.grant.take())
-            .ok_or_else(denied)?;
+        let token = format!("{:032x}", u128::from_le_bytes(bytes));
+        let entry = self.entries.get_mut(&peer.slot).ok_or_else(denied)?;
+        let grant = entry.grant.take().ok_or_else(denied)?;
+        // Time for the client to leave by itself.
+        entry.opened = Instant::now();
         self.transfers.push(Transfer {
-            pair,
+            token: token.clone(),
             issued: Instant::now(),
             grant,
         });
-        Ok(pair)
+        Ok(token)
     }
 
+    /// A login with a ticket, or the second half of a redirected one.
     #[cfg(unix)]
     pub(crate) fn redirected_login(
         &mut self,
         peer: Peer,
         wire: &[u8],
     ) -> ComfortResult<(AccountId, bool)> {
-        let Payload::Text(_, text) = protocol::decode(0, wire)? else {
+        let Payload::Text(2, text) = protocol::decode(0, wire)? else {
             return Err(denied());
         };
-        if text.lines().any(|line| line.starts_with("ltoken|")) {
-            if text.lines().any(|line| {
-                line.starts_with("token|")
-                    || line.starts_with("user|")
-                    || line.starts_with("tankIDPass|")
-            }) {
-                return Err(denied());
-            }
+        let has = |prefix: &str| text.lines().any(|line| line.starts_with(prefix));
+        if !has("UUIDToken|H1.") {
             return self.login(peer, 0, wire).map(|id| (id, false));
         }
         let entry = self.entry(peer)?;
-        if entry.grant.is_some() || entry.opened.elapsed() >= Duration::from_secs(10) {
+        if entry.grant.is_some()
+            || entry.opened.elapsed() >= Duration::from_secs(10)
+            || has("ltoken|")
+        {
             return Err(denied());
         }
-        // Synthetic QA envelope only. No password or fallback identity.
-        let mut lines = text.lines();
-        let mut field = |prefix: &str| {
-            lines
-                .next()
-                .and_then(|s| s.strip_prefix(prefix))
-                .and_then(|s| s.parse::<i32>().ok())
-                .ok_or_else(denied)
+        let field = |prefix: &str| {
+            let mut found = text.lines().filter_map(|line| line.strip_prefix(prefix));
+            let value = found.next().ok_or_else(denied)?;
+            match found.next() {
+                None => Ok(value),
+                Some(_) => Err(denied()),
+            }
         };
-        if field("protocol|")? as u32 != self.protocol {
+        if field("protocol|")?.parse() != Ok(self.protocol) {
             return Err(denied());
         }
-        let pair = [field("user|")?, field("token|")?];
-        if lines.next().is_some() {
-            return Err(denied());
-        }
+        let token = field("UUIDToken|H1.")?.as_bytes();
         let index = self
             .transfers
             .iter()
-            .position(|x| x.pair == pair && x.issued.elapsed() < Duration::from_secs(10))
+            .position(|x| {
+                crate::auth::same(x.token.as_bytes(), token)
+                    && x.issued.elapsed() < Duration::from_secs(10)
+            })
             .ok_or_else(denied)?;
         let grant = self.transfers.swap_remove(index).grant;
         let account = self
@@ -382,17 +373,19 @@ mod tests {
         for case in ["valid", "expired", "revoked"] {
             let original = gate.connect(0)?;
             gate.entries.get_mut(&0).unwrap().grant = Some(gate.sessions.issue_verified(id)?);
-            let [user, token] = gate.redirect(original)?;
+            let token = gate.redirect(original)?;
             assert!(gate
                 .authorize(original, Permission::GameplayConnect)
                 .is_err());
             gate.disconnect(engine.state_mut(), original)?;
             let peer = gate.connect(0)?;
-            let wire = format!("\x02\0\0\0protocol|230\nuser|{user}\ntoken|{token}");
+            let wire = format!("\x02\0\0\0protocol|230\nUUIDToken|H1.{token}");
             for bad in [
-                format!("{wire}\ntoken|{token}"),
+                format!("{wire}\nUUIDToken|H1.{token}"),
+                format!("{wire}\nltoken|{token}"),
                 wire.replace("protocol|230", "protocol|228"),
-                wire.replace(&format!("user|{user}"), "user|0"),
+                wire.replace(&token, &"0".repeat(32)),
+                wire.replace(&token, ""),
             ] {
                 assert!(gate.redirected_login(peer, bad.as_bytes()).is_err());
             }

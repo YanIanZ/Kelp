@@ -157,3 +157,12 @@ used before, so stored data is not affected.
 
 Kelp prints the fastest movement it accepted, as a basis for limits on speed. Added
 `tools/soak.py` for runs of several hours.
+
+Owned worlds are always protected, without a switch. Visitors need a role to build in
+them. On Linux the network helper confines itself, and Kelp refuses to run with one that
+is not confined. SIGTERM stops Kelp cleanly, and a control socket left by a crash no longer
+prevents a start.
+
+A browser logout after 15 minutes ends its game session, and never a newer one. Clients
+can log in again without a form with `KELP_QA_NATIVE_RESUME=1`. The handoff uses one random
+token instead of two numbers, so the helper and the test clients have to be rebuilt.

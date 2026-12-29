@@ -1,70 +1,87 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-30, branch `feature/toolkit-next` after 3853cd2, including uncommitted work.
+2026-12-30, branch `feature/toolkit-next` after 56195db, including uncommitted work.
 This is a **self-review** by the author. The independent review is part of 0.9.1.
 
 ## Verdict
 
-The engineering of 0.8.0 is done, apart from measurements on Linux and over hours.
-**0.9.0 is not complete**, because of the points at the end.
+**0.9.0 is not complete.** One requirement was overlooked until now: a player can only
+connect from the machine Kelp runs on. See [what is missing](#before-090).
 
 ## One implementation for each responsibility
 
 | Responsibility | Runs in | State |
 |---|---|---|
-| Storage, recovery | `listener::ledger` | Only one. The old bag files and tables are not read |
-| Terrain | `listener::generated` on `worlds::generation` | Only one |
-| Dialogs | `listener::studio` on `dialogs` | Only one |
-| World lifecycle | `listener::ledger`, `listener::arrivals` | Only one. Created once per name |
-| Inventory | `listener::ledger` | Only one. The engine holds a copy that follows it |
-| Authentication | `auth`, `accounts` | Only one. Files or PostgreSQL |
-| Player sessions | `admission` | Only one. A browser logout does not reach a session after 15 minutes. That needs Nemo |
-| Networking | `native/enet_host.c`, `listener::pump` | Only one, loopback only |
-| Bans | `Connections::admit` | Only one, always on |
-| Permissions | `World::check_action`, called by the ledger | One, but **off by default**. Without `KELP_QA_PERMISSIONS` anyone may build in owned worlds |
+| Storage, recovery | `listener::ledger` | Done |
+| Terrain | `listener::generated` on `worlds::generation` | Done |
+| Dialogs | `listener::studio` on `dialogs` | Done |
+| World lifecycle | `listener::ledger`, `listener::arrivals` | Done |
+| Inventory | `listener::ledger` | Done for four items |
+| Permissions | `World::check_action`, called by the ledger | Done. Always on, no switch |
+| Authentication | `auth`, `accounts` | Done. Files or PostgreSQL |
+| Sessions, logout | `admission`, `listener::browsers` | Done in Kelp. A logout after 15 minutes [needs Nemo](NEMO_REQUESTS.md) |
+| Bans | `Connections::admit` | Done |
+| Movement | `motion`, Comfort | At most one tile for each step. Flying is not detected |
+| Networking | `native/enet_host.c`, `listener::pump` | **Same machine only** |
+| Helper isolation | `native/helper.sb`, `native/sandbox.h`, `listener::helper` | Done on macOS and Linux |
+| Start, stop, crash | `listener::helper` | Done. SIGINT and SIGTERM, abandoned socket is replaced |
+
+## Isolation of the network helper on Linux
+
+The helper is written in C and reads packets of strangers. The threat is a defect in it
+that lets somebody run code. It runs as the user of Kelp and must not reach accounts,
+Kelp or the kernel.
+
+| Mechanism | Used | Why |
+|---|---|---|
+| seccomp | Yes | After the port is bound only reading stdin, writing stdout and stderr, messages on that port, waiting, clocks and data memory are left. Everything else ends the process |
+| `no_new_privs` | Yes | Needed for seccomp without root |
+| Capabilities | Dropped | A service manager may hand some down |
+| Resource limits | Yes | No files, processes or core dumps, 512 MiB of memory |
+| Descriptors | Closed at start | Nothing of the parent is inherited |
+| Landlock | No | It restricts which files can be opened. None can |
+| Containers, namespaces | No | Not needed. Docker was used for tests only |
+
+Kelp reads `/proc/PID/status` before it reports that it is ready, and refuses a helper
+that is not confined. It does not start on other systems than macOS and Linux. A helper
+that dies ends the server with an error. All confirmed changes are stored, and a service
+manager can start it again.
+
+What is left: the helper can send UDP messages to any address, because that is its work.
+A firewall can limit that. `hidepid` for `/proc` must allow Kelp to see its own child.
+
+Checked on Linux 6.12 on ARM with `tools/check_sandbox.py`, `tools/crash_qa.py`, all Rust
+tests, `tools/listener_qa.py` and `tools/world_qa.py`. **x86-64 has not run yet.** The
+workflow does it with the next push. It cannot check the helper itself, because the ENet
+sources are not in this repository.
 
 ## What the simulation still does itself
 
 | Work | Cost | Assessment |
 |---|---|---|
-| Auctions, offers, trades | Waits for the disk, 3 ms and more | Frozen and off by default |
-| Copying the economy every 64 commits | 3.7 ms with 50,000 receipts, grows with them | Reaches a step of 50 ms at roughly 700,000 by calculation. Archive before |
-| Publishing a stored world to the engine on entry | 0.15 ms, at most 0.6 ms | Fine |
-| Everything for one event, with real clients | At most 3.7 ms in 12 runs of a debug build with up to three clients | Fine at this size, says nothing about many players |
+| Auctions, offers, trades | Waits for the disk | Frozen and off by default |
+| Copying the economy every 64 commits | 3.7 ms with 50,000 receipts, grows with them | Archive before about 700,000, by calculation |
+| Everything for one event, with real clients | At most 3.9 ms in debug builds with up to three clients | Says nothing about many players |
 
-Queues are bounded: 256 changes in a batch, 64 changes for each record, 4 new worlds, 16
-name lookups, and one waiting entry, one waiting command, one checkpoint and one dialog
-style for each connection or account. A dead worker stops further changes until a
-restart. No HTTP call and no direct file access is left in the simulation.
+## Technical debt and experimental paths
 
-## Names in commands
-
-A command that names somebody is handled once without names and changes nothing. The
-names are read by another thread, then the command is handled again, but only if the
-connection, account, player and world are still the same. After five seconds the player
-is told that names cannot be looked up. That differs from "no player with this name", so
-a failing store is not mistaken for a missing account. Reading three names took 0.7 ms
-at p50 and up to 1.8 ms. It now costs the simulation 0.007 ms and at most 0.15 ms.
-
-## Other findings
-
-| Area | State |
-|---|---|
-| Comfort | e1d92ab is published on a branch, not released |
-| Nemo | Release checks work. Remembered login is only in `Nemo-resume`, see [divergence](NEMO_DIVERGENCE.md) |
-| Movement | At most one tile for each step, so 20 tiles a second, however much is sent and also after a pause. That is generous, and flying is not detected. Kelp prints the fastest movement it accepted |
-| Memory | 10 to 15 MiB in short runs. No long run yet |
-| Helper isolation | macOS sandbox tested. Linux has none |
-| CI | Passes on Linux since fdda0fc, without the UDP and PostgreSQL checks |
+- `KELP_QA_SOCIAL`, `KELP_QA_MARKET`, `KELP_QA_HANDOFF` and `KELP_QA_NATIVE_RESUME`
+  still select behavior. Handoff and remembered login should become the only way once a
+  stock client has confirmed them.
+- Without `KELP_QA_ITEMS` the listener uses an older path with one world and no items. It
+  only serves protocol tests.
+- 64 connections are fixed in the server and the helper.
+- Remembered logins last 15 minutes, like browser logins.
 
 ## Before 0.9.0
 
-1. Done: CI passes with the published Comfort.
-2. The owner decides whether permissions are on by default. An owned world that anyone
-   can change should not enter an integration freeze.
-3. `Nemo-resume` is merged into `Nemo-delivery`, and logout works after 15 minutes.
-4. A lower speed limit needs the speed of stock clients. It is left to 0.9.1, where Kelp
-   reports `across`, `up` and `down` in tiles per second. A guess could hold back honest
-   players.
-5. A Linux sandbox for the helper, or a decision that production runs elsewhere.
-6. A run of several hours, for memory and the journal.
+1. **Connections from other machines.** The helper binds to `127.0.0.1`, protection
+   against floods counts every player as `127.0.0.1`, and the handoff names that address.
+   Needed: a configured address, the address of each player from the helper, and a
+   review of what an open UDP port allows. Passwords do not travel over UDP, but tickets
+   do, unencrypted and once.
+2. The long run, see [results](REVIEW_0_1.md#long-run).
+3. The sandbox passes on x86-64 in CI.
+4. Nemo keeps its cookie longer, see [requests](NEMO_REQUESTS.md).
+
+The checks for 0.9.1 are collected in the [qualification package](../qa/QUALIFICATION_0_9_1.md).

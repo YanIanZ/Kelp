@@ -46,7 +46,7 @@ cargo run --locked -- init-accounts "$KELP_QA_ROOT"
 cargo run --locked -- loopback "$KELP_QA_ROOT" target/transport/enet_host
 ```
 
-The process prints the port in a ready event. Stop with SIGINT. Never expose or forward this port. No public login or game client integration is enabled. A stale control.sock after a crash prevents restart. Verify no owner is still running before moving the stale socket aside. The listener never replaces an existing socket.
+The process prints the port in a ready event. Stop with SIGINT or SIGTERM. Never expose or forward this port. No public login or game client integration is enabled. A control.sock left by a crash is replaced if nobody listens on it. Anything else in its place stops the start.
 
 The mode-0700 store uses a format marker and mode-0600 records. Two hard links index each record by account ID and normalized name. Preserve the links, owner, modes and marker in any offline backup. A crash before name publication can leave an unreferenced ID. New account IDs come from OS randomness. Existing directories are refused by initialization. The runtime loads no Wureta credentials, profiles, inventories or roles.
 
@@ -229,7 +229,7 @@ There is one implementation of each and no switch.
   strata, dungeons and islands to new ones.
 - `/dialogs` and `/panel` run on `kelp_server::dialogs`.
 
-`KELP_QA_STORAGE`, `KELP_QA_DIALOGS` and `KELP_QA_TERRAIN` still accept `toolkit`, for
+`KELP_QA_STORAGE`, `KELP_QA_DIALOGS`, `KELP_QA_PERMISSIONS` and `KELP_QA_TERRAIN` still accept `toolkit`, for
 existing scripts. Any other value stops the start, because what it selected is gone.
 
 At the end Kelp prints how long it worked on single events: `events`, `over_10_ms`,

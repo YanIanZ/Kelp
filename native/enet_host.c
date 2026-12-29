@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <sys/resource.h>
 #include <unistd.h>
+#include "sandbox.h"
 
 enum { PEER_LIMIT = 64, PACKET_LIMIT = 8196, SEND_QUEUE_LIMIT = 64, RESPONSE_LIMIT = 8 * 1024 * 1024 + 60 };
 
@@ -240,6 +241,7 @@ static int serve(ENetHost *host) {
 }
 
 int main(int argc, char **argv) {
+    close_inherited();
     if (limit_process()) return 1;
     if (enet_initialize()) return 1;
     ENetAddress addr = {0};
@@ -258,6 +260,11 @@ int main(int argc, char **argv) {
     host->maximumPacketSize = PACKET_LIMIT;
     host->maximumWaitingData = 65536;
     if (enet_host_compress_with_range_coder(host)) return 1;
+    // Nothing from the network has been read so far.
+    if (confine(host->socket)) {
+        fputs("network helper could not be confined\n", stderr);
+        return 1;
+    }
     int rc = serve(host);
     enet_host_destroy(host);
     enet_deinitialize();

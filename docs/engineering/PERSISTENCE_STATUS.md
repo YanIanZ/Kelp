@@ -49,7 +49,7 @@ this store needed no reset and no migration. Every account starts with 100 credi
 | Spawn, settings, weather, access, regions | Yes | Stored, not used by the listener | `all_world_state_is_restored_exactly` |
 | Containers, labels, planted seeds, damage, liquids | Yes | Stored, not used by the listener | Same |
 | Running auctions, offers | Yes | With `KELP_QA_MARKET` | `auctions_survive_a_failure_at_every_write`, `every_step_is_exact_when_replies_get_lost` |
-| Roles, rights, settings, audit log | Yes | With `KELP_QA_PERMISSIONS` | `listener::ledger::land` tests, `tools/world_qa.py` |
+| Roles, rights, settings, audit log | Yes | Yes | `listener::ledger::land` tests, `tools/world_qa.py` |
 | Friends, ignore lists, sanctions, reports | Yes | With `KELP_QA_SOCIAL` | `tools/world_qa.py` |
 | Entities such as dropped items | No | No | They exist only in `entities` |
 | Dialog styles, checkpoints, accounts | Own records | Yes | `tools/listener_qa.py` |
@@ -68,7 +68,6 @@ this store needed no reset and no migration. Every account starts with 100 credi
   on such an entry. A clean shutdown folds the journal and leaves none.
 - `ledger.wal` is compacted above 16 MiB while running.
 - Two servers cannot share a store. The second one's writes are rejected.
-- Ownership is enforced only with `KELP_QA_PERMISSIONS`, see [rights](PERMISSIONS.md).
 - `Repository::archive_receipts` keeps receipts that stored auctions rely on. The
   listener never archives, because purchase lists and daily deals read old receipts.
 - `ledger-inspect` reads files only, not PostgreSQL.

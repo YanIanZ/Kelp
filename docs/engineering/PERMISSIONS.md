@@ -1,7 +1,7 @@
 # World rights
 
-On with `KELP_QA_PERMISSIONS=toolkit`. Off by
-default. Without it everyone builds everywhere, as before.
+Always on. `KELP_QA_PERMISSIONS` accepts `toolkit` for existing scripts and refuses any
+other value, so that protection cannot be switched off by mistake.
 
 ## Roles
 
@@ -18,8 +18,8 @@ commands, for example `/world role NAME builder` and `/world deny NAME break`.
 
 ## Rules
 
-- The first visitor of a private world owns it. This was already stored, so switching
-  the flag on applies to worlds that exist. KELP, REEF and other worlds without an
+- The first visitor of a private world owns it, also in worlds from before rights were
+  enforced. Visitors who used to build there need a role now. KELP, REEF and other worlds without an
   owner stay open for building, and nobody can manage them.
 - Nobody changes a member of their own or a higher role, themselves included, or
   hands out a role or right containing something they lack. Taking a right away and

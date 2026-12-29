@@ -78,8 +78,6 @@ impl Backend {
 /// Optional behavior. Everything off is what earlier builds did.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Options {
-    /// Owners decide who changes their worlds.
-    pub enforce: bool,
     /// Auctions, offers and trades.
     pub market: bool,
     /// Additional terrain in worlds generated from now on.
@@ -885,16 +883,14 @@ impl Ledger {
             .tile(p)
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         let new = comfort_world::tile(replacement)?;
-        if self.options.enforce {
-            if !old.is_open() {
-                world.check_action(account, WorldAction::Break, Some(p))?;
-            }
-            if !new.is_open() {
-                world.check_action(account, WorldAction::Place, Some(p))?;
-            }
-            if old.is_open() && new.is_open() {
-                world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
-            }
+        if !old.is_open() {
+            world.check_action(account, WorldAction::Break, Some(p))?;
+        }
+        if !new.is_open() {
+            world.check_action(account, WorldAction::Place, Some(p))?;
+        }
+        if old.is_open() && new.is_open() {
+            world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         }
         let containers = state.economy.containers();
         let mut items = containers.begin();
@@ -2012,10 +2008,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn nothing_waits_for_a_stuck_disk_and_all_of_it_counts_or_none() -> ComfortResult<()> {
-        let options = Options {
-            enforce: true,
-            ..Options::default()
-        };
+        let options = Options::default();
         // Stored at last, refused, and stored without an answer.
         for (kind, kept) in [(0, true), (1, false), (2, true)] {
             let ledger = Ledger::unreliable(options).await?;
@@ -2072,11 +2065,6 @@ pub(super) mod tests {
         Ok(())
     }
 
-    const ENFORCE: Options = Options {
-        enforce: true,
-        market: false,
-        features: false,
-    };
     fn level(n: u64, level: crate::permissions::Access) -> crate::worlds::Policy {
         let target = who(n);
         crate::worlds::Policy::Access(crate::permissions::AccessChange::SetLevel { target, level })
@@ -2118,7 +2106,7 @@ pub(super) mod tests {
     async fn a_write_that_arrives_late_is_kept_or_can_never_arrive() -> ComfortResult<()> {
         // Between the check and the fence, and after the fence.
         for (kind, kept) in [(7, true), (8, false)] {
-            let ledger = Ledger::unreliable(ENFORCE).await?;
+            let ledger = Ledger::unreliable(Options::default()).await?;
             let id = owned(&ledger).await?;
             let ticket = place(&ledger, 1, &id, 5, 4).await?;
             ledger.fault(kind);
@@ -2134,7 +2122,7 @@ pub(super) mod tests {
             // Work goes on, and a restart agrees with what players were told.
             ledger.purchase(who(1), order(2, 1, 0, 1)).await?;
             let live = ledger.state.lock().await.economy.clone();
-            let ledger = Ledger::start(reopen(ledger), ENFORCE).await?;
+            let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
             assert_eq!(ledger.state.lock().await.economy, live);
             let there = ledger.tile(&id, (5, 0)).await.unwrap().fg_raw;
             assert_eq!(there, if kept { 2 } else { 0 });
@@ -2145,7 +2133,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn what_a_lost_grant_allowed_is_lost_too_and_newer_state_stays() -> ComfortResult<()> {
         use crate::permissions::Access;
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         let id = owned(&ledger).await?;
         ledger.fault(5);
         let (_, grant) = ledger
@@ -2173,7 +2161,7 @@ pub(super) mod tests {
         assert!(place(&ledger, 3, &id, 7, 4).await.is_err());
         ledger.fault(0);
         ledger.close().await?;
-        let ledger = Ledger::start(reopen(ledger), ENFORCE).await?;
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
         assert_eq!(ledger.tile(&id, (8, 0)).await.unwrap().fg_raw, 2);
         assert_eq!(ledger.tile(&id, (7, 0)).await.unwrap().fg_raw, 0);
         let land = ledger.land(&id).await.unwrap();
@@ -2183,7 +2171,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_stuck_disk_fills_a_bounded_queue_and_refuses_the_rest() -> ComfortResult<()> {
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         let id = owned(&ledger).await?;
         ledger.fault(5);
         let first = place(&ledger, 1, &id, 5, 4).await?;
@@ -2215,7 +2203,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_dead_worker_stops_changes_until_a_restart() -> ComfortResult<()> {
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         let id = owned(&ledger).await?;
         let ticket = place(&ledger, 1, &id, 5, 4).await?;
         ledger.fault(6);
@@ -2224,7 +2212,7 @@ pub(super) mod tests {
         assert!(ledger.is_uncertain().await);
         assert!(place(&ledger, 1, &id, 6, 3).await.is_err());
         assert!(ledger.close().await.is_err());
-        let ledger = Ledger::start(reopen(ledger), ENFORCE).await?;
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
         assert_eq!(dirt(&ledger, 1).await, 5);
         assert!(place(&ledger, 1, &id, 6, 4).await.is_ok());
         Ok(())
@@ -2232,7 +2220,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn overlapping_purchases_cannot_overdraw_and_are_told_once() -> ComfortResult<()> {
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         ledger.fault(5);
         let (a, first) = ledger.purchase_later(who(1), order(1, 5, 0, 60)).await?;
         ledger.work(0).await?;
@@ -2255,7 +2243,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn closing_stores_what_is_pending() -> ComfortResult<()> {
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         let id = owned(&ledger).await?;
         place(&ledger, 1, &id, 5, 4).await?;
         ledger.work(0).await?;
@@ -2263,7 +2251,7 @@ pub(super) mod tests {
         let new = WorldId::parse("NEW")?;
         assert!(ledger.create_later(&new, (100, 60), Some(who(3))).await?);
         ledger.close().await?;
-        let ledger = Ledger::start(reopen(ledger), ENFORCE).await?;
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
         assert!(ledger.owners().await.contains(&(new, who(3))));
         for x in [5, 6] {
             assert_eq!(ledger.tile(&id, (x, 0)).await.unwrap().fg_raw, 2);
@@ -2275,7 +2263,7 @@ pub(super) mod tests {
     async fn a_world_is_made_once_whatever_the_store_answers() -> ComfortResult<()> {
         // Stored, refused, stored without an answer, and no answer at all.
         for (kind, works) in [(0, true), (201, false), (212, true), (213, false)] {
-            let ledger = Ledger::unreliable(ENFORCE).await?;
+            let ledger = Ledger::unreliable(Options::default()).await?;
             let id = WorldId::parse("NEW")?;
             let size = (100, 60);
             ledger.fault(kind);
@@ -2295,7 +2283,7 @@ pub(super) mod tests {
             assert_eq!(ledger.owners().await, [(id.clone(), owner)], "{kind}");
         }
         // At most a few at once, and the others can be tried again.
-        let ledger = Ledger::unreliable(ENFORCE).await?;
+        let ledger = Ledger::unreliable(Options::default()).await?;
         let mut begun = 0;
         for n in 0..8 {
             let id = WorldId::parse(format!("W{n}"))?;
@@ -2324,7 +2312,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_torn_log_gives_a_state_that_existed() -> ComfortResult<()> {
         let dir = Dir::new();
-        let ledger = dir.open_with(ENFORCE).await;
+        let ledger = dir.open_with(Options::default()).await;
         let id = owned(&ledger).await?;
         let path = dir.0.join("ledger.wal");
         let mut states = vec![ledger.state.lock().await.economy.clone()];
@@ -2345,7 +2333,7 @@ pub(super) mod tests {
             let cut = safe + (whole.len() as u64 - safe) * part / 40;
             let torn = Dir::new();
             std::fs::write(torn.0.join("ledger.wal"), &whole[..cut as usize]).unwrap();
-            let ledger = torn.open_with(ENFORCE).await;
+            let ledger = torn.open_with(Options::default()).await;
             let economy = ledger.state.lock().await.economy.clone();
             let n = states.iter().position(|s| *s == economy);
             let n = n.unwrap_or_else(|| panic!("unknown state after {cut} bytes"));

@@ -1,5 +1,9 @@
 # Nemo worktrees
 
+Since 2026-12-30 this branch has Kelp's side of the remembered login, and
+`Nemo-delivery` has the matching request. What is still needed is in the
+[requests](NEMO_REQUESTS.md).
+
 Read on 2026-12-29. No Nemo file, branch or commit was changed.
 
 | Worktree | State | Contains |

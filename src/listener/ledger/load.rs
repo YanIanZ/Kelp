@@ -255,7 +255,6 @@ async fn storage_mixed() -> ComfortResult<()> {
         ledger.collect = collect;
         let mine = WorldId::parse("MINE")?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
-        ledger.options.enforce = true;
         ledger
             .enter(engine.state_mut(), &mine, Some(who(1)))
             .await?;
@@ -400,10 +399,7 @@ async fn storage_requests() -> ComfortResult<()> {
     let dir = super::tests::Dir::new();
     for (run, waiting) in [true, false, true, false].into_iter().enumerate() {
         let file = dir.0.join(format!("{run}.wal"));
-        let options = Options {
-            enforce: true,
-            ..Options::default()
-        };
+        let options = Options::default();
         let ledger = Ledger::start(wal(WalStorage::open_wal(file)?), options).await?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let id = WorldId::parse("MINE")?;

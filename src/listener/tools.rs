@@ -102,8 +102,7 @@ impl Connections {
                 }
                 // Checkpoints are handled with movement, because they need its rules.
                 if let Some(line) = dialogs::command(text).filter(|l| {
-                    self.hub.listens()
-                        && self.native_spawned[i]
+                    self.native_spawned[i]
                         && self.writers[i] == Some(account)
                         && !matches!(*l, "/checkpoint" | "/receipts")
                 }) {
@@ -147,7 +146,7 @@ impl Connections {
                     else {
                         return Ok(logon::failed_entry().into());
                     };
-                    if self.hub.features.permissions && self.is_full(state, &id, account).await {
+                    if self.is_full(state, &id, account).await {
                         self.hub.counts.refused_entries += 1;
                         return Ok(logon::failed_entry().into());
                     }

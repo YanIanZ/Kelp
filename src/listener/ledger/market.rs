@@ -592,7 +592,6 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
     const ON: Options = Options {
-        enforce: false,
         market: true,
         features: false,
     };

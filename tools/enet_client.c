@@ -131,24 +131,28 @@ int main(int argc, char **argv) {
             memset(login, 0, sizeof login);
             step = redirect ? IDENTITY : SPAWN;
         } else if (step == REDIRECT) {
-            CHECK(len == 130 + strlen(verified));
+            // Port, two unused numbers, then the address with a token of 32 digits.
+            static const char prefix_text[] = "127.0.0.1|0|H1.";
+            const size_t text = 105, digits = 32, size = sizeof prefix_text - 1 + digits;
+            CHECK(len == text + size + 12 + strlen(verified));
             CHECK(b[0] == 4 && b[4] == 1 && b[60] == 7);
             CHECK(!memcmp(b + 67, "OnSendToServer", 14));
-            uint32_t fields[3];
-            for (size_t j = 0; j < 3; ++j) {
-                size_t pos = 81 + 6*j;
-                CHECK(b[pos] == j+1 && b[pos+1] == 9);
-                memcpy(&fields[j], b + pos + 2, 4);
-                CHECK(fields[j] && fields[j] <= INT32_MAX);
-            }
-            CHECK(fields[0] == port);
-            CHECK(!memcmp(b+99, "\004\002\015\0\0\0" "127.0.0.1|0|0", 19));
-            CHECK(!memcmp(b+118, "\005\011\001\0\0\0\006\002", 8));
-            CHECK(b[126] == strlen(verified) && !memcmp(b+127, "\0\0\0", 3));
-            CHECK(!memcmp(b+130, verified, strlen(verified)));
+            uint32_t to;
+            CHECK(b[81] == 1 && b[82] == 9);
+            memcpy(&to, b + 83, 4);
+            CHECK(to == port);
+            CHECK(!memcmp(b+87, "\002\011\0\0\0\0\003\011\0\0\0\0", 12));
+            CHECK(b[99] == 4 && b[100] == 2 && b[101] == size && !memcmp(b+102, "\0\0\0", 3));
+            CHECK(!memcmp(b + text, prefix_text, sizeof prefix_text - 1));
+            const unsigned char *token = b + text + sizeof prefix_text - 1;
+            for (size_t j = 0; j < digits; ++j)
+                CHECK((token[j] >= '0' && token[j] <= '9') || (token[j] >= 'a' && token[j] <= 'f'));
+            CHECK(!memcmp(b + text + size, "\005\011\001\0\0\0\006\002", 8));
+            CHECK(b[text+size+8] == strlen(verified) && !memcmp(b+text+size+9, "\0\0\0", 3));
+            CHECK(!memcmp(b+text+size+12, verified, strlen(verified)));
             memcpy(login, prefix, 17);
             off = 17;
-            int written = snprintf((char *)login+off, sizeof login-off, "user|%u\ntoken|%u", fields[2], fields[1]);
+            int written = snprintf((char *)login+off, sizeof login-off, "UUIDToken|H1.%.32s", (const char *)token);
             CHECK(written > 0 && (size_t)written < sizeof login-off);
             n = (size_t)written;
             enet_peer_disconnect_now(peer, 0);

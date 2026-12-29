@@ -126,27 +126,34 @@ pub(crate) fn failed_entry() -> Vec<u8> {
     variant(&[Argument::Text("OnFailedToEnterWorld")])
 }
 
-pub(crate) fn handoff(port: u16, [user, token]: [i32; 2], name: &str) -> Vec<u8> {
+/// Tells a client to connect again with a token, which moves its login there.
+pub(crate) fn redirect(port: u16, token: &str, name: &str) -> Vec<u8> {
     use Argument::{Signed, Text};
-    let redirect = variant(&[
+    variant(&[
         Text("OnSendToServer"),
         Signed(port.into()),
-        Signed(token),
-        Signed(user),
-        Text("127.0.0.1|0|0"),
+        Signed(0),
+        Signed(0),
+        Text(&format!("127.0.0.1|0|H1.{token}")),
         Signed(1),
         Text(name),
-    ]);
-    ordered_packets(&[&account_identity(name), &redirect])
+    ])
 }
 
-pub(crate) fn account_identity(name: &str) -> Vec<u8> {
+/// The verified name, and what the client may keep to log in again without a form.
+pub(crate) fn account_identity(name: &str, resume: &str) -> Vec<u8> {
     variant(&[
         Argument::Text("SetHasGrowID"),
         Argument::Signed(1),
         Argument::Text(name),
-        Argument::Text(""),
+        Argument::Text(resume),
     ])
+}
+
+/// Every account here is registered and verified. This only changes what the client
+/// shows, never what it may do.
+pub(crate) fn account_secured() -> Vec<u8> {
+    variant(&[Argument::Text("SetHasAccountSecured"), Argument::Signed(1)])
 }
 
 pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
@@ -323,7 +330,7 @@ mod tests {
 
     #[test]
     fn account_identity_includes_name_but_no_reusable_credential() {
-        let packet = super::account_identity("nemoqa");
+        let packet = super::account_identity("nemoqa", "");
         assert_eq!(packet[60], 4);
         assert!(packet.windows(6).any(|part| part == b"nemoqa"));
         assert_eq!(&packet[packet.len() - 6..], &[3, 2, 0, 0, 0, 0]);

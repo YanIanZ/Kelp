@@ -2,8 +2,8 @@
 
 Status of every item: **PENDING_MANUAL_QA**, scheduled for 0.9.1. Automated tests cover the same flows
 with a scripted client, which cannot judge what a stock client draws. Write the
-result, date and client version next to each item. A toolkit path becomes the
-default only after its section passes.
+result, date and client version next to each item. The order is in the
+[qualification package](QUALIFICATION_0_9_1.md).
 
 ## Setup
 
@@ -50,7 +50,7 @@ default only after its section passes.
 | C6 | Fill the backpack with 200 Dirt, buy a bundle | "Not enough backpack space." Nothing changes | |
 | C7 | Dig a visible pattern, place blocks, leave and return | Pattern is still there | |
 | C8 | Restart Kelp with SIGINT, log in again | Pattern, bag, credits, `/receipts` and green own world are the same | |
-| C9 | Dig, then stop Kelp with SIGKILL within five seconds, remove the stale `control.sock`, restart | As C8, including the last block | |
+| C9 | Dig, then stop Kelp with SIGKILL within five seconds, restart | As C8, including the last block | |
 | C10 | Second account enters your world | Sees your edits. The world stays yours | |
 
 After C, audit the log. It must say `reconciled`:
