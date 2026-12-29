@@ -37,7 +37,7 @@ impl Store {
             });
             timeout(
                 DEADLINE,
-                client.query_one("SELECT version FROM kelp.migration WHERE version=4", &[]),
+                client.query_one("SELECT version FROM kelp.migration WHERE version=5", &[]),
             )
             .await??;
             Ok(Self::Postgres(client))
@@ -312,6 +312,57 @@ impl Store {
                     &[&i64::try_from(id.get())?,&items,&counts,&expected,&cost]).await?;
                 if changed == 0 {
                     return Err("wallet mismatch".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Store {
+    pub(super) async fn style(&self, id: AccountId) -> Result<dialogs::Style> {
+        let raw: Option<String> = match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                tokio::task::spawn_blocking(move || accounts::read_private(&root, id, "dialogs"))
+                    .await??
+                    .map(String::from_utf8)
+                    .transpose()?
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => db
+                .query_one(
+                    "SELECT dialog_style FROM kelp.player WHERE id=$1",
+                    &[&i64::try_from(id.get())?],
+                )
+                .await?
+                .get(0),
+        };
+        Ok(raw
+            .as_deref()
+            .and_then(dialogs::Style::decode)
+            .unwrap_or_default())
+    }
+    pub(super) async fn save_style(&self, id: AccountId, body: String) -> Result<()> {
+        match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                tokio::task::spawn_blocking(move || {
+                    accounts::replace_private(&root, id, "dialogs", body.as_bytes())
+                })
+                .await??;
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => {
+                if db
+                    .execute(
+                        "UPDATE kelp.player SET dialog_style=$2 WHERE id=$1",
+                        &[&i64::try_from(id.get())?, &body],
+                    )
+                    .await?
+                    != 1
+                {
+                    return Err("missing player".into());
                 }
             }
         }

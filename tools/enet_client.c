@@ -91,7 +91,7 @@ int main(int argc, char **argv) {
     unsigned char buy[96] = {2};
     static const unsigned char save[] = "\002\0\0\0action|input\n|text|/checkpoint";
     char verified[21] = {0};
-    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, WALLET, SHOP, GRANT, DEBIT, RECEIPT, REPLAY, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, WALLET, SHOP, GRANT, DEBIT, RECEIPT, REPLAY, EDITOR, PREVIEW, SAVED, PANEL, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -119,7 +119,7 @@ int main(int argc, char **argv) {
         CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
         const unsigned char *b = e.packet->data;
         size_t len = e.packet->dataLength;
-        if (step != CHECKPOINT && step != INSPECT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
+        if (step != CHECKPOINT && step != INSPECT && step != SAVED && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
             CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
             welcomed = 1;
@@ -313,7 +313,8 @@ int main(int argc, char **argv) {
                 step = RESPAWN;
             }
         } else if (step == INSPECT) {
-            CHECK(contains_text(b,len,"Dirt ("));
+            CHECK(contains_text(b,len,"Dirt (") && contains_text(b,len,"OnDialogRequest"));
+            if (getenv("KELP_QA_RESTORE")) CHECK(contains_text(b,len,"set_bg_color|16,32,48,255|"));
             unsigned char edit[61] = {4,0,0,0,3};
             int restore = getenv("KELP_QA_RESTORE") != NULL;
             edit[24] = restore ? 2 : 18;
@@ -361,6 +362,29 @@ int main(int argc, char **argv) {
             step=REPLAY;
         } else if (step == REPLAY) {
             CHECK(contains_text(b,len,"OnStorePurchaseResult") && contains_text(b,len,"expired or invalid"));
+            static const unsigned char studio[]="\002\0\0\0action|input\n|text|/dialogs";
+            send_frame(peer,studio,sizeof studio);
+            step=EDITOR;
+        } else if (step == EDITOR || step == PREVIEW) {
+            CHECK(contains_text(b,len,"OnDialogRequest"));
+            if (step==EDITOR) CHECK(contains_text(b,len,"add_text_input|bg|"));
+            else CHECK(contains_text(b,len,"Coral Bay") && contains_text(b,len,"set_border_color|0,255,204,255|"));
+            size_t k=0;
+            while (k+30<len && memcmp(b+k,"end_dialog|kd_",14)) ++k;
+            CHECK(k+30<len && b[k+30]=='|');
+            unsigned char form[320]={2};
+            int n=snprintf((char*)form+4,sizeof(form)-4,"action|dialog_return\ndialog_name|%.19s\nbuttonClicked|%s",
+                (const char*)b+k+11,step==EDITOR ? "preview\ntitle|Coral Bay\nbody|Hello Kelp!\nbg|102030FF\nedge|00FFCCFF\ntextcolor|w\naccent|2" : "save");
+            CHECK(n>0 && n<315);
+            send_frame(peer,form,n+5);
+            step=step==EDITOR ? PREVIEW : SAVED;
+        } else if (step == SAVED) {
+            CHECK(contains_text(b,len,"Style saved."));
+            static const unsigned char panel[]="\002\0\0\0action|input\n|text|/panel";
+            send_frame(peer,panel,sizeof panel);
+            step=PANEL;
+        } else if (step == PANEL) {
+            CHECK(contains_text(b,len,"Coral Bay") && contains_text(b,len,"Hello Kelp!"));
             send_frame(peer,save,sizeof save);
             step = CHECKPOINT;
         } else if (step == CHECKPOINT) {

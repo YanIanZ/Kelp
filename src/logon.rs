@@ -159,6 +159,10 @@ pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
     reply
 }
 
+pub(crate) fn dialog(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnDialogRequest"), Argument::Text(text)])
+}
+
 pub(crate) fn store_page(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnStoreRequest"), Argument::Text(text)])
 }

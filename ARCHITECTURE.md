@@ -120,3 +120,7 @@ Local QA stores the balance and stacks together in a KBG1 file via atomic
 replacement. Legacy stack files start with the default allowance on first
 read. Back up the whole account directory before upgrading. Older binaries
 cannot read upgraded bags. One runtime owns the store.
+
+The dialog module renders typed panels and manages one preview per peer.
+Account settings live in a private file or a bounded PostgreSQL player field.
+The editor uses a fixed readable palette even if the saved theme has low contrast.

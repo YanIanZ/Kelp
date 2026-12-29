@@ -176,3 +176,11 @@ per account. It has no cash value and cannot be transferred or topped up.
 The balance is sent when opening Store and after successful purchases.
 Reopen Store after each attempt or after 60 simulation seconds.
 A full stack (200) or insufficient balance prevents the entire purchase.
+
+## Personal dialog studio
+
+Type `/dialogs` in a world. Enter a title (28 ASCII characters), message
+(96), background and border as RRGGBBAA, and text and heading color codes.
+For example 102030FF is opaque navy and 00FFCCFF is mint. Preview before
+saving. Preview defaults resets the draft only. Type `/panel` to display
+the saved card. The Wrench inspector uses these same colors.

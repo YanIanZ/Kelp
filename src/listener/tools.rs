@@ -37,6 +37,20 @@ impl Connections {
             let peer = self.peers[i].ok_or_else(storage_error)?;
             let (account, payload) = self.gate.receive(peer, 0, wire)?;
             if let Payload::Text(_, text) = &payload {
+                if self.native_spawned[i] && self.writers[i] == Some(account) {
+                    if let Some(reply) = self.dialogs[i]
+                        .handle(
+                            store,
+                            account,
+                            text,
+                            tick,
+                            u64::from(state.config.engine.tick_rate_hz.max(1)),
+                        )
+                        .await?
+                    {
+                        return Ok(reply);
+                    }
+                }
                 if self.native_spawned[i] && self.writers[i] == Some(account) && shop::handles(text)
                 {
                     let player = self.gate.player_id(peer).ok_or_else(storage_error)?;
@@ -56,6 +70,8 @@ impl Connections {
                     }
                     (self.entering, self.shops[i].credits) =
                         store.bag(account).await.map_err(|_| storage_error())?;
+                    self.dialogs[i].style =
+                        store.style(account).await.map_err(|_| storage_error())?;
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
                     if result.is_ok() && self.native_spawned[i] {
@@ -77,7 +93,8 @@ impl Connections {
                             .max(1),
                     );
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
-                    return use_tool(store, state, account, id, header).await;
+                    return use_tool(store, state, account, id, header, &self.dialogs[i].style)
+                        .await;
                 }
                 _ => {}
             }
@@ -92,6 +109,7 @@ async fn use_tool(
     account: AccountId,
     id: PlayerId,
     h: &[u8],
+    style: &dialogs::Style,
 ) -> ComfortResult<Arc<[u8]>> {
     let word = |n: usize| u32::from_le_bytes(h[n..n + 4].try_into().unwrap());
     let (tool, x, y) = (word(20), word(44), word(48));
@@ -122,10 +140,11 @@ async fn use_tool(
             10 => "Rock",
             _ => "Block",
         };
-        return Ok(notice(&format!(
-            "{label} ({x}, {y}) | Background {}",
-            tile.bg_raw
-        )));
+        return Ok(style.panel(
+            "Block inspector",
+            &format!("{label} ({x}, {y}) - Background {}", tile.bg_raw),
+            32,
+        ));
     }
     let mut next = actor.inventory.clone();
     let mut replacement = match (tool, tile.fg_raw) {
@@ -224,13 +243,28 @@ mod tests {
             request(10, x + 1, y - 1),
             request(18, u32::MAX, y),
         ] {
-            let answer = use_tool(&unavailable, state, account, id, &h).await?;
+            let answer = use_tool(
+                &unavailable,
+                state,
+                account,
+                id,
+                &h,
+                &dialogs::Style::default(),
+            )
+            .await?;
             assert!(!answer.starts_with(b"KLP3"));
         }
         for h in [request(18, x + 1, y), request(2, x + 1, y - 1)] {
-            assert!(use_tool(&unavailable, state, account, id, &h)
-                .await
-                .is_err());
+            assert!(use_tool(
+                &unavailable,
+                state,
+                account,
+                id,
+                &h,
+                &dialogs::Style::default()
+            )
+            .await
+            .is_err());
         }
         assert_eq!(state.players[&id].inventory.count_of(dirt), 1);
         let map = &state.worlds[&world];

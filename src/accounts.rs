@@ -224,7 +224,14 @@ pub(crate) fn write_checkpoint(root: &Path, id: AccountId, body: &str) -> Comfor
 }
 
 pub(crate) fn read_bag(root: &Path, id: AccountId) -> ComfortResult<Option<Vec<u8>>> {
-    let path = root.join(format!("bag-{}", id.get()));
+    read_private(root, id, "bag")
+}
+pub(crate) fn read_private(
+    root: &Path,
+    id: AccountId,
+    key: &str,
+) -> ComfortResult<Option<Vec<u8>>> {
+    let path = root.join(format!("{key}-{}", id.get()));
     if !path.try_exists().map_err(io_error)? {
         return Ok(None);
     }

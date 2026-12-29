@@ -78,3 +78,8 @@ Supported stacks persist across world changes and listener restarts.
 
 Added native Store actions, Dirt and Rock packs, a one-time 100-credit QA
 allowance and replay rejection. Apply PostgreSQL migration 004 before launch.
+
+## Dialog studio
+
+Added personal in-game panel editing, preview, reset and persisted themes.
+Wrench inspection now opens a themed dialog. Apply migration 005.

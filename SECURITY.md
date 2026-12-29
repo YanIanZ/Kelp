@@ -112,3 +112,8 @@ client price claims by rejecting extra buy fields. Store opens are limited
 to two per simulation second. Failed or ambiguous writes terminate the
 session so reconnect loads durable state. A repeated key cannot grant again.
 There is no durable receipt lookup or real-money payment support.
+
+Dialog edits are private to the authenticated in-world writer. Only typed
+fields pass the allowlist. No raw markup, arbitrary actions or global edits
+are accepted. Each editor step consumes a session-specific dialog name
+valid for 120 simulation seconds. Save uses the previewed server draft.

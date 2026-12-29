@@ -1,4 +1,5 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
+mod dialogs;
 mod observers;
 mod player;
 mod shop;
@@ -173,6 +174,7 @@ struct Connections {
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
     entering: store::Bag,
+    dialogs: [dialogs::Editor; LIMIT],
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
@@ -195,6 +197,7 @@ impl Connections {
         self.native_spawned[i] = false;
         self.writers[i] = None;
         self.shops[i] = shop::Shop::default();
+        self.dialogs[i] = dialogs::Editor::default();
         self.tool_after[i] = 0;
         self.native_names[i] = None;
     }
@@ -288,6 +291,7 @@ impl Connections {
         self.native_spawned[i] = false;
         self.writers[i] = None;
         self.shops[i] = shop::Shop::default();
+        self.dialogs[i] = dialogs::Editor::default();
         self.tool_after[i] = 0;
         self.last[i] = None;
         self.native_menu(state, i, None)
@@ -751,6 +755,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         save_after: [0; LIMIT],
         pending: None,
         entering: Vec::new(),
+        dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
@@ -853,6 +858,7 @@ mod tests {
             save_after: [0; LIMIT],
             pending: None,
             entering: Vec::new(),
+            dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],
