@@ -85,7 +85,8 @@ The [roadmap](../../ROADMAP.md) schedules client checks and the independent revi
    0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
 4. 0.8.0: storage works beside the simulation, except for the frozen market.
    What is missing for 0.9.0 is in the [audit](../reports/FOUNDATION_AUDIT.md).
-5. Connections from other machines, see the [audit](../reports/FOUNDATION_AUDIT.md#before-090).
+5. Connections from other machines work through WireGuard, see the
+   [review](TRANSPORT_SECURITY.md).
 6. Nemo: see the [requests](../reports/NEMO_REQUESTS.md).
 
 ## How to verify

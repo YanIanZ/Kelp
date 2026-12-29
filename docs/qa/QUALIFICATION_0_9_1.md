@@ -57,12 +57,15 @@ Rows F1 to F4 of the checklist cover the look of the lines and panels.
 | S1 | `python3 tools/check_sandbox.py` as the user of Kelp | Passes |
 | S2 | `python3 tools/crash_qa.py SERVER TRANSPORT` | Passes |
 | S3 | `python3 tools/soak.py SERVER TRANSPORT 480` | Ends without an error, memory levels off |
-| S4 | Restore a backup into an empty directory and start | Same worlds and balances |
+| S4 | A stock client through WireGuard, see [deployment](../../DEPLOYMENT.md#network) | Login, menu, world, movement |
+| S5 | The same client without the tunnel | No connection |
+| S6 | Restore a backup into an empty directory and start | Same worlds and balances |
 
 ## 7. By somebody else
 
 An independent review of `admission`, `listener::browsers`, `listener::ledger`,
-`native/enet_host.c` and `native/sandbox.h`.
+`listener::door`, `listener::exposure`, `native/enet_host.c` and `native/sandbox.h`, and of the
+[transport design](../engineering/TRANSPORT_SECURITY.md).
 
 ## Verdict
 

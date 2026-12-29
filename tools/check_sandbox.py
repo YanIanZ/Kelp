@@ -10,7 +10,8 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ATTEMPTS = ["open", "create", "stat", "unlink", "socket", "unix-socket", "connect", "fork", "exec",
             "kill", "ptrace", "memory-of-parent", "executable-map", "executable-protect",
-            "read-other", "write-other", "dup", "limits", "unshare", "io-uring", "bpf", "prctl"]
+            "read-other", "write-other", "dup", "limits", "unshare", "io-uring", "bpf", "prctl",
+            "setuid", "capset", "mount", "thread"]
 
 
 def require(ok, message):
@@ -52,10 +53,12 @@ def main():
             require(child.stdout.read(1) == b"x", "pipes")
             child.stdin.close()
             require(child.wait(timeout=5) == 0, f"echo ended with {child.returncode}")
+        require(subprocess.run([probe, "hoard"], timeout=5).returncode == 0, "memory is not limited")
         for name in ATTEMPTS:
             code = subprocess.run([probe, name], cwd=tmp, timeout=5).returncode
             require(code == -signal.SIGSYS, f"{name}: ended with {code}")
-    print(f"Sandbox: network and pipes work, {len(ATTEMPTS)} other things end the process.")
+    print(f"Sandbox: network and pipes work, memory is limited, "
+          f"{len(ATTEMPTS)} other things end the process.")
 
 
 if __name__ == "__main__":

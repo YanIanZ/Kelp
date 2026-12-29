@@ -127,14 +127,14 @@ pub(crate) fn failed_entry() -> Vec<u8> {
 }
 
 /// Tells a client to connect again with a token, which moves its login there.
-pub(crate) fn redirect(port: u16, token: &str, name: &str) -> Vec<u8> {
+pub(crate) fn redirect(to: std::net::SocketAddrV4, token: &str, name: &str) -> Vec<u8> {
     use Argument::{Signed, Text};
     variant(&[
         Text("OnSendToServer"),
-        Signed(port.into()),
+        Signed(to.port().into()),
         Signed(0),
         Signed(0),
-        Text(&format!("127.0.0.1|0|H1.{token}")),
+        Text(&format!("{}|0|H1.{token}", to.ip())),
         Signed(1),
         Text(name),
     ])

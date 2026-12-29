@@ -8,13 +8,14 @@ from pathlib import Path
 import secrets
 import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 
 from listener_qa import request, require
-from world_qa import FIST, Player, ground
+from world_qa import DIRT, FIST, Player, ground
 
 
 def start(binary, root, host, env):
@@ -62,6 +63,19 @@ def main(binary, transport):
         player = play(port)
         spot = ground(player)
         player.edits(FIST, *spot, True)
+        # Nonsense from somebody without a connection, large and small. The player goes on
+        # meanwhile, and others can log in afterwards.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stranger:
+            for n in range(20_000):
+                stranger.sendto(os.urandom(1 + n * 37 % 1400), ("127.0.0.1", int(port)))
+                if n % 4_000 == 0:
+                    player.edits((DIRT, FIST)[n // 4_000 % 2], *spot, True)
+        player.edits(FIST, *spot, True) if player.tiles[-1][2] else None
+        time.sleep(1.1)
+        require(request(root, 1, password, b"Late") == 1, "registration after a flood")
+        late = Player(transport / "enet_pipe", port, "Late", request(root, 2, password, b"Late"))
+        late.join("KELP")
+        late.quit()
         # The helper dies, as after an attack that the sandbox stopped. The server ends
         # with an error, so that a service manager starts it again.
         helper = helper_of(server)
@@ -98,7 +112,7 @@ def main(binary, transport):
         fake.chmod(0o700)
         server, port = start(binary, root, fake, env)
         require(port is None and server.wait(timeout=10) != 0, "unconfined helper accepted")
-    print("Helper killed, server killed, SIGTERM and an unconfined helper: handled, nothing lost.")
+    print("Flood, helper killed, server killed, SIGTERM and an unconfined helper: handled, nothing lost.")
 
 
 if __name__ == "__main__":

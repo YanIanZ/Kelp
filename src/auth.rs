@@ -3,6 +3,9 @@ use comfort::prelude::*;
 use std::time::Instant;
 
 const TTL_MS: u64 = 900_000;
+/// Time from a login in the browser until the game connects.
+#[cfg(unix)]
+const TICKET_MS: u64 = 2 * 60_000;
 
 pub struct Sessions {
     passwords: PasswordVault,
@@ -72,6 +75,16 @@ impl Sessions {
         self.vault.revoke_all_for_account(account, now);
         self.vault
             .issue_session(account, vec![Role::Player], TTL_MS, now)
+    }
+
+    /// A ticket for one connection that is about to begin. Once used it is extended like
+    /// any other session of a connected player.
+    #[cfg(unix)]
+    pub(crate) fn issue_ticket(&mut self, account: AccountId) -> ComfortResult<SecretValue> {
+        let now = self.now();
+        self.vault.revoke_all_for_account(account, now);
+        self.vault
+            .issue_session(account, vec![Role::Player], TICKET_MS, now)
     }
 
     #[cfg(unix)]

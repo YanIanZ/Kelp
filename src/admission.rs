@@ -85,7 +85,7 @@ impl Admission {
         &mut self,
         verified: crate::listener::Verified,
     ) -> ComfortResult<SecretValue> {
-        self.sessions.issue_verified(verified.id())
+        self.sessions.issue_ticket(verified.id())
     }
 
     pub fn connect(&mut self, slot: u32) -> ComfortResult<Peer> {

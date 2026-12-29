@@ -6,8 +6,16 @@
 #include <sys/resource.h>
 #include <unistd.h>
 #include "sandbox.h"
+#ifdef __linux__
+#include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <string.h>
+#include <sys/socket.h>
+#endif
 
-enum { PEER_LIMIT = 64, PACKET_LIMIT = 8196, SEND_QUEUE_LIMIT = 64, RESPONSE_LIMIT = 8 * 1024 * 1024 + 60 };
+enum { PEER_LIMIT = 64, PACKET_LIMIT = 8196, SEND_QUEUE_LIMIT = 64, RESPONSE_LIMIT = 8 * 1024 * 1024 + 60, STRANGER_LIMIT = 500 };
 
 static int limit_process(void) {
     const struct rlimit no_core = {0, 0};
@@ -152,6 +160,33 @@ static void ENET_CALLBACK catalog_released(ENetPacket *packet) {
     *pending = 0;
 }
 
+// Handshakes that are never completed must not keep a slot for long.
+static void hurry_handshakes(ENetHost *host) {
+    for (unsigned i = 0; i < PEER_LIMIT; ++i) {
+        ENetPeer *peer = &host->peers[i];
+        if (peer->state == ENET_PEER_STATE_ACKNOWLEDGING_CONNECT && peer->timeoutMaximum != 3000)
+            enet_peer_timeout(peer, 8, 1500, 3000);
+    }
+}
+
+// Datagrams of addresses without a connection share one budget, so that nonsense costs
+// little. Those of connected players are not counted.
+static int ENET_CALLBACK sift(ENetHost *host, ENetEvent *event) {
+    (void)event;
+    static uint32_t second, seen;
+    for (unsigned i = 0; i < PEER_LIMIT; ++i) {
+        const ENetPeer *peer = &host->peers[i];
+        if (peer->state == ENET_PEER_STATE_CONNECTED && peer->address.host == host->receivedAddress.host &&
+            peer->address.port == host->receivedAddress.port) return 0;
+    }
+    const uint32_t now = enet_time_get() / 1000;
+    if (now != second) {
+        second = now;
+        seen = 0;
+    }
+    return ++seen > STRANGER_LIMIT;
+}
+
 static int serve(ENetHost *host) {
     unsigned char port[2] = {host->address.port, host->address.port >> 8};
     if (fwrite(port, 1, 2, stdout) != 2) return 1;
@@ -159,6 +194,7 @@ static int serve(ENetHost *host) {
         ENetEvent event = {0};
         int rc = enet_host_service(host, &event, 10);
         if (rc < 0) return 1;
+        hurry_handshakes(host);
         ENetPeer *peer = rc ? event.peer : NULL;
         ENetPacket *packet = event.type == ENET_EVENT_TYPE_RECEIVE ? event.packet : NULL;
         size_t length = packet ? packet->dataLength : 0;
@@ -173,9 +209,17 @@ static int serve(ENetHost *host) {
             packet = NULL;
             length = 0;
         }
+        // The address a connection really comes from. ENet has confirmed that it can
+        // receive there. Clients cannot influence these bytes otherwise.
+        const int connected = event.type == ENET_EVENT_TYPE_CONNECT;
+        if (connected) {
+            enet_peer_timeout(peer, 0, 0, 0);
+            length = sizeof peer->address.host;
+        }
         unsigned char header[5] = {event.type, peer ? peer->incomingPeerID : 0,
                                    event.channelID, length, length >> 8};
         if (fwrite(header, 1, 5, stdout) != 5) return 1;
+        if (connected && fwrite(&peer->address.host, 1, length, stdout) != length) return 1;
         if (packet) {
             size_t sent = fwrite(packet->data, 1, length, stdout);
             enet_packet_destroy(packet);
@@ -240,19 +284,56 @@ static int serve(ENetHost *host) {
     }
 }
 
+#ifdef __linux__
+// The address must belong to the interface, not to another one of this machine.
+static int belongs(const char *name, enet_uint32 address) {
+    struct ifaddrs *all, *one;
+    if (getifaddrs(&all)) return 0;
+    int found = 0;
+    for (one = all; one && !found; one = one->ifa_next)
+        found = one->ifa_addr && one->ifa_addr->sa_family == AF_INET && !strcmp(one->ifa_name, name) &&
+                ((struct sockaddr_in *)one->ifa_addr)->sin_addr.s_addr == address;
+    freeifaddrs(all);
+    return found;
+}
+
+// Linux also accepts packets for this address that arrive on another interface, where
+// nothing protects them. Tie the socket to the device and drop what came before.
+static int only_from(int udp, const char *name) {
+    char tied[IFNAMSIZ] = {0}, byte;
+    socklen_t size = sizeof tied;
+    if (setsockopt(udp, SOL_SOCKET, SO_BINDTODEVICE, name, (socklen_t)strlen(name) + 1) ||
+        getsockopt(udp, SOL_SOCKET, SO_BINDTODEVICE, tied, &size) || strcmp(tied, name))
+        return -1;
+    while (recv(udp, &byte, 1, MSG_DONTWAIT | MSG_TRUNC) >= 0) {}
+    return errno == EAGAIN || errno == EWOULDBLOCK ? 0 : -1;
+}
+#endif
+
+// PORT, or PORT ADDRESS INTERFACE for other machines.
 int main(int argc, char **argv) {
     close_inherited();
     if (limit_process()) return 1;
     if (enet_initialize()) return 1;
     ENetAddress addr = {0};
-    if (argc > 2) return 1;
-    if (argc == 2) {
+    if (argc != 1 && argc != 2 && argc != 4) return 1;
+    if (argc >= 2) {
         char *end;
         long port = strtol(argv[1], &end, 10);
         if (*end || port < 1 || port > 65535) return 1;
         addr.port = (enet_uint16)port;
     }
-    if (enet_address_set_host(&addr, "127.0.0.1")) return 1;
+    if (enet_address_set_host(&addr, argc == 4 ? argv[2] : "127.0.0.1")) return 1;
+    if (argc == 4) {
+#ifdef __linux__
+        if (!belongs(argv[3], addr.host)) {
+            fputs("the address does not belong to the tunnel\n", stderr);
+            return 1;
+        }
+#else
+        return 1;
+#endif
+    }
     ENetHost *host = enet_host_create(&addr, PEER_LIMIT, 1, 0, 0);
     if (!host || !host->address.port) return 1;
     host->usingNewPacketForServer = 1;
@@ -260,6 +341,13 @@ int main(int argc, char **argv) {
     host->maximumPacketSize = PACKET_LIMIT;
     host->maximumWaitingData = 65536;
     if (enet_host_compress_with_range_coder(host)) return 1;
+    host->intercept = sift;
+#ifdef __linux__
+    if (argc == 4 && only_from(host->socket, argv[3])) {
+        fputs("the socket cannot be tied to the tunnel\n", stderr);
+        return 1;
+    }
+#endif
     // Nothing from the network has been read so far.
     if (confine(host->socket)) {
         fputs("network helper could not be confined\n", stderr);

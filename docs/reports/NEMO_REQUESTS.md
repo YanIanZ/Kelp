@@ -1,40 +1,48 @@
-# Requests to the Nemo maintainer
+# Contract with Nemo about logins
 
-From the Kelp side, 2026-12-30, after reading `Nemo-delivery` c976c2e. Nothing was changed
-in Nemo.
+From the Kelp side, 2026-12-30. Nothing was changed in Nemo. `Nemo-delivery` c976c2e does
+not do all of this yet. Its maintainer has work in progress that does.
 
-## What Kelp does now
+## Kelp
 
-Version 1 of the control protocol is unchanged. New is what a logout, operation 5, means:
+Version 1 of the control protocol is unchanged.
 
-| Situation | Answer |
+| Request | Answer |
 |---|---|
-| Token of the newest browser login, also **after its 15 minutes** | `1`, and the game session ends |
-| Token of an earlier login, or one that was exchanged or used for a logout | `0`. Newer sessions are not touched |
-| Accepted, but the game did not confirm in time | The connection closes **without a byte** |
+| Logout (5) with the token of the newest browser login, also **after its 15 minutes** | `1`, and the game session has ended |
+| Logout with the token of an earlier login, or one that was exchanged or used for a logout | `0`. Newer sessions are not touched |
+| Logout that was accepted, but not confirmed in time | The connection closes **without a byte** |
+| Refresh (4) with a token older than 15 minutes | `0` |
+| Remembered login (6), `K1.` in the saved password | A browser token, once, for the right name, and not after a ban or logout. `0` without `KELP_QA_NATIVE_RESUME=1` |
+| Any login | A ticket that has to be used **within two minutes** |
 
-Operation 6 exchanges a remembered login, `K1.` in the client's saved password, for a
-browser token. It works once, for the right name, and not after a ban or a logout. It
-answers `0` unless Kelp runs with `KELP_QA_NATIVE_RESUME=1`.
+## Nemo
 
-## Needed
+1. Keep what a logout needs longer than the 900 seconds of the session cookie, for example
+   a day, and use it for a logout only. The game goes on after the cookie has ended.
+2. `1` and `0` are final. Forget it then.
+3. Without a byte or in a timeout nothing is known. Keep it, report an error, allow another
+   attempt.
+4. Replace it at every login, refresh and remembered login.
+5. The address of the game that Nemo gives to clients must be the one in `KELP_LISTEN`.
 
-1. **Keep the session cookie longer than 900 seconds.** `session_cookie` in `main.rs` sets
-   `Max-Age=900`. The browser drops it while the game goes on, so a later logout has no
-   token. For example a day. Kelp still refuses old tokens for a new ticket.
-2. **Keep the cookie if a logout is not confirmed.** `/player/logout` and the dashboard
-   clear it on every result. After a closed connection, status 503, the player should be
-   able to try again. Clear it after `1` and `0`.
-3. Settle the 429 in `tests/kelp_qa.py`, which stops the paired test of `Nemo-delivery`.
+## Acceptance
+
+| # | Do | Expect |
+|---|---|---|
+| N1 | Log in, play 16 minutes, log out in the browser | The game ends |
+| N2 | Log in in browser A, then in B, play with B, log out in A | B plays on |
+| N3 | Stop Kelp, log out, start Kelp, log out again | First an error, then success |
+| N4 | Log out twice | The second time nothing happens and nothing fails |
+| N5 | Refresh after 16 minutes | Login form |
+| N6 | `tests/kelp_qa.py` of `Nemo-delivery` | Passes. It stops with 429 at the moment |
+
+Kelp's half of N1 to N5 is tested by `logins_and_logouts_end_exactly_what_they_should` and
+`listener::browsers`. If Nemo is down, players in the game go on.
 
 ## Checked together
 
 | Test | Result |
 |---|---|
-| `Nemo-delivery` `tests/native_logout.py` with the feature `qa-native-refresh` | Passed |
-| `Nemo` 434f8aa `tests/kelp_qa.py`, protocols 228 and 230 with observers | Passed |
-| The same with `--handoff`, which now uses the token of the live build | Passed |
-| `Nemo-delivery` `tests/kelp_qa.py` | 429, as before |
-
-If Nemo is down, players in the game go on and only new logins fail. If Kelp is slow, a
-login that nobody waits for any more is not carried out.
+| `Nemo-delivery` c976c2e, `tests/native_logout.py` with `qa-native-refresh` | Passed |
+| `Nemo` 434f8aa, `tests/kelp_qa.py` with protocols 228 and 230, and with `--handoff` | Passed |

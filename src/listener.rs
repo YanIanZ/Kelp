@@ -2,6 +2,8 @@
 mod arrivals;
 mod browsers;
 mod dialogs;
+mod door;
+mod exposure;
 mod generated;
 mod helper;
 mod hub;
@@ -373,7 +375,9 @@ struct Connections {
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
     directory: Directory,
-    redirect_port: Option<u16>,
+    /// Where clients connect a second time, if they have to.
+    redirect: Option<std::net::SocketAddrV4>,
+    door: door::Door,
     remembered: Option<Remembered>,
     native_names: [Option<String>; LIMIT],
 }
@@ -414,6 +418,7 @@ impl Connections {
         self.points[i] = None;
         self.strides[i] = Stride::default();
         self.accounts[i] = None;
+        self.door.leave(i);
         self.styles[i] = dialogs::Style::default();
         self.arrivals.retain(|a| a.slot() != i);
         self.questions.retain(|q| q.slot() != i);
@@ -426,23 +431,26 @@ impl Connections {
         self.native_names[i] = None;
     }
 
-    // The QA helper binds only to IPv4 loopback. Public routing must
-    // carry the verified source through IPC before enabling other addresses.
+    /// Limits by the address a connection comes from, and by session after the login.
     fn screen(
-        &self,
+        &mut self,
         shield: &ShieldEngine,
         action: u8,
         slot: usize,
+        wire: &[u8],
         now: u64,
     ) -> ComfortResult<()> {
-        let source = std::net::Ipv4Addr::LOCALHOST.into();
+        let unknown = || ComfortError::unauthorized("connection without an address");
+        if action == 1 {
+            let from: [u8; 4] = wire.try_into().map_err(|_| unknown())?;
+            let active = &self.active;
+            return self.door.connect(slot, from.into(), |i| !active[i], now);
+        }
+        if action != 3 {
+            return Ok(());
+        }
+        let source = self.door.address(slot).ok_or_else(unknown)?;
         match action {
-            1 => shield.check_connection_admission(
-                source,
-                self.peers.iter().flatten().count(),
-                LIMIT,
-                now,
-            ),
             3 if self.active[slot] => {
                 let peer =
                     self.peers[slot].ok_or_else(|| ComfortError::unauthorized("unknown peer"))?;
@@ -751,7 +759,7 @@ impl Connections {
             }
             id
         } else {
-            let (account, redirected) = if self.redirect_port.is_some() {
+            let (account, redirected) = if self.redirect.is_some() {
                 self.gate.redirected_login(peer, wire)?
             } else {
                 (self.gate.login(peer, 0, wire)?, false)
@@ -764,10 +772,10 @@ impl Connections {
                     .find(|k| k.id == account)
                     .map(|k| (k.name.clone(), k.point.clone(), k.style.clone()))
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
-                if let Some(port) = self.redirect_port.filter(|_| !redirected) {
+                if let Some(address) = self.redirect.filter(|_| !redirected) {
                     let token = self.gate.redirect(peer)?;
                     let identity = self.identity(account, &name)?;
-                    let redirect = crate::logon::redirect(port, &token, &name);
+                    let redirect = crate::logon::redirect(address, &token, &name);
                     return Ok(crate::logon::ordered_packets(&[&identity, &redirect]).into());
                 }
                 self.points[i] = point;
@@ -803,7 +811,7 @@ async fn pump(
     store: &Store,
     engine: &mut ComfortEngine,
     connections: &mut Connections,
-    child: &tokio::process::Child,
+    (child, ip): (&tokio::process::Child, std::net::Ipv4Addr),
     mut input: ChildStdout,
     mut output: ChildStdin,
     mut rx: mpsc::Receiver<Control>,
@@ -811,13 +819,13 @@ async fn pump(
     let port = timeout(DEADLINE, input.read_u16_le()).await??;
     if connections.native_logon.is_some() && std::env::var("KELP_QA_HANDOFF").as_deref() == Ok("1")
     {
-        connections.redirect_port = Some(port);
+        connections.redirect = Some(std::net::SocketAddrV4::new(ip, port));
     }
     if port == 0 {
         return Err("invalid UDP port".into());
     }
     helper::check(child).await?;
-    println!("{{\"event\":\"ready\",\"port\":{port}}}");
+    println!("{{\"event\":\"ready\",\"port\":{port},\"address\":\"{ip}\"}}");
     let start = Instant::now();
     let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
     let mut tick = 0;
@@ -834,7 +842,12 @@ async fn pump(
         let [action, slot, channel, lo, hi] = head;
         let i = usize::from(slot);
         let n = usize::from(u16::from_le_bytes([lo, hi]));
-        if action > 3 || i >= LIMIT || channel != 0 || n > data.len() || (action != 3 && n != 0) {
+        let expected = match action {
+            1 => n == 4,
+            3 => n <= data.len(),
+            _ => n == 0,
+        };
+        if action > 3 || i >= LIMIT || channel != 0 || !expected {
             return Err(io::Error::from(io::ErrorKind::InvalidData).into());
         }
         timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
@@ -910,7 +923,7 @@ async fn pump(
             } else {
                 None
             };
-        let result = match connections.screen(engine.shield(), action, i, now) {
+        let result = match connections.screen(engine.shield(), action, i, &data[..n], now) {
             Ok(()) => {
                 connections
                     .dispatch(store, engine.state_mut(), action, i, &data[..n], tick)
@@ -952,6 +965,9 @@ async fn pump(
         let response = match result {
             Ok(response) => response,
             Err(_) => {
+                if awaiting_login {
+                    connections.door.failed(i, now);
+                }
                 connections.forget(engine.state_mut(), i);
                 closed |= 1u64 << i;
                 Arc::from([])
@@ -1046,7 +1062,15 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     }
     let protocol =
         std::env::var("KELP_QA_PROTOCOL").map_or(Ok(228), |value| value.parse::<u32>())?;
-    let port = std::env::var("KELP_QA_PORT").map_or(Ok(0), |value| value.parse::<u16>())?;
+    let exposure = exposure::Exposure::read(|name| std::env::var(name).ok())?;
+    exposure.verify()?;
+    let local = exposure.tunnel.is_none();
+    let each = std::env::var("KELP_CONNECTIONS_PER_ADDRESS").ok();
+    let each = if local && each.is_none() {
+        LIMIT
+    } else {
+        door::Door::each(each)?
+    };
     let catalog = std::env::var_os("KELP_QA_ITEMS")
         .map(|path| crate::logon::load_catalog(Path::new(&path)))
         .transpose()?;
@@ -1127,7 +1151,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
         directory: Directory::default(),
-        redirect_port: None,
+        redirect: None,
+        door: door::Door::new(each, local),
         remembered,
         native_names: std::array::from_fn(|_| None),
     };
@@ -1159,9 +1184,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let result = async {
         let host = host.canonicalize()?;
         let mut command = helper::command(root, &host)?;
-        if port != 0 {
-            command.arg(port.to_string());
-        }
+        command.args(exposure.arguments());
         let mut child = command
             .env_clear()
             .kill_on_drop(true)
@@ -1181,7 +1204,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             unconfirmed: false,
         };
         let status = tokio::select! {
-            result=pump(&store,engine,&mut connections,&child,input,output,rx)=>result,
+            result=pump(&store,engine,&mut connections,(&child, *exposure.address.ip()),input,output,rx)=>result,
             result=control(listener,desk)=>result,
             result=helper::stop_requested()=>result,
         };
@@ -1192,6 +1215,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         connections.save_records(true).await;
         connections.ledger.close().await?;
         eprintln!("qa {:?}", connections.pace);
+        eprintln!("qa refused_connections={}", connections.door.refused);
         if features.any() {
             eprintln!("qa {:?}", connections.hub.counts);
         }
@@ -1273,7 +1297,8 @@ mod tests {
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],
             directory: Directory::default(),
-            redirect_port: None,
+            redirect: None,
+            door: door::Door::new(LIMIT, true),
             remembered: None,
             native_names: std::array::from_fn(|_| None),
         })
@@ -1351,13 +1376,16 @@ mod tests {
         let engine = ComfortEngine::new(ComfortConfig::default())?;
         let mut slots = connections().await?;
         let shield = engine.shield();
-        slots.screen(shield, 1, 0, 0)?;
-        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, 0).is_err()));
+        // Without an address, and with one that is not complete.
+        assert!(slots.screen(shield, 3, 0, &[], 0).is_err());
+        assert!(slots.screen(shield, 1, 0, &[127, 0, 0], 0).is_err());
+        slots.screen(shield, 1, 0, &[127, 0, 0, 1], 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, &[], 0).is_err()));
         slots.peers[0] = Some(slots.gate.connect(0)?);
         slots.active[0] = true;
-        slots.screen(shield, 3, 0, 0)?;
-        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, 0).is_err()));
-        slots.screen(shield, 2, 0, 0)?;
+        slots.screen(shield, 3, 0, &[], 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, &[], 0).is_err()));
+        slots.screen(shield, 2, 0, &[], 0)?;
         Ok(())
     }
 

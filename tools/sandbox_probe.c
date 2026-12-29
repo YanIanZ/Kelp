@@ -78,6 +78,11 @@ static void attempt(const char *what, int udp, int spare) {
     TRY("io-uring", syscall(425, 1, &info))
     TRY("bpf", syscall(SYS_bpf, 0, &info, 0))
     TRY("prctl", syscall(SYS_prctl, 22, 0, 0, 0, 0))
+    TRY("setuid", syscall(SYS_setuid, 0))
+    TRY("capset", { struct __user_cap_header_struct h = {_LINUX_CAPABILITY_VERSION_3, 0};
+                    struct __user_cap_data_struct d[2] = {{1, 1, 1}, {0, 0, 0}}; syscall(SYS_capset, &h, d); })
+    TRY("mount", syscall(SYS_mount, "none", "/tmp", "tmpfs", 0, 0))
+    TRY("thread", syscall(SYS_clone, 0x10f00, 0, 0, 0, 0))
     fprintf(stderr, "unknown attempt %s\n", what);
     exit(99);
 }
@@ -98,6 +103,13 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "unconfined")) return echo(udp, ntohs(address.sin_port));
     if (confine(udp)) return 95;
     if (!strcmp(argv[1], "echo")) return echo(udp, ntohs(address.sin_port));
+    if (!strcmp(argv[1], "hoard")) {
+        // Memory ends long before that of the machine, and with an error to handle.
+        for (unsigned got = 0; got < 1024; ++got)
+            if (!mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) || errno == ENOMEM)
+                return got > 256 && got < 512 ? 0 : 93;
+        return 92;
+    }
     attempt(argv[1], udp, spare);
     // Still alive: the attempt was possible or at least survived.
     return 94;

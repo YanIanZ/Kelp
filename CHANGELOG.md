@@ -168,3 +168,8 @@ can log in again without a form with `KELP_QA_NATIVE_RESUME=1`. The handoff uses
 token instead of two numbers, so the helper and the test clients have to be rebuilt.
 
 Pinned Comfort 1c00bbb, which fixes verified backups. Stored data is not affected.
+
+Other machines can connect through a WireGuard interface on Linux, with `KELP_LISTEN` and
+`KELP_TUNNEL`. Everything else is refused, because clients send login tickets unencrypted.
+Connections and refused logins are limited by the real address. Unused tickets end after
+two minutes instead of 15. The helper has to be rebuilt.

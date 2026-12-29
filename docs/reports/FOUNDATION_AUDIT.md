@@ -1,12 +1,12 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-30, branch `feature/toolkit-next` after 56195db, including uncommitted work.
+2026-12-30, branch `feature/toolkit-next` after ad00315, including uncommitted work.
 This is a **self-review** by the author. The independent review is part of 0.9.1.
 
 ## Verdict
 
-**0.9.0 is not complete.** One requirement was overlooked until now: a player can only
-connect from the machine Kelp runs on. See [what is missing](#before-090).
+**0.9.0 is not complete.** The engineering in Kelp is done as far as it is known. What is
+left are results and decisions, see [below](#before-090).
 
 ## One implementation for each responsibility
 
@@ -22,7 +22,8 @@ connect from the machine Kelp runs on. See [what is missing](#before-090).
 | Sessions, logout | `admission`, `listener::browsers` | Done in Kelp. A logout after 15 minutes [needs Nemo](NEMO_REQUESTS.md) |
 | Bans | `Connections::admit` | Done |
 | Movement | `motion`, Comfort | At most one tile for each step. Flying is not detected |
-| Networking | `native/enet_host.c`, `listener::pump` | **Same machine only** |
+| Networking | `native/enet_host.c`, `listener::pump` | Done. This machine, or others [through WireGuard](../engineering/TRANSPORT_SECURITY.md) |
+| Admission by address | `listener::door`, Comfort's Shield | Done |
 | Helper isolation | `native/helper.sb`, `native/sandbox.h`, `listener::helper` | Done on macOS and Linux |
 | Start, stop, crash | `listener::helper` | Done. SIGINT and SIGTERM, abandoned socket is replaced |
 
@@ -48,12 +49,14 @@ that dies ends the server with an error. All confirmed changes are stored, and a
 manager can start it again.
 
 What is left: the helper can send UDP messages to any address, because that is its work.
-A firewall can limit that. `hidepid` for `/proc` must allow Kelp to see its own child.
+With a tunnel they only leave through it. Otherwise a firewall can limit that. `hidepid` for `/proc` must allow Kelp to see its own child.
 
-Checked on Linux 6.12 on ARM with `tools/check_sandbox.py`, `tools/crash_qa.py`, all Rust
-tests, `tools/listener_qa.py` and `tools/world_qa.py`. **x86-64 has not run yet.** The
-workflow does it with the next push. It cannot check the helper itself, because the ENet
-sources are not in this repository.
+`tools/check_sandbox.py` passes in CI on x86-64 and ARM64. It covers starting, the port,
+pipes, lost rights, 26 things that must end the process, inherited descriptors and the
+memory limit. `tools/crash_qa.py` covers a flood, a killed helper, a killed server, SIGTERM
+and an unconfined helper. That one, all Rust tests and the scripts with real clients ran on
+Linux 6.12 on ARM64 in Docker. CI cannot run them, because the ENet sources are not in this
+repository. **The complete server has not run on x86-64 yet.**
 
 ## What the simulation still does itself
 
@@ -75,13 +78,11 @@ sources are not in this repository.
 
 ## Before 0.9.0
 
-1. **Connections from other machines.** The helper binds to `127.0.0.1`, protection
-   against floods counts every player as `127.0.0.1`, and the handoff names that address.
-   Needed: a configured address, the address of each player from the helper, and a
-   review of what an open UDP port allows. Passwords do not travel over UDP, but tickets
-   do, unencrypted and once.
-2. The long run, see [results](REVIEW_0_1.md#long-run).
-3. The sandbox passes on x86-64 in CI.
-4. Nemo keeps its cookie longer, see [requests](NEMO_REQUESTS.md).
+1. The long run, see [results](REVIEW_0_1.md#long-run).
+2. The late logout in Nemo, see the [contract](NEMO_REQUESTS.md).
+3. The complete server on x86-64 Linux, on the machine that will be used or another one.
+4. The owner accepts that players on other machines need WireGuard, or decides on another
+   way. This decides what kind of server Kelp can be.
+5. Pull requests #2, #3 and #4. #4 contains the other two.
 
 The checks for 0.9.1 are collected in the [qualification package](../qa/QUALIFICATION_0_9_1.md).

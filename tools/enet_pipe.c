@@ -15,23 +15,26 @@ static int digit(int c) {
 }
 
 int main(int argc, char **argv) {
-    CHECK(argc == 2 || argc == 3);
+    // PORT [SECONDS [ADDRESS]]. Another address than this machine is for tests in
+    // networks of their own.
+    CHECK(argc >= 2 && argc <= 4);
     char *end;
     // Ends by itself, after two minutes unless told otherwise.
-    long life = argc == 3 ? strtol(argv[2], &end, 10) : 120;
+    long life = argc >= 3 ? strtol(argv[2], &end, 10) : 120;
     CHECK(life > 0 && life <= 7 * 86400 && (argc == 2 || !*end));
     alarm((unsigned)life);
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
     CHECK(enet_initialize() == 0);
     ENetAddress local = {0};
-    CHECK(enet_address_set_host(&local, "127.0.0.1") == 0);
+    CHECK(enet_address_set_host(&local, argc == 4 ? "0.0.0.0" : "127.0.0.1") == 0);
     ENetHost *host = enet_host_create(&local, 1, 1, 0, 0);
     CHECK(host);
     host->usingNewPacket = 1;
     host->checksum = enet_crc32;
     CHECK(enet_host_compress_with_range_coder(host) == 0);
     ENetAddress remote = local;
+    CHECK(argc != 4 || enet_address_set_host(&remote, argv[3]) == 0);
     remote.port = (enet_uint16)port;
     ENetPeer *peer = enet_host_connect(host, &remote, 1, 0);
     CHECK(peer);

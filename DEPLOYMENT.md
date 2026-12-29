@@ -1,19 +1,43 @@
 # Deployment
 
-No public deployment is supported until the gates in [ROADMAP.md](ROADMAP.md) pass. The
-network helper only accepts connections from the same machine.
+No public deployment is supported until the gates in [ROADMAP.md](ROADMAP.md) pass.
 
-## Linux
+## Requirements
 
-Kelp and its helper run as an ordinary user. The helper confines itself and Kelp checks
-that, see the [audit](docs/reports/FOUNDATION_AUDIT.md#isolation-of-the-network-helper-on-linux).
-Docker is not needed. Run `tools/check_sandbox.py` once on the machine as that user.
+Linux 5.7 or newer, x86-64 or ARM64. macOS works for development. Other systems are
+refused, because the network helper cannot be confined there. Docker is not needed.
 
-An example for systemd, not tested as a unit so far:
+Kelp and its helper run as an ordinary user. Run `tools/check_sandbox.py` once on the
+machine as that user.
+
+## Network
+
+Kelp serves only its own machine unless told otherwise. For other machines set up
+WireGuard first, then:
+
+```sh
+KELP_LISTEN=10.8.0.1:17091   # address of the WireGuard interface
+KELP_TUNNEL=wg0              # its name
+KELP_CONNECTIONS_PER_ADDRESS=8
+```
+
+Every player needs a WireGuard key of their own. Give each key one address. The firewall
+must allow the port of WireGuard, not the one of Kelp. Kelp changes no firewall, route or
+interface. The reasons are in the
+[review](docs/engineering/TRANSPORT_SECURITY.md).
+
+## systemd
+
+An example, not tested as a unit so far:
 
 ```ini
+[Unit]
+After=wg-quick@wg0.service
+Requires=wg-quick@wg0.service
+
 [Service]
 User=kelp
+Environment=KELP_LISTEN=10.8.0.1:17091 KELP_TUNNEL=wg0
 ExecStart=/opt/kelp/kelp-server loopback /var/lib/kelp/accounts /opt/kelp/enet_host
 Restart=on-failure
 RestartSec=1
