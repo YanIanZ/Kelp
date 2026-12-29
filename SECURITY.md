@@ -70,7 +70,7 @@ select the server file or change registered GrowID spelling.
 
 ## Internal Comfort QA
 
-The internal build requires access to Comfort commit 566315e. Keep the Git source and lockfile aligned. The branch name does not establish release status.
+The build uses the published but unreleased Comfort commit e1d92ab. Keep the Git source and lockfile aligned. The branch name does not establish release status.
 
 ## World directory
 

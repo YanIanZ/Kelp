@@ -50,16 +50,16 @@ at p50 and up to 1.8 ms. It now costs the simulation 0.007 ms and at most 0.15 m
 
 | Area | State |
 |---|---|
-| Comfort | Blocked. 566315e is not published |
+| Comfort | e1d92ab is published on a branch, not released |
 | Nemo | Release checks work. Remembered login is only in `Nemo-resume`, see [divergence](NEMO_DIVERGENCE.md) |
 | Movement | Limits apply to each sample, not to speed over time |
 | Memory | 10 to 15 MiB in short runs. No long run yet |
 | Helper isolation | macOS sandbox tested. Linux has none |
-| CI | Blocked by Comfort. Runs on Linux without the UDP and PostgreSQL checks |
+| CI | Can fetch Comfort. Runs on Linux without the UDP and PostgreSQL checks |
 
 ## Before 0.9.0
 
-1. Comfort is published in some form and CI passes.
+1. CI passes with the published Comfort.
 2. The owner decides whether permissions are on by default. An owned world that anyone
    can change should not enter an integration freeze.
 3. `Nemo-resume` is merged into `Nemo-delivery`, and logout works after 15 minutes.

@@ -8,7 +8,7 @@ without the owner.
 | Version | Content | Gates below | Engineering | Qualification |
 |---|---|---|---|---|
 | 0.1.0-dev | Audit and known defects | M0 | In progress, see the [review](docs/reports/REVIEW_0_1.md) | 0.9.1 |
-| 0.2.0-alpha | Core architecture, reliable builds | M0 | CI blocked by the Comfort pin | 0.9.1 |
+| 0.2.0-alpha | Core architecture, reliable builds | M0 | Comfort is published, see CI | 0.9.1 |
 | 0.3.0-alpha | Networking, connection lifecycle | M1 | Partly done | 0.9.1 |
 | 0.4.0-alpha | Authentication, authorization, security | M2, M8, M9 | Partly done | 0.9.1 |
 | 0.5.0-alpha | Storage, persistence, recovery | M3, M6 | Partly done | 0.9.1 |

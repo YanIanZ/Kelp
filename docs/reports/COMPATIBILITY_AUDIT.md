@@ -5,6 +5,9 @@ changed in Comfort or Nemo.
 
 ## Comfort 1.6 development
 
+Since 2026-12-30 the pin is `e1d92ab`. Its runtime crates and PostgreSQL adapter have the
+same content as `566315e`, except for two examples, so what follows still applies.
+
 This branch pins `566315e`, the newest commit of the local branch
 `engineering/post-1.5-development` in `comfort-next`, 41 commits after the
 previous pin `418e75e`. The commits call themselves 1.6, but no 1.6.0 is tagged and

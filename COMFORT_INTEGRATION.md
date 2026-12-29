@@ -1,17 +1,10 @@
 # Framework assessment
-This branch uses the unreleased 1.6 development at 566315eca53d4bde613d9a80e61244609e2c4ca6,
-branch engineering/post-1.5-development of the local comfort-next clone. Read the
+This branch uses the unreleased Comfort 1.6 runtime at e1d92ab92f37daa9fb8c1f4a7b82dc3ef80e0b5c,
+published on the branch `engineering/v1.6-runtime` of `YanIanZ/Comfort`. It is not a
+release. Cargo fetches it without further setup. Read the
 [storage warning](docs/reports/COMPATIBILITY_AUDIT.md) before opening existing data.
-Nemo stays on 418e75ed4737acd5c3f8c304ab103724640cbf5a. On a new machine with a trusted local clone
-containing the commit, point Git at that clone for this fetch only.
+Nemo stays on 418e75ed4737acd5c3f8c304ab103724640cbf5a.
 
-```sh
-GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$COMFORT_ROOT.insteadOf" \
-GIT_CONFIG_VALUE_0=https://github.com/YanIanZ/Comfort.git \
-CARGO_NET_GIT_FETCH_WITH_CLI=true cargo fetch --locked
-```
-
-Set COMFORT_ROOT to the absolute clone path. Repeat inside each project.
 The previous tested public baseline was 1792ba9.
 
 | Source | Contract | Kelp decision |

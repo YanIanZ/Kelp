@@ -52,22 +52,9 @@ the network helper or its macOS sandbox. Linux has no such sandbox.
 
 ## CI
 
-`Cargo.toml` pins Comfort 566315e. That commit exists only in a local clone, so GitHub
-answers `revision not found`. Pull requests #2 and #3 pin the published 14b1526 and pass.
-
-Kelp also builds and passes its tests against the published Comfort `main` (48ce9ad).
-That was **not** adopted: it is 58 commits older and lacks, among others, the version
-floor of deleted keys, the stop after a failed directory sync, limits for PostgreSQL
-waits and the correction of the tick period.
-
-Needed from the Comfort maintainer: publish 566315e on any branch of
-`YanIanZ/Comfort`. The repository is public, so this publishes the 1.6 development:
-
-```sh
-git -C comfort-next push https://github.com/YanIanZ/Comfort.git 566315eca53d4bde613d9a80e61244609e2c4ca6:refs/heads/engineering/v1.6
-```
-
-Nothing in Kelp has to change afterwards. Running the workflow again is enough.
+Until 2026-12-30 `Cargo.toml` pinned Comfort 566315e, which existed only in a local clone,
+so no run could fetch it. It now pins e1d92ab, one published commit on top of Comfort's
+`main` with the same runtime code.
 
 ## Storage measurements
 

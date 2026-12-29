@@ -151,3 +151,6 @@ starts with 100 test credits. Bags of earlier builds are kept but not used, and 
 ledger is copied before it is opened. `KELP_QA_STORAGE`, `KELP_QA_DIALOGS` and
 `KELP_QA_TERRAIN` accept `toolkit` for existing scripts and refuse other values. Commands
 that name players look them up beside the simulation.
+
+Pinned Comfort e1d92ab, the published 1.6 runtime. Its code equals the unpublished 566315e
+used before, so stored data is not affected.

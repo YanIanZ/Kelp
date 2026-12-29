@@ -45,7 +45,8 @@ they replaced is gone: the generator in `terrain`, `dialogs::Editor::handle`, an
 - The new store starts empty beside the old one. The approved reset of QA data was
   not needed and nothing was deleted.
 - Comfort's PostgreSQL adapter is used instead of new Kelp tables.
-- Comfort was pinned to 418e75e in the first round. This branch uses 566315e. A scratch copy built against 774f9c1 passed Clippy
+- Comfort was pinned to 418e75e in the first round. This branch used 566315e
+  and now its published equivalent e1d92ab. A scratch copy built against 774f9c1 passed Clippy
   with all features and the test suite. Network and PostgreSQL QA were not run on it.
 
 ## Second round, branch `feature/toolkit-next`
@@ -78,8 +79,7 @@ listener was not changed describes the second round only.
 The [roadmap](../../ROADMAP.md) schedules client checks and the independent review for
 0.9.1. Until then:
 
-1. Publish the Comfort revision so that CI can run, see the
-   [review](../reports/REVIEW_0_1.md#ci). Only its maintainer can do this.
+1. Done: Comfort is published and CI can fetch it.
 2. 0.3.0: sessions of connected players are extended, see [sessions](../AUTH.md).
 3. 0.4.0: closed reports are kept for 90 days, ended sanctions for 365.
    0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
