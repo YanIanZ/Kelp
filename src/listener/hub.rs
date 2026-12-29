@@ -4,6 +4,7 @@
 //!
 //! Replies use packets the listener already sent before: console lines, panels,
 //! the inventory and the credit balance.
+use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
@@ -774,12 +775,26 @@ impl Connections {
         state: &mut EngineState,
         account: AccountId,
     ) -> ComfortResult<()> {
+        if let Some((i, frame)) = self.sync(state, account).await? {
+            self.hub.push(1 << i, frame);
+            let credits = self.shops[i].credits;
+            self.hub.push(1 << i, logon::credits(credits));
+        }
+        Ok(())
+    }
+    /// Makes only the engine's copy agree. Returns the slot and the packet with the
+    /// bag, which the client may get once everything in it is stored.
+    async fn sync(
+        &mut self,
+        state: &mut EngineState,
+        account: AccountId,
+    ) -> ComfortResult<Option<(usize, Vec<u8>)>> {
         let (Some(ledger), Some(i)) = (&self.ledger, self.slot_of(account)) else {
-            return Ok(());
+            return Ok(None);
         };
         let (bag, credits, history) = ledger.bag(account).await?;
         let Some((player, _)) = self.here(state, i) else {
-            return Ok(());
+            return Ok(None);
         };
         let actor = state.players.get_mut(&player).expect("found above");
         for raw in [2u16, 10] {
@@ -795,9 +810,7 @@ impl Connections {
         let frame = logon::inventory_frame(&actor.inventory)?;
         self.shops[i].credits = credits;
         self.shops[i].history = history;
-        self.hub.push(1 << i, frame);
-        self.hub.push(1 << i, logon::credits(credits));
-        Ok(())
+        Ok(Some((i, frame)))
     }
 
     /// Settles due auctions. Called with every simulation step.
@@ -935,24 +948,33 @@ impl Connections {
             .map(|(id, name)| (id, person(&name)))
     }
 
+    /// Changes a world for `actor`. `account` gets the answer in `then` once the
+    /// change is stored, which is also when the rest of `then` happens.
     async fn policy(
         &mut self,
-        world: &WorldId,
+        account: AccountId,
         actor: AccountId,
         change: Policy,
-    ) -> ComfortResult<()> {
+        then: Rights,
+    ) -> ComfortResult<Reply> {
         let ledger = self
             .ledger
             .as_ref()
             .ok_or_else(|| ComfortError::conflict("worlds are not stored"))?;
-        let record = ledger.manage(actor, world, change).await?;
+        let world = &then.world;
+        let (record, ticket) = ledger.manage_later(actor, world, change).await?;
         self.hub.counts.policy += 1;
         eprintln!(
             "qa policy world={world} number={} actor={}",
             record.number,
             actor.get()
         );
-        Ok(())
+        self.unconfirmed.push(Unconfirmed {
+            ticket,
+            account,
+            change: Change::Rights(then),
+        });
+        say("")
     }
 
     async fn perform(
@@ -967,6 +989,13 @@ impl Connections {
         let (_, world) = self
             .here(state, slot)
             .ok_or_else(|| ComfortError::not_found("player"))?;
+        let then = |tell, answer: String| Rights {
+            world: world.clone(),
+            listed: None,
+            owner: None,
+            tell,
+            answer,
+        };
         use self::Ask::*;
         match intent {
             Help(_) => say(""),
@@ -977,16 +1006,20 @@ impl Connections {
             Role(name, level) => {
                 let (target, name) = self.account(store, &name).await?;
                 let change = AccessChange::SetLevel { target, level };
-                self.policy(&world, account, Policy::Access(change)).await?;
-                self.tell(target, &format!("You are now {} in {world}.", level.role()));
-                say(format!("{name} is now {}.", level.role()))
+                let note = format!("You are now {} in {world}.", level.role());
+                let answer = format!("{name} is now {}.", level.role());
+                let then = then(Some((target, note)), answer);
+                self.policy(account, account, Policy::Access(change), then)
+                    .await
             }
             Unlist(name) => {
                 let (target, name) = self.account(store, &name).await?;
                 let change = AccessChange::Remove { target };
-                self.policy(&world, account, Policy::Access(change)).await?;
-                self.tell(target, &format!("You no longer have a role in {world}."));
-                say(format!("{name} was taken off the list."))
+                let note = format!("You no longer have a role in {world}.");
+                let answer = format!("{name} was taken off the list.");
+                let then = then(Some((target, note)), answer);
+                self.policy(account, account, Policy::Access(change), then)
+                    .await
             }
             Right(name, action, allowed) => {
                 let (target, name) = self.account(store, &name).await?;
@@ -995,23 +1028,27 @@ impl Connections {
                     action,
                     allowed,
                 };
-                self.policy(&world, account, Policy::Access(change)).await?;
-                self.tell(target, &format!("Your rights in {world} have changed."));
+                let note = format!("Your rights in {world} have changed.");
                 let how = match allowed {
                     Some(true) => "allowed for",
                     Some(false) => "denied to",
                     None => "back to the role of",
                 };
-                say(format!("{} is {how} {name}.", action.name()))
+                let answer = format!("{} is {how} {name}.", action.name());
+                let then = then(Some((target, note)), answer);
+                self.policy(account, account, Policy::Access(change), then)
+                    .await
             }
             Open(open) => {
                 let level = if open { Access::Build } else { Access::Visit };
                 let change = AccessChange::SetPublic { level };
-                self.policy(&world, account, Policy::Access(change)).await?;
-                say(match open {
+                let answer = match open {
                     true => "Everyone may build here now.",
                     false => "Only listed players may build here now.",
-                })
+                };
+                let then = then(None, answer.into());
+                self.policy(account, account, Policy::Access(change), then)
+                    .await
             }
             Limit(_) | Listed(_) => {
                 let land = self.land(&world).await?;
@@ -1025,11 +1062,12 @@ impl Connections {
                         ..land.settings
                     },
                 };
-                let listed = settings.listed;
-                self.policy(&world, account, Policy::Settings(settings))
-                    .await?;
-                self.directory.set_listed(&world, listed);
-                say("World settings saved.")
+                let then = Rights {
+                    listed: Some(settings.listed),
+                    ..then(None, "World settings saved.".into())
+                };
+                self.policy(account, account, Policy::Settings(settings), then)
+                    .await
             }
             Transfer(name) => {
                 let (to, name) = self.account(store, &name).await?;
@@ -1063,12 +1101,22 @@ impl Connections {
                 if !self.directory.may_own_more(account) {
                     return Err(ComfortError::limit_exceeded("you own too many worlds"));
                 }
+                // The directory does not count a world until that is stored.
+                let taking = |u: &Unconfirmed| matches!(&u.change, Change::Rights(r) if r.owner == Some(account));
+                if self.unconfirmed.iter().any(taking) {
+                    return Err(ComfortError::conflict("wait until the last world is yours"));
+                }
                 // Fails if the other side is no longer the owner.
                 let change = AccessChange::Transfer { to: account };
-                self.policy(&id, from, Policy::Access(change)).await?;
-                self.directory.set_owner(&id, account);
-                self.tell(from, &format!("{id} has a new owner."));
-                say(format!("You own {id} now."))
+                let then = Rights {
+                    listed: None,
+                    owner: Some(account),
+                    tell: Some((from, format!("{id} has a new owner."))),
+                    answer: format!("You own {id} now."),
+                    world: id,
+                };
+                self.policy(account, from, Policy::Access(change), then)
+                    .await
             }
             Global(text) => self.speak(state, slot, account, &Channel::Global, &text, now),
             Whisper(name, text) => {
@@ -1165,15 +1213,28 @@ impl Connections {
                     .values()
                     .any(|p| p.world_id == *world && crate::building::overlaps(p.body, x, y))
         };
-        let changed = ledger.fill(account, world, rect, block, keep).await?;
-        for &(x, y, cell) in &changed {
+        let (changed, ticket) = ledger.fill_later(account, world, rect, block, keep).await?;
+        let mut later = |change| {
+            self.unconfirmed.push(Unconfirmed {
+                ticket,
+                account,
+                change,
+            })
+        };
+        later(Change::Answer(format!("{} tiles changed.", changed.len())));
+        for (x, y, cell) in changed {
+            later(Change::Tile {
+                world: world.clone(),
+                place: (x, y),
+                frame: tools::tile_frame(x, y, cell),
+            });
             let live = state.worlds.get_mut(world);
             live.ok_or_else(|| ComfortError::not_found("live world"))?
                 .set_tile(x, y, cell)?;
-            self.show(state, world, &tools::tile_frame(x, y, cell));
         }
-        self.refresh(state, account).await?;
-        say(format!("{} tiles changed.", changed.len()))
+        // The client gets its bag together with the tiles.
+        self.sync(state, account).await?;
+        say("")
     }
 
     async fn moderate(
@@ -1694,6 +1755,65 @@ mod tests {
         slots.moderate(&store, staff, unban(), 4).await?;
         assert!(login(&mut slots, player, 5).is_some());
         assert!(slots.moderate(&store, staff, unban(), 6).await.is_err());
+        Ok(())
+    }
+
+    /// Console lines and results waiting for a slot.
+    fn heard(slots: &mut Connections, slot: usize) -> String {
+        let mine = |(to, p): &(u64, Vec<u8>)| (to & 1 << slot != 0).then(|| p.clone());
+        let bytes: Vec<u8> = slots.hub.queue.iter().filter_map(mine).flatten().collect();
+        slots.hub.queue.retain(|(to, _)| to & 1 << slot == 0);
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[tokio::test]
+    async fn answers_and_their_effects_wait_for_the_store() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, _, [owner, other, _]) = setup(&dir).await;
+        let options = ledger::Options {
+            enforce: true,
+            ..ledger::Options::default()
+        };
+        slots.ledger = Some(ledger::Ledger::unreliable(options).await?);
+        (slots.writers[0], slots.writers[1]) = (Some(owner), Some(other));
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("MINE")?;
+        let ledger = slots.ledger.as_ref().unwrap();
+        ledger.enter(state, &world, Some(owner)).await?;
+        slots.directory.set_owner(&world, owner);
+        let give = || Policy::Access(AccessChange::Transfer { to: other });
+        let then = || Rights {
+            world: world.clone(),
+            listed: None,
+            owner: Some(other),
+            tell: Some((owner, "no longer yours".into())),
+            answer: "all yours".into(),
+        };
+        // The first attempt is refused by the store, the second one is kept.
+        for (kind, kept) in [(1, false), (0, true)] {
+            slots.policy(other, owner, give(), then()).await?;
+            // The right counts at once, but nobody has heard of it.
+            slots.confirm_edits(state).await;
+            assert!(slots.hub.queue.is_empty());
+            assert_eq!(slots.directory.owner(&world), Some(owner));
+            assert!(slots.policy(owner, owner, give(), then()).await.is_err());
+            let ledger = slots.ledger.as_ref().unwrap();
+            ledger.fault(kind);
+            ledger.work(0).await?;
+            while !slots.unconfirmed.is_empty() {
+                tokio::task::yield_now().await;
+                slots.confirm_edits(state).await;
+            }
+            let (mine, theirs) = (heard(&mut slots, 0), heard(&mut slots, 1));
+            assert_eq!(mine.contains("no longer yours"), kept);
+            assert_eq!(theirs.contains("all yours"), kept);
+            assert_eq!(theirs.contains("could not be saved"), !kept);
+            let now = if kept { other } else { owner };
+            assert_eq!(slots.directory.owner(&world), Some(now));
+            let land = slots.ledger.as_ref().unwrap().land(&world).await.unwrap();
+            assert_eq!(land.access.owner(), Some(now));
+        }
         Ok(())
     }
 

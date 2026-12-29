@@ -54,6 +54,55 @@ fn currencies() -> CurrencyRegistry {
     .unwrap();
     r
 }
+/// Several commits stored as one journal entry must equal the same commits alone.
+#[test]
+fn a_batch_of_transactions_replays_exactly() {
+    let catalog = catalog();
+    let mut live = Economy::new(currencies());
+    let start = live.clone();
+    let mut batch = None;
+    let (a, made) = live
+        .prepare_container(|id| {
+            Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(acct(1)))
+        })
+        .unwrap();
+    live.absorb(&mut batch, made).unwrap();
+    let pay = Bundle::default().money(&pearls(), 50).item(item(ROCK), 3);
+    let first = TransactionBuilder::new("gift:1", "gift")
+        .unwrap()
+        .reward(acct(1), a, &pay);
+    let first = live.prepare(&catalog, first, 1).unwrap();
+    live.absorb(&mut batch, first).unwrap();
+    for n in 2..5 {
+        let tx = TransactionBuilder::new(&format!("buy:{n}"), "buy")
+            .unwrap()
+            .withdraw(acct(1), &pearls(), 10)
+            .reward(acct(1), a, &Bundle::default().item(item(ROCK), 1));
+        let tx = live.prepare(&catalog, tx, n).unwrap();
+        live.absorb(&mut batch, tx).unwrap();
+    }
+    // A repeated key changes nothing and has no place in a batch.
+    let again = TransactionBuilder::new("buy:4", "buy")
+        .unwrap()
+        .withdraw(acct(1), &pearls(), 10)
+        .reward(acct(1), a, &Bundle::default().item(item(ROCK), 1));
+    let again = live.prepare(&catalog, again, 9).unwrap();
+    assert!(again.is_replay() && live.absorb(&mut batch, again).is_err());
+    let json = serde_json::to_string(&batch.unwrap()).unwrap();
+    let mut replayed = start.clone();
+    replayed
+        .replay(serde_json::from_str(&json).unwrap())
+        .unwrap();
+    assert_eq!(replayed, live);
+    assert_eq!((live.revision(), live.balance(acct(1), &pearls())), (1, 20));
+    // An entry that names a receipt twice is damaged.
+    let mut damaged = start;
+    let twice = json.replace("buy:3", "buy:2");
+    assert!(damaged
+        .replay(serde_json::from_str(&twice).unwrap())
+        .is_err());
+}
+
 fn bag(all: &mut Containers, owner: u64, slots: usize) -> ContainerId {
     all.create(|id| Ok(Container::new(id, ContainerKind::Backpack, slots)?.owned_by(acct(owner))))
         .unwrap()

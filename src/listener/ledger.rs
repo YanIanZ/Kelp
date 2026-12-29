@@ -137,12 +137,15 @@ struct Round {
 
 struct State {
     economy: Economy,
-    /// Edits in memory that nobody has begun to store. Everything except
-    /// [`Ledger::edit_later`] stores them first, see [`Ledger::settled`].
+    /// Changes in memory that nobody has begun to store. Everything except
+    /// the functions ending in `_later` and [`Ledger::bag`] stores them first, see
+    /// [`Ledger::settled`].
     batch: Option<JournalEntry>,
     /// The batch before that. At most one is being written.
     flight: Option<Flight>,
     chore: Option<Chore>,
+    /// Changes in the current batch.
+    batched: usize,
     /// Number of the current batch.
     ticket: u64,
     /// Batches that were taken back since the last [`Ledger::progress`].
@@ -362,6 +365,7 @@ impl Ledger {
                 batch: None,
                 flight: None,
                 chore: None,
+                batched: 0,
                 ticket: 0,
                 lost: Vec::new(),
                 round: None,
@@ -475,6 +479,7 @@ impl Ledger {
         let entry = state.batch.take()?;
         let ticket = state.ticket;
         state.ticket += 1;
+        state.batched = 0;
         let (stored, after) = oneshot::channel();
         let copy = entry.clone();
         let task = self.background(move |runtime, backend| {
@@ -536,6 +541,7 @@ impl Ledger {
         if state.batch.take().is_some() {
             state.lost.push(state.ticket);
             state.ticket += 1;
+            state.batched = 0;
         }
         Err(error)
     }
@@ -552,7 +558,7 @@ impl Ledger {
         (decided, std::mem::take(&mut state.lost))
     }
 
-    /// Stores all edits made with [`Self::edit_later`], waits for that and returns
+    /// Stores everything done with the functions ending in `_later`, waits for that and returns
     /// the numbers of batches that did not make it.
     #[cfg(test)]
     pub async fn store_edits(&self) -> Vec<u64> {
@@ -585,8 +591,40 @@ impl Ledger {
         }
     }
 
-    /// Creates the bag and the starting allowance on first use.
+    /// Publishes a change and stores it with the current batch. Whoever asked may
+    /// hear of it once [`Self::progress`] says that the returned batch was stored.
+    fn absorb(&self, state: &mut State, prepared: Prepared) -> ComfortResult<u64> {
+        if state.failed {
+            return Err(ComfortError::storage("ledger needs a restart"));
+        }
+        state.economy.absorb(&mut state.batch, prepared)?;
+        state.batched += 1;
+        Ok(state.ticket)
+    }
+    /// Makes room in the batch. Only a full one has to wait for the disk.
+    async fn room(&self, state: &mut State) -> ComfortResult<()> {
+        if state.batch.is_some() && state.batched >= MAX_BATCH {
+            self.settle_all(state).await?;
+        }
+        Ok(())
+    }
+
+    /// [`Self::open_bag`] for changes that are stored one by one.
     async fn bag_of(
+        &self,
+        state: &mut State,
+        account: AccountId,
+    ) -> ComfortResult<crate::base::ContainerId> {
+        let bag = self.open_bag(state, account)?;
+        if state.batch.is_some() {
+            self.settle_all(state).await?;
+        }
+        Ok(bag)
+    }
+
+    /// Creates the bag and the starting allowance on first use, as part of the
+    /// current batch. If that is lost, the next use creates the same again.
+    fn open_bag(
         &self,
         state: &mut State,
         account: AccountId,
@@ -603,7 +641,7 @@ impl Ledger {
                 let (bag, prepared) = state.economy.prepare_container(|id| {
                     Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(account))
                 })?;
-                self.commit(state, prepared).await?;
+                self.absorb(state, prepared)?;
                 bag
             }
         };
@@ -619,7 +657,7 @@ impl Ledger {
                 .item(item(32), 1);
             let tx = TransactionBuilder::new(&key, "allowance")?.reward(account, bag, &start);
             let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
-            self.commit(state, prepared).await?;
+            self.absorb(state, prepared)?;
         }
         Ok(bag)
     }
@@ -638,17 +676,32 @@ impl Ledger {
         ))
     }
 
-    /// Same contract as [`super::store::Store::bag`].
+    /// Same contract as [`super::store::Store::bag`], except that it includes changes
+    /// that are not stored yet. Never waits for the disk.
     pub async fn bag(&self, account: AccountId) -> ComfortResult<(Bag, i32, History)> {
-        let mut state = self.settled().await;
-        self.bag_of(&mut state, account).await?;
+        let mut state = self.state.lock().await;
+        self.open_bag(&mut state, account)?;
         self.view(&state, account)
     }
 
-    /// Repeating an order repeats its result, not the purchase.
+    /// [`Self::purchase_later`] and [`Self::store_edits`].
+    #[cfg(test)]
     pub async fn purchase(&self, account: AccountId, order: Order<'_>) -> ComfortResult<Purchase> {
-        let mut state = self.settled().await;
-        let bag = self.bag_of(&mut state, account).await?;
+        let (result, ticket) = self.purchase_later(account, order).await?;
+        self.stored(ticket).await.map(|()| result)
+    }
+
+    /// Repeating an order repeats its result, not the purchase. The buyer may be told
+    /// once the returned batch is stored, or right away if there is none.
+    pub async fn purchase_later(
+        &self,
+        account: AccountId,
+        order: Order<'_>,
+    ) -> ComfortResult<(Purchase, Option<u64>)> {
+        let mut state = self.state.lock().await;
+        self.room(&mut state).await?;
+        let bag = self.open_bag(&mut state, account)?;
+        let mut ticket = None;
         let id = account.get();
         let (key, reason) = match order.day {
             Some(day) => (format!("supply:daily:{id}:{day}"), format!("{DAILY}{day}")),
@@ -659,11 +712,13 @@ impl Ledger {
         };
         if let Some(receipt) = state.economy.receipt_for(&IdempotencyKey::parse(&key)?) {
             if order.day.is_some() || receipt.reason != reason {
-                return Ok(Purchase::Claimed);
+                return Ok((Purchase::Claimed, None));
             }
+            // What is repeated may itself not be stored yet.
+            self.settle_all(&mut state).await?;
         } else {
             if state.economy.balance(account, &credit()) < order.cost {
-                return Ok(Purchase::Poor);
+                return Ok((Purchase::Poor, None));
             }
             let mut pack = Bundle::default();
             for (block, n) in [(2, order.dirt), (10, order.rock)] {
@@ -676,20 +731,31 @@ impl Ledger {
                 held.count(*block) + u64::from(*n) <= u64::from(CAPACITY)
             };
             if !pack.items.iter().all(fits) {
-                return Ok(Purchase::Full);
+                return Ok((Purchase::Full, None));
             }
             let tx = TransactionBuilder::new(&key, &reason)?
                 .withdraw(account, &credit(), order.cost)
                 .reward(account, bag, &pack);
             let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
-            self.commit(&mut state, prepared).await?;
+            ticket = Some(self.absorb(&mut state, prepared)?);
         }
         let (bag, credits, history) = self.view(&state, account)?;
-        Ok(Purchase::Done {
+        let done = Purchase::Done {
             credits,
             history,
             bag,
-        })
+        };
+        Ok((done, ticket))
+    }
+
+    /// Stores everything and tells whether this batch made it.
+    #[cfg(test)]
+    async fn stored(&self, ticket: Option<u64>) -> ComfortResult<()> {
+        let lost = self.store_edits().await;
+        match ticket.is_some_and(|t| lost.contains(&t)) {
+            true => Err(ComfortError::storage("change was not stored")),
+            false => Ok(()),
+        }
     }
 
     /// [`Self::edit_later`] and [`Self::store_edits`].
@@ -705,10 +771,7 @@ impl Ledger {
         let ticket = self
             .edit_later(account, id, (x, y), replacement, after)
             .await?;
-        match self.store_edits().await.contains(&ticket) {
-            true => Err(ComfortError::storage("edit was not stored")),
-            false => Ok(()),
-        }
+        self.stored(Some(ticket)).await
     }
 
     /// Exchanges one block between a bag and a world. `after` is the bag the
@@ -726,17 +789,8 @@ impl Ledger {
     ) -> ComfortResult<u64> {
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
-        if state
-            .batch
-            .as_ref()
-            .is_some_and(|b| b.worlds.len() >= MAX_BATCH)
-        {
-            self.settle_all(state).await?;
-        }
-        if state.failed {
-            return Err(ComfortError::storage("ledger needs a restart"));
-        }
-        let bag = self.bag_of(state, account).await?;
+        self.room(state).await?;
+        let bag = self.open_bag(state, account)?;
         let world = &state
             .worlds
             .get(id)
@@ -775,10 +829,10 @@ impl Ledger {
         // The caller has checked reach, protection and occupancy.
         let edit = world.stage(&tx, Authority::Server)?;
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
-        state.economy.absorb(&mut state.batch, prepared)?;
+        let ticket = self.absorb(state, prepared)?;
         let live = state.worlds.get_mut(id).expect("checked above");
         live.world.apply_edit(&edit)?;
-        Ok(state.ticket)
+        Ok(ticket)
     }
     /// What is in a tile, for undoing an edit elsewhere.
     pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
@@ -789,7 +843,8 @@ impl Ledger {
     }
 
     /// Makes a world available to the engine, generating it on the first visit.
-    /// The first visitor of a private world becomes its owner.
+    /// The first visitor of a private world becomes its owner. Only that visit
+    /// waits for the disk, because a world without a snapshot cannot be recovered.
     pub async fn enter(
         &self,
         engine: &mut EngineState,
@@ -799,8 +854,10 @@ impl Ledger {
         if engine.worlds.contains_key(id) {
             return Ok(());
         }
-        let mut state = self.settled().await;
+        let mut state = self.state.lock().await;
         if !state.worlds.contains_key(id) {
+            drop(state);
+            state = self.settled().await;
             if state.worlds.len() >= MAX_WORLDS {
                 return Err(ComfortError::limit_exceeded("too many worlds"));
             }
@@ -1164,7 +1221,8 @@ pub(super) mod tests {
 
     /// Store whose journal writes fail before (1) or after (2) taking effect, or
     /// that stops answering afterwards (3). Add 10 for each write that still
-    /// succeeds first, and 100 to fail documents such as auctions instead.
+    /// succeeds first, and 100 to fail documents such as auctions instead. With 5
+    /// they hang until that is changed.
     pub(super) struct Faulty(pub WalStorage, pub AtomicU8);
     impl Faulty {
         fn down(&self) -> ComfortResult<()> {
@@ -1210,6 +1268,12 @@ pub(super) mod tests {
                     return self.0.put_cas(actor, ns, key, value, expected).await;
                 }
                 let kind = fault % 10;
+                if kind == 5 {
+                    while self.1.load(Relaxed) == fault {
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    }
+                    return self.0.put_cas(actor, ns, key, value, expected).await;
+                }
                 self.1.store(if kind == 3 { 4 } else { 0 }, Relaxed);
                 if kind > 1 {
                     self.0.put_cas(actor, ns, key, value, expected).await?;
@@ -1543,8 +1607,23 @@ pub(super) mod tests {
                 .await?;
             assert_ne!(next, tickets[0]);
             fault(1);
-            ledger.purchase(who(1), order(7, 1, 0, 1)).await?;
+            {
+                let mut state = ledger.settled().await;
+                let (_, prepared) = state.economy.prepare_container(|id| {
+                    Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(who(9)))
+                })?;
+                ledger.commit(&mut state, prepared).await?;
+            }
             assert_eq!(ledger.store_edits().await, [next]);
+            assert_eq!(dirt(&ledger, 1).await, 5);
+            // A purchase shares the fate of its batch, and can be repeated.
+            ledger
+                .edit_later(who(1), &id, (3, 0), dirt_block, &more)
+                .await?;
+            fault(1);
+            assert!(ledger.purchase(who(1), order(7, 1, 0, 1)).await.is_err());
+            assert_eq!(dirt(&ledger, 1).await, 5);
+            ledger.purchase(who(1), order(7, 1, 0, 1)).await?;
             assert_eq!(dirt(&ledger, 1).await, 6);
             ledger.close().await?;
         }
@@ -1610,6 +1689,110 @@ pub(super) mod tests {
                 // The write had arrived, but nobody could be told.
                 _ => assert_eq!((there, bags), (2, (5, 4))),
             }
+        }
+        Ok(())
+    }
+
+    impl Ledger {
+        /// A ledger in memory whose store fails on request, see [`Faulty`].
+        pub(in crate::listener) async fn unreliable(options: Options) -> ComfortResult<Self> {
+            let store = Faulty(WalStorage::in_memory(), AtomicU8::new(0));
+            Self::start(Backend::Faulty(Box::new(store)), options).await
+        }
+        pub(in crate::listener) fn fault(&self, n: u8) {
+            if let Backend::Faulty(f) = &*self.backend {
+                f.1.store(n, Relaxed);
+            }
+        }
+    }
+
+    /// First visit, purchase, rights and a block, each before the last is stored.
+    async fn mixed(ledger: &Ledger, id: &WorldId) -> ComfortResult<Vec<u64>> {
+        let (owner, guest) = (who(1), who(3));
+        assert_eq!(ledger.bag(guest).await?.1, 100);
+        let (done, bought) = ledger.purchase_later(guest, order(1, 5, 0, 10)).await?;
+        assert!(matches!(done, Purchase::Done { credits: 90, .. }));
+        let (_, more) = ledger.purchase_later(guest, order(2, 5, 0, 10)).await?;
+        let cell = TileCell::solid(item(2));
+        let bag = vec![(2, 9), (18, 1), (32, 1)];
+        let place = |x| ledger.edit_later(guest, id, (x, 0), cell, &bag);
+        assert!(place(5).await.is_err(), "not on the list yet");
+        let build = crate::worlds::Policy::Access(crate::permissions::AccessChange::SetLevel {
+            target: guest,
+            level: crate::permissions::Access::Build,
+        });
+        let (_, listed) = ledger.manage_later(owner, id, build).await?;
+        let placed = place(5).await?;
+        let rect = crate::base::TileRect::new(TilePos::new(6, 0), 2, 1);
+        let (tiles, filled) = ledger
+            .fill_later(guest, id, rect, Some(2), |_, _| false)
+            .await?;
+        assert_eq!(tiles.len(), 2);
+        // Entering again needs nothing from the disk either.
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        ledger.enter(engine.state_mut(), id, None).await?;
+        let more = more.expect("new");
+        Ok(vec![bought.expect("new"), more, listed, placed, filled])
+    }
+
+    #[tokio::test]
+    async fn nothing_waits_for_a_stuck_disk_and_all_of_it_counts_or_none() -> ComfortResult<()> {
+        let options = Options {
+            enforce: true,
+            ..Options::default()
+        };
+        // Stored at last, refused, and stored without an answer.
+        for (kind, kept) in [(0, true), (1, false), (2, true)] {
+            let ledger = Ledger::unreliable(options).await?;
+            let fault = |n| ledger.fault(n);
+            let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+            let id = WorldId::parse("MINE")?;
+            ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
+            ledger.purchase(who(2), order(1, 5, 0, 1)).await?;
+            let before = ledger.state.lock().await.economy.revision();
+            // One batch hangs, and everything else happens on top of it.
+            fault(5);
+            let (_, first) = ledger.purchase_later(who(2), order(2, 5, 0, 1)).await?;
+            ledger.work(0).await?;
+            let limit = std::time::Duration::from_secs(5);
+            let quick = tokio::time::timeout(limit, mixed(&ledger, &id)).await;
+            let tickets = quick.expect("waited for the disk")?;
+            assert_eq!(ledger.progress().await, (first.unwrap(), vec![]));
+            assert!(tickets.iter().all(|t| *t == first.unwrap() + 1));
+            fault(0);
+            {
+                let mut state = ledger.state.lock().await;
+                ledger.finish_flight(&mut state).await?;
+                // Purchases, bag, rights and tiles are a single entry.
+                assert_eq!(state.economy.revision(), before + 2);
+            }
+            fault(kind);
+            let lost = ledger.store_edits().await;
+            fault(0);
+            assert_eq!(lost.contains(&tickets[0]), !kept);
+            let live = ledger.state.lock().await.economy.clone();
+            let backend = Arc::try_unwrap(ledger.backend).ok().unwrap();
+            let ledger = Ledger::start(backend, options).await?;
+            assert_eq!(ledger.state.lock().await.economy, live, "as after a crash");
+            let land = ledger.land(&id).await.unwrap();
+            let there = ledger.tile(&id, (6, 0)).await.unwrap().fg_raw;
+            let (bag, credits, history) = ledger.bag(who(3)).await?;
+            let bought = history.rows.iter().filter(|r| r[2] > 0).count();
+            match kept {
+                true => {
+                    assert_eq!((credits, bought, there, land.audit.len()), (80, 2, 2, 1));
+                    assert_eq!(bag, [(2, 7), (18, 1), (32, 1)]);
+                }
+                false => {
+                    assert_eq!((credits, bought, there, land.audit.len()), (100, 0, 0, 0));
+                    assert_eq!(bag, [(18, 1), (32, 1)]);
+                }
+            }
+            assert_eq!(ledger.bag(who(2)).await?.1, 98);
+            // The economy is still consistent and accepts the same order again.
+            let again = ledger.purchase(who(3), order(1, 5, 0, 10)).await?;
+            let credits_left = if kept { 80 } else { 90 };
+            assert!(matches!(again, Purchase::Done { credits, .. } if credits == credits_left));
         }
         Ok(())
     }

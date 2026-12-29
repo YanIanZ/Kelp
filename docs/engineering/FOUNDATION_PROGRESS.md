@@ -87,7 +87,9 @@ The [roadmap](../../ROADMAP.md) schedules client checks and the independent revi
 2. 0.3.0: sessions of connected players are extended, see [sessions](../AUTH.md).
 3. 0.4.0: closed reports are kept for 90 days, ended sanctions for 365.
    0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
-4. Merge `Nemo-resume` into `Nemo-delivery`, see the
+4. 0.8.0: purchases, rights and entering a stored world no longer wait for the disk. The
+   rest is listed in the [review](../reports/REVIEW_0_1.md#confirmed-and-open).
+5. Merge `Nemo-resume` into `Nemo-delivery`, see the
    [plan](../reports/NEMO_DIVERGENCE.md).
 
 ## How to verify

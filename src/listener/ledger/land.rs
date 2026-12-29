@@ -8,6 +8,9 @@ use crate::worlds::{Policy, PolicyRecord, WorldSettings};
 
 const MAX_FILL: usize = 64;
 
+/// Place and new content of a tile.
+type Changed = (u32, u32, TileCell);
+
 /// Copy for display. Decisions are never made from it.
 pub(in crate::listener) struct Land {
     pub access: AccessList,
@@ -27,19 +30,32 @@ impl Ledger {
         })
     }
 
-    /// Changes access or settings for a player and returns the audit entry. It is
-    /// durable together with the change before this returns.
+    /// [`Self::manage_later`] and [`Self::store_edits`].
+    #[cfg(test)]
     pub async fn manage(
         &self,
         actor: AccountId,
         id: &WorldId,
         change: Policy,
     ) -> ComfortResult<PolicyRecord> {
+        let (record, ticket) = self.manage_later(actor, id, change).await?;
+        self.stored(Some(ticket)).await.map(|()| record)
+    }
+
+    /// Changes access or settings for a player. Applies to the very next action.
+    /// Returns the audit entry and the number of the batch that stores both.
+    pub async fn manage_later(
+        &self,
+        actor: AccountId,
+        id: &WorldId,
+        change: Policy,
+    ) -> ComfortResult<(PolicyRecord, u64)> {
         if !self.options.enforce {
             return Err(ComfortError::conflict("world permissions are off"));
         }
-        let mut guard = self.settled().await;
+        let mut guard = self.state.lock().await;
         let state = &mut *guard;
+        self.room(state).await?;
         let live = state
             .worlds
             .get(id)
@@ -47,33 +63,36 @@ impl Ledger {
         let edit = live.world.stage_policy(actor, change, now_ms())?;
         let nothing = state.economy.containers().begin();
         let prepared = state.economy.prepare_terrain(nothing, edit.clone())?;
-        self.commit(state, prepared).await?;
+        let ticket = self.absorb(state, prepared)?;
         let world = &mut state.worlds.get_mut(id).expect("checked above").world;
         world.apply_edit(&edit)?;
         let record = world.audit().last().cloned();
-        record.ok_or_else(|| ComfortError::internal("audit entry"))
+        let record = record.ok_or_else(|| ComfortError::internal("audit entry"))?;
+        Ok((record, ticket))
     }
 
     /// Fills open tiles of a rectangle from the player's bag, or clears blocks into
     /// it. Everything happens or nothing. Needs building rights on every tile, so
     /// it never works in worlds without an owner. `keep` protects single tiles.
-    pub async fn fill(
+    /// Returns the changed tiles and the number of the batch that stores them.
+    pub async fn fill_later(
         &self,
         account: AccountId,
         id: &WorldId,
         rect: TileRect,
         block: Option<u16>,
         keep: impl Fn(u32, u32) -> bool,
-    ) -> ComfortResult<Vec<(u32, u32, TileCell)>> {
+    ) -> ComfortResult<(Vec<Changed>, u64)> {
         if !self.options.enforce {
             return Err(ComfortError::conflict("world permissions are off"));
         }
         if rect.area() > MAX_FILL as u64 {
             return Err(ComfortError::limit_exceeded("at most 64 tiles at once"));
         }
-        let mut guard = self.settled().await;
+        let mut guard = self.state.lock().await;
         let state = &mut *guard;
-        let bag = self.bag_of(state, account).await?;
+        self.room(state).await?;
+        let bag = self.open_bag(state, account)?;
         let live = state.worlds.get(id);
         let world = &live
             .ok_or_else(|| ComfortError::not_found("live world"))?
@@ -109,10 +128,24 @@ impl Ledger {
         let edit = world.stage(&tx, Authority::Player(account))?;
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
         Self::check_bags(&prepared)?;
-        self.commit(state, prepared).await?;
+        let ticket = self.absorb(state, prepared)?;
         let world = &mut state.worlds.get_mut(id).expect("checked above").world;
         world.apply_edit(&edit)?;
-        Ok(changed)
+        Ok((changed, ticket))
+    }
+
+    /// [`Self::fill_later`] and [`Self::store_edits`].
+    #[cfg(test)]
+    pub async fn fill(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        rect: TileRect,
+        block: Option<u16>,
+        keep: impl Fn(u32, u32) -> bool,
+    ) -> ComfortResult<Vec<Changed>> {
+        let (changed, ticket) = self.fill_later(account, id, rect, block, keep).await?;
+        self.stored(Some(ticket)).await.map(|()| changed)
     }
 }
 

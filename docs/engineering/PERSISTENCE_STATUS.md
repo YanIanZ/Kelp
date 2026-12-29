@@ -48,9 +48,12 @@ this store needed no reset and no migration. Every account starts with 100 credi
   after the next save, at most five seconds later.
 - The economy is one snapshot for all accounts, and every receipt is kept. Measure
   and archive before large populations.
-- Edits and upkeep are written beside the simulation. Purchases, entering a world and
-  changes of rights still wait for the disk. See the
-  [measurements](../reports/REVIEW_0_1.md#writing-beside-the-simulation).
+- Edits, upkeep, purchases, changes of rights and `/fill` are written beside the
+  simulation, and entering a stored world does not wait. The first visit to a new
+  world, the market, reports, sanctions, friends, checkpoints and dialog styles still
+  wait. See the [measurements](../reports/REVIEW_0_1.md#writing-beside-the-simulation).
+- One journal entry can hold several receipts. Builds before this one refuse to start
+  on such an entry. A clean shutdown folds the journal and leaves none.
 - `ledger.wal` is compacted above 16 MiB while running.
 - Two servers cannot share a store. The second one's writes are rejected.
 - Ownership is enforced only with `KELP_QA_PERMISSIONS`, see [rights](PERMISSIONS.md).

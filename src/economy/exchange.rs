@@ -7,7 +7,7 @@ use crate::inventory::{Container, Containers, InventoryTransaction, ItemStack};
 use crate::items::ItemCatalog;
 use crate::worlds::WorldEdit;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Amounts of money and items: a price, crafting cost or reward.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +252,9 @@ pub struct Prepared {
 pub struct JournalEntry {
     pub sequence: u64,
     receipt: Option<Receipt>,
+    /// Receipts after the first, in order, if several commits share this entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    later: Vec<Receipt>,
     balances: Vec<(Holder, CurrencyId, u64)>,
     issued: BTreeMap<CurrencyId, u64>,
     containers: Vec<Container>,
@@ -286,6 +289,7 @@ impl Prepared {
         JournalEntry {
             sequence: self.revision + 1,
             receipt: self.receipt.clone(),
+            later: Vec::new(),
             balances: self
                 .balances
                 .iter()
@@ -654,8 +658,7 @@ impl Economy {
         self.apply(prepared.journal())
     }
 
-    /// Publishes a terrain change and adds it to a batch that is stored as one
-    /// journal entry. Until that entry is stored, nobody may be told about the
+    /// Publishes a change and adds it to a batch that is stored as one journal entry. Until that entry is stored, nobody may be told about the
     /// change and nothing else may be committed.
     pub fn absorb(
         &mut self,
@@ -663,13 +666,8 @@ impl Economy {
         prepared: Prepared,
     ) -> ComfortResult<()> {
         let mut entry = prepared.journal();
-        if prepared.replayed
-            || prepared.created.is_some()
-            || entry.receipt.is_some()
-            || !entry.balances.is_empty()
-            || !entry.issued.is_empty()
-        {
-            return Err(ComfortError::validation("only terrain can be batched"));
+        if prepared.replayed {
+            return Err(ComfortError::validation("there is nothing to batch"));
         }
         if prepared.revision != self.revision {
             return Err(ComfortError::conflict("economy changed, prepare again"));
@@ -696,6 +694,21 @@ impl Economy {
                 None => batch.containers.push(container),
             }
         }
+        for (holder, currency, amount) in entry.balances {
+            match batch
+                .balances
+                .iter_mut()
+                .find(|(h, c, _)| *h == holder && *c == currency)
+            {
+                Some(old) => old.2 = amount,
+                None => batch.balances.push((holder, currency, amount)),
+            }
+        }
+        match &batch.receipt {
+            None => batch.receipt = entry.receipt,
+            Some(_) => batch.later.extend(entry.receipt),
+        }
+        batch.issued.extend(entry.issued);
         batch.issued_items.extend(entry.issued_items);
         batch.worlds.extend(entry.worlds);
         Ok(())
@@ -708,13 +721,13 @@ impl Economy {
     }
 
     fn apply(&mut self, entry: JournalEntry) -> ComfortResult<Option<Receipt>> {
-        let next_id = self.keys.len() as u64 + 1;
-        if entry.sequence != self.revision + 1
-            || entry
-                .receipt
-                .as_ref()
-                .is_some_and(|r| r.id.get() != next_id || self.keys.contains_key(&r.key))
-        {
+        let mut new = BTreeSet::new();
+        let follows = entry.receipt.iter().chain(&entry.later).all(|r| {
+            r.id.get() == (self.keys.len() + new.len()) as u64 + 1
+                && !self.keys.contains_key(&r.key)
+                && new.insert(&r.key)
+        });
+        if entry.sequence != self.revision + 1 || !follows {
             return Err(ComfortError::storage(
                 "journal entry does not follow the current state",
             ));
@@ -729,7 +742,7 @@ impl Economy {
             self.wallets.set_issued(currency, amount);
         }
         self.issued_items.extend(entry.issued_items);
-        if let Some(receipt) = &entry.receipt {
+        for receipt in entry.receipt.iter().chain(&entry.later) {
             self.keys.insert(receipt.key.clone(), receipt.id);
             self.history.push(receipt.clone());
         }

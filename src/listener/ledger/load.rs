@@ -165,6 +165,76 @@ async fn storage_load() -> ComfortResult<()> {
     Ok(())
 }
 
+/// What a purchase, a change of rights and entering a stored world cost the step they
+/// happen in, while others build.
+#[tokio::test]
+#[ignore = "measurement"]
+async fn storage_requests() -> ComfortResult<()> {
+    use crate::permissions::{Access, AccessChange};
+    use crate::worlds::Policy;
+    let dir = super::tests::Dir::new();
+    for (run, waiting) in [true, false, true, false].into_iter().enumerate() {
+        let file = dir.0.join(format!("{run}.wal"));
+        let options = Options {
+            enforce: true,
+            ..Options::default()
+        };
+        let ledger = Ledger::start(wal(WalStorage::open_wal(file)?), options).await?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("MINE")?;
+        ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
+        let mut builder = Digger {
+            id: id.clone(),
+            account: who(1),
+            column: 1,
+            placed: false,
+        };
+        ledger.purchase(who(1), order(1, 10, 0, 1)).await?;
+        let mut times = [Vec::new(), Vec::new(), Vec::new()];
+        for tick in 0..90u64 {
+            let begin = Instant::now();
+            builder.step(&ledger).await?;
+            let t = Instant::now();
+            match tick % 3 {
+                0 => drop(ledger.purchase_later(who(2), order(tick, 1, 0, 1)).await?),
+                1 => {
+                    let level = [Access::Build, Access::Visit][tick as usize % 2];
+                    let change = AccessChange::SetLevel {
+                        target: who(2),
+                        level,
+                    };
+                    let change = Policy::Access(change);
+                    drop(ledger.manage_later(who(1), &id, change).await?);
+                }
+                _ => {
+                    let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+                    let t = Instant::now();
+                    ledger.enter(engine.state_mut(), &id, None).await?;
+                    ledger.bag(who(2)).await?;
+                    if waiting {
+                        assert!(ledger.store_edits().await.is_empty());
+                    }
+                    times[2].push(t.elapsed());
+                }
+            }
+            if tick % 3 < 2 {
+                if waiting {
+                    assert!(ledger.store_edits().await.is_empty());
+                }
+                times[tick as usize % 3].push(t.elapsed());
+            }
+            ledger.work(tick * 50).await?;
+            tokio::time::sleep(STEP.saturating_sub(begin.elapsed())).await;
+        }
+        assert!(ledger.store_edits().await.is_empty());
+        println!("{}", if waiting { "waits" } else { "goes on" });
+        for (name, samples) in ["  purchase", "  rights", "  enter"].iter().zip(times) {
+            row(name, samples);
+        }
+    }
+    Ok(())
+}
+
 /// A long building session must not leave a journal that a restart refuses.
 #[tokio::test]
 async fn a_long_session_can_be_recovered_after_a_crash() -> ComfortResult<()> {

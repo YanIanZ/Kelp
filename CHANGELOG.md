@@ -133,3 +133,8 @@ hold up logins, and simulation steps follow the clock. No format changed. See do
 Sessions of connected players are extended, so play no longer ends 15 minutes after
 login. Logout, bans and new logins still end them. Closed reports are deleted after 90
 days and ended sanctions after 365, with `KELP_QA_STORAGE`.
+
+Purchases, changes of rights, `/fill` and entering a stored world no longer hold up the
+simulation, with `KELP_QA_STORAGE`. Players hear of a change once it is stored. Journal
+entries can now hold several receipts, which older builds refuse to read until a clean
+shutdown has folded the journal.

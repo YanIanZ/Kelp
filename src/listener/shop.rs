@@ -236,7 +236,7 @@ impl Shop {
     pub(super) async fn request(
         &mut self,
         store: &Store,
-        ledger: Option<&ledger::Ledger>,
+        ledger: Option<(&ledger::Ledger, &mut Vec<tools::Unconfirmed>)>,
         state: &mut EngineState,
         account: AccountId,
         id: PlayerId,
@@ -284,7 +284,13 @@ impl Shop {
         let inventory = logon::inventory_frame(&next)?;
         let unconfirmed = || ComfortError::storage("purchase not confirmed");
         let expected = tools::snapshot(&next)?;
-        if let Some(ledger) = ledger {
+        let message = |credits: i32| {
+            format!(
+                "Received {}. Balance: {credits} test credits. Reopen the store or use /receipts.",
+                contents(o.dirt, o.rock)
+            )
+        };
+        if let Some((ledger, unconfirmed_changes)) = ledger {
             let order = ledger::Order {
                 key: o.key,
                 page,
@@ -293,7 +299,8 @@ impl Shop {
                 cost: o.cost.into(),
                 day: daily,
             };
-            match ledger.purchase(account, order).await? {
+            let (purchase, ticket) = ledger.purchase_later(account, order).await?;
+            match purchase {
                 ledger::Purchase::Done {
                     credits,
                     history,
@@ -306,6 +313,17 @@ impl Shop {
                         return Err(unconfirmed());
                     }
                     (self.credits, self.history) = (credits, history);
+                    if let Some(ticket) = ticket {
+                        // The buyer hears of it once it is stored.
+                        player.inventory = next;
+                        let message = message(credits);
+                        unconfirmed_changes.push(tools::Unconfirmed {
+                            ticket,
+                            account,
+                            change: tools::Change::Purchase { credits, message },
+                        });
+                        return Ok(Arc::from([]));
+                    }
                 }
                 ledger::Purchase::Poor => return Ok(result("Not enough test credits.")),
                 ledger::Purchase::Full => return Ok(result("Not enough backpack space.")),
@@ -324,15 +342,10 @@ impl Shop {
             self.history = history;
         }
         player.inventory = next;
-        let message = format!(
-            "Received {}. Balance: {} test credits. Reopen the store or use /receipts.",
-            contents(o.dirt, o.rock),
-            self.credits
-        );
         Ok(logon::ordered_packets(&[
             &inventory,
             &logon::credits(self.credits),
-            &logon::purchase_result(&message),
+            &logon::purchase_result(&message(self.credits)),
         ])
         .into())
     }

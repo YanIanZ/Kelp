@@ -24,14 +24,38 @@ pub(super) fn tile_frame(x: u32, y: u32, cell: TileCell) -> [u8; TILE_SIZE] {
     update
 }
 
-/// An edit that is in memory but not stored yet. Clients see it only afterwards.
+/// A change that is in memory but not stored yet. Clients hear of it only afterwards.
 pub(super) struct Unconfirmed {
     /// Number of the batch it is stored with.
-    ticket: u64,
-    account: AccountId,
-    world: WorldId,
-    place: (u32, u32),
-    frame: [u8; TILE_SIZE],
+    pub ticket: u64,
+    /// Whoever made the change and gets the answer.
+    pub account: AccountId,
+    pub change: Change,
+}
+
+pub(super) enum Change {
+    Tile {
+        world: WorldId,
+        place: (u32, u32),
+        frame: [u8; TILE_SIZE],
+    },
+    Purchase {
+        credits: i32,
+        message: String,
+    },
+    Rights(Rights),
+    /// Only an answer, for example to a command that changed many tiles.
+    Answer(String),
+}
+
+/// What follows from a change of access or settings.
+pub(super) struct Rights {
+    pub world: WorldId,
+    pub listed: Option<bool>,
+    pub owner: Option<AccountId>,
+    /// Another player to be told.
+    pub tell: Option<(AccountId, String)>,
+    pub answer: String,
 }
 
 pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
@@ -98,7 +122,7 @@ impl Connections {
                     return self.shops[i]
                         .request(
                             store,
-                            self.ledger.as_ref(),
+                            self.ledger.as_ref().map(|l| (l, &mut self.unconfirmed)),
                             state,
                             account,
                             player,
@@ -185,8 +209,9 @@ impl Connections {
         self.event(state, action, i, wire, tick)
     }
 
-    /// Shows edits to everyone in the world once they are stored. Edits that could
-    /// not be stored are taken back. The others wait for the next call.
+    /// Tells players about changes once they are stored: edits to everyone in the
+    /// world, the rest to whoever is concerned. Changes that could not be stored are
+    /// taken back. The others wait for the next call.
     pub(super) async fn confirm_edits(&mut self, state: &mut EngineState) {
         let Some(ledger) = self
             .ledger
@@ -201,26 +226,53 @@ impl Connections {
             .partition(|e| e.ticket < decided);
         let pending: BTreeSet<_> = waiting.iter().map(|e| e.account).collect();
         self.unconfirmed = waiting;
-        let mut shown = Vec::new();
+        let (mut shown, mut answers) = (Vec::new(), Vec::new());
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
-        for mut edit in edits {
-            if lost.contains(&edit.ticket) {
-                let (x, y) = edit.place;
-                let cell = ledger.tile(&edit.world, edit.place).await;
-                let world = state.worlds.get_mut(&edit.world);
-                if let (Some(cell), Some(world)) = (cell, world) {
-                    let _ = world.set_tile(x, y, cell);
-                    // Someone may have entered in between and seen it.
-                    edit.frame = tile_frame(x, y, cell);
+        for Unconfirmed {
+            ticket,
+            account,
+            change,
+        } in edits
+        {
+            let kept = !lost.contains(&ticket);
+            match change {
+                Change::Tile {
+                    world,
+                    place,
+                    mut frame,
+                } => {
+                    if kept {
+                        stored.insert(account);
+                    } else {
+                        let cell = ledger.tile(&world, place).await;
+                        if let (Some(cell), Some(map)) = (cell, state.worlds.get_mut(&world)) {
+                            let _ = map.set_tile(place.0, place.1, cell);
+                            // Someone may have entered in between and seen it.
+                            frame = tile_frame(place.0, place.1, cell);
+                        }
+                    }
+                    shown.push((world, frame));
                 }
-                failed.insert(edit.account);
-            } else {
-                stored.insert(edit.account);
+                change if kept => {
+                    if matches!(change, Change::Purchase { .. }) {
+                        stored.insert(account);
+                    }
+                    answers.push((account, change));
+                }
+                Change::Purchase { .. } => {
+                    let text = "The purchase could not be confirmed. Try later.";
+                    if let Some(i) = self.slot_of(account) {
+                        self.hub.push(1 << i, logon::purchase_result(text));
+                    }
+                }
+                Change::Rights(_) | Change::Answer(_) => {}
             }
-            shown.push(edit);
+            if !kept {
+                failed.insert(account);
+            }
         }
-        for edit in &shown {
-            self.show(state, &edit.world, &edit.frame);
+        for (world, frame) in &shown {
+            self.show(state, world, frame);
         }
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
@@ -235,6 +287,30 @@ impl Connections {
                 .and_then(|p| logon::inventory_frame(&p.inventory).ok());
             if let (Some(i), Some(frame)) = (slot, bag) {
                 self.hub.push(1 << i, frame);
+            }
+        }
+        for (account, change) in answers {
+            match change {
+                Change::Tile { .. } => {}
+                Change::Purchase { credits, message } => {
+                    if let Some(i) = self.slot_of(account) {
+                        self.hub.push(1 << i, logon::credits(credits));
+                        self.hub.push(1 << i, logon::purchase_result(&message));
+                    }
+                }
+                Change::Rights(r) => {
+                    if let Some(listed) = r.listed {
+                        self.directory.set_listed(&r.world, listed);
+                    }
+                    if let Some(owner) = r.owner {
+                        self.directory.set_owner(&r.world, owner);
+                    }
+                    if let Some((other, text)) = r.tell {
+                        self.tell(other, &text);
+                    }
+                    self.tell(account, &r.answer);
+                }
+                Change::Answer(text) => self.tell(account, &text),
             }
         }
         for account in failed {
@@ -352,9 +428,11 @@ async fn use_tool(
             unconfirmed.push(Unconfirmed {
                 ticket,
                 account,
-                world: actor.world_id.clone(),
-                place: (x, y),
-                frame: update,
+                change: Change::Tile {
+                    world: actor.world_id.clone(),
+                    place: (x, y),
+                    frame: update,
+                },
             });
             reply.clear();
         }

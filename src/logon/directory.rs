@@ -87,6 +87,10 @@ impl Directory {
     pub(crate) fn may_own_more(&self, account: AccountId) -> bool {
         self.owners.values().filter(|&&a| a == account).count() < PER_ACCOUNT
     }
+    #[cfg(test)]
+    pub(crate) fn owner(&self, id: &WorldId) -> Option<AccountId> {
+        self.owners.get(id).copied()
+    }
     pub(crate) fn set_owner(&mut self, id: &WorldId, account: AccountId) {
         if !Self::public(id) {
             self.owners.insert(id.clone(), account);

@@ -28,6 +28,7 @@ open and belongs to 0.9.1.
 | 10 | Low | Steps were scheduled from the late start of the last one, so waits counted in steps took about a tenth longer, by calculation | The step number comes from the clock | None of its own |
 | 11 | Medium | Every game session ended 15 minutes after login, even during play | Extended while connected, as the owner decided. Logout, bans and new logins still end it | `connected_players_stay_until_revoked` |
 | 12 | Low | Closed reports and ended sanctions were never deleted | Kept for 90 and 365 days, as the owner decided. Checked at start and hourly, with `KELP_QA_STORAGE` | `old_records_are_deleted_from_the_store` |
+| 13 | Low | Purchases, changes of rights, `/fill` and entering a stored world waited for the disk within a step | They join the batch of edits. The player is told once it is stored, and all of it is taken back if it is not | `nothing_waits_for_a_stuck_disk_and_all_of_it_counts_or_none`, `answers_and_their_effects_wait_for_the_store` |
 
 Bans are separate from world bans, which are entries in the list of one world. They
 use the time of day and survive restarts, SIGKILL and a start without
@@ -40,7 +41,7 @@ failed login, since the control protocol has no reason codes.
 | Severity | Finding | Planned |
 |---|---|---|
 | Low | Browser refresh tokens still end 15 minutes after login. A browser logout after that no longer reaches a session that is still playing. Disconnecting or a new login does | 0.4.0, with Nemo |
-| Low | Purchases, entering a world and changes of rights still wait for the disk within a step | 0.8.0 |
+| Low | The first visit to a new world, the market, reports, sanctions, friends, checkpoints and dialog styles still wait for the disk within a step | 0.8.0 |
 | Unknown | `tools/listener_qa.py` failed once at the Store page while PostgreSQL QA was compiling. It then passed 45 times, also under load. The cause is not proven, finding 10 is a candidate | Watch |
 
 No defect was found in `permissions::access`, the account files, the packet decoder,
@@ -108,6 +109,19 @@ at p50 and up to 36 ms, against 6 to 8 ms at p50 in the quiet runs before.
 - A copy of a world or the economy is written only after the batch it contains. Without
   that order the test finds a block both in the world and in the bag.
 
+Requests other than edits, one builder active, file log, two runs each of 30 requests.
+"Waits" stores each request within the step. Milliseconds, p50 / highest.
+
+| Request | Waits | Goes on |
+|---|--:|--:|
+| Purchase | 2.9 / 8.2 and 3.0 / 6.0 | 0.03 / 0.18 and 0.03 / 0.16 |
+| Change of rights | 2.9 / 4.0 and 3.2 / 5.2 | 0.01 / 0.02 and 0.01 / 0.13 |
+| Entering a stored world | 3.3 / 6.0 and 3.0 / 5.7 | 0.15 / 0.48 and 0.16 / 0.57 |
+
+The answer follows once the change is stored. Writing begins with the next step, so by
+calculation up to 50 ms pass before the write itself. Repeat with
+`cargo test --release --lib storage_requests -- --ignored --nocapture`.
+
 ### PostgreSQL
 
 PostgreSQL 16.13 over a local socket on the same machine, then the file log with the
@@ -125,7 +139,7 @@ log does. Step goes on, milliseconds, p50 / p95 / p99.
 - One synced commit: PostgreSQL p50 3.2, p95 5.0, p99 6.5 ms, 300 per second. File log
   3.0, 4.0 and 5.5 ms, 368 per second.
 - If the step waits for storage, PostgreSQL takes p50 9 to 11 ms against 6 to 7 ms. That
-  still applies to purchases, entering a world and changes of rights.
+  still applies to the requests listed as [open](#confirmed-and-open).
 - The database was empty and local. A remote one adds its round trips.
 
 Repeat with `tools/postgres_load.sh`.

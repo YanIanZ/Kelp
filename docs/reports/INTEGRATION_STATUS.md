@@ -58,8 +58,8 @@ Open points:
 - Direct payments between players and through auctions are possible while `MARKET` is on,
   although test credits were meant to stay with their owner.
 - Refused edits are only counted. An owner cannot see who tries.
-- Purchases, entering a world and changes of rights wait for the disk within a step,
-  edits do not. See the [review](REVIEW_0_1.md).
+- The first visit to a new world, the market, reports, sanctions, friends, checkpoints
+  and dialog styles wait for the disk within a step. See the [review](REVIEW_0_1.md).
 - Chat has an empty word filter.
 - The operator list is as trustworthy as the server's environment.
 
