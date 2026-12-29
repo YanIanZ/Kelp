@@ -1,7 +1,8 @@
-//! Live terrain from the shared generator. Selected with
-//! `KELP_QA_TERRAIN=toolkit`, because it changes the worlds players see.
+//! Terrain of new worlds. `KELP_QA_TERRAIN=features` adds strata, dungeons and islands.
+#[cfg(test)]
 use super::terrain;
 use crate::base::{ComfortResult, Dimensions, Seed, TileId, TilePos};
+#[cfg(test)]
 use crate::integrations::comfort_world;
 use crate::worlds::generation::{
     DungeonConfig, FeatureConfig, GenerationConfig, GenerationContext, GenerationStage, Palette,
@@ -117,13 +118,15 @@ pub(super) fn make(id: &WorldId, width: u32, height: u32, features: bool) -> Com
     Ok(made.world)
 }
 
+#[cfg(test)]
 fn populate(state: &mut EngineState, id: &WorldId, features: bool) -> ComfortResult<()> {
     let target = state.try_ensure_world(id.clone())?;
     let world = make(id, target.width_tiles(), target.height_tiles(), features)?;
     comfort_world::publish(&world, state)
 }
 
-/// Same contract as [`terrain::landing`].
+/// Generates a world in the engine only, for tests of what happens in one.
+#[cfg(test)]
 pub(super) fn landing(
     state: &mut EngineState,
     id: &WorldId,

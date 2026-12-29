@@ -1,48 +1,68 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-29, branch `feature/toolkit-next` after a78cd74, including uncommitted work.
+2026-12-30, branch `feature/toolkit-next` after 3853cd2, including uncommitted work.
 This is a **self-review** by the author. The independent review is part of 0.9.1.
 
 ## Verdict
 
-**0.9.0 is not complete.** The storage part of 0.8.0 is built and tested. The open
-points below keep the foundation from being called finished.
+The engineering of 0.8.0 is done, apart from measurements on Linux and over hours.
+**0.9.0 is not complete**, because of the points at the end.
 
-| Area | State | Evidence or gap |
+## One implementation for each responsibility
+
+| Responsibility | Runs in | State |
 |---|---|---|
-| Architecture | Done | The simulation owns memory, other threads own the disk. The old paths without `KELP_QA_STORAGE` are still the default and duplicate storage, terrain and dialogs |
-| Comfort | Blocked | 566315e is not published. Clean builds and CI fail |
-| Nemo | Partly | Release checks work. Remembered login is only in `Nemo-resume`, see [divergence](NEMO_DIVERGENCE.md) |
-| Authentication, sessions | Partly | Sessions extend during play. A browser logout does not reach a session after 15 minutes. That needs Nemo |
-| Bans | Done | One check where tickets are issued. Counts once stored |
-| Networking | Done for loopback | UDP checks with loss and reordering. No public listener, no stock client |
-| Storage, recovery | Done | [Persistence](../engineering/PERSISTENCE_STATUS.md). Linux and a remote database not measured |
-| Worlds, generation | Done | Created beside the simulation, once per name |
-| Permissions | Done | Revocation counts at once, a lost grant takes its consequences along |
-| Movement | Partly | Limits apply to each sample, not to speed over time |
-| Inventory, synchronization | Done for four items | Clients see changes only once stored |
-| Resource limits | Done | Batches 256 changes, 4 worlds at once, one waiting entry per connection, 64 changes per record |
-| Memory | Partly | 10 to 15 MiB in short runs. Receipts and worlds stay in memory, no long run yet |
-| Shutdown | Done | Pending writes are finished first. Tested with writes on the way |
-| CI | Blocked | By Comfort. Runs on Linux without the UDP and PostgreSQL checks |
-| Helper isolation | Partly | macOS sandbox tested. Linux has none |
-| Independent review | Not started | 0.9.1 |
+| Storage, recovery | `listener::ledger` | Only one. The old bag files and tables are not read |
+| Terrain | `listener::generated` on `worlds::generation` | Only one |
+| Dialogs | `listener::studio` on `dialogs` | Only one |
+| World lifecycle | `listener::ledger`, `listener::arrivals` | Only one. Created once per name |
+| Inventory | `listener::ledger` | Only one. The engine holds a copy that follows it |
+| Authentication | `auth`, `accounts` | Only one. Files or PostgreSQL |
+| Player sessions | `admission` | Only one. A browser logout does not reach a session after 15 minutes. That needs Nemo |
+| Networking | `native/enet_host.c`, `listener::pump` | Only one, loopback only |
+| Bans | `Connections::admit` | Only one, always on |
+| Permissions | `World::check_action`, called by the ledger | One, but **off by default**. Without `KELP_QA_PERMISSIONS` anyone may build in owned worlds |
 
-## Operations that still wait within a step
+## What the simulation still does itself
 
-| Operation | Why it remains |
+| Work | Cost | Assessment |
+|---|---|---|
+| Auctions, offers, trades | Waits for the disk, 3 ms and more | Frozen and off by default |
+| Copying the economy every 64 commits | 3.7 ms with 50,000 receipts, grows with them | Reaches a step of 50 ms at roughly 700,000 by calculation. Archive before |
+| Publishing a stored world to the engine on entry | 0.15 ms, at most 0.6 ms | Fine |
+| Everything for one event, with real clients | At most 3.7 ms in 12 runs of a debug build with up to three clients | Fine at this size, says nothing about many players |
+
+Queues are bounded: 256 changes in a batch, 64 changes for each record, 4 new worlds, 16
+name lookups, and one waiting entry, one waiting command, one checkpoint and one dialog
+style for each connection or account. A dead worker stops further changes until a
+restart. No HTTP call and no direct file access is left in the simulation.
+
+## Names in commands
+
+A command that names somebody is handled once without names and changes nothing. The
+names are read by another thread, then the command is handled again, but only if the
+connection, account, player and world are still the same. After five seconds the player
+is told that names cannot be looked up. That differs from "no player with this name", so
+a failing store is not mistaken for a missing account. Reading three names took 0.7 ms
+at p50 and up to 1.8 ms. It now costs the simulation 0.007 ms and at most 0.15 ms.
+
+## Other findings
+
+| Area | State |
 |---|---|
-| Auctions, offers, trades | Frozen, off by default |
-| Looking up a name typed in a command, and names in `/world`, `/friends`, `/reports` | Reads one account. Needs a cache of names |
-| Bags without `KELP_QA_STORAGE` | The old default path. Goes away once the toolkit path is the default |
+| Comfort | Blocked. 566315e is not published |
+| Nemo | Release checks work. Remembered login is only in `Nemo-resume`, see [divergence](NEMO_DIVERGENCE.md) |
+| Movement | Limits apply to each sample, not to speed over time |
+| Memory | 10 to 15 MiB in short runs. No long run yet |
+| Helper isolation | macOS sandbox tested. Linux has none |
+| CI | Blocked by Comfort. Runs on Linux without the UDP and PostgreSQL checks |
 
 ## Before 0.9.0
 
-1. Comfort 566315e or a successor is published and CI passes.
-2. Names are looked up beside the simulation.
-3. The owner decides whether the toolkit paths become the default. Two storage paths
-   should not enter an integration freeze.
-4. `Nemo-resume` is merged into `Nemo-delivery`, and logout works after 15 minutes.
-5. A speed limit over time, or a decision to leave it to 0.9.x.
-6. A Linux sandbox for the helper, or a decision that production runs elsewhere.
-7. A run of several hours, for memory and the journal.
+1. Comfort is published in some form and CI passes.
+2. The owner decides whether permissions are on by default. An owned world that anyone
+   can change should not enter an integration freeze.
+3. `Nemo-resume` is merged into `Nemo-delivery`, and logout works after 15 minutes.
+4. A speed limit over time, or a decision to leave it to 0.9.x.
+5. A Linux sandbox for the helper, or a decision that production runs elsewhere.
+6. A run of several hours, for memory and the journal.

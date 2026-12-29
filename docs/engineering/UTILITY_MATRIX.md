@@ -52,7 +52,7 @@ tests or visual inspection), BLOCKED, RESEARCH.
 | M19 | Journal, checkpoints, versions, players, worlds, deltas | VERIFIED | Recovery from a cut after every log record |
 | M19 | Money, items and tiles in one commit | VERIFIED | Recovery from a cut after every log record |
 | M19 | Autosave, shutdown saving, journal trimming | VERIFIED | `listener::ledger` tests, see [persistence](PERSISTENCE_STATUS.md) |
-| M19 | PostgreSQL behind the repository | VERIFIED | `tools/postgres_qa.sh` with `KELP_QA_STORAGE=toolkit` |
+| M19 | PostgreSQL behind the repository | VERIFIED | `tools/postgres_qa.sh` |
 | M19 | Storing permissions | TESTED | `Repository::save_permissions`, `tests/faults.rs` |
 | M19 | Storing friends, ignore lists, sanctions, reports | VERIFIED | `tools/world_qa.py` |
 | M07 | Roles, single rights, audit log, transfer with consent | VERIFIED | `listener::ledger::land`, `tools/world_qa.py`, see [rights](PERMISSIONS.md) |
@@ -60,7 +60,7 @@ tests or visual inspection), BLOCKED, RESEARCH.
 | M20 | Reach, frequency, rights and dialog findings, observe mode, audit | TESTED | |
 | M21 | Publishing worlds to the engine, content from a mock Nemo | TESTED | |
 | M21 | Signed Nemo releases | VERIFIED | `integrations::registry`, `tools/nemo_contract_qa.py` against the real service. New items are not activated |
-| M21 | Listener uses the toolkit | IN_PROGRESS | Dialog studio, terrain, Kelp Supply and world storage, all opt-in. Client check PENDING_MANUAL_QA. See next steps in the progress file |
+| M21 | Listener uses the toolkit | IN_PROGRESS | Dialog studio, terrain, Kelp Supply and world storage, as the only implementation. Client check PENDING_MANUAL_QA. See next steps in the progress file |
 | M22 | 25 developer tools | VERIFIED | `tests/devtools.rs` runs all but `benchmark` |
 | M23 | Unit, property, crash, contention and limit tests, benchmark | VERIFIED | |
 | M24 | Handbook with 13 executable examples covering the 15 requested topics | VERIFIED | `cargo test --doc` |

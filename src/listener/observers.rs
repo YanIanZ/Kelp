@@ -147,17 +147,6 @@ impl Roster {
         let movement = response.len() == 61 && response.starts_with(&[4, 0, 0, 0, 0]);
         let respawn =
             response.get(67..75) == Some(b"OnSetPos") && response.starts_with(&[4, 0, 0, 0, 1]);
-        // Only send the public tile frame, never the private inventory that follows.
-        if slots[slot].is_some() && response.starts_with(b"KLP3") {
-            const SIZE: usize = super::tools::TILE_SIZE;
-            if let Some(tile) = response.get(8..8 + SIZE) {
-                if response[4..8] == (SIZE as u32).to_le_bytes()
-                    && tile.starts_with(&[4, 0, 0, 0, 5])
-                {
-                    out.push(members & !(1u64 << slot), tile);
-                }
-            }
-        }
         if slots[slot].is_some() && (movement || respawn) {
             out.push(members & !(1u64 << slot), response);
         }

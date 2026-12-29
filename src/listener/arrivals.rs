@@ -56,11 +56,8 @@ impl Connections {
         id: &WorldId,
         owner: Option<AccountId>,
     ) -> bool {
-        let Some(ledger) = &self.ledger else {
-            return false;
-        };
         let size = ledger::Ledger::size(state);
-        match ledger.create_later(id, size, owner).await {
+        match self.ledger.create_later(id, size, owner).await {
             // Counts as owned from now on, so nobody exceeds a limit meanwhile.
             Ok(true) => {
                 if let Some(owner) = owner {
@@ -75,10 +72,7 @@ impl Connections {
 
     /// Notes worlds that are stored by now and gives up on others.
     pub(super) async fn arrivals_step(&mut self, state: &EngineState) {
-        let Some(ledger) = &self.ledger else {
-            return;
-        };
-        for (id, result) in ledger.created(false).await {
+        for (id, result) in self.ledger.created(false).await {
             match result {
                 // An earlier attempt may have stored it for somebody else.
                 Ok(Some(owner)) => self.directory.set_owner(&id, owner),
@@ -113,9 +107,8 @@ impl Connections {
 
     /// The next request that can be handled again.
     pub(super) async fn next_arrival(&mut self) -> Option<(usize, Vec<u8>)> {
-        let ledger = self.ledger.as_ref()?;
         for n in 0..self.arrivals.len() {
-            if ledger.knows(&self.arrivals[n].world).await {
+            if self.ledger.knows(&self.arrivals[n].world).await {
                 let arrival = self.arrivals.remove(n);
                 return Some((arrival.slot, arrival.wire));
             }

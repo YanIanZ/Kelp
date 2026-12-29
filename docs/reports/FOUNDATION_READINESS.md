@@ -1,7 +1,7 @@
 # Foundation readiness
 
-Assessed on 2026-12-29 for the first round. The state of this branch is in the
-[integration status](INTEGRATION_STATUS.md).
+Assessed on 2026-12-29 for the first round and kept as it was. The current state is in
+the [audit](FOUNDATION_AUDIT.md).
 
 ## Verdict: FOUNDATION_PARTIAL
 

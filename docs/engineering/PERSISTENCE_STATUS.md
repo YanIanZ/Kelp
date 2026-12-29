@@ -1,8 +1,7 @@
 # Persistence status
 
-State on 2026-12-29. "Live" means used by the listener with
-`KELP_QA_STORAGE=toolkit`. Default listeners keep using bag files or migrations
-001 to 006 and do not store terrain.
+State on 2026-12-30. There is one store and no switch for it. Credits, bags and worlds
+are in the ledger. Accounts, checkpoints and dialog styles are records of their own.
 
 ## How it works
 
@@ -53,7 +52,7 @@ this store needed no reset and no migration. Every account starts with 100 credi
 | Roles, rights, settings, audit log | Yes | With `KELP_QA_PERMISSIONS` | `listener::ledger::land` tests, `tools/world_qa.py` |
 | Friends, ignore lists, sanctions, reports | Yes | With `KELP_QA_SOCIAL` | `tools/world_qa.py` |
 | Entities such as dropped items | No | No | They exist only in `entities` |
-| Dialog styles, checkpoints, accounts | Old store | Yes | Unchanged |
+| Dialog styles, checkpoints, accounts | Own records | Yes | `tools/listener_qa.py` |
 
 ## Known limits
 
@@ -61,8 +60,10 @@ this store needed no reset and no migration. Every account starts with 100 credi
   after the next save, at most five seconds later.
 - The economy is one snapshot for all accounts, and every receipt is kept. Measure
   and archive before large populations.
-- Auctions, offers, trades and looking up account names wait within a step, see the
+- Auctions, offers and trades wait within a step, see the
   [audit](../reports/FOUNDATION_AUDIT.md).
+- Every receipt stays in memory. Copying the economy for a snapshot, every 64 commits,
+  took 0.1 ms with 1,000 receipts, 0.8 ms with 10,000 and 3.7 ms with 50,000.
 - One journal entry can hold several receipts. Builds before this one refuse to start
   on such an entry. A clean shutdown folds the journal and leaves none.
 - `ledger.wal` is compacted above 16 MiB while running.
@@ -81,7 +82,7 @@ a clean stop.
 
 | Case | Result |
 |---|---|
-| Older ledger, also after a crash, newer build | Opens |
+| Older ledger, also after a crash, newer build | Opens, after making a copy |
 | Newer ledger after a clean stop, 277a91b | Opens, the journal is folded and empty |
 | Newer ledger after a crash, 277a91b | Refuses to start with `unknown field later`. The file is unchanged |
 | The same ledger, newer build | Recovers everything |
@@ -98,3 +99,25 @@ To go back to an older build:
    once.
 2. Copy `ledger.wal`, or run `pg_dump`. Do not copy the file while Kelp runs.
 3. Start the older build. If it refuses, nothing was changed. Continue with the newer.
+
+## Change to the single store
+
+The ledger is now the only store of value. Bags in the account directory and the tables
+`kelp.inventory` and `kelp.player.store_credits` are neither read nor changed.
+
+- **Reset.** Every account starts with 100 test credits and the two tools. This concerns
+  disposable QA accounts only. Passwords, names, checkpoints and dialog styles stay.
+  The credits are bound to the account while `KELP_QA_MARKET` is off, which is the default.
+- **Copy before an upgrade.** `ledger.format` names the format of `ledger.wal`. If it is
+  missing or older, the file is copied to `ledger-format1.wal` before it is opened, and
+  later copies get a number. Copies are never overwritten. A newer format is refused
+  before anything is read. PostgreSQL has no such copy, use `pg_dump` first.
+- **Going back.** Stop Kelp and restore the whole directory from a backup with
+  `tar -xpf`. Without `-p` the store is refused because of its permissions. If only the
+  ledger is to go back, put the copy in place of `ledger.wal` and delete
+  `ledger.format`, so that the next upgrade makes a copy again.
+
+Rehearsed on 2026-12-30 with a copy of the QA data. The new build started without any
+switch and added only `ledger.format`. The previous live build started on the upgraded
+copy and on the restored backup. That ledger was still empty, so this shows nothing
+about its contents. `tools/journal_compat.py` covers those.

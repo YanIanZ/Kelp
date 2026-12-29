@@ -14,7 +14,7 @@ without the owner.
 | 0.5.0-alpha | Storage, persistence, recovery | M3, M6 | Partly done | 0.9.1 |
 | 0.6.0-alpha | Worlds and generation | M4 | Partly done | 0.9.1 |
 | 0.7.0-alpha | Core gameplay, state synchronization | M5, M7 | Partly done | 0.9.1 |
-| 0.8.0-alpha | Performance, efficiency, reliability | M10 | Partly done | 0.9.1 |
+| 0.8.0-alpha | Performance, efficiency, reliability | M10 | Done but for Linux and long runs, see the [audit](docs/reports/FOUNDATION_AUDIT.md) | 0.9.1 |
 | 0.9.0-beta | Foundation complete, integration freeze | All of the above | Not started | 0.9.1 |
 | 0.9.1-beta | Testing and qualification | See below | Not started | |
 | 0.9.x | Fixes and stabilization | | | |

@@ -22,7 +22,7 @@ and only `127.0.0.1` is accepted.
 
 ```sh
 cargo build --locked && bash tools/build_transport.sh "$LEGACY" "$TARGET/transport"
-python3 -B tools/qa_client.py up --nemo ../Nemo/target/debug/nemo --toolkit
+python3 -B tools/qa_client.py up --nemo ../Nemo/target/debug/nemo
 python3 -B tools/qa_client.py login PATH/client.json
 ```
 
@@ -58,7 +58,7 @@ Use synthetic accounts only. The socket trusts the OS account. Registration is s
 
 ## Runtime limits
 
-Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A reply can also carry one large packet for another connected client, which delivers the map of a world that had to be created first. Build the helper and the server from the same revision. A four-second IPC timeout stops the runtime. The helper disconnects a receiving peer when its ENet send queues have 64 or more commands. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. QA covers protocols 228 and 230. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Native world and player actions are described below. Generated worlds are ephemeral. On disconnect or expiry the player and spatial entry are removed. Inventory edits persist. World contents reset at restart. Stock client rendering, full gameplay and load validation remain open.
+Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A reply can also carry one large packet for another connected client, which delivers the map of a world that had to be created first. Build the helper and the server from the same revision. A four-second IPC timeout stops the runtime. The helper disconnects a receiving peer when its ENet send queues have 64 or more commands. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. QA covers protocols 228 and 230. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Native world and player actions are described below. Worlds are stored. On disconnect or expiry the player and spatial entry are removed. Inventory and world edits persist. Stock client rendering, full gameplay and load validation remain open.
 
 For local Growtopia 5.63 compatibility checks, set `KELP_QA_PROTOCOL=230`.
 The default remains 228. Set `KELP_QA_PORT` to retain a loopback UDP port between
@@ -206,7 +206,7 @@ Blocks includes bulk discounts. Bundles grants both materials together.
 History shows up to five recent purchases. Type `/receipts` to see the
 same quantities, prices and remaining balances in your personal theme.
 
-The balance is sent when opening Store and after successful purchases.
+The balance is sent when opening Store and once a purchase is stored.
 Reopen Store after each attempt or after 60 simulation seconds.
 A full stack (200) or insufficient balance prevents the entire purchase.
 
@@ -218,24 +218,22 @@ For example 102030FF is opaque navy and 00FFCCFF is mint. Preview before
 saving. Preview defaults resets the draft only. Type `/panel` to display
 the saved card. The Wrench inspector uses these same colors.
 
-## Toolkit paths
+## Storage, terrain and dialogs
 
-All are off by default and can be combined. The listener names the active paths on
-stderr at startup.
+There is one implementation of each and no switch.
 
-- `KELP_QA_DIALOGS=toolkit` runs `/dialogs` and `/panel` on `kelp_server::dialogs`.
-  The screens match the old editor. A rejected form keeps the entered text, a
-  failed or rate-limited save keeps the preview open.
-- `KELP_QA_TERRAIN=toolkit` builds worlds with `kelp_server::worlds::generation`.
-  The same name gives different terrain than the default generator. Saved
-  checkpoints that no longer fit fall back to the entrance.
-- `KELP_QA_STORAGE=toolkit` keeps credits, bags and worlds in one journal and saves
-  terrain and ownership across restarts. It requires the terrain switch. It has its
-  own store, `ledger.wal` or Comfort's tables in `kelp_qa`, and starts every account
-  with 100 credits. See [persistence](engineering/PERSISTENCE_STATUS.md).
+- Credits, bags and worlds are in one ledger, `ledger.wal` or Comfort's tables in
+  `kelp_qa`. Every account starts with 100 credits. See
+  [persistence](engineering/PERSISTENCE_STATUS.md), also for upgrades and going back.
+- Worlds come from `kelp_server::worlds::generation`. `KELP_QA_TERRAIN=features` adds
+  strata, dungeons and islands to new ones.
+- `/dialogs` and `/panel` run on `kelp_server::dialogs`.
 
-`tools/listener_qa.py` and `tools/postgres_qa.sh` accept the same variables. The
-[manual checklist](qa/MANUAL_CLIENT_CHECKLIST.md) covers what they cannot see.
+`KELP_QA_STORAGE`, `KELP_QA_DIALOGS` and `KELP_QA_TERRAIN` still accept `toolkit`, for
+existing scripts. Any other value stops the start, because what it selected is gone.
+
+At the end Kelp prints how long it worked on single events: `events`, `over_10_ms`,
+`over_50_ms` and `slowest`.
 
 ## Rights, chat and market
 
@@ -251,7 +249,7 @@ python3 -B tools/nemo_contract_qa.py "$NEMO_BINARIES" "$TARGET/transport"
 ## Banning accounts
 
 Accounts named in `KELP_QA_OPERATORS` can type these commands in any world. They need
-`KELP_QA_STORAGE=toolkit`, but no other flag.
+no other flag.
 
 | Command | Effect |
 |---|---|

@@ -70,6 +70,7 @@ pub(super) fn equip(state: &mut EngineState, player: PlayerId) -> ComfortResult<
 
 #[cfg(test)]
 mod tests {
+    use super::super::generated;
     use super::*;
 
     #[tokio::test]
@@ -77,7 +78,7 @@ mod tests {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("COVE42")?;
-        let (x, y) = terrain::landing(state, &world)?.unwrap();
+        let (x, y) = generated::landing(state, &world, false)?.unwrap();
         let id = state.spawn_player(SessionId::new(1).unwrap(), world.clone(), x, y)?;
         equip(state, id)?;
         equip(state, id)?;

@@ -26,21 +26,17 @@ Existing source changed in `src/lib.rs` (module declarations), `src/main.rs` (th
 
 - [x] M01 to M20: usable APIs with tests
 - [x] M22 to M25: tools, measurements, handbook, audit
-- [x] P0 economy: Kelp Supply on the toolkit economy, behind `KELP_QA_STORAGE`
-- [x] P1 worlds: saving, journal, crash recovery, behind `KELP_QA_STORAGE`
+- [x] P0 economy: Kelp Supply on the toolkit economy
+- [x] P1 worlds: saving, journal, crash recovery
 - [x] P4 Comfort: candidate 774f9c1 needs no changes, see below
 - [ ] P2 and P3: items marked NOT_STARTED in the [matrix](UTILITY_MATRIX.md)
 - [ ] M21: replace the mock with a Nemo client once endpoints exist
 - [ ] Stock client: PENDING_MANUAL_QA, see the
       [checklist](../qa/MANUAL_CLIENT_CHECKLIST.md)
 
-All listener paths are off by default and the old ones remain as a fallback.
-
-| Switch | Code | Replaces |
-|---|---|---|
-| `KELP_QA_DIALOGS=toolkit` | `src/listener/studio.rs` | `dialogs::Editor::handle` |
-| `KELP_QA_TERRAIN=toolkit` | `src/listener/generated.rs` | `terrain::generate` |
-| `KELP_QA_STORAGE=toolkit`, needs terrain | `src/listener/ledger.rs` | `Store::bag`, `Store::save_bag` |
+Storage, terrain and dialogs have a single implementation since 2026-12-30. The code
+they replaced is gone: the generator in `terrain`, `dialogs::Editor::handle`, and
+`Store::bag` with its files and tables.
 
 ## Decisions
 
@@ -87,7 +83,7 @@ The [roadmap](../../ROADMAP.md) schedules client checks and the independent revi
 2. 0.3.0: sessions of connected players are extended, see [sessions](../AUTH.md).
 3. 0.4.0: closed reports are kept for 90 days, ended sanctions for 365.
    0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
-4. 0.8.0: storage works beside the simulation, except for the frozen market and names.
+4. 0.8.0: storage works beside the simulation, except for the frozen market.
    What is missing for 0.9.0 is in the [audit](../reports/FOUNDATION_AUDIT.md).
 5. Merge `Nemo-resume` into `Nemo-delivery`, see the
    [plan](../reports/NEMO_DIVERGENCE.md).

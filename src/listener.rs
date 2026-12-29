@@ -7,6 +7,7 @@ pub(crate) mod ledger;
 mod observers;
 mod personal;
 mod player;
+mod questions;
 mod records;
 mod shop;
 mod tools;
@@ -56,6 +57,23 @@ impl Verified {
         self.0
     }
 }
+/// How long the loop worked on single events. Waiting for one does not count.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pace {
+    events: u64,
+    over_10_ms: u64,
+    over_50_ms: u64,
+    slowest: Duration,
+}
+impl Pace {
+    fn note(&mut self, took: Duration) {
+        self.events += 1;
+        self.over_10_ms += u64::from(took > Duration::from_millis(10));
+        self.over_50_ms += u64::from(took > Duration::from_millis(50));
+        self.slowest = self.slowest.max(took);
+    }
+}
+
 /// What an account keeps outside of worlds, read with its login.
 type Kept = (Option<Checkpoint>, dialogs::Style);
 struct Known {
@@ -255,6 +273,7 @@ struct Connections {
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
     names: VecDeque<Known>,
+    pace: Pace,
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
@@ -266,11 +285,10 @@ struct Connections {
     styles: [dialogs::Style; LIMIT],
     entering: store::Bag,
     dialogs: [dialogs::Editor; LIMIT],
-    toolkit_dialogs: bool,
-    toolkit_terrain: bool,
-    toolkit_features: bool,
     hub: hub::Hub,
-    ledger: Option<ledger::Ledger>,
+    ledger: ledger::Ledger,
+    questions: Vec<questions::Question>,
+    lookups: Arc<Semaphore>,
     unconfirmed: Vec<tools::Unconfirmed>,
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
@@ -316,6 +334,7 @@ impl Connections {
         self.accounts[i] = None;
         self.styles[i] = dialogs::Style::default();
         self.arrivals.retain(|a| a.slot() != i);
+        self.questions.retain(|q| q.slot() != i);
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
         self.hub.disconnect(i, self.writers[i].take());
@@ -457,15 +476,10 @@ impl Connections {
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let default = if self.toolkit_terrain {
-                            generated::landing(state, &world_id, self.toolkit_features)?
-                        } else {
-                            terrain::landing(state, &world_id)?
-                        };
                         let Some((x, y)) = self.points[i]
                             .as_ref()
                             .and_then(|p| p.position(state, &world_id, None))
-                            .or(default)
+                            .or(terrain::safe_position(state, &world_id, None)?)
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
@@ -691,6 +705,7 @@ async fn pump(
             return Err(io::Error::from(io::ErrorKind::InvalidData).into());
         }
         timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
+        let began = Instant::now();
         let mut changed = false;
         let mut logged_out = None;
         match rx.try_recv() {
@@ -725,26 +740,23 @@ async fn pump(
         if due > tick {
             engine.step_tick(now)?;
             engine.state_mut().events.clear();
-            if let Some(ledger) = &connections.ledger {
-                // The journal still has everything, so a failed save only delays.
-                if ledger.work(now).await.is_err() {
-                    eprintln!("qa autosave failed");
-                }
+            // The journal still has everything, so a failed save only delays.
+            if connections.ledger.work(now).await.is_err() {
+                eprintln!("qa autosave failed");
             }
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
             tick = due;
         }
         // Between steps as well, so that changes are written and shown soon.
-        if let Some(ledger) = &connections.ledger {
-            if ledger.hurry(now).await.is_err() {
-                eprintln!("qa autosave failed");
-            }
+        if connections.ledger.hurry(now).await.is_err() {
+            eprintln!("qa autosave failed");
         }
         connections.confirm_edits(engine.state_mut()).await;
         connections.save_records(false).await;
         connections.confirm_personal(tick * step, false).await;
         connections.arrivals_step(engine.state()).await;
+        connections.answer_questions(engine.state_mut()).await;
         let awaiting_login = action == 3 && !connections.active[i];
         let native_stage =
             if action == 3 && connections.active[i] && connections.native_logon.is_some() {
@@ -848,12 +860,29 @@ async fn pump(
             return Err("reply exceeds 24 bits".into());
         }
         reply[11] = frames.count;
+        connections.pace.note(began.elapsed());
         timeout(DEADLINE, async {
             output.write_all(&reply).await?;
             output.write_all(&response).await?;
             output.write_all(&frames.bytes).await
         })
         .await??;
+    }
+}
+
+/// Storage, terrain and dialogs have a single implementation. Their old switches are
+/// accepted with the value that selected it, so that existing scripts keep working, and
+/// refused with any other. Returns whether new worlds get additional terrain.
+fn retired_switches(value: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS"] {
+        if value(name).is_some_and(|v| v != "toolkit") {
+            return Err(format!("{name} no longer selects anything, remove it").into());
+        }
+    }
+    match value("KELP_QA_TERRAIN").as_deref() {
+        None | Some("toolkit") => Ok(false),
+        Some("features") => Ok(true),
+        Some(_) => Err("KELP_QA_TERRAIN accepts only features".into()),
     }
 }
 
@@ -910,7 +939,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let native_logon = catalog
         .as_ref()
         .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum, cdn.as_deref()).into());
-    let terrain = std::env::var("KELP_QA_TERRAIN");
+    let more_terrain = retired_switches(|name| std::env::var(name).ok())?;
     let on = |name: &str| std::env::var(name).as_deref() == Ok("toolkit");
     let features = hub::Features {
         permissions: on("KELP_QA_PERMISSIONS"),
@@ -924,6 +953,12 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         )?;
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
     }
+    let options = ledger::Options {
+        enforce: features.permissions,
+        market: features.market,
+        features: more_terrain,
+    };
+    let ledger = ledger::Ledger::open(root, options).await?;
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
@@ -935,6 +970,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
+        pace: Pace::default(),
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
@@ -944,11 +980,10 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
-        toolkit_dialogs: std::env::var("KELP_QA_DIALOGS").as_deref() == Ok("toolkit"),
-        toolkit_terrain: matches!(terrain.as_deref(), Ok("toolkit" | "features")),
-        toolkit_features: terrain.as_deref() == Ok("features"),
         hub: hub::Hub::new(features)?,
-        ledger: None,
+        ledger,
+        questions: Vec::new(),
+        lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
         unconfirmed: Vec::new(),
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
@@ -957,49 +992,19 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         redirect_port: None,
         native_names: std::array::from_fn(|_| None),
     };
-    if std::env::var("KELP_QA_STORAGE").as_deref() == Ok("toolkit") {
-        if !connections.toolkit_terrain {
-            return Err(
-                "KELP_QA_STORAGE=toolkit requires KELP_QA_TERRAIN=toolkit or features".into(),
-            );
-        }
-        let options = ledger::Options {
-            enforce: features.permissions,
-            market: features.market,
-            features: connections.toolkit_features,
-        };
-        let ledger = ledger::Ledger::open(root, options).await?;
-        for (id, owner) in ledger.owners().await {
-            if features.permissions {
-                if let Some(land) = ledger.land(&id).await {
-                    connections.directory.set_listed(&id, land.settings.listed);
-                }
+    for (id, owner) in connections.ledger.owners().await {
+        if features.permissions {
+            if let Some(land) = connections.ledger.land(&id).await {
+                connections.directory.set_listed(&id, land.settings.listed);
             }
-            connections.directory.entered(id, owner);
         }
-        connections.hub.load(&ledger).await?;
-        connections.ledger = Some(ledger);
-    } else if features.permissions || features.market {
-        return Err("permissions and market require KELP_QA_STORAGE=toolkit".into());
+        connections.directory.entered(id, owner);
     }
-    let dormant = connections.ledger.is_none();
+    connections.hub.load(&connections.ledger).await?;
     if features.any() {
         eprintln!("qa {features:?}");
     }
-    if connections.toolkit_dialogs || connections.toolkit_terrain {
-        eprintln!(
-            "qa toolkit dialogs={} terrain={} storage={}",
-            connections.toolkit_dialogs,
-            connections.toolkit_terrain,
-            connections.ledger.is_some()
-        );
-    }
     let store = Store::open(root).await?;
-    // Switching the storage flag off must not let anyone back in.
-    if dormant && store.has_ledger(root).await? {
-        let kept = ledger::Ledger::stored_moderation(root).await?;
-        connections.hub.keep_bans(kept);
-    }
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
         let names = names.into_string().map_err(|_| "invalid operator name")?;
         for name in names.split(',') {
@@ -1060,9 +1065,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         }
         connections.confirm_personal(0, true).await;
         connections.save_records(true).await;
-        if let Some(ledger) = &connections.ledger {
-            ledger.close().await?;
-        }
+        connections.ledger.close().await?;
+        eprintln!("qa {:?}", connections.pace);
         if features.any() {
             eprintln!("qa {:?}", connections.hub.counts);
         }
@@ -1108,7 +1112,7 @@ mod tests {
         answer(socket, request, store, tx, worker, refresh).await
     }
 
-    pub(super) fn connections() -> Result<Connections> {
+    pub(super) async fn connections() -> Result<Connections> {
         Ok(Connections {
             gate: Admission::new(LIMIT, 228)?,
             peers: [None; LIMIT],
@@ -1120,6 +1124,7 @@ mod tests {
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
+            pace: Pace::default(),
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
@@ -1129,11 +1134,10 @@ mod tests {
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
-            toolkit_dialogs: false,
-            toolkit_terrain: false,
-            toolkit_features: false,
             hub: hub::Hub::new(hub::Features::default())?,
-            ledger: None,
+            ledger: ledger::Ledger::unreliable(ledger::Options::default()).await?,
+            questions: Vec::new(),
+            lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
             unconfirmed: Vec::new(),
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
@@ -1144,10 +1148,24 @@ mod tests {
         })
     }
 
+    #[test]
+    fn retired_switches_cannot_ask_for_what_is_gone() {
+        let with = |name: &'static str, value: &'static str| {
+            retired_switches(move |n| (n == name).then(|| value.into())).ok()
+        };
+        assert_eq!(retired_switches(|_| None).ok(), Some(false));
+        for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS", "KELP_QA_TERRAIN"] {
+            assert_eq!(with(name, "toolkit"), Some(false));
+            assert_eq!(with(name, "classic"), None);
+        }
+        assert_eq!(with("KELP_QA_TERRAIN", "features"), Some(true));
+        assert_eq!(with("KELP_QA_STORAGE", "features"), None);
+    }
+
     #[tokio::test]
     async fn shield_rejects_bursts_but_allows_cleanup() -> Result<()> {
         let engine = ComfortEngine::new(ComfortConfig::default())?;
-        let mut slots = connections()?;
+        let mut slots = connections().await?;
         let shield = engine.shield();
         slots.screen(shield, 1, 0, 0)?;
         assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, 0).is_err()));
@@ -1168,7 +1186,7 @@ mod tests {
     async fn visibility(worlds: [&str; 3]) -> Result<()> {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
-        let mut slots = connections()?;
+        let mut slots = connections().await?;
         slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
         let mut view = observers::View::default();
         for (i, world) in worlds.into_iter().enumerate() {
@@ -1204,6 +1222,9 @@ mod tests {
             assert!(!slots.native_spawned[i]);
             let mut join = b"\x02\0\0\0action|join_request\nname|".to_vec();
             join.extend(world.as_bytes());
+            // `dispatch` does this before.
+            let id = destination(&format!("action|join_request\nname|{world}")).unwrap();
+            slots.ledger.enter(state, &id, None).await?;
             let response = slots.event(state, 3, i, &join, 1)?;
             let frames = view.update(&slots, state, i, &response);
             assert_eq!(frames.count, if i == 2 { 2 } else { 0 });
@@ -1233,14 +1254,6 @@ mod tests {
                     .contains("add_floater|COVE42|2|0.45|1185555199")
             );
         }
-        let mut tile = [0u8; tools::TILE_SIZE];
-        tile[0] = 4;
-        tile[4] = 5;
-        let update = crate::logon::ordered_packets(&[&tile, b"private inventory"]);
-        let sent = view.update(&slots, state, 0, &update);
-        assert_eq!(sent.count, 1);
-        assert_eq!(&sent.bytes[..8], &4u64.to_le_bytes());
-        assert_eq!(&sent.bytes[10..], &tile);
         let respawn = b"\x02\0\0\0action|respawn";
         let position = slots.event(state, 3, 0, respawn, 2)?;
         assert_eq!(position.get(67..75), Some(b"OnSetPos".as_slice()));
@@ -1357,7 +1370,7 @@ mod tests {
         let store = Store::Files(root.clone());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
-        let mut slots = connections()?;
+        let mut slots = connections().await?;
         let (tx, mut rx) = mpsc::channel(1);
         let worker = Arc::new(Semaphore::new(1));
         let mut refresh = Sessions::new(LIMIT)?;

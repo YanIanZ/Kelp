@@ -165,6 +165,48 @@ async fn storage_load() -> ComfortResult<()> {
     Ok(())
 }
 
+/// What grows with the number of purchases ever made: what a step does itself, and
+/// what players wait for.
+#[tokio::test]
+#[ignore = "measurement"]
+async fn storage_history() -> ComfortResult<()> {
+    for receipts in [1_000u64, 10_000, 50_000] {
+        let (ledger, _) = prepare(wal(WalStorage::in_memory()), 64).await?;
+        {
+            let mut state = ledger.state.lock().await;
+            let mut n = 0;
+            while (n as u64) < receipts {
+                let who = who(n as u64 % 64 + 1);
+                let tx = TransactionBuilder::new(&format!("supply:test:{n}"), "supply dirt")?
+                    .deposit(who, &credit(), 1);
+                state.economy.execute(&ledger.catalog, tx, 0)?;
+                n += 1;
+            }
+        }
+        let mut times = [Vec::new(), Vec::new(), Vec::new()];
+        for _ in 0..20 {
+            let t = Instant::now();
+            ledger.bag(who(1)).await?;
+            times[0].push(t.elapsed());
+            let state = ledger.state.lock().await;
+            let t = Instant::now();
+            let copy = state.economy.clone();
+            times[1].push(t.elapsed());
+            let t = Instant::now();
+            drop(copy);
+            times[2].push(t.elapsed());
+        }
+        println!("{receipts} receipts");
+        for (name, samples) in ["  bag and history", "  copy of economy", "  drop"]
+            .iter()
+            .zip(times)
+        {
+            row(name, samples);
+        }
+    }
+    Ok(())
+}
+
 /// Resident memory in MiB and processor seconds of this process.
 fn usage() -> (f64, f64) {
     let pid = std::process::id().to_string();

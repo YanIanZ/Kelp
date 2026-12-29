@@ -229,15 +229,14 @@ def run(transport):
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(128 * 1024))
         env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="LocalTester")
-        storage = os.environ.get("KELP_QA_STORAGE") == "toolkit"
         local = "KELP_PG_SOCKET" not in os.environ
-        with listener(binary, root, host, env, crash=storage) as port:
+        with listener(binary, root, host, env, crash=True) as port:
             # Disconnect at the first menu, before requesting items or joining a world.
             ticket, refresh = control_v1(root, 3, password, b"LocalTester")
             subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
             token, _ = control_v1(root, 4, refresh)
             impaired_world(client, port, token, dict(env, KELP_QA_CREATE_WORLD="1"))
-        if storage and local:
+        if local:
             # The session's changes exist only in the journal at this point.
             report = audit(binary, root)
             require("reconciled" in report and "85 credits" in report, "ledger after SIGKILL")
@@ -245,7 +244,7 @@ def run(transport):
             token = request(root, 2, password)
             subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
-        if storage and local:
+        if local:
             require("reconciled" in audit(newest, root), "final ledger")
             if older and os.environ.get("KELP_QA_DOWNGRADE") == "opens":
                 with listener(binary, root, host, env):

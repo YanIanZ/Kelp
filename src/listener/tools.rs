@@ -87,12 +87,8 @@ impl Connections {
                 if self.native_spawned[i] && self.writers[i] == Some(account) {
                     let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
                     let editor = &mut self.dialogs[i];
-                    let reply = if self.toolkit_dialogs {
-                        let now = tick.saturating_mul(1000) / hz;
-                        editor.handle_toolkit(peer.session()?, text, now)?
-                    } else {
-                        editor.handle(text, tick, hz)?
-                    };
+                    let now = tick.saturating_mul(1000) / hz;
+                    let reply = editor.handle(peer.session()?, text, now)?;
                     if let Some(unsaved) = editor.unsaved.take() {
                         self.save_personal(
                             store,
@@ -126,8 +122,8 @@ impl Connections {
                     }
                     return self.shops[i]
                         .request(
-                            store,
-                            self.ledger.as_ref().map(|l| (l, &mut self.unconfirmed)),
+                            &self.ledger,
+                            &mut self.unconfirmed,
                             state,
                             account,
                             player,
@@ -146,32 +142,25 @@ impl Connections {
                     if self.writers.contains(&Some(account)) {
                         return Ok(logon::failed_entry().into());
                     }
-                    (self.entering, self.shops[i].credits, self.shops[i].history) = match &self
-                        .ledger
-                    {
-                        Some(ledger) => {
-                            let id = destination(text);
-                            if let Some(id) = id.filter(|id| self.directory.allowed(id, account)) {
-                                if self.hub.features.permissions
-                                    && self.is_full(ledger, state, &id, account).await
-                                {
-                                    self.hub.counts.refused_entries += 1;
-                                    return Ok(logon::failed_entry().into());
-                                }
-                                let owner = (!Directory::public(&id)).then_some(account);
-                                if !ledger.knows(&id).await {
-                                    return Ok(self.await_world(state, i, id, owner, wire).await);
-                                }
-                                ledger.enter(state, &id, owner).await?;
-                                self.directory.entered(id, account);
-                            }
-                            match ledger.bag(account).await {
-                                Ok(found) => found,
-                                Err(_) => return Ok(logon::failed_entry().into()),
-                            }
-                        }
-                        None => store.bag(account).await.map_err(|_| storage_error())?,
+                    let Some(id) =
+                        destination(text).filter(|id| self.directory.allowed(id, account))
+                    else {
+                        return Ok(logon::failed_entry().into());
                     };
+                    if self.hub.features.permissions && self.is_full(state, &id, account).await {
+                        self.hub.counts.refused_entries += 1;
+                        return Ok(logon::failed_entry().into());
+                    }
+                    let owner = (!Directory::public(&id)).then_some(account);
+                    if !self.ledger.knows(&id).await {
+                        return Ok(self.await_world(state, i, id, owner, wire).await);
+                    }
+                    self.ledger.enter(state, &id, owner).await?;
+                    self.directory.entered(id, account);
+                    let Ok(found) = self.ledger.bag(account).await else {
+                        return Ok(logon::failed_entry().into());
+                    };
+                    (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
@@ -195,8 +184,8 @@ impl Connections {
                     );
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
                     let result = use_tool(
-                        store,
-                        self.ledger.as_ref().map(|l| (l, &mut self.unconfirmed)),
+                        &self.ledger,
+                        &mut self.unconfirmed,
                         state,
                         account,
                         id,
@@ -224,13 +213,10 @@ impl Connections {
     /// world, the rest to whoever is concerned. Changes that could not be stored are
     /// taken back. The others wait for the next call.
     pub(super) async fn confirm_edits(&mut self, state: &mut EngineState) {
-        let Some(ledger) = self
-            .ledger
-            .as_ref()
-            .filter(|_| !self.unconfirmed.is_empty())
-        else {
+        if self.unconfirmed.is_empty() {
             return;
-        };
+        }
+        let ledger = &self.ledger;
         let (decided, lost) = ledger.progress().await;
         let uncertain = !lost.is_empty() && ledger.is_uncertain().await;
         let (edits, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unconfirmed)
@@ -343,14 +329,8 @@ impl Connections {
 
     /// Whether a world has its owner's limit of players, or bans this one. The
     /// owner can always enter.
-    async fn is_full(
-        &self,
-        ledger: &ledger::Ledger,
-        state: &EngineState,
-        id: &WorldId,
-        account: AccountId,
-    ) -> bool {
-        let Some(land) = ledger.land(id).await else {
+    async fn is_full(&self, state: &EngineState, id: &WorldId, account: AccountId) -> bool {
+        let Some(land) = self.ledger.land(id).await else {
             return false;
         };
         let inside = state.players.values().filter(|p| p.world_id == *id).count();
@@ -362,8 +342,8 @@ impl Connections {
 }
 
 async fn use_tool(
-    store: &Store,
-    ledger: Option<(&ledger::Ledger, &mut Vec<Unconfirmed>)>,
+    ledger: &ledger::Ledger,
+    unconfirmed: &mut Vec<Unconfirmed>,
     state: &mut EngineState,
     account: AccountId,
     id: PlayerId,
@@ -437,30 +417,21 @@ async fn use_tool(
     }
     replacement.bg_raw = tile.bg_raw;
     let update = tile_frame(x, y, replacement);
-    let mut reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
     let mut bag = snapshot(&next)?;
-    match ledger {
-        Some((ledger, unconfirmed)) => {
-            bag.sort_unstable();
-            let ticket = ledger
-                .edit_later(account, &actor.world_id, (x, y), replacement, &bag)
-                .await?;
-            unconfirmed.push(Unconfirmed {
-                ticket,
-                account,
-                change: Change::Tile {
-                    world: actor.world_id.clone(),
-                    place: (x, y),
-                    frame: update,
-                },
-            });
-            reply.clear();
-        }
-        None => store
-            .save_bag(account, bag, None)
-            .await
-            .map_err(|_| storage_error())?,
-    }
+    bag.sort_unstable();
+    let ticket = ledger
+        .edit_later(account, &actor.world_id, (x, y), replacement, &bag)
+        .await?;
+    // The reply comes from `confirm_edits`, once this is stored.
+    unconfirmed.push(Unconfirmed {
+        ticket,
+        account,
+        change: Change::Tile {
+            world: actor.world_id.clone(),
+            place: (x, y),
+            frame: update,
+        },
+    });
     state
         .worlds
         .get_mut(&actor.world_id)
@@ -471,7 +442,7 @@ async fn use_tool(
         .get_mut(&id)
         .ok_or_else(storage_error)?
         .inventory = next;
-    Ok(reply.into())
+    Ok(Arc::from([]))
 }
 
 #[cfg(test)]
@@ -479,18 +450,18 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn rejected_edits_and_failed_save_leave_world_and_inventory_unchanged() -> Result<()> {
+    async fn rejected_edits_leave_world_and_inventory_unchanged() -> Result<()> {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
+        let ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
         let world = WorldId::parse("TEST42")?;
-        let (x, y) = terrain::landing(state, &world)?.unwrap();
+        ledger.enter(state, &world, None).await?;
+        let (x, y) = terrain::safe_position(state, &world, None)?.unwrap();
         let id = state.spawn_player(SessionId::new(1).unwrap(), world.clone(), x, y)?;
         player::equip(state, id)?;
         let point = Checkpoint::capture(state, id).unwrap();
         let (x, y) = (point.x, point.floor);
         let account = AccountId::new(1).unwrap();
-        // A regular file cannot contain an inventory snapshot.
-        let unavailable = Store::Files(std::env::current_exe()?);
         let request = |tool: u32, x: u32, y: u32| {
             let mut h = [0u8; 56];
             h[0] = 3;
@@ -499,13 +470,15 @@ mod tests {
             }
             h
         };
+        let style = dialogs::Style::default();
         let dirt = ItemId::new(2).unwrap();
-        state
-            .players
-            .get_mut(&id)
-            .unwrap()
-            .inventory
-            .try_add(&state.items, dirt, 1)?;
+        let give = |state: &mut EngineState| {
+            let items = &state.items;
+            let bag = &mut state.players.get_mut(&id).unwrap().inventory;
+            bag.try_add(items, dirt, 1)
+        };
+        let mut unconfirmed = Vec::new();
+        give(state)?;
         for h in [
             request(18, x, y),
             request(18, x, y - 1),
@@ -514,34 +487,14 @@ mod tests {
             request(10, x + 1, y - 1),
             request(18, u32::MAX, y),
         ] {
-            let answer = use_tool(
-                &unavailable,
-                None,
-                state,
-                account,
-                id,
-                &h,
-                &dialogs::Style::default(),
-            )
-            .await?;
-            assert!(!answer.starts_with(b"KLP3"));
+            use_tool(&ledger, &mut unconfirmed, state, account, id, &h, &style).await?;
         }
-        for h in [request(18, x + 1, y), request(2, x + 1, y - 1)] {
-            assert!(use_tool(
-                &unavailable,
-                None,
-                state,
-                account,
-                id,
-                &h,
-                &dialogs::Style::default()
-            )
-            .await
-            .is_err());
-        }
+        // The ledger knows of no dirt, so the engine's copy cannot spend it.
+        let h = request(2, x + 1, y - 1);
+        let place = use_tool(&ledger, &mut unconfirmed, state, account, id, &h, &style).await;
+        assert!(place.is_err() && unconfirmed.is_empty());
         assert_eq!(state.players[&id].inventory.count_of(dirt), 1);
         let map = &state.worlds[&world];
-        assert_eq!(map.get_tile(x + 1, y).unwrap().fg_raw, 2);
         assert_eq!(map.get_tile(x + 1, y - 1).unwrap().fg_raw, 0);
         assert_eq!(map.get_tile(x, y - 1).unwrap().fg_raw, terrain::EXIT);
         Ok(())

@@ -4,6 +4,7 @@
 //!
 //! Replies use packets the listener already sent before: console lines, panels,
 //! the inventory and the credit balance.
+use super::questions::Names;
 use super::records::{Document, Follow};
 use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
@@ -17,7 +18,6 @@ use crate::players::Location;
 use crate::social::{
     Channel, Chat, ChatContext, Groups, Moderation, Relations, SanctionKind, WordFilter,
 };
-use crate::storage::Version;
 use crate::text::{escape_native, format, RichText};
 use crate::worlds::{Policy, WorldSettings};
 use std::collections::BTreeMap;
@@ -55,7 +55,7 @@ pub(super) struct Counts {
 
 /// What a command asks for. Names are resolved later, against the account store.
 #[derive(Clone, Debug, PartialEq)]
-enum Ask {
+pub(super) enum Ask {
     Help(String),
     World,
     WorldLog,
@@ -97,7 +97,7 @@ enum Ask {
     Fill(Option<u16>, TilePos, TilePos),
 }
 
-enum Reply {
+pub(super) enum Reply {
     Line(String),
     Panel(&'static str, Vec<String>),
 }
@@ -117,7 +117,7 @@ pub(super) struct Hub {
     pub counts: Counts,
     commands: Commands<Vec<Ask>>,
     chat: Chat,
-    relations: Document<Relations>,
+    pub(super) relations: Document<Relations>,
     moderation: Document<Moderation>,
     next_purge: u64,
     groups: Groups,
@@ -632,10 +632,6 @@ impl Hub {
         let ban = SanctionKind::Ban;
         self.moderation.active(account, ban, now).is_some()
     }
-    /// Bans of a store that is otherwise not in use.
-    pub fn keep_bans(&mut self, moderation: Moderation) {
-        self.moderation = Document::new(moderation, Version::NEW);
-    }
     pub fn push(&mut self, slots: u64, packet: Vec<u8>) {
         // Longer packets would stop the helper. All of ours are far shorter.
         if slots == 0 || !(60..=512).contains(&packet.len()) {
@@ -712,7 +708,7 @@ impl Connections {
     /// Deletes moderation records past their retention, at start and then hourly.
     pub(super) fn purge_step(&mut self, now: u64) {
         let hub = &mut self.hub;
-        if self.ledger.is_none() || now < hub.next_purge {
+        if now < hub.next_purge {
             return;
         }
         hub.next_purge = now.saturating_add(PURGE_EVERY_MS);
@@ -787,10 +783,10 @@ impl Connections {
         state: &mut EngineState,
         account: AccountId,
     ) -> ComfortResult<Option<(usize, Vec<u8>)>> {
-        let (Some(ledger), Some(i)) = (&self.ledger, self.slot_of(account)) else {
+        let Some(i) = self.slot_of(account) else {
             return Ok(None);
         };
-        let (bag, credits, history) = ledger.bag(account).await?;
+        let (bag, credits, history) = self.ledger.bag(account).await?;
         let Some((player, _)) = self.here(state, i) else {
             return Ok(None);
         };
@@ -813,10 +809,10 @@ impl Connections {
 
     /// Settles due auctions. Called with every simulation step.
     pub(super) async fn market_step(&mut self, state: &mut EngineState) {
-        let Some(ledger) = self.ledger.as_ref().filter(|_| self.hub.features.market) else {
+        if !self.hub.features.market {
             return;
-        };
-        for notice in ledger.market_tick().await {
+        }
+        for notice in self.ledger.market_tick().await {
             self.hub.counts.market += 1;
             self.tell(notice.account, &notice.text);
             if self.refresh(state, notice.account).await.is_err() {
@@ -864,7 +860,19 @@ impl Connections {
                         .commands
                         .help(&env, actor, &path)
                         .map(|lines| Reply::Panel("Commands", lines)),
-                    Some(intent) => self.perform(store, state, slot, account, intent, now).await,
+                    Some(intent) => {
+                        // Without names first. If one is missing, nothing has changed.
+                        let (names, ask) = (Names::default(), intent.clone());
+                        let result = self
+                            .perform(&names, state, slot, account, intent, now)
+                            .await;
+                        match names.missing() {
+                            None => result,
+                            Some(wanted) => self
+                                .ask_later(store, state, slot, account, ask, wanted)
+                                .and_then(|()| say("")),
+                        }
+                    }
                     None => say(""),
                 },
             }
@@ -873,7 +881,11 @@ impl Connections {
         } else {
             return Ok(Arc::from([]));
         };
-        Ok(match result {
+        Ok(self.reply(slot, result))
+    }
+
+    pub(super) fn reply(&mut self, slot: usize, result: ComfortResult<Reply>) -> Arc<[u8]> {
+        match result {
             Ok(Reply::Line(text)) if text.is_empty() => Arc::from([]),
             Ok(Reply::Line(text)) => console(&text).into(),
             Ok(Reply::Panel(title, lines)) => {
@@ -892,7 +904,7 @@ impl Connections {
                 };
                 console(&escape_native(text)).into()
             }
-        })
+        }
     }
 
     fn speak(
@@ -934,18 +946,6 @@ impl Connections {
         say("")
     }
 
-    /// Account with a name, whether online or not.
-    async fn account(&self, store: &Store, name: &str) -> ComfortResult<(AccountId, String)> {
-        let unknown = || ComfortError::not_found("no player with this name");
-        store
-            .find(name)
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(unknown)
-            .map(|(id, name)| (id, person(&name)))
-    }
-
     /// Changes a world for `actor`. `account` gets the answer in `then` once the
     /// change is stored, which is also when the rest of `then` happens.
     async fn policy(
@@ -955,10 +955,7 @@ impl Connections {
         change: Policy,
         then: Rights,
     ) -> ComfortResult<Reply> {
-        let ledger = self
-            .ledger
-            .as_ref()
-            .ok_or_else(|| ComfortError::conflict("worlds are not stored"))?;
+        let ledger = &self.ledger;
         let world = &then.world;
         let (record, ticket) = ledger.manage_later(actor, world, change).await?;
         self.hub.counts.policy += 1;
@@ -975,9 +972,10 @@ impl Connections {
         say("")
     }
 
-    async fn perform(
+    /// Handles a command. Names must be asked for before anything is changed.
+    pub(super) async fn perform(
         &mut self,
-        store: &Store,
+        names: &Names,
         state: &mut EngineState,
         slot: usize,
         account: AccountId,
@@ -998,11 +996,11 @@ impl Connections {
         match intent {
             Help(_) => say(""),
             World | WorldLog => {
-                self.describe(store, &world, account, intent == WorldLog)
+                self.describe(names, &world, account, intent == WorldLog)
                     .await
             }
             Role(name, level) => {
-                let (target, name) = self.account(store, &name).await?;
+                let (target, name) = names.account(&name)?;
                 let change = AccessChange::SetLevel { target, level };
                 let note = format!("You are now {} in {world}.", level.role());
                 let answer = format!("{name} is now {}.", level.role());
@@ -1011,7 +1009,7 @@ impl Connections {
                     .await
             }
             Unlist(name) => {
-                let (target, name) = self.account(store, &name).await?;
+                let (target, name) = names.account(&name)?;
                 let change = AccessChange::Remove { target };
                 let note = format!("You no longer have a role in {world}.");
                 let answer = format!("{name} was taken off the list.");
@@ -1020,7 +1018,7 @@ impl Connections {
                     .await
             }
             Right(name, action, allowed) => {
-                let (target, name) = self.account(store, &name).await?;
+                let (target, name) = names.account(&name)?;
                 let change = AccessChange::SetRight {
                     target,
                     action,
@@ -1068,7 +1066,7 @@ impl Connections {
                     .await
             }
             Transfer(name) => {
-                let (to, name) = self.account(store, &name).await?;
+                let (to, name) = names.account(&name)?;
                 if self.land(&world).await?.access.owner() != Some(account) {
                     return Err(ComfortError::forbidden("only the owner can do this"));
                 }
@@ -1118,7 +1116,7 @@ impl Connections {
             }
             Global(text) => self.speak(state, slot, account, &Channel::Global, &text, now),
             Whisper(name, text) => {
-                let (to, _) = self.account(store, &name).await?;
+                let (to, _) = names.account(&name)?;
                 let offline = || ComfortError::not_found("this player is not in a world");
                 self.slot_of(to).ok_or_else(offline)?;
                 if to == account {
@@ -1136,16 +1134,16 @@ impl Connections {
                     .collect();
                 Ok(Reply::Panel("Players here", names))
             }
-            Ignore(..) | Friend(..) => self.relate(store, slot, account, intent).await,
+            Ignore(..) | Friend(..) => self.relate(names, slot, account, intent).await,
             Friends => {
                 let mut lines = Vec::new();
                 for id in self.hub.relations.friends(account) {
-                    let name = store.name(id).await.unwrap_or_default();
+                    let name = names.show(id);
                     let there = self.slot_of(id).map_or("", |_| " (in a world)");
                     lines.push(format!("{}{there}", person(&name)));
                 }
                 for id in self.hub.relations.requests_to(account) {
-                    let name = store.name(id).await.unwrap_or_default();
+                    let name = names.show(id);
                     lines.push(format!("{} asks to be your friend", person(&name)));
                 }
                 if lines.is_empty() {
@@ -1154,11 +1152,10 @@ impl Connections {
                 Ok(Reply::Panel("Friends", lines))
             }
             Report(..) | Reports | CloseReport(_) | Sanction(..) | Pardon(..) => {
-                self.moderate(store, account, intent, now).await
+                self.moderate(names, account, intent, now).await
             }
             Void(id) => {
-                let ledger = self.ledger.as_ref();
-                let ledger = ledger.ok_or_else(|| ComfortError::conflict("the market is off"))?;
+                let ledger = &self.ledger;
                 for who in ledger.auction_void(&id).await? {
                     self.tell(who, &format!("An operator ended auction {id}."));
                     self.refresh(state, who).await?;
@@ -1177,7 +1174,7 @@ impl Connections {
                 {
                     return Err(ComfortError::forbidden("you may not trade at the moment"));
                 }
-                self.deal(store, state, slot, account, intent).await
+                self.deal(names, state, slot, account, intent).await
             }
         }
     }
@@ -1190,8 +1187,7 @@ impl Connections {
         block: Option<u16>,
         (a, b): (TilePos, TilePos),
     ) -> ComfortResult<Reply> {
-        let ledger = self.ledger.as_ref();
-        let ledger = ledger.ok_or_else(|| ComfortError::conflict("worlds are not stored"))?;
+        let ledger = &self.ledger;
         let side = |a: i32, b: i32| a.abs_diff(b).saturating_add(1).min(u16::MAX.into()) as u16;
         let start = TilePos::new(a.x.min(b.x), a.y.min(b.y));
         let rect = TileRect::new(start, side(a.x, b.x).into(), side(a.y, b.y).into());
@@ -1237,18 +1233,11 @@ impl Connections {
 
     async fn moderate(
         &mut self,
-        store: &Store,
+        names: &Names,
         account: AccountId,
         intent: Ask,
         now: u64,
     ) -> ComfortResult<Reply> {
-        if let Ask::Sanction(SanctionKind::Ban, ..) | Ask::Pardon(SanctionKind::Ban, ..) = intent {
-            if self.ledger.is_none() {
-                return Err(ComfortError::conflict(
-                    "bans need KELP_QA_STORAGE to survive a restart",
-                ));
-            }
-        }
         // Changes are made on a copy and count once they are stored.
         let mut next = self.hub.moderation.newest().clone();
         let mut target_of_ban = None;
@@ -1261,8 +1250,8 @@ impl Connections {
                     .open_reports(&self.hub.permissions, account, now)?;
                 let mut lines = Vec::new();
                 for r in open.into_iter().take(10) {
-                    let from = store.name(r.from).await.unwrap_or_default();
-                    let about = store.name(r.about).await.unwrap_or_default();
+                    let from = names.show(r.from);
+                    let about = names.show(r.about);
                     let text: String = r.text.chars().take(80).collect();
                     lines.push(format!("{}. {from} about {about}: {text}", r.id));
                 }
@@ -1272,7 +1261,7 @@ impl Connections {
                 return Ok(Reply::Panel("Reports", lines));
             }
             Ask::Report(name, text) => {
-                let (about, _) = self.account(store, &name).await?;
+                let (about, _) = names.account(&name)?;
                 let id = next.report(account, about, &text, now)?;
                 format!("Report {id} was sent to the operators.")
             }
@@ -1281,7 +1270,7 @@ impl Connections {
                 format!("Report {id} closed.")
             }
             Ask::Sanction(kind, name, ms, reason) => {
-                let (target, name) = self.account(store, &name).await?;
+                let (target, name) = names.account(&name)?;
                 if kind == SanctionKind::Ban {
                     target_of_ban = Some(target);
                 }
@@ -1311,7 +1300,7 @@ impl Connections {
                 }
             }
             Ask::Pardon(kind, name, reason) => {
-                let (target, name) = self.account(store, &name).await?;
+                let (target, name) = names.account(&name)?;
                 next.pardon(&self.hub.permissions, account, target, kind, &reason, now)?;
                 eprintln!("qa pardon target={} by={}", target.get(), account.get());
                 notice = Some((target, "An operator lifted a restriction.".into()));
@@ -1334,7 +1323,7 @@ impl Connections {
     /// players about what is stored by now. On shutdown it waits for all of it.
     pub(super) async fn save_records(&mut self, wait: bool) {
         loop {
-            let (hub, ledger) = (&mut self.hub, self.ledger.as_ref());
+            let (hub, ledger) = (&mut self.hub, &self.ledger);
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             for (then, kept) in done {
@@ -1366,16 +1355,13 @@ impl Connections {
     }
 
     async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {
-        match &self.ledger {
-            Some(ledger) => ledger.land(world).await,
-            None => None,
-        }
-        .ok_or_else(|| ComfortError::conflict("worlds are not stored"))
+        let land = self.ledger.land(world).await;
+        land.ok_or_else(|| ComfortError::not_found("stored world"))
     }
 
     async fn describe(
         &self,
-        store: &Store,
+        names: &Names,
         world: &WorldId,
         viewer: AccountId,
         log: bool,
@@ -1383,10 +1369,7 @@ impl Connections {
         let land = self.land(world).await?;
         let list = &land.access;
         let manages = list.allows(viewer, WorldAction::ManageAccess);
-        let name = |id: AccountId| async move {
-            let name = store.name(id).await.unwrap_or_else(|_| "unknown".into());
-            person(&name)
-        };
+        let name = |id| names.show(id);
         if log {
             if !manages {
                 return Err(ComfortError::forbidden("only managers can read this"));
@@ -1395,10 +1378,10 @@ impl Connections {
             for r in land.audit.iter().rev().take(15) {
                 let what = match &r.change {
                     Policy::Access(AccessChange::SetLevel { target, level }) => {
-                        format!("{} became {}", name(*target).await, level.role())
+                        format!("{} became {}", name(*target), level.role())
                     }
                     Policy::Access(AccessChange::Remove { target }) => {
-                        format!("{} was removed", name(*target).await)
+                        format!("{} was removed", name(*target))
                     }
                     Policy::Access(AccessChange::SetRight {
                         target,
@@ -1410,18 +1393,18 @@ impl Connections {
                             Some(false) => "denied",
                             None => "reset",
                         };
-                        format!("{} {how} for {}", action.name(), name(*target).await)
+                        format!("{} {how} for {}", action.name(), name(*target))
                     }
                     Policy::Access(AccessChange::SetPublic { level }) => match level {
                         Access::Build => "opened for everyone".into(),
                         _ => "locked".into(),
                     },
                     Policy::Access(AccessChange::Transfer { to }) => {
-                        format!("given to {}", name(*to).await)
+                        format!("given to {}", name(*to))
                     }
                     Policy::Settings(_) => "settings changed".into(),
                 };
-                lines.push(format!("{}. {}: {what}", r.number, name(r.actor).await));
+                lines.push(format!("{}. {}: {what}", r.number, name(r.actor)));
             }
             if lines.is_empty() {
                 lines.push("No changes yet.".into());
@@ -1436,7 +1419,7 @@ impl Connections {
             _ => "locked",
         };
         let mut lines = vec![
-            format!("{world} belongs to {}, {state}", name(owner).await),
+            format!("{world} belongs to {}, {state}", name(owner)),
             format!("Your role: {}", list.level(viewer).role()),
         ];
         if manages {
@@ -1454,7 +1437,7 @@ impl Connections {
                     .exceptions(id)
                     .map(|(a, on)| format!(" {}{}", if on { "+" } else { "-" }, a.name()))
                     .collect();
-                lines.push(format!("{}: {}{extra}", name(id).await, level.role()));
+                lines.push(format!("{}: {}{extra}", name(id), level.role()));
             }
             if total > 20 {
                 lines.push(format!("and {} more", total - 20));
@@ -1465,7 +1448,7 @@ impl Connections {
 
     async fn relate(
         &mut self,
-        store: &Store,
+        names: &Names,
         slot: usize,
         account: AccountId,
         intent: Ask,
@@ -1473,7 +1456,7 @@ impl Connections {
         let (Ask::Ignore(name, _) | Ask::Friend(name, _)) = &intent else {
             return say("");
         };
-        let (other, name) = self.account(store, name).await?;
+        let (other, name) = names.account(name)?;
         let mut next = self.hub.relations.newest().clone();
         let mut notice = None;
         let reply = match intent {
@@ -1521,14 +1504,13 @@ impl Connections {
 
     async fn deal(
         &mut self,
-        store: &Store,
+        names: &Names,
         state: &mut EngineState,
         slot: usize,
         account: AccountId,
         intent: Ask,
     ) -> ComfortResult<Reply> {
-        let off = || ComfortError::conflict("the market is off");
-        let ledger = self.ledger.as_ref().ok_or_else(off)?;
+        let ledger = &self.ledger;
         let list = |title, lines: Vec<String>, empty: &str| {
             Ok(Reply::Panel(
                 title,
@@ -1589,7 +1571,7 @@ impl Connections {
                 ledger.claim(account).await?;
                 ("Everything that fits is in your bag.".into(), None)
             }
-            other => return self.trade(store, state, slot, account, other).await,
+            other => return self.trade(names, state, slot, account, other).await,
         };
         self.hub.counts.market += 1;
         self.refresh(state, account).await?;
@@ -1602,20 +1584,17 @@ impl Connections {
 
     async fn trade(
         &mut self,
-        store: &Store,
+        names: &Names,
         state: &mut EngineState,
         slot: usize,
         account: AccountId,
         intent: Ask,
     ) -> ComfortResult<Reply> {
-        let ledger = self
-            .ledger
-            .as_ref()
-            .ok_or_else(|| ComfortError::conflict("the market is off"))?;
+        let ledger = &self.ledger;
         let me = self.name_of(slot);
         let party = |by: &AccountId, d: &Deal| *by == account || d.with == account;
         if let Ask::Trade(name) = &intent {
-            let (other, name) = self.account(store, name).await?;
+            let (other, name) = names.account(name)?;
             let same_world = self
                 .slot_of(other)
                 .and_then(|i| self.here(state, i))
@@ -1725,11 +1704,11 @@ mod tests {
             }
         }
         let ids = NAMES.map(|n| accounts::lookup_record(&root, &n.to_lowercase()).unwrap().0);
-        let mut slots = connections().unwrap();
+        let mut slots = connections().await.unwrap();
         let ledger = dir.open_with(ledger::Options::default()).await;
         slots.hub.load(&ledger).await.unwrap();
         slots.hub.add_operator(ids[0]).unwrap();
-        slots.ledger = Some(ledger);
+        slots.ledger = ledger;
         (slots, Store::Files(root), ids)
     }
     fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
@@ -1747,9 +1726,26 @@ mod tests {
             intent: Ask,
             now: u64,
         ) -> ComfortResult<()> {
-            self.moderate(store, account, intent, now).await?;
+            self.decide(store, account, intent, now).await?;
             self.save_records(true).await;
             Ok(())
+        }
+        /// Looks names up first, without a player in a world.
+        async fn decide(
+            &mut self,
+            store: &Store,
+            account: AccountId,
+            intent: Ask,
+            now: u64,
+        ) -> ComfortResult<Reply> {
+            let names = Names::default();
+            let ask = intent.clone();
+            let result = self.moderate(&names, account, intent, now).await;
+            let Some(wanted) = names.missing() else {
+                return result;
+            };
+            let names = Names::read(store, wanted).await.unwrap();
+            self.moderate(&names, account, ask, now).await
         }
     }
     fn unban() -> Ask {
@@ -1802,12 +1798,12 @@ mod tests {
             enforce: true,
             ..ledger::Options::default()
         };
-        slots.ledger = Some(ledger::Ledger::unreliable(options).await?);
+        slots.ledger = ledger::Ledger::unreliable(options).await?;
         (slots.writers[0], slots.writers[1]) = (Some(owner), Some(other));
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("MINE")?;
-        let ledger = slots.ledger.as_ref().unwrap();
+        let ledger = &slots.ledger;
         ledger.enter(state, &world, Some(owner)).await?;
         slots.directory.set_owner(&world, owner);
         let give = || Policy::Access(AccessChange::Transfer { to: other });
@@ -1826,7 +1822,7 @@ mod tests {
             assert!(slots.hub.queue.is_empty());
             assert_eq!(slots.directory.owner(&world), Some(owner));
             assert!(slots.policy(owner, owner, give(), then()).await.is_err());
-            let ledger = slots.ledger.as_ref().unwrap();
+            let ledger = &slots.ledger;
             ledger.fault(kind);
             ledger.work(0).await?;
             while !slots.unconfirmed.is_empty() {
@@ -1839,7 +1835,7 @@ mod tests {
             assert_eq!(theirs.contains("could not be saved"), !kept);
             let now = if kept { other } else { owner };
             assert_eq!(slots.directory.owner(&world), Some(now));
-            let land = slots.ledger.as_ref().unwrap().land(&world).await.unwrap();
+            let land = slots.ledger.land(&world).await.unwrap();
             assert_eq!(land.access.owner(), Some(now));
         }
         Ok(())
@@ -1853,11 +1849,11 @@ mod tests {
             enforce: true,
             ..ledger::Options::default()
         };
-        slots.ledger = Some(ledger::Ledger::unreliable(options).await?);
+        slots.ledger = ledger::Ledger::unreliable(options).await?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("MINE")?;
-        let ledger = slots.ledger.as_ref().unwrap();
+        let ledger = &slots.ledger;
         ledger.enter(state, &world, Some(owner)).await?;
         let point = Checkpoint {
             world: world.clone(),
@@ -1885,7 +1881,7 @@ mod tests {
             if back {
                 (slots.writers[2], slots.accounts[2]) = (Some(owner), Some(owner));
             }
-            slots.ledger.as_ref().unwrap().work(0).await?;
+            slots.ledger.work(0).await?;
             while !slots.unconfirmed.is_empty() {
                 tokio::task::yield_now().await;
                 slots.confirm_edits(state).await;
@@ -1907,11 +1903,11 @@ mod tests {
     async fn waiting_for_a_new_world_is_bounded_and_ends_with_the_connection() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, _, [a, b, c]) = setup(&dir).await;
-        slots.ledger = Some(ledger::Ledger::unreliable(ledger::Options::default()).await?);
+        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let id = WorldId::parse("NEW")?;
-        let fault = |slots: &Connections, n| slots.ledger.as_ref().unwrap().fault(n);
+        let fault = |slots: &Connections, n| slots.ledger.fault(n);
         fault(&slots, 205);
         for (slot, who) in [(0, a), (0, a), (1, b), (2, c)] {
             let answer = slots
@@ -1958,17 +1954,17 @@ mod tests {
     async fn records_count_once_stored_and_unknown_results_are_looked_up() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [staff, player, other]) = setup(&dir).await;
-        slots.ledger = Some(ledger::Ledger::unreliable(ledger::Options::default()).await?);
+        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
         (slots.writers[0], slots.writers[1]) = (Some(staff), Some(player));
-        let fault = |slots: &Connections, n| slots.ledger.as_ref().unwrap().fault(n);
+        let fault = |slots: &Connections, n| slots.ledger.fault(n);
         // Refused, and stored without an answer.
         for (kind, kept) in [(101, false), (112, true)] {
             fault(&slots, kind);
-            slots.moderate(&store, staff, ban(None), 1).await?;
+            slots.decide(&store, staff, ban(None), 1).await?;
             assert!(!slots.hub.banned(player, 2), "not stored yet");
             // Made on top of the ban, and shares its fate.
             let report = Ask::Report("Other".into(), "rude in chat".into());
-            slots.moderate(&store, player, report, 1).await?;
+            slots.decide(&store, player, report, 1).await?;
             slots.save_records(true).await;
             fault(&slots, 0);
             assert_eq!(slots.hub.banned(player, 2), kept);
@@ -1976,16 +1972,16 @@ mod tests {
             assert_eq!(told.contains("is banned for good"), kept);
             assert_eq!(told.contains("could not be saved"), !kept);
             assert_eq!(asked.contains("was sent"), kept);
-            let ledger = slots.ledger.as_ref().unwrap();
+            let ledger = &slots.ledger;
             let stored = ledger.moderation().await?.0;
             assert_eq!(stored.active(player, BAN, 2).is_some(), kept);
         }
         // The store is gone, and what was known before still counts.
         fault(&slots, 103);
-        slots.moderate(&store, staff, unban(), 3).await?;
+        slots.decide(&store, staff, unban(), 3).await?;
         slots.save_records(true).await;
         assert!(slots.hub.banned(player, 4));
-        assert!(slots.moderate(&store, staff, unban(), 5).await.is_err());
+        assert!(slots.decide(&store, staff, unban(), 5).await.is_err());
         // It comes back and is read again.
         fault(&slots, 0);
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
@@ -2016,7 +2012,7 @@ mod tests {
         ] {
             slots.purge_step(now);
             slots.save_records(true).await;
-            let ledger = slots.ledger.as_ref().unwrap();
+            let ledger = &slots.ledger;
             let mut stored = ledger.moderation().await?.0;
             left.push(stored.purge(u64::MAX, 0, 0));
         }
@@ -2047,17 +2043,6 @@ mod tests {
         let (mut slots, store, [staff, player, _]) = setup(&dir).await;
         slots.act(&store, staff, ban(Some(100)), 1).await?;
         drop(slots);
-        // Without the storage flag the stored bans are still read.
-        let kept = Moderation::clone(&{
-            let ledger = dir.open_with(ledger::Options::default()).await;
-            ledger.moderation().await?.0
-        });
-        let mut plain = connections()?;
-        plain.hub.keep_bans(kept);
-        assert!(login(&mut plain, player, 50).is_none());
-        plain.hub.add_operator(staff)?;
-        assert!(plain.moderate(&store, staff, unban(), 50).await.is_err());
-
         let (mut slots, store, _) = setup(&dir).await;
         assert!(login(&mut slots, player, 100).is_none());
         assert!(login(&mut slots, player, 101).is_some());

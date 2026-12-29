@@ -29,16 +29,16 @@ off by default. "Manual QA" is UNVERIFIED for every row, so it has no column.
 
 ## Flags
 
+Storage, terrain and dialogs are always on since 2026-12-30.
+
 All take the value `toolkit` unless noted.
 
 | Variable | Needs | Effect |
 |---|---|---|
-| `KELP_QA_DIALOGS` | | Dialog studio |
-| `KELP_QA_TERRAIN` | | Shared generator. `features` adds strata, dungeons and islands |
-| `KELP_QA_STORAGE` | `TERRAIN` | One journal for value and worlds |
-| `KELP_QA_PERMISSIONS` | `STORAGE` | Owners decide who builds |
+| `KELP_QA_TERRAIN=features` | | Adds strata, dungeons and islands to new worlds |
+| `KELP_QA_PERMISSIONS` | | Owners decide who builds |
 | `KELP_QA_SOCIAL` | | Chat, friends, reports |
-| `KELP_QA_MARKET` | `STORAGE` | Auctions, offers, trades. Test credits become transferable |
+| `KELP_QA_MARKET` | | Auctions, offers, trades. Test credits become transferable |
 | `KELP_QA_OPERATORS` | | Comma-separated existing accounts with staff commands |
 | `KELP_QA_NEMO_COPY`, `_KEY`, `_RELEASE` | Each other | Verify a Nemo release at start |
 
@@ -58,7 +58,7 @@ Open points:
 - Direct payments between players and through auctions are possible while `MARKET` is on,
   although test credits were meant to stay with their owner.
 - Refused edits are only counted. An owner cannot see who tries.
-- Auctions, offers, trades and account names wait within a step, see the
+- Auctions, offers and trades wait within a step, see the
   [audit](FOUNDATION_AUDIT.md).
 - Chat has an empty word filter.
 - The operator list is as trustworthy as the server's environment.

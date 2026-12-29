@@ -18,8 +18,7 @@ import time
 
 from listener_qa import listener, request, require
 
-ON = {"KELP_QA_TERRAIN": "toolkit", "KELP_QA_STORAGE": "toolkit",
-      "KELP_QA_PERMISSIONS": "toolkit", "KELP_QA_SOCIAL": "toolkit",
+ON = {"KELP_QA_PERMISSIONS": "toolkit", "KELP_QA_SOCIAL": "toolkit",
       "KELP_QA_MARKET": "toolkit"}
 FIST, DIRT, ROCK = 18, 2, 10
 
@@ -410,7 +409,6 @@ def run(transport, binary):
         catalog.write_bytes(secrets.token_bytes(4096))
         terrain = os.environ.get("KELP_QA_TERRAIN", "toolkit")
         env = dict(os.environ, **{**ON, "KELP_QA_TERRAIN": terrain}, KELP_QA_ITEMS=str(catalog))
-        env.pop("KELP_QA_DIALOGS", None)
 
         def connect(port, who):
             return Player(pipe, port, who, request(root, 2, password, who.encode()))
@@ -516,11 +514,11 @@ def run(transport, binary):
             require((root / "ledger.wal").read_bytes() == before, "older build changed the ledger")
             (root / "control.sock").unlink(missing_ok=True)
             print("Older build refuses stored permissions without changing them.")
-        # Settings that cannot work together stop the start.
-        broken = {k: v for k, v in env.items() if k != "KELP_QA_STORAGE"}
+        # Asking for the removed storage must not silently give another one.
+        broken = dict(env, KELP_QA_STORAGE="files")
         refused = subprocess.run([binary, "loopback", root, host], env=broken, timeout=10,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        require(refused.returncode != 0 and b"require" in refused.stderr, "bad flags accepted")
+        require(refused.returncode != 0 and b"KELP_QA_STORAGE" in refused.stderr, "bad flags accepted")
         unknown = subprocess.run([binary, "loopback", root, host], timeout=10,
                                  env=dict(env, KELP_QA_OPERATORS="Nobody"),
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)

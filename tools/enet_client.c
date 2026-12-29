@@ -101,8 +101,7 @@ int main(int argc, char **argv) {
     int tab = 0;
     int returned = 0, filtered = 0, welcomed = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
-    const char *storage = getenv("KELP_QA_STORAGE");
-    int persisted = storage && !strcmp(storage,"toolkit") && create_world && getenv("KELP_QA_RESTORE");
+    int persisted = create_world && getenv("KELP_QA_RESTORE");
     for (;;) {
         ENetEvent e;
         int rc = enet_host_service(host, &e, 10);
@@ -405,9 +404,6 @@ int main(int argc, char **argv) {
             size_t end=k+14;
             while (end<len && b[end]!='|') ++end;
             CHECK(end<len && end-k-11<64);
-            /* The two dialog paths use different token lengths. */
-            const char *dialogs=getenv("KELP_QA_DIALOGS");
-            CHECK((end-k-11!=19) == (dialogs && !strcmp(dialogs,"toolkit")));
             unsigned char form[320]={2};
             int n=snprintf((char*)form+4,sizeof(form)-4,"action|dialog_return\ndialog_name|%.*s\nbuttonClicked|%s",
                 (int)(end-k-11),(const char*)b+k+11,step==EDITOR ? "preview\ntitle|Coral Bay\nbody|Hello Kelp!\nbg|102030FF\nedge|00FFCCFF\ntextcolor|w\naccent|2" : "save");

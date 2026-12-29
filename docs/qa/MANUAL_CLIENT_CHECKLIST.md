@@ -10,21 +10,15 @@ default only after its section passes.
 1. The login host must resolve to this machine. `/etc/hosts` needs
    `127.0.0.1` entries for `www.growtopia1.com`, `growtopia1.com`,
    `www.growtopia2.com` and `growtopia2.com`. Remove them after testing.
-2. Start Nemo and then Kelp as described in [LISTENER.md](../LISTENER.md) with
+2. Start Nemo and then Kelp as described in [LISTENER.md](../LISTENER.md). Storage,
+   terrain and dialogs need no switch.
+3. Use a disposable account. It starts with 100 credits, whatever it had before.
 
-   ```sh
-   KELP_QA_DIALOGS=toolkit KELP_QA_TERRAIN=toolkit KELP_QA_STORAGE=toolkit
-   ```
-
-   Kelp must print `qa toolkit dialogs=true terrain=true storage=true`.
-3. Use a disposable account. To compare with the old behaviour, stop Kelp and start
-   it without the three variables. Both keep their own bags and credits.
-
-## A. Dialog studio (`KELP_QA_DIALOGS`)
+## A. Dialog studio
 
 | # | Do | Expect | Result |
 |---|---|---|---|
-| A1 | Type `/dialogs` | Six text fields, Preview, Preview defaults, Cancel. Same look as without the switch | |
+| A1 | Type `/dialogs` | Six text fields, Preview, Preview defaults, Cancel. | |
 | A2 | Change title, message and colors, press Preview | Your colors on background, border, title and text | |
 | A3 | Enter `nothex` as background, press Preview | Editor stays open with a red message and keeps your other text | |
 | A4 | Enter a title with more than 28 characters, if the client allows it | Red message at the title | |
@@ -33,7 +27,7 @@ default only after its section passes.
 | A7 | Try text codes `0 1 3 5 7 8 o p` | Each gives a distinct color. Note the color, Kelp's previews approximate it | |
 | A8 | Press Cancel or Esc in each dialog | It closes and movement works | |
 
-## B. Terrain (`KELP_QA_TERRAIN`)
+## B. Terrain
 
 | # | Do | Expect | Result |
 |---|---|---|---|
@@ -44,7 +38,7 @@ default only after its section passes.
 | B5 | Dig next to the door, then the block below it | Next to it works, below it is protected | |
 | B6 | Judge the landscape | Acceptable as the default for new worlds? | |
 
-## C. Storage and Kelp Supply (`KELP_QA_STORAGE`)
+## C. Storage and Kelp Supply
 
 | # | Do | Expect | Result |
 |---|---|---|---|

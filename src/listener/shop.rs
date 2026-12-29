@@ -49,29 +49,6 @@ pub(super) struct History {
 }
 
 impl History {
-    pub fn encode(self) -> [u8; 24] {
-        let mut out = [0; 24];
-        out[..4].copy_from_slice(&self.last_daily.to_le_bytes());
-        out[4..].copy_from_slice(self.rows.as_flattened());
-        out
-    }
-    pub fn decode(bytes: &[u8]) -> Result<Self> {
-        let data: &[u8; 24] = bytes.try_into()?;
-        let mut h = Self {
-            last_daily: u32::from_le_bytes(data[..4].try_into()?),
-            ..Self::default()
-        };
-        h.rows.copy_from_slice(data[4..].as_chunks::<4>().0);
-        if h.rows.iter().any(|&[d, r, c, b]| {
-            d > 200
-                || r > 200
-                || u16::from(c) + u16::from(b) > 100
-                || (c == 0 && (d != 0 || r != 0 || b != 0))
-        }) {
-            return Err("invalid store history".into());
-        }
-        Ok(h)
-    }
     pub fn summary(&self) -> String {
         let mut lines = Vec::new();
         for &[d, r, c, b] in &self.rows {
@@ -83,13 +60,6 @@ impl History {
             "No purchases recorded yet.".into()
         } else {
             lines.join("<CR>")
-        }
-    }
-    fn record(&mut self, o: Offer, balance: i32, daily: Option<u32>) {
-        self.rows.rotate_right(1);
-        self.rows[0] = [o.dirt, o.rock, o.cost, balance as u8];
-        if let Some(day) = daily {
-            self.last_daily = day
         }
     }
 }
@@ -235,8 +205,8 @@ impl Shop {
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn request(
         &mut self,
-        store: &Store,
-        ledger: Option<(&ledger::Ledger, &mut Vec<tools::Unconfirmed>)>,
+        ledger: &ledger::Ledger,
+        unconfirmed_changes: &mut Vec<tools::Unconfirmed>,
         state: &mut EngineState,
         account: AccountId,
         id: PlayerId,
@@ -290,7 +260,7 @@ impl Shop {
                 contents(o.dirt, o.rock)
             )
         };
-        if let Some((ledger, unconfirmed_changes)) = ledger {
+        {
             let order = ledger::Order {
                 key: o.key,
                 page,
@@ -334,15 +304,6 @@ impl Shop {
                     return Ok(result("Already purchased. Reopen the store."))
                 }
             }
-        } else {
-            let mut history = self.history;
-            history.record(o, self.credits - cost, daily);
-            store
-                .save_bag(account, expected, Some((self.credits, cost, history)))
-                .await
-                .map_err(|_| unconfirmed())?;
-            self.credits -= cost;
-            self.history = history;
         }
         player.inventory = next;
         Ok(logon::ordered_packets(&[
@@ -378,73 +339,65 @@ mod tests {
         assert!(shop.take(valid, 59).is_none());
     }
 
-    #[tokio::test]
-    async fn denied_buys_do_not_charge_or_grant() -> Result<()> {
-        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+    /// A player in a world, with 100 credits.
+    async fn buyer(
+        ledger: &ledger::Ledger,
+        engine: &mut ComfortEngine,
+    ) -> Result<(AccountId, PlayerId)> {
         let state = engine.state_mut();
         let world = WorldId::parse("STOREQA")?;
-        let (x, y) = terrain::landing(state, &world)?.unwrap();
+        ledger.enter(state, &world, None).await?;
+        let (x, y) = terrain::safe_position(state, &world, None)?.unwrap();
         let id = state.spawn_player(SessionId::new(1).unwrap(), world, x, y)?;
         player::equip(state, id)?;
         let account = AccountId::new(1).unwrap();
-        let unavailable = Store::Files(std::env::current_exe()?);
+        ledger.bag(account).await?;
+        Ok((account, id))
+    }
+
+    #[tokio::test]
+    async fn denied_buys_do_not_charge_or_grant() -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let (account, id) = buyer(&ledger, &mut engine).await?;
+        let state = engine.state_mut();
         let buy = "action|buy\nitem|kelp_dirt_0000000000000001";
         let dirt = ItemId::new(2).unwrap();
-        for (credits, held) in [(9, 0), (100, 0), (100, 195)] {
+        for (credits, held) in [(9, 0), (100, 195)] {
             let mut shop = Shop {
                 credits,
                 page: Some((1, 60)),
                 ..Shop::default()
             };
+            let items = &state.items;
             if held > 0 {
-                state
-                    .players
-                    .get_mut(&id)
-                    .unwrap()
-                    .inventory
-                    .try_add(&state.items, dirt, held)?;
+                let bag = &mut state.players.get_mut(&id).unwrap().inventory;
+                bag.try_add(items, dirt, held)?;
             }
+            let mut later = Vec::new();
             let reply = shop
-                .request(&unavailable, None, state, account, id, buy, 1)
-                .await;
-            if credits == 100 && held == 0 {
-                assert!(reply.is_err())
-            } else {
-                assert!(reply?.starts_with(&[4, 0, 0, 0, 1]))
-            }
+                .request(&ledger, &mut later, state, account, id, buy, 1)
+                .await?;
+            assert!(reply.starts_with(&[4, 0, 0, 0, 1]) && later.is_empty());
             assert_eq!(shop.credits, credits);
             assert_eq!(state.players[&id].inventory.count_of(dirt), u32::from(held));
         }
+        assert_eq!(ledger.bag(account).await?.1, 100);
         Ok(())
     }
 
     #[test]
-    fn daily_reset_and_history_bounds() {
+    fn daily_reset_follows_the_time_zone() {
         assert_eq!(day_wib(17 * 3600 - 1), 0);
         assert_eq!(day_wib(17 * 3600), 1);
-        let mut h = History::default();
-        for i in 1..=6 {
-            h.record(BASIC[0], 100 - i * 10, None)
-        }
-        assert_eq!(h.rows[4][3], 80);
-        assert_eq!(History::decode(&h.encode()).unwrap(), h);
-        assert!(History::decode(&[0; 23]).is_err());
     }
 
     #[tokio::test]
-    async fn daily_limit_survives_reload_and_bundles_are_atomic() -> Result<()> {
+    async fn daily_deals_are_sold_once_and_bundles_whole() -> Result<()> {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let (account, id) = buyer(&ledger, &mut engine).await?;
         let state = engine.state_mut();
-        let world = WorldId::parse("SALE")?;
-        let (x, y) = terrain::landing(state, &world)?.unwrap();
-        let id = state.spawn_player(SessionId::new(1).unwrap(), world, x, y)?;
-        player::equip(state, id)?;
-        let account = accounts::random_id()?;
-        let dir = std::env::temp_dir()
-            .canonicalize()?
-            .join(format!("supply-{}", account.get()));
-        accounts::initialize(&dir)?;
-        let store = Store::Files(dir.clone());
         let day = today()?;
         let mut shop = Shop {
             credits: 100,
@@ -454,11 +407,13 @@ mod tests {
         };
         let daily = shop.offers()[0];
         let buy = format!("action|buy\nitem|kelp_{}_0000000000000001", daily.key);
-        let response = shop
-            .request(&store, None, state, account, id, &buy, 1)
+        let mut later = Vec::new();
+        let reply = shop
+            .request(&ledger, &mut later, state, account, id, &buy, 1)
             .await?;
-        assert!(response.starts_with(b"KLP3"));
-        let saved = store.bag(account).await?;
+        assert!(reply.is_empty() && later.len() == 1, "told once stored");
+        assert!(ledger.store_edits().await.is_empty());
+        let saved = ledger.bag(account).await?;
         assert_eq!(saved.1, 100 - i32::from(daily.cost));
         assert_eq!(saved.2.last_daily, day);
         let mut restored = Shop {
@@ -471,8 +426,7 @@ mod tests {
         assert!(restored.take(&buy, 2).is_none());
         restored.day += 1;
         assert_eq!(restored.offers().len(), 4);
-        let rock = ItemId::new(10).unwrap();
-        let dirt = ItemId::new(2).unwrap();
+        let (rock, dirt) = (ItemId::new(10).unwrap(), ItemId::new(2).unwrap());
         state.players.get_mut(&id).unwrap().inventory.try_add(
             &state.items,
             rock,
@@ -480,24 +434,14 @@ mod tests {
         )?;
         restored.tab = Tab::Bundles;
         restored.page = Some((2, 60));
+        let camp = "action|buy\nitem|kelp_camp_0000000000000002";
         let reply = restored
-            .request(
-                &store,
-                None,
-                state,
-                account,
-                id,
-                "action|buy\nitem|kelp_camp_0000000000000002",
-                3,
-            )
+            .request(&ledger, &mut later, state, account, id, camp, 3)
             .await?;
         assert!(reply.windows(16).any(|s| s == b"Not enough backp"));
-        assert_eq!(
-            state.players[&id].inventory.count_of(dirt),
-            u32::from(daily.dirt)
-        );
-        assert_eq!(store.bag(account).await?, saved);
-        std::fs::remove_dir_all(dir)?;
+        let held = state.players[&id].inventory.count_of(dirt);
+        assert_eq!(held, u32::from(daily.dirt));
+        assert_eq!(ledger.bag(account).await?, saved);
         Ok(())
     }
 }

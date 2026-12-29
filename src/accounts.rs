@@ -223,9 +223,6 @@ pub(crate) fn write_checkpoint(root: &Path, id: AccountId, body: &str) -> Comfor
     replace_private(root, id, "checkpoint", body.as_bytes())
 }
 
-pub(crate) fn read_bag(root: &Path, id: AccountId) -> ComfortResult<Option<Vec<u8>>> {
-    read_private(root, id, "bag")
-}
 pub(crate) fn read_private(
     root: &Path,
     id: AccountId,

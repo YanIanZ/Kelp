@@ -44,7 +44,7 @@ failed login, since the control protocol has no reason codes.
 | Severity | Finding | Planned |
 |---|---|---|
 | Low | Browser refresh tokens still end 15 minutes after login. A browser logout after that no longer reaches a session that is still playing. Disconnecting or a new login does | 0.4.0, with Nemo |
-| Low | Auctions, offers, trades and account names still wait within a step, see the [audit](FOUNDATION_AUDIT.md) | 0.9.0, the market is frozen |
+| Low | Auctions, offers and trades still wait within a step, see the [audit](FOUNDATION_AUDIT.md) | The market is frozen |
 | Unknown | `tools/listener_qa.py` failed once at the Store page while PostgreSQL QA was compiling. It then passed 45 times, also under load. The cause is not proven, finding 10 is a candidate | Watch |
 
 No defect was found in `permissions::access`, the account files, the packet decoder,

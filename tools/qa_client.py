@@ -142,12 +142,9 @@ def service(argv, env):
 
 
 @contextmanager
-def stack(root, server, transport, nemo, toolkit):
+def stack(root, server, transport, nemo):
     """Private accounts, certificate and ports below `root`."""
     env = clean_environment(230)
-    if toolkit:
-        env.update(dict.fromkeys(
-            ["KELP_QA_DIALOGS", "KELP_QA_TERRAIN", "KELP_QA_STORAGE"], "toolkit"))
     cert, key, accounts = root / "cert.pem", root / "key.pem", root / "accounts"
     if not cert.exists():
         subprocess.run(["openssl", "req", "-x509", "-nodes", "-days", "7", "-newkey", "rsa:2048",
@@ -184,7 +181,6 @@ def main():
     up = commands.add_parser("up")
     up.add_argument("--nemo", type=Path, required=True, help="Nemo executable")
     up.add_argument("--root", type=Path, help="keep state in this directory")
-    up.add_argument("--toolkit", action="store_true", help="turn on all toolkit paths")
     up.add_argument("--check", action="store_true", help="probe, log in and stop")
     for name in ["probe", "login"]:
         command = commands.add_parser(name)
@@ -207,7 +203,7 @@ def main():
         root = (args.root or Path(temporary)).resolve()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         server = target / "debug/kelp-server"
-        with stack(root, server, transport, args.nemo.resolve(), args.toolkit) as client:
+        with stack(root, server, transport, args.nemo.resolve()) as client:
             if args.check:
                 probe(client)
                 return login(client, transport)

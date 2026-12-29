@@ -1,6 +1,4 @@
-//! Dialog studio built on the shared dialog toolkit. Selected with
-//! `KELP_QA_DIALOGS=toolkit` until a stock client confirms it matches
-//! [`dialogs::Editor::handle`].
+//! The dialog studio, where players choose the look of their dialogs.
 use super::dialogs::Unsaved;
 use super::dialogs::{field, Editor, Style, FIELDS};
 use super::*;
@@ -209,8 +207,9 @@ impl Studio {
 pub(super) type Form = Submission<Style>;
 
 impl Editor {
-    /// Same contract as [`Editor::handle`], with `now` in milliseconds.
-    pub(super) fn handle_toolkit(
+    /// Answers `/dialogs`, `/panel` and forms of the studio. Nothing for other text.
+    /// `now` is in milliseconds.
+    pub(super) fn handle(
         &mut self,
         session: SessionId,
         text: &str,
@@ -223,7 +222,7 @@ impl Editor {
                 let style = (*submission.state).clone();
                 self.unsaved = Some(Unsaved {
                     style,
-                    form: Some(submission),
+                    form: submission,
                 });
                 Some(Arc::from([]))
             }
@@ -270,19 +269,33 @@ mod tests {
         assert!(text.contains(expected), "{expected:?} not in {text:?}");
     }
 
+    /// The output of the editor that was removed at this point, byte for byte. Change
+    /// the numbers only together with a check on a stock client.
     #[test]
-    fn output_is_byte_identical_to_the_previous_editor() {
+    fn output_is_what_clients_have_been_shown() {
         let coral = Style::decode(CORAL).unwrap();
-        for style in [Style::default(), coral] {
-            let edit = edit(&style.0, None).unwrap();
-            assert_eq!(wire(&edit, "kd_1").unwrap(), style.edit("kd_1", ""));
-            let preview = preview(&style).unwrap();
-            assert_eq!(wire(&preview, "kd_1").unwrap(), style.preview("kd_1"));
-            assert_eq!(
-                wire(&panel(&style).unwrap(), "kelp_panel").unwrap(),
-                style.panel(&style.0[0], &style.0[1], 32)
-            );
-        }
+        let sums = [Style::default(), coral].map(|style| {
+            let edit = wire(&edit(&style.0, None).unwrap(), "kd_1").unwrap();
+            let preview = wire(&preview(&style).unwrap(), "kd_1").unwrap();
+            let panel = wire(&panel(&style).unwrap(), "kelp_panel").unwrap();
+            assert_eq!(panel, style.panel(&style.0[0], &style.0[1], 32));
+            [edit, preview, panel].map(|b| crate::base::num::fnv1a(&b))
+        });
+        assert_eq!(
+            sums,
+            [
+                [
+                    8222084645341288786,
+                    7425949449151593295,
+                    9707414937875636064
+                ],
+                [
+                    7695065057530881245,
+                    5645729382805317152,
+                    2154239881048815125
+                ],
+            ]
+        );
     }
 
     #[test]

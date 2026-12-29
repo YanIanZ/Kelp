@@ -1,6 +1,6 @@
 # World rights
 
-On with `KELP_QA_PERMISSIONS=toolkit`, which needs `KELP_QA_STORAGE=toolkit`. Off by
+On with `KELP_QA_PERMISSIONS=toolkit`. Off by
 default. Without it everyone builds everywhere, as before.
 
 ## Roles

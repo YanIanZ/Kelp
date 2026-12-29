@@ -1,10 +1,11 @@
-//! Durable wallets, bags and worlds built on the toolkit. Selected with
-//! `KELP_QA_STORAGE=toolkit`. Uses its own store and never touches the records
-//! of [`super::store::Store`].
+//! Durable wallets, bags and worlds. Everything of value is stored here and nowhere
+//! else. Bags in the account directory and `kelp.inventory` are from before and are
+//! neither read nor changed.
 //!
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
+mod format;
 mod land;
 #[cfg(test)]
 mod load;
@@ -352,16 +353,12 @@ impl Ledger {
     pub async fn open(root: &Path, options: Options) -> super::Result<Self> {
         Ok(Self::start(Self::connect(root).await?, options).await?)
     }
-    /// Sanctions of an existing store, without starting its economy or worlds.
-    pub async fn stored_moderation(root: &Path) -> super::Result<Moderation> {
-        let backend = Self::connect(root).await?;
-        let (found, _) = Repository::new(backend.kv()).load_moderation().await?;
-        Ok(found)
-    }
-
     async fn connect(root: &Path) -> super::Result<Backend> {
         Ok(match std::env::var("KELP_PG_SOCKET") {
-            Err(_) => Backend::Wal(Box::new(WalStorage::open_wal(root.join("ledger.wal"))?)),
+            Err(_) => {
+                format::prepare(root)?;
+                Backend::Wal(Box::new(WalStorage::open_wal(root.join("ledger.wal"))?))
+            }
             #[cfg(not(feature = "postgres"))]
             Ok(_) => return Err("KELP_PG_SOCKET requires the postgres feature".into()),
             #[cfg(feature = "postgres")]
@@ -760,8 +757,8 @@ impl Ledger {
         ))
     }
 
-    /// Same contract as [`super::store::Store::bag`], except that it includes changes
-    /// that are not stored yet. Never waits for the disk.
+    /// Bag, credits and purchases, including changes that are not stored yet. Creates
+    /// them on first use. Never waits for the disk.
     pub async fn bag(&self, account: AccountId) -> ComfortResult<(Bag, i32, History)> {
         let mut state = self.state.lock().await;
         self.open_bag(&mut state, account)?;

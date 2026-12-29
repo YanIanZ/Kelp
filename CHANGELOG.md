@@ -145,3 +145,9 @@ halves the time until players see them. A write that times out can no longer arr
 it was taken back, and a storage failure no longer stops the simulation. When too much is
 pending, changes are refused with a message. The network helper has a new kind of reply
 and must be rebuilt with the server. Added `tools/journal_compat.py`.
+
+Storage, terrain and dialogs now have a single implementation without switches. Everyone
+starts with 100 test credits. Bags of earlier builds are kept but not used, and an older
+ledger is copied before it is opened. `KELP_QA_STORAGE`, `KELP_QA_DIALOGS` and
+`KELP_QA_TERRAIN` accept `toolkit` for existing scripts and refuse other values. Commands
+that name players look them up beside the simulation.

@@ -162,20 +162,12 @@ impl<T: Record> Document<T> {
     }
 
     /// Notes a finished write and begins the next one. Returns what follows, and
-    /// whether the change was stored. Only waits for the disk if told to. Without a
-    /// ledger changes count at once and are gone after a restart.
-    pub async fn step(&mut self, ledger: Option<&Ledger>, wait: bool) -> Vec<(Follow, bool)> {
+    /// whether the change was stored. Only waits for the disk if told to.
+    pub async fn step(&mut self, ledger: &Ledger, wait: bool) -> Vec<(Follow, bool)> {
         let mut done = Vec::new();
         let mut follow = |draft: Option<Draft<T>>, kept: bool| {
             let then = draft.into_iter().flat_map(|d| d.then);
             done.extend(then.map(|f| (f, kept)));
-        };
-        let Some(ledger) = ledger else {
-            if let Some(draft) = self.waiting.take() {
-                self.live = draft.value.clone();
-                follow(Some(draft), true);
-            }
-            return done;
         };
         if let Some(Saving { task, .. }) = &mut self.saving {
             if wait || task.is_finished() {
