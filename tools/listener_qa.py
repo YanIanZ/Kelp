@@ -213,7 +213,7 @@ def run(transport):
             token = request(root, 2, password)
             subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
-    print("Starter tools, checkpoint respawn and restart restore passed.")
+    print("Wrench inspection, harvest, inventory restore, placement and checkpoint respawn passed.")
     print("GrowID before world selection, categories, invalid names, green owned world, catalog, map, movement and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 

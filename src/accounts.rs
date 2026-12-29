@@ -220,9 +220,27 @@ pub(crate) fn read_checkpoint(
 }
 
 pub(crate) fn write_checkpoint(root: &Path, id: AccountId, body: &str) -> ComfortResult<()> {
-    let tmp = root.join(format!(".checkpoint-{}", random_id()?.get()));
-    create(&tmp, body.as_bytes())?;
-    if let Err(e) = fs::rename(&tmp, root.join(format!("checkpoint-{}", id.get()))) {
+    replace_private(root, id, "checkpoint", body.as_bytes())
+}
+
+pub(crate) fn read_bag(root: &Path, id: AccountId) -> ComfortResult<Option<Vec<u8>>> {
+    let path = root.join(format!("bag-{}", id.get()));
+    if !path.try_exists().map_err(io_error)? {
+        return Ok(None);
+    }
+    private_file(&path, 1)?;
+    fs::read(path).map(Some).map_err(io_error)
+}
+
+pub(crate) fn replace_private(
+    root: &Path,
+    id: AccountId,
+    key: &str,
+    body: &[u8],
+) -> ComfortResult<()> {
+    let tmp = root.join(format!(".{key}-{}", random_id()?.get()));
+    create(&tmp, body)?;
+    if let Err(e) = fs::rename(&tmp, root.join(format!("{key}-{}", id.get()))) {
         let _ = fs::remove_file(tmp);
         return Err(io_error(e));
     }

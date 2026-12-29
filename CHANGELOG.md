@@ -67,3 +67,9 @@ and rate-limited respawn with reliable same-world position updates.
 
 Added /checkpoint, same-world restore, lava respawn and starter fist and
 wrench snapshots. PostgreSQL listeners require migration 003 after 002.
+
+## Native building QA
+
+Fist harvests Dirt and Rock. Wrench inspects nearby tiles. Placement
+consumes inventory, preserves backgrounds and updates same-world observers.
+Supported stacks persist across world changes and listener restarts.

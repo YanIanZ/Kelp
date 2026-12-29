@@ -35,7 +35,7 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
                           (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;
         offset += 4;
         if (length < 60 || length > size - offset || b[offset] != 4 ||
-            (b[offset + 4] != 1 && b[offset + 4] != 4 && b[offset + 4] != 9)) return -1;
+            (b[offset + 4] != 1 && b[offset + 4] != 4 && b[offset + 4] != 5 && b[offset + 4] != 9)) return -1;
         ENetPacket *packet = enet_packet_create(b + offset, length, ENET_PACKET_FLAG_RELIABLE);
         if (!packet) return -1;
         if (enet_peer_send(peer, 0, packet) != 0) {
@@ -65,7 +65,7 @@ static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *sou
         if (fread(header, 1, sizeof header, stdin) != sizeof header) return -1;
         unsigned length = header[8] | (unsigned)header[9] << 8;
         if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
-            body[0] != 4 || (body[4] != 0 && body[4] != 1)) return -1;
+            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5)) return -1;
         for (unsigned i = 0; i < PEER_LIMIT; i++) {
             if (!(header[i/8] & (1u << (i%8)))) continue;
             ENetPeer *target = &host->peers[i];

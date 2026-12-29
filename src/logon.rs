@@ -151,7 +151,9 @@ pub(crate) fn console(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnConsoleMessage"), Argument::Text(text)])
 }
 
-fn inventory_frame(inv: &comfort::prelude::Inventory) -> comfort::prelude::ComfortResult<Vec<u8>> {
+pub(crate) fn inventory_frame(
+    inv: &comfort::prelude::Inventory,
+) -> comfort::prelude::ComfortResult<Vec<u8>> {
     let bad = || comfort::prelude::ComfortError::validation("inventory wire bounds");
     let capacity = u16::try_from(inv.slots().len()).map_err(|_| bad())?;
     if capacity > 512 {

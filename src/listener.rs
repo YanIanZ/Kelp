@@ -1,6 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod observers;
 mod player;
+mod tools;
 use player::Checkpoint;
 mod store;
 pub(crate) mod terrain;
@@ -170,6 +171,9 @@ struct Connections {
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
+    entering: store::Bag,
+    writers: [Option<AccountId>; LIMIT],
+    tool_after: [u64; LIMIT],
     directory: Directory,
     redirect_port: Option<u16>,
     native_names: [Option<String>; LIMIT],
@@ -187,6 +191,8 @@ impl Connections {
         self.points[i] = None;
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
+        self.writers[i] = None;
+        self.tool_after[i] = 0;
         self.native_names[i] = None;
     }
 
@@ -277,6 +283,8 @@ impl Connections {
     ) -> ComfortResult<Arc<[u8]>> {
         self.gate.leave_world(state, peer)?;
         self.native_spawned[i] = false;
+        self.writers[i] = None;
+        self.tool_after[i] = 0;
         self.last[i] = None;
         self.native_menu(state, i, None)
     }
@@ -328,6 +336,15 @@ impl Connections {
                         };
                         let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
                         player::equip(state, player)?;
+                        for &(item, qty) in &self.entering {
+                            if matches!(item, 2 | 10) {
+                                state.players.get_mut(&player).unwrap().inventory.try_add(
+                                    &state.items,
+                                    ItemId::new(item.into()).unwrap(),
+                                    qty,
+                                )?;
+                            }
+                        }
                         let id = u32::try_from(player.get())
                             .map_err(|_| ComfortError::limit_exceeded("player id"))?;
                         let account_name = self.native_names[i]
@@ -606,9 +623,14 @@ async fn pump(
             } else {
                 None
             };
-        let mut result = connections
-            .screen(engine.shield(), action, i, now)
-            .and_then(|_| connections.event(engine.state_mut(), action, i, &data[..n], tick));
+        let mut result = match connections.screen(engine.shield(), action, i, now) {
+            Ok(()) => {
+                connections
+                    .dispatch(store, engine.state_mut(), action, i, &data[..n], tick)
+                    .await
+            }
+            Err(err) => Err(err),
+        };
         if let Some((account, point)) = connections.pending.take() {
             result = if store.save_checkpoint(account, &point).await.is_ok() {
                 connections.points[i] = Some(point);
@@ -724,6 +746,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
+        entering: Vec::new(),
+        writers: [None; LIMIT],
+        tool_after: [0; LIMIT],
         directory: Directory::default(),
         redirect_port: None,
         native_names: std::array::from_fn(|_| None),
@@ -822,6 +847,9 @@ mod tests {
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
+            entering: Vec::new(),
+            writers: [None; LIMIT],
+            tool_after: [0; LIMIT],
             directory: Directory::default(),
             redirect_port: None,
             native_names: std::array::from_fn(|_| None),
@@ -912,6 +940,14 @@ mod tests {
                     .contains("add_floater|COVE42|2|0.45|1185555199")
             );
         }
+        let mut tile = [0u8; tools::TILE_SIZE];
+        tile[0] = 4;
+        tile[4] = 5;
+        let update = crate::logon::ordered_packets(&[&tile, b"private inventory"]);
+        let sent = view.update(&slots, state, 0, &update);
+        assert_eq!(sent.count, 1);
+        assert_eq!(&sent.bytes[..8], &4u64.to_le_bytes());
+        assert_eq!(&sent.bytes[10..], &tile);
         let respawn = b"\x02\0\0\0action|respawn";
         let position = slots.event(state, 3, 0, respawn, 2)?;
         assert_eq!(position.get(67..75), Some(b"OnSetPos".as_slice()));

@@ -74,3 +74,10 @@ For a schema at version 2 apply only `migrations/003_checkpoint.sql`.
 Listener QA checks the starter snapshot, moves one column, saves, respawns
 and restarts before verifying the same account returns to the saved column.
 PostgreSQL QA also compares the checkpoint row across dump and restore.
+
+The native listener test inspects and harvests Dirt, checks it on REEF
+entry and after restart, then spends it on placement. PostgreSQL QA checks
+only the tools remain. Rust tests cover private observer filtering, invalid
+coordinates, range, occupancy, protected blocks and failed storage writes.
+On a dedicated local client, check the hotbar and Wrench console text,
+then check that harvesting and placing redraw both clients' tiles.

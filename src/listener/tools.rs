@@ -1,0 +1,232 @@
+//! Gameplay packets are interpreted only after admission and Shield checks.
+use super::*;
+use crate::{building, logon, protocol::Payload};
+
+pub(super) const TILE_SIZE: usize = 117;
+
+fn notice(text: &str) -> Arc<[u8]> {
+    logon::console(text).into()
+}
+fn storage_error() -> ComfortError {
+    ComfortError::validation("inventory unavailable")
+}
+
+fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
+    let mut bag = Vec::new();
+    for stack in inv.slots().iter().flatten() {
+        let raw = stack.item_id.get();
+        if !matches!(raw, 2 | 10 | 18 | 32) || inv.count_of(stack.item_id) > 200 {
+            return Err(storage_error());
+        }
+        bag.push((raw as u16, stack.count));
+    }
+    Ok(bag)
+}
+
+impl Connections {
+    pub(super) async fn dispatch(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        action: u8,
+        i: usize,
+        wire: &[u8],
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        if action == 3 && self.active[i] && self.native_logon.is_some() {
+            let peer = self.peers[i].ok_or_else(storage_error)?;
+            let (account, payload) = self.gate.receive(peer, 0, wire)?;
+            match payload {
+                Payload::Text(_, text)
+                    if !self.native_spawned[i]
+                        && text.lines().any(|l| l == "action|join_request") =>
+                {
+                    // Serialize entry with saves. Never permit two writers for an account.
+                    if self.writers.contains(&Some(account)) {
+                        return Ok(logon::failed_entry().into());
+                    }
+                    self.entering = store.bag(account).await.map_err(|_| storage_error())?;
+                    let result = self.event(state, action, i, wire, tick);
+                    self.entering.clear();
+                    if result.is_ok() && self.native_spawned[i] {
+                        self.writers[i] = Some(account);
+                    }
+                    return result;
+                }
+                Payload::Update { header, extra } if self.native_spawned[i] && header[0] == 3 => {
+                    if !extra.is_empty()
+                        || header[12] & 8 != 0
+                        || self.writers[i] != Some(account)
+                        || tick < self.tool_after[i]
+                    {
+                        return Ok(Arc::from([]));
+                    }
+                    self.tool_after[i] = tick.saturating_add(
+                        u64::from(state.config.engine.tick_rate_hz)
+                            .div_ceil(6)
+                            .max(1),
+                    );
+                    let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
+                    return use_tool(store, state, account, id, header).await;
+                }
+                _ => {}
+            }
+        }
+        self.event(state, action, i, wire, tick)
+    }
+}
+
+async fn use_tool(
+    store: &Store,
+    state: &mut EngineState,
+    account: AccountId,
+    id: PlayerId,
+    h: &[u8],
+) -> ComfortResult<Arc<[u8]>> {
+    let word = |n: usize| u32::from_le_bytes(h[n..n + 4].try_into().unwrap());
+    let (tool, x, y) = (word(20), word(44), word(48));
+    let actor = state.players.get(&id).ok_or_else(storage_error)?;
+    let world = state
+        .worlds
+        .get(&actor.world_id)
+        .ok_or_else(storage_error)?;
+    let Some(tile) = world.get_tile(x, y) else {
+        return Ok(Arc::from([]));
+    };
+    if !building::within_reach(actor.body, x, y) {
+        return Ok(notice("Out of reach."));
+    }
+    let Some(item) = ItemId::new(tool.into()) else {
+        return Ok(Arc::from([]));
+    };
+    if actor.inventory.count_of(item) == 0 {
+        return Ok(notice("Item unavailable."));
+    }
+    if tool == 32 {
+        let label = match tile.fg_raw {
+            0 => "Air",
+            2 => "Dirt",
+            4 => "Lava",
+            6 => "EXIT",
+            8 => "Bedrock",
+            10 => "Rock",
+            _ => "Block",
+        };
+        return Ok(notice(&format!(
+            "{label} ({x}, {y}) | Background {}",
+            tile.bg_raw
+        )));
+    }
+    let mut next = actor.inventory.clone();
+    let mut replacement = match (tool, tile.fg_raw) {
+        (18, 2 | 10) => {
+            let block = ItemId::new(tile.fg_raw.into()).ok_or_else(storage_error)?;
+            if next.count_of(block) >= 200 || next.try_add(&state.items, block, 1).is_err() {
+                return Ok(notice("Inventory full."));
+            }
+            TileCell::AIR
+        }
+        (2 | 10, 0) => {
+            if state
+                .players
+                .values()
+                .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
+            {
+                return Ok(notice("Tile occupied."));
+            }
+            next.try_remove(item, 1)?;
+            TileCell::solid(item)
+        }
+        _ => return Ok(notice("Cannot edit this tile.")),
+    };
+    if tile.flags.0 & TileFlags::PROTECTED.0 != 0
+        || (x == world.width_tiles() / 2
+            && world
+                .get_tile(x, y + 1)
+                .is_some_and(|t| t.fg_raw == terrain::EXIT))
+    {
+        return Ok(notice("Protected tile."));
+    }
+    replacement.bg_raw = tile.bg_raw;
+    let mut update = [0u8; TILE_SIZE];
+    update[0] = 4;
+    update[4] = 5;
+    update[16] = 8;
+    update[48..52].copy_from_slice(&x.to_le_bytes());
+    update[52..56].copy_from_slice(&y.to_le_bytes());
+    update[60..62].copy_from_slice(&(replacement.fg_raw as u16).to_le_bytes());
+    update[62..64].copy_from_slice(&replacement.bg_raw.to_le_bytes());
+    let reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
+    store
+        .save_bag(account, snapshot(&next)?)
+        .await
+        .map_err(|_| storage_error())?;
+    state
+        .worlds
+        .get_mut(&actor.world_id)
+        .ok_or_else(storage_error)?
+        .set_tile(x, y, replacement)?;
+    state
+        .players
+        .get_mut(&id)
+        .ok_or_else(storage_error)?
+        .inventory = next;
+    Ok(reply.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejected_edits_and_failed_save_leave_world_and_inventory_unchanged() -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("TEST42")?;
+        let (x, y) = terrain::landing(state, &world)?.unwrap();
+        let id = state.spawn_player(SessionId::new(1).unwrap(), world.clone(), x, y)?;
+        player::equip(state, id)?;
+        let point = Checkpoint::capture(state, id).unwrap();
+        let (x, y) = (point.x, point.floor);
+        let account = AccountId::new(1).unwrap();
+        // A regular file cannot contain an inventory snapshot.
+        let unavailable = Store::Files(std::env::current_exe()?);
+        let request = |tool: u32, x: u32, y: u32| {
+            let mut h = [0u8; 56];
+            h[0] = 3;
+            for (offset, v) in [(20, tool), (44, x), (48, y)] {
+                h[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            h
+        };
+        let dirt = ItemId::new(2).unwrap();
+        state
+            .players
+            .get_mut(&id)
+            .unwrap()
+            .inventory
+            .try_add(&state.items, dirt, 1)?;
+        for h in [
+            request(18, x, y),
+            request(18, x, y - 1),
+            request(18, x + 8, y),
+            request(2, x, y - 2),
+            request(10, x + 1, y - 1),
+            request(18, u32::MAX, y),
+        ] {
+            let answer = use_tool(&unavailable, state, account, id, &h).await?;
+            assert!(!answer.starts_with(b"KLP3"));
+        }
+        for h in [request(18, x + 1, y), request(2, x + 1, y - 1)] {
+            assert!(use_tool(&unavailable, state, account, id, &h)
+                .await
+                .is_err());
+        }
+        assert_eq!(state.players[&id].inventory.count_of(dirt), 1);
+        let map = &state.worlds[&world];
+        assert_eq!(map.get_tile(x + 1, y).unwrap().fg_raw, 2);
+        assert_eq!(map.get_tile(x + 1, y - 1).unwrap().fg_raw, 0);
+        assert_eq!(map.get_tile(x, y - 1).unwrap().fg_raw, terrain::EXIT);
+        Ok(())
+    }
+}

@@ -22,6 +22,7 @@ createdb kelp_qa
 psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql
 KELP_PG_SOCKET="$tmp" python3 -B tools/listener_qa.py
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.player JOIN kelp.account USING (id)") == 2 ]]
+[[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT string_agg(item_id::text, ',' ORDER BY item_id) FROM kelp.inventory WHERE quantity=1") == '18,32' ]]
 createdb fresh
 psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql
 psql -Xq -v ON_ERROR_STOP=1 -d fresh <<'SQL'

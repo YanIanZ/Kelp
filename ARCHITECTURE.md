@@ -95,3 +95,16 @@ Movement checks both feet for lava. Manual and hazard respawn share
 Comfort teleportation. Explicit checkpoints store world name, column and
 floor by account via local file replacement or PostgreSQL migration 003.
 They do not persist world contents, general inventory or continuous movement.
+
+## Native tool edits
+
+The listener handles type 3 requests after Shield and session admission.
+It stages the next Comfort inventory, saves the supported stacks in one
+PostgreSQL statement or private file replacement, then applies the tile
+and inventory before processing another event. The actor receives a type 5
+tile update and type 9 inventory snapshot. Same-world peers receive only
+the tile. The isolated REEF workshop still uses its own item definition.
+
+Durability covers the account inventory only. A restart regenerates terrain,
+including harvested resources, and removes placed blocks. The inventory and
+world do not share a durable transaction. Keep this mode outside any economy.

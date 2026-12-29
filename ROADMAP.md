@@ -58,4 +58,5 @@ Persist terrain revisions and validate saved positions before restoring them.
 
 Check the EXIT label, activation, and respawn with a stock client.
 Verify starter tools, foot contact with lava and /checkpoint on a stock client.
-Persist general inventory and test checkpoint writes under storage contention.
+Extend inventory beyond four items. Commit terrain and inventory together,
+add ownership rules, and test storage under contention.

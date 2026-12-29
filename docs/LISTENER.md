@@ -35,7 +35,7 @@ Use synthetic accounts only. The socket trusts the OS account. Registration is s
 
 ## Runtime limits
 
-Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A four-second IPC timeout stops the runtime. The helper disconnects a receiving peer when its ENet send queues have 64 or more commands. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. QA covers protocols 228 and 230. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Native world and player actions are described below. Generated worlds are ephemeral. On disconnect or expiry the player and spatial entry are removed. No inventory or world save occurs. Stock client rendering, full gameplay and load validation remain open.
+Rust owns the Comfort engine, 64 slot bindings and the session vault. The host sends one ENet event at a time through bounded pipes and waits for a disconnect mask and optional reply. A four-second IPC timeout stops the runtime. The helper disconnects a receiving peer when its ENet send queues have 64 or more commands. Each peer has a maximum application packet size of 8196 bytes and a waiting-data threshold of 65536 bytes. QA covers protocols 228 and 230. The host accepts one movement per player per simulation step and returns the authoritative position to the same peer. Native world and player actions are described below. Generated worlds are ephemeral. On disconnect or expiry the player and spatial entry are removed. Inventory edits persist. World contents reset at restart. Stock client rendering, full gameplay and load validation remain open.
 
 For local Growtopia 5.63 compatibility checks, set `KELP_QA_PROTOCOL=230`.
 The default remains 228. Set `KELP_QA_PORT` to retain a loopback UDP port between
@@ -152,4 +152,13 @@ Type `/checkpoint` on safe ground and wait for “Checkpoint saved.”
 Each account has one return point across worlds. Entering the same named
 world after login rechecks that point. Standing on lava after an accepted
 movement triggers immediate respawn even during the manual cooldown.
-The starter inventory contains a fist and wrench. Tool actions are pending.
+The starter inventory contains a fist and wrench.
+
+## Tool use
+
+Select Fist and target Dirt or Rock within four tiles. One hit collects
+one block. Select the block and target empty space to place it. Wrench
+prints the tile name, coordinates and background in the console.
+Starter tools are granted on entry. Collected resources travel with
+the account across worlds and restarts, up to 200 of each.
+Use disposable test worlds. Anyone in the world can edit ordinary tiles.

@@ -194,3 +194,70 @@ impl Store {
         Ok(())
     }
 }
+
+// Only catalog entries supported by the live listener can be restored.
+// An empty record denotes a fresh account. Never discard unknown stacks.
+pub(super) type Bag = Vec<(u16, u16)>;
+
+impl Store {
+    pub(super) async fn bag(&self, id: AccountId) -> Result<Bag> {
+        let mut rows = Bag::new();
+        match self {
+            Self::Files(root)=>{
+                let root=root.clone();
+                if let Some(bytes)=tokio::task::spawn_blocking(move ||accounts::read_bag(&root,id)).await?? {
+                    if bytes.is_empty() || bytes.len()>16 || bytes.len()%4!=0 {return Err("invalid bag size".into())}
+                    for r in bytes.as_chunks::<4>().0 {
+                        rows.push((u16::from_le_bytes([r[0],r[1]]),u16::from_le_bytes([r[2],r[3]])));
+                    }
+                }
+            }
+            #[cfg(feature="postgres")]
+            Self::Postgres(db)=>{
+                for row in db.query("SELECT item_id,quantity FROM kelp.inventory WHERE owner_id=$1 ORDER BY item_id LIMIT 5",&[&i64::try_from(id.get())?]).await? {
+                    rows.push((row.get::<_,i32>(0).try_into()?,row.get::<_,i32>(1).try_into()?));
+                }
+            }
+        }
+        rows.sort_unstable();
+        if rows.windows(2).any(|w| w[0].0 == w[1].0)
+            || rows
+                .iter()
+                .any(|r| !matches!(r, (18 | 32, 1) | (2 | 10, 1..=200)))
+        {
+            return Err("unsupported inventory".into());
+        }
+        Ok(rows)
+    }
+
+    pub(super) async fn save_bag(&self, id: AccountId, bag: Bag) -> Result<()> {
+        match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                let bytes: Vec<_> = bag
+                    .into_iter()
+                    .flat_map(|(item, n)| [item, n])
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+                tokio::task::spawn_blocking(move || {
+                    accounts::replace_private(&root, id, "bag", &bytes)
+                })
+                .await??;
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => {
+                let (items, counts): (Vec<i32>, Vec<i32>) = bag
+                    .into_iter()
+                    .map(|(a, b)| (i32::from(a), i32::from(b)))
+                    .unzip();
+                db.execute("WITH removed AS (
+                    DELETE FROM kelp.inventory WHERE owner_id=$1 AND item_id IN (2,10,18,32) AND NOT(item_id=ANY($2::int[]))
+                ) INSERT INTO kelp.inventory(owner_id,item_id,quantity)
+                SELECT $1,item,qty FROM unnest($2::int[],$3::int[]) AS s(item,qty)
+                ON CONFLICT(owner_id,item_id) DO UPDATE SET quantity=EXCLUDED.quantity",
+                    &[&i64::try_from(id.get())?,&items,&counts]).await?;
+            }
+        }
+        Ok(())
+    }
+}

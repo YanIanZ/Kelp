@@ -92,3 +92,13 @@ checks world identity, solid support, lava, clearance and occupancy.
 A regenerated world with the same name can reuse a valid point.
 The event loop awaits storage before confirming a save. Slow storage can
 delay other players and must be tested before capacity increases.
+
+## Tool authorization
+
+One in-world writer per account per runtime. Tool requests use the admitted
+player, owned item, server position and current tile. A per-slot cooldown
+limits use to six actions per simulation second or less. The listener
+rejects placement on players and protects the entrance and its headroom.
+Only Dirt, Rock, Fist and Wrench are supported in the native inventory.
+Duplicate or unknown persisted stacks fail entry. File and PostgreSQL
+storage are serialized through the event loop and require latency testing.
