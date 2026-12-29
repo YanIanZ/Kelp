@@ -54,10 +54,10 @@ Rows F1 to F4 of the checklist cover the look of the lines and panels.
 
 | # | Do | Expect |
 |---|---|---|
-| S1 | `python3 tools/check_sandbox.py` as the user of Kelp | Passes |
+| S1 | `python3 tools/check_sandbox.py` as the user of Kelp. CI does it elsewhere | Passes |
 | S2 | `python3 tools/crash_qa.py SERVER TRANSPORT` | Passes |
-| S3 | `python3 tools/soak.py SERVER TRANSPORT 480` | Ends without an error, memory levels off |
-| S4 | A stock client through WireGuard, see [deployment](../../DEPLOYMENT.md#network) | Login, menu, world, movement |
+| S3 | `python3 tools/soak.py SERVER TRANSPORT 480` with nothing else running | No error, memory levels off, the log is compacted, `over_50_ms` is 0. If not, compare `step_us` and `commit_us` of that minute |
+| S4 | A stock client of an invited player through WireGuard, see [deployment](../../DEPLOYMENT.md#network) | Login, menu, world, movement |
 | S5 | The same client without the tunnel | No connection |
 | S6 | Restore a backup into an empty directory and start | Same worlds and balances |
 

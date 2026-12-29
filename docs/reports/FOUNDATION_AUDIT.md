@@ -1,12 +1,13 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-30, branch `feature/toolkit-next` after ad00315, including uncommitted work.
-This is a **self-review** by the author. The independent review is part of 0.9.1.
+2026-12-30, branch `feature/toolkit-next` after 4a52c0f.
+This is a **self-review**. The independent review is part of 0.9.1.
 
 ## Verdict
 
-**0.9.0 is not complete.** The engineering in Kelp is done as far as it is known. What is
-left are results and decisions, see [below](#before-090).
+**The engineering in Kelp is complete as far as it is known. 0.9.0 is not declared yet**,
+because one condition is outside, see [below](#before-090). Nobody but the author has
+reviewed any of this. The automatic reviews of the pull requests never ran.
 
 ## One implementation for each responsibility
 
@@ -51,12 +52,10 @@ manager can start it again.
 What is left: the helper can send UDP messages to any address, because that is its work.
 With a tunnel they only leave through it. Otherwise a firewall can limit that. `hidepid` for `/proc` must allow Kelp to see its own child.
 
-`tools/check_sandbox.py` passes in CI on x86-64 and ARM64. It covers starting, the port,
-pipes, lost rights, 26 things that must end the process, inherited descriptors and the
-memory limit. `tools/crash_qa.py` covers a flood, a killed helper, a killed server, SIGTERM
-and an unconfined helper. That one, all Rust tests and the scripts with real clients ran on
-Linux 6.12 on ARM64 in Docker. CI cannot run them, because the ENet sources are not in this
-repository. **The complete server has not run on x86-64 yet.**
+CI runs on x86-64 and ARM64 with Linux 7.0: the sandbox with 26 things that must end the
+process, then the complete server with the real helper and real UDP clients. That covers
+start, login, creating and entering worlds, movement, rights, storage, bans, floods, killed
+processes, SIGTERM, recovery, and two machines with WireGuard between them.
 
 ## What the simulation still does itself
 
@@ -64,7 +63,7 @@ repository. **The complete server has not run on x86-64 yet.**
 |---|---|---|
 | Auctions, offers, trades | Waits for the disk | Frozen and off by default |
 | Copying the economy every 64 commits | 3.7 ms with 50,000 receipts, grows with them | Archive before about 700,000, by calculation |
-| Everything for one event, with real clients | At most 3.9 ms in debug builds with up to three clients | Says nothing about many players |
+| Everything for one event, with real clients | p99 0.2 to 0.4 ms with three players | Says nothing about many players. 11 events of 584,244 took over 50 ms on a busy machine, [not explained](REVIEW_0_1.md#long-run) |
 
 ## Technical debt and experimental paths
 
@@ -76,13 +75,26 @@ repository. **The complete server has not run on x86-64 yet.**
 - 64 connections are fixed in the server and the helper.
 - Remembered logins last 15 minutes, like browser logins.
 
+## Milestones
+
+| Version | Engineering | Left for 0.9.1 |
+|---|---|---|
+| 0.1, 0.2 | Audit, one implementation of each part, builds from public sources, CI on Linux | |
+| 0.3 | Transport with loss, handoff, limits by address | Stock client |
+| 0.4 | Logins, logout, bans, confined helper, tunnel | Independent review |
+| 0.5 | One ledger, crashes at every write, PostgreSQL, going back | Recovery on the target system |
+| 0.6 | Worlds created beside the simulation, owned, stored | Look of the terrain |
+| 0.7 | Four items, purchases, building, what others see | Stock client. Flying is not detected |
+| 0.8 | Nothing waits for the disk except the frozen market. Measurements | Hours with more players, a remote database |
+
 ## Before 0.9.0
 
-1. The long run, see [results](REVIEW_0_1.md#long-run).
-2. The late logout in Nemo, see the [contract](NEMO_REQUESTS.md).
-3. The complete server on x86-64 Linux, on the machine that will be used or another one.
-4. The owner accepts that players on other machines need WireGuard, or decides on another
-   way. This decides what kind of server Kelp can be.
-5. Pull requests #2, #3 and #4. #4 contains the other two.
+1. Nemo's part of the late logout has to be committed. With its unfinished work of
+   2026-12-30 all [five cases](NEMO_REQUESTS.md#acceptance) passed.
+
+Done since the last version of this audit: connections from other machines, the complete
+server on x86-64, the long run ([one open question](REVIEW_0_1.md#long-run)), and the
+decision that invited players use WireGuard. It is not a decision about public players, see
+[public connections](../engineering/PUBLIC_CONNECTIVITY.md).
 
 The checks for 0.9.1 are collected in the [qualification package](../qa/QUALIFICATION_0_9_1.md).

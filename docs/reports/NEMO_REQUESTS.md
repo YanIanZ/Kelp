@@ -37,8 +37,8 @@ Version 1 of the control protocol is unchanged.
 | N5 | Refresh after 16 minutes | Login form |
 | N6 | `tests/kelp_qa.py` of `Nemo-delivery` | Passes. It stops with 429 at the moment |
 
-Kelp's half of N1 to N5 is tested by `logins_and_logouts_end_exactly_what_they_should` and
-`listener::browsers`. If Nemo is down, players in the game go on.
+`tools/nemo_accept_qa.py KELP TRANSPORT NEMO --late` runs N1 to N5 with real HTTPS and UDP
+and waits the 16 minutes. If Nemo is down, players in the game go on.
 
 ## Checked together
 
@@ -46,3 +46,4 @@ Kelp's half of N1 to N5 is tested by `logins_and_logouts_end_exactly_what_they_s
 |---|---|
 | `Nemo-delivery` c976c2e, `tests/native_logout.py` with `qa-native-refresh` | Passed |
 | `Nemo` 434f8aa, `tests/kelp_qa.py` with protocols 228 and 230, and with `--handoff` | Passed |
+| Unfinished work on `Nemo-delivery` after c976c2e, a copy from 30 December, 02:50 | N1 to N5 passed. To be repeated once it is committed |

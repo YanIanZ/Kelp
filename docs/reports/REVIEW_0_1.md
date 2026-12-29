@@ -167,4 +167,36 @@ for the size of the log.
 
 ## Long run
 
-In progress when this was written. No results yet.
+29 and 30 December 2026, Apple M2, release build of 56195db, file log, `tools/soak.py` with
+**three** players on one machine for 120 minutes. This is about leaks and sessions, not
+about how many players a server can hold.
+
+| | |
+|---|---|
+| Work | 11,242 edits, 281 changes of world, 93 logins, 584,244 events |
+| Sessions | One player was connected for all 120 minutes |
+| Errors, disconnects, refused commands | None |
+| Memory at rest | 7.2 to 8.7 MiB, about 0.5 MiB more in the second hour |
+| Memory at most | 27 MiB, for a few seconds after a login. Hashing a password takes 19 MiB |
+| Processor | 60 seconds, 0.8% of one core |
+| Ledger file | 13.6 MiB at the end, about 6.8 MiB an hour. It is compacted from 16 MiB, which was not reached |
+| After the end | Restart in 0.08 seconds, everything adds up, last edit there |
+
+**11 events took longer than 50 ms, the slowest 182 ms.** Docker, builds and test suites ran
+on the same machine during that time. That may be the cause, but it was not proven. Two
+later runs of 7.5 and 2.5 minutes with 51,332 events had none above 5.1 ms. This build did
+not measure steps and storage yet, so nothing tells where the time went.
+
+That build had no percentiles. With `KELP_METRICS=1`, now, microseconds:
+
+| Machine, 3 players | Step p50 / p95 / p99 / most | Commit p50 / p95 / p99 / most |
+|---|--:|--:|
+| Apple M2, 7.5 minutes | 13 / 39 / 63 / 1,962 | 3,583 / 5,119 / 7,167 / 11,251 |
+| GitHub x86-64, 2 minutes, debug build | 31 / 79 / 95 / 143 | 639 / 57,343 / 210,289 / 210,289 |
+| GitHub ARM64, 2 minutes, debug build | 23 / 55 / 79 / 94 | 895 / 1,023 / 1,279 / 30,152 |
+
+A commit of 210 ms on a slow disk left every step under 0.15 ms. At most 4 changes were in
+one batch and one request was pending. Percentiles are at most a quarter too high.
+
+What the tool does not do: many players, movement, purchases, a remote database, network
+faults. Compaction took 45 ms for 17 MB in an earlier measurement, beside the simulation.
