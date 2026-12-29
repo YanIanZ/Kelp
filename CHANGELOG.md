@@ -1,4 +1,43 @@
-# Unreleased 0.1.0-dev
+# Changelog
+
+Kelp follows [semantic versioning](https://semver.org). Nothing has been released yet.
+
+## 0.9.0-dev (unreleased)
+
+The foundation of versions 0.1 to 0.8, which were not released separately. The
+[development log](#development-log) below has every step.
+
+### Added
+
+- Accounts with single-use tickets, sessions, account-wide logout and bans.
+- Generated worlds with owners, roles, rights and an audit log.
+- One ledger for credits, bags and worlds, in files or PostgreSQL.
+- Kelp Supply, a store for test credits with daily deals and receipts.
+- Connections from other machines through WireGuard on Linux.
+- Gameplay toolkit with procedural generation, dialogs, commands and an economy.
+- Tests with real UDP clients, lost packets, killed processes, and unit tests in which
+  storage fails at every write.
+
+### Changed
+
+- Storage, terrain, dialogs and world rights have one implementation without switches.
+- Changes are written beside the simulation, and players see them once they are stored.
+- The network helper must be confined, on Linux and macOS.
+- Comfort is pinned at 1c00bbb.
+- The version is 0.9.0-dev instead of 0.1.0-dev. Behavior and stored data are unchanged.
+- Reorganized the README, roadmap, changelog, architecture and testing guide.
+
+### Upgrading
+
+- Build the server and the network helper from the same revision.
+- Back up the whole account directory, or run `pg_dump`, before starting a new build.
+- Every account starts with 100 test credits. Bags of earlier builds are kept but not used.
+- Going back is described in [persistence](docs/engineering/PERSISTENCE_STATUS.md#versions-and-rollback).
+
+## Development log
+
+Entries in the order they were written, oldest first. Later entries can replace earlier ones.
+
 Added Comfort lifecycle, single-frame movement replay, migration inventory and read-only snapshot checks. No data format changes or live migration.
 
 Added offline ENet loopback and event decoding, process-local Comfort authentication, snapshot v1 staging and recovery, account reconciliation, concurrent ledger tests and paired coordinate benchmarks. No live protocol switch or production migration.
@@ -33,58 +72,58 @@ sessions and 48 paced ENet clients, including the failed 48-client burst.
 Made the first position update reliable for each observer after world entry.
 Added a dropped-datagram regression for the spawn, movement and removal sequence.
 
-## World selection QA
+### World selection QA
 
 Send verified GrowID before every world menu. Add opt-in synthetic ENet handoff and reject replay, expiration and revocation.
 
-## Item delivery and GrowID
+### Item delivery and GrowID
 
 Added optional versioned Nemo CDN routing alongside ENet item refresh.
 New GrowIDs retain their registered capitalization across login and resume.
 Apply migration 002 to Kelp PostgreSQL v1 before starting this build.
 
-## Internal Comfort QA
+### Internal Comfort QA
 
 Pinned Comfort security/1.4-internal at c63b015. Package metadata still reports 1.2.0-rc.1.
 
-## World directory
+### World directory
 
 Fixed the misplaced player count in world selection. Added filter buttons, ranked active worlds, green owned listings and creation with ASCII alphanumeric names.
 
-## Native world generation
+### Native world generation
 
 Added repeatable rolling terrain, layered stone, soil and caves. Players
 spawn separately near the center and use the current terrain on re-entry.
 
 Internal QA advanced to Comfort security/1.4-internal revision 418e75e.
 
-## Entrance and respawn
+### Entrance and respawn
 
 Added a main exit on a bedrock pedestal, a population notice after spawn,
 and rate-limited respawn with reliable same-world position updates.
 
-## Player checkpoints and starter inventory
+### Player checkpoints and starter inventory
 
 Added /checkpoint, same-world restore, lava respawn and starter fist and
 wrench snapshots. PostgreSQL listeners require migration 003 after 002.
 
-## Native building QA
+### Native building QA
 
 Fist harvests Dirt and Rock. Wrench inspects nearby tiles. Placement
 consumes inventory, preserves backgrounds and updates same-world observers.
 Supported stacks persist across world changes and listener restarts.
 
-## Kelp Supply
+### Kelp Supply
 
 Added native Store actions, Dirt and Rock packs, a one-time 100-credit QA
 allowance and replay rejection. Apply PostgreSQL migration 004 before launch.
 
-## Dialog studio
+### Dialog studio
 
 Added personal in-game panel editing, preview, reset and persisted themes.
 Wrench inspection now opens a themed dialog. Apply migration 005.
 
-## Kelp Supply tabs
+### Kelp Supply tabs
 
 Added Featured with daily WIB rotation, discounted Blocks, mixed Bundles,
 History and themed `/receipts`. Migration 006 adds bounded purchase history.

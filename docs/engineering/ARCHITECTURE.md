@@ -5,8 +5,8 @@ Developer toolkit inside the `kelp-server` crate. For the running QA server see
 
 ## Status in one sentence
 
-The toolkit is complete enough to build and test gameplay offline. The live QA
-listener uses it only on opt-in paths for dialogs, terrain and storage.
+The toolkit is complete enough to build and test gameplay offline. The listener uses it
+for dialogs, terrain, storage and world rights.
 
 ## Layers
 

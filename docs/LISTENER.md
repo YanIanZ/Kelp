@@ -102,7 +102,7 @@ Home groups active destinations, green owned worlds and empty destinations.
 The category button opens Home, Popular Now, My Worlds and All Worlds.
 Counts are snapshots of spawned players, refreshed on each menu request.
 Ties sort alphabetically. Empty destinations are omitted from Popular Now.
-Ownership and world contents expire when the listener stops.
+Ownership and world contents are stored and survive a restart.
 
 ## Native QA observers
 
@@ -156,8 +156,8 @@ background 14. Only numeric references are generated.
 Entry searches outward from the center for an unoccupied supported body.
 A full or obstructed surface returns OnFailedToEnterWorld. The native
 30-pixel avatar and Comfort's 1.8-tile body share a foot position.
-Re-entry keeps current tiles but chooses a new safe landing. No saved
-position is loaded. Restart regenerates the base terrain and loses edits.
+Re-entry keeps current tiles but chooses a new safe landing. Edits are stored and
+survive a restart.
 
 ## Main exit and respawn
 
@@ -184,7 +184,7 @@ one block. Select the block and target empty space to place it. Wrench
 shows the tile name, coordinates and background in a themed dialog.
 Starter tools are granted on entry. Collected resources travel with
 the account across worlds and restarts, up to 200 of each.
-Use disposable test worlds. Anyone in the world can edit ordinary tiles.
+Use disposable test worlds. In a world with an owner, visitors need a role to build.
 
 ## Kelp Supply
 

@@ -1,48 +1,60 @@
 # Roadmap
 
-Current version: **0.1.0-dev**. Owner's schedule of 2026-12-29. Versions up to 0.9.0
-build the foundation. Checks that need a person or a stock client are collected in
-0.9.1 and do not hold up the versions before it. No version is published or tagged
-without the owner.
+Current version: **0.9.0-dev**, in development toward 0.9.0-beta.
 
-| Version | Content | Gates below | Engineering | Qualification |
-|---|---|---|---|---|
-| 0.1.0-dev | Audit and known defects | M0 | Done, see the [audit](docs/reports/FOUNDATION_AUDIT.md#milestones) | 0.9.1 |
-| 0.2.0-alpha | Core architecture, reliable builds | M0 | Done, CI builds and runs the server | 0.9.1 |
-| 0.3.0-alpha | Networking, connection lifecycle | M1 | Done | 0.9.1 |
-| 0.4.0-alpha | Authentication, authorization, security | M2, M8, M9 | Done | 0.9.1 |
-| 0.5.0-alpha | Storage, persistence, recovery | M3, M6 | Done | 0.9.1 |
-| 0.6.0-alpha | Worlds and generation | M4 | Done | 0.9.1 |
-| 0.7.0-alpha | Core gameplay, state synchronization | M5, M7 | Done | 0.9.1 |
-| 0.8.0-alpha | Performance, efficiency, reliability | M10 | Done | 0.9.1 |
-| 0.9.0-beta | Foundation complete, integration freeze | All of the above | Waits for [one condition](docs/reports/FOUNDATION_AUDIT.md#before-090) | 0.9.1 |
-| 0.9.1-beta | Testing and qualification | See below | Not started | |
-| 0.9.x | Fixes and stabilization | | | |
-| 1.0.0 | First stable release | M11 | | |
+Versions up to 0.9.0 build the foundation. Checks that need a person or a stock client are
+collected in 0.9.1 and do not hold up the versions before it. No version is published or
+tagged without the owner.
 
-"Engineering" means built and covered by automated tests. It never means that a stock
-client or an independent reviewer has confirmed anything.
+## Versions
+
+| Version | Content | Gates | Engineering |
+| --- | --- | --- | --- |
+| 0.1 | Audit and known defects | M0 | Done |
+| 0.2 | Core architecture, reliable builds | M0 | Done |
+| 0.3 | Networking, connection lifecycle | M1 | Done |
+| 0.4 | Authentication, authorization, security | M2, M8, M9 | Done |
+| 0.5 | Storage, persistence, recovery | M3, M6 | Done |
+| 0.6 | Worlds and generation | M4 | Done |
+| 0.7 | Core gameplay, state synchronization | M5, M7 | Done |
+| 0.8 | Performance, efficiency, reliability | M10 | Done |
+| **0.9.0-beta** | **Foundation complete, integration freeze** | All of the above | **In development, waits for [one condition](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
+| 0.9.1-beta | Testing and qualification | All of the above | Not started |
+| 0.9.x | Fixes and stabilization | | |
+| 1.0.0 | First stable release | M11 | |
+
+"Done" means built and covered by automated tests. It never means that a stock client or
+an independent reviewer has confirmed anything. Versions 0.1 to 0.8 were steps of
+development and were not released. Details are in the
+[audit](docs/reports/FOUNDATION_AUDIT.md#milestones).
 
 ## Collected for 0.9.1
 
-- The [manual client checklist](docs/qa/MANUAL_CLIENT_CHECKLIST.md), all sections, and
-  every "stock client" item further down in this file.
-- Look of terrain and dialogs, full play-through.
+The [qualification package](docs/qa/QUALIFICATION_0_9_1.md) gives the order of the work.
+
+- The [manual client checklist](docs/qa/MANUAL_CLIENT_CHECKLIST.md) and a full play-through:
+  - Login panel, account name and item download, also with an empty cache and after a cold
+    restart
+  - World menu, with its buttons, colors and counts
+  - Look of terrain, foot position, slopes, jumps and movement of other players
+  - EXIT, respawn, lava, `/checkpoint` and starter tools
+  - Store, dialog studio and Wrench colors
 - Kelp, Comfort and Nemo together.
-- Independent security review. All reviews so far were made by the author.
+- Independent security review, including the sandbox of the network helper. All reviews so
+  far were made by the author.
 - Storage recovery on the target system, long runs, realistic multiplayer load.
 - Steps toward 5,000 active sessions. Idle connections do not count as active. 20,000
   remains a research goal.
 
 ## Frozen until the foundation is complete
 
-Market, auctions, trades, groups, mail, quests, events, monetization, further
-currencies and other optional content. Existing code and its tests stay.
-`KELP_QA_MARKET` stays off by default.
+Market, auctions, trades, groups, mail, quests, events, monetization, further currencies
+and other optional content. Existing code and its tests stay. `KELP_QA_MARKET` stays off by
+default.
 
-# Release gates
+## Release gates
 
-PR #1 established offline migration discovery. PR #2 extends it with private UDP and fresh local account QA. Review PR #2 before starting another milestone PR. All production gates below remain open.
+All gates are open until 0.9.1 has produced the evidence.
 
 | Milestone | Required evidence |
 |---|---|
@@ -58,61 +70,3 @@ PR #1 established offline migration discovery. PR #2 extends it with private UDP
 | M9 Infrastructure | TLS and HTTP controls, private administration and upstream origin filtering tested. |
 | M10 Performance | Comparable measurements for verified active populations from 100 through 20,000. |
 | M11 Release | Full validation, recovery, security review, operating docs and owner approval before release. |
-
-## Reconciliation for 0.2.0-alpha
-
-Main 3645949 → PR #2 2cc2e3b → PR #3 ffcd159 → local observer work d98f538.
-Both PR heads had successful CI. Local work requires separate validation.
-Comfort 1792ba9 passed the Rust, native and Nemo regression suites.
-Local coverage includes REEF isolation, macOS sandbox rejection, protected
-Nemo v1 logout, PostgreSQL login, ledger retries and backup recovery.
-
-Remaining alpha gates include persistent world and inventory integration,
-gameplay wire synchronization, independent sandbox review, production abuse
-limits, real-client transition recovery, and capacity evidence with actual
-ENet clients. A 500-session in-process run exceeded the 50 ms tick budget.
-Keep higher tiers experimental.
-
-## World selection QA
-
-Verify the stock 5.63 login panel at world selection and after a cold restart using a disposable profile. WebKit restart and synthetic ENet handoff cover separate parts of this gate.
-
-## Catalog acceptance
-
-Verify that a stock client with a fresh cache requests the advertised
-catalog from Nemo and reaches the world menu. Confirm mixed-case GrowID
-after a cold restart. Repeat after changing the catalog checksum.
-
-## Internal Comfort QA
-
-Before public CI or release, verify availability of the pinned Comfort revision from an approved source. Repeat regression tests if the revision changes.
-
-## World directory
-
-Verify category actions, colors and count formatting on the stock client. Persist ownership together with world contents before making permanent claims available.
-
-## Player and terrain acceptance
-
-Check foot alignment, slopes, jumping and remote movement on stock clients.
-Persist terrain revisions and validate saved positions before restoring them.
-
-## Entrance and player follow-up
-
-Check the EXIT label, activation, and respawn with a stock client.
-Verify starter tools, foot contact with lava and /checkpoint on a stock client.
-Extend inventory beyond four items. Commit terrain and inventory together,
-add ownership rules, and test storage under contention.
-
-## Kelp Supply follow-up
-
-Verify native Store layout and confirmation on a dedicated client. Keep
-credits in QA pending persistent terrain, auditable transaction IDs and
-a reviewed Comfort ledger integration for any transferable economy.
-
-Validate the dialog studio, preview and Wrench colors on stock clients.
-
-## Developer toolkit
-
-Verdict on 2026-12-29: [FOUNDATION_PARTIAL](docs/reports/FOUNDATION_READINESS.md).
-Connect the listener in the order given in the
-[progress file](docs/engineering/FOUNDATION_PROGRESS.md) before adding content.
