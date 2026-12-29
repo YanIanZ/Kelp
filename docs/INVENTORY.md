@@ -10,36 +10,36 @@ Session state is associated with a peer via server/core/session_slot. World chec
 
 ## Preservation decisions
 
-All rows are open. Direct means preserve behavior and fixtures subject to source rights. Refactor means preserve semantics while moving ownership to the new runtime. Rewrite applies to the named boundary only. No removal is approved. The checks are required evidence, not reported passes.
+Verified requires end-to-end evidence. Partial indicates limited code coverage. Not migrated means no replacement established. Deprecated requires an approved removal. No row is verified or deprecated. Direct means preserve behavior and fixtures subject to source rights. Refactor means preserve semantics while moving ownership to the new runtime. Rewrite applies to the named boundary only. No removal is approved. The checks are required evidence, not reported passes.
 
-| Feature | Source | Decision and acceptance check |
-|---|---|---|
-| HTTPS, discovery, cache, DoH, landing | outer rust/src/http, core | Refactor service startup. Compare status, headers, cache invalidation and discovery payloads. |
-| TLS, request filters, proxy trust | outer rust/src/security | Rewrite policy configuration. Reject untrusted forwarding headers and test request budgets. |
-| Catalog and offline tools | outer rust/src/scrape, data/catalog, net/capture_tools | Refactor as isolated tools with sanitized offline inputs. Verify deterministic export and secret exclusion. |
-| UDP, ENet, relay, framing | net/enet, proto, relay, proxy_udp | Refactor ownership. Compare encoded frames, channel order, reconnect and malformed lengths. |
-| Session admission, guest, account, rename | game/login, growid_rename, db/password, server/systems/guest | Refactor. Test rejected credentials, duplicate login, stale peer handles and rename recovery. |
-| Flood controls and anti-cheat | net/udp_guard, login_monitor, server/systems/anticheat, shield | Refactor. Verify movement tolerance, rate recovery, replay handling and false positives. |
-| Profiles, inventory, clothing and effects | game/player, playmods, wardrobe, server/items | Direct rules. Compare stack caps, equipment slots, effect expiry, consumables and relog. |
-| Movement, presence and synchronization | server.rs join_world, send_full_map, broadcast_world, server/player | Refactor. Compare two-client joins, movement, leave, reconnect and visibility. |
-| World generation, maps, unload and recovery | world/world, carnival_gen, server.rs unload_idle_worlds | Refactor lifecycle. Compare tile extras, drops, transient tiles and dirty unload after failed writes. |
-| Access, locks, doors, VIP and portals | server/blocks/locks, block_doors_ports, vip_presence | Direct rules. Test owner, guest, revoked access and denied destination. |
-| Place, break, farm, harvest, machines | server/blocks/edit_tile, tile_yield, block_machines, world/world_machines | Direct rules. Compare elapsed growth, yields, recipe costs and repeated requests. |
-| Drop, trash, pickup and NPCs | server.rs handle_drop_trash, handle_npc_interact, server/leftovers | Refactor state changes. Race two collectors and reject stale interaction IDs. |
-| Item format and update frames | items/dat, loader, writer, update_frame | Direct codecs. Compare round trips, truncated records and client update behavior. |
-| Trades and recovery | server/economy/trade, trade_ledger | Refactor persistence. Repeat crash_between_saves_is_replayed_once and two_players_trade_items with fixtures present. |
-| Lock denominations, bank, gems | world/world_lock_bank, server/economy/econ_bank, gem_gift | Refactor. Reconcile WL, DL, BGL and gems separately across failed transfers, overflow and restart. |
-| Store, auctions, vending, supporter | server/economy, server/blocks/block_vending | Refactor checkout. Verify stock, prices, refund behavior, duplicate receipts and contention. |
-| Friends, guild, mail and mentoring | server/player/social, guilds, server/systems/mailbox, mentorship | Direct rules. Check blocked users, role changes, delivery deduplication and persisted membership. |
-| Commands, moderation, staff, console, panel | server/admin, game/panel_control_full, net/console_input | Rewrite authorization boundary. Test every entry point with revoked roles, audit side effects and secrets. |
-| Dialogs, onboarding, themes, sidebar | game/dialog, server/dialogs, server/systems | Refactor dispatch. Compare response routing and reject stale or forged dialog state. |
-| Lua callbacks, hosts, recipes | game/lua_events, scripting, server/blocks/block_lua_recipes | Refactor lifecycle. Verify ordering, callback errors, resource limits and host permissions. |
-| Seasonal activities, challenges and rankings | server/activity | Direct rules. Replay event boundaries, monthly resets, reward claims and carnival cleanup. |
-| Fishing, surgery, pets, combat, dungeons | server/activity, server/dungeon, server/systems | Direct rules. Compare seeded rounds, disconnect recovery and unique reward issuance. |
-| Quests, achievements and custom features | server/systems, data/questlines, data/role_ids | Direct rules. Verify progress, title unlocks, reward idempotency and restart. |
-| Voice, panel events and integrations | server/systems/voice_bridge, scripting/lua_panel_events, net/pipe_service | Refactor adapters. Test unavailable peers, authorization and bounded queues. |
-| Account storage and caching | db/store, postgres, pg_handle, redis_handle | Refactor repositories. Verify backend parity and restore. redis_handle contains MockRedis. Require evidence of a real driver before enabling Redis. |
-| Diagnostics, host setup and shutdown | util, net/firewall, capture, main.rs | Refactor. Check opt-in privileged operations, redaction, flush failure and clean shutdown. |
+| Feature | Source | Decision and acceptance check | Status |
+|---|---|---| --- |
+| HTTPS, discovery, cache, DoH, landing | outer rust/src/http, core | Refactor service startup. Compare status, headers, cache invalidation and discovery payloads. | not migrated |
+| TLS, request filters, proxy trust | outer rust/src/security | Rewrite policy configuration. Reject untrusted forwarding headers and test request budgets. | not migrated |
+| Catalog and offline tools | outer rust/src/scrape, data/catalog, net/capture_tools | Refactor as isolated tools with sanitized offline inputs. Verify deterministic export and secret exclusion. | not migrated |
+| UDP, ENet, relay, framing | net/enet, proto, relay, proxy_udp | Refactor ownership. Compare encoded frames, channel order, reconnect and malformed lengths. | partial (directional capture checks and loss recovery) |
+| Session admission, guest, account, rename | game/login, growid_rename, db/password, server/systems/guest | Refactor. Test rejected credentials, duplicate login, stale peer handles and rename recovery. | partial (local registration, persistent credentials and ticket revocation) |
+| Flood controls and anti-cheat | net/udp_guard, login_monitor, server/systems/anticheat, shield | Refactor. Verify movement tolerance, rate recovery, replay handling and false positives. | not migrated |
+| Profiles, inventory, clothing and effects | game/player, playmods, wardrobe, server/items | Direct rules. Compare stack caps, equipment slots, effect expiry, consumables and relog. | not migrated |
+| Movement, presence and synchronization | server.rs join_world, send_full_map, broadcast_world, server/player | Refactor. Compare two-client joins, movement, leave, reconnect and visibility. | partial (persistent listener with authenticated movement and spatial cleanup for one session) |
+| World generation, maps, unload and recovery | world/world, carnival_gen, server.rs unload_idle_worlds | Refactor lifecycle. Compare tile extras, drops, transient tiles and dirty unload after failed writes. | partial (offline world snapshot tools only) |
+| Access, locks, doors, VIP and portals | server/blocks/locks, block_doors_ports, vip_presence | Direct rules. Test owner, guest, revoked access and denied destination. | not migrated |
+| Place, break, farm, harvest, machines | server/blocks/edit_tile, tile_yield, block_machines, world/world_machines | Direct rules. Compare elapsed growth, yields, recipe costs and repeated requests. | not migrated |
+| Drop, trash, pickup and NPCs | server.rs handle_drop_trash, handle_npc_interact, server/leftovers | Refactor state changes. Race two collectors and reject stale interaction IDs. | not migrated |
+| Item format and update frames | items/dat, loader, writer, update_frame | Direct codecs. Compare round trips, truncated records and client update behavior. | not migrated |
+| Trades and recovery | server/economy/trade, trade_ledger | Refactor persistence. Repeat crash_between_saves_is_replayed_once and two_players_trade_items with fixtures present. | not migrated |
+| Lock denominations, bank, gems | world/world_lock_bank, server/economy/econ_bank, gem_gift | Refactor. Reconcile WL, DL, BGL and gems separately across failed transfers, overflow and restart. | not migrated |
+| Store, auctions, vending, supporter | server/economy, server/blocks/block_vending | Refactor checkout. Verify stock, prices, refund behavior, duplicate receipts and contention. | not migrated |
+| Friends, guild, mail and mentoring | server/player/social, guilds, server/systems/mailbox, mentorship | Direct rules. Check blocked users, role changes, delivery deduplication and persisted membership. | not migrated |
+| Commands, moderation, staff, console, panel | server/admin, game/panel_control_full, net/console_input | Rewrite authorization boundary. Test every entry point with revoked roles, audit side effects and secrets. | not migrated |
+| Dialogs, onboarding, themes, sidebar | game/dialog, server/dialogs, server/systems | Refactor dispatch. Compare response routing and reject stale or forged dialog state. | not migrated |
+| Lua callbacks, hosts, recipes | game/lua_events, scripting, server/blocks/block_lua_recipes | Refactor lifecycle. Verify ordering, callback errors, resource limits and host permissions. | not migrated |
+| Seasonal activities, challenges and rankings | server/activity | Direct rules. Replay event boundaries, monthly resets, reward claims and carnival cleanup. | not migrated |
+| Fishing, surgery, pets, combat, dungeons | server/activity, server/dungeon, server/systems | Direct rules. Compare seeded rounds, disconnect recovery and unique reward issuance. | not migrated |
+| Quests, achievements and custom features | server/systems, data/questlines, data/role_ids | Direct rules. Verify progress, title unlocks, reward idempotency and restart. | not migrated |
+| Voice, panel events and integrations | server/systems/voice_bridge, scripting/lua_panel_events, net/pipe_service | Refactor adapters. Test unavailable peers, authorization and bounded queues. | not migrated |
+| Account storage and caching | db/store, postgres, pg_handle, redis_handle | Refactor repositories. Verify backend parity and restore. redis_handle contains MockRedis. Require evidence of a real driver before enabling Redis. | partial (offline SQLite snapshot tools only) |
+| Diagnostics, host setup and shutdown | util, net/firewall, capture, main.rs | Refactor. Check opt-in privileged operations, redaction, flush failure and clean shutdown. | not migrated |
 
 ## Source index
 

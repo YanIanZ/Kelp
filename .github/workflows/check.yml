@@ -1,5 +1,9 @@
 name: validation
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main, 'v[0-9]*']
 permissions:
   contents: read
 jobs:
@@ -10,5 +14,39 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: python3 -B tools/test_verify_snapshot.py
+      - run: python3 -B -m unittest discover -s tools
+  # The complete server with real UDP clients. The sandbox needs a real kernel, so both
+  # processors that are supported.
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: uname -srm
+      - run: python3 -B tools/check_sandbox.py
+      - run: bash tools/fetch_enet.sh
+      - run: cargo build --locked
+      - run: bash tools/build_transport.sh target/enet target/transport
+      - name: Login, worlds, movement, storage and restart
+        run: python3 -B tools/listener_qa.py
+      - name: Several players, rights, bans and crashes
+        run: python3 -B tools/world_qa.py
+      - name: Flood, killed processes and SIGTERM
+        run: python3 -B tools/crash_qa.py target/debug/kelp-server target/transport
+      - name: Two machines with WireGuard between them
+        run: |
+          sudo apt-get install -y -qq wireguard-tools
+          sudo useradd kelpqa
+          sudo mkdir /opt/kelpqa
+          sudo cp -r target/debug/kelp-server target/transport tools /opt/kelpqa/
+          sudo python3 -B /opt/kelpqa/tools/tunnel_qa.py /opt/kelpqa/kelp-server /opt/kelpqa/transport kelpqa
+      - name: Two minutes with measurements
+        run: python3 -B tools/soak.py target/debug/kelp-server target/transport 2

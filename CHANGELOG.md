@@ -1,2 +1,175 @@
 # Unreleased 0.1.0-dev
 Added Comfort lifecycle, single-frame movement replay, migration inventory and read-only snapshot checks. No data format changes or live migration.
+
+Added offline ENet loopback and event decoding, process-local Comfort authentication, snapshot v1 staging and recovery, account reconciliation, concurrent ledger tests and paired coordinate benchmarks. No live protocol switch or production migration.
+
+Expanded directional decoding and private capture checks. Added authenticated ENet loopback with fragment loss, replay rejection and stale peer isolation.
+
+Added Unix loopback service, a native ENet transport helper, new Kelp account registration and restart tests. Player data transfer is out of scope. Existing account archives remain separate.
+
+Bound local password workers across request timeouts and added Clippy to PR validation. Documented the current Comfort integration and production acceptance dependencies.
+
+Hardened native helper startup, IPC replies and per-peer send backpressure. Synced QA account directory metadata and covered concurrent registration.
+
+Extended local ENet QA to verify two simultaneously authenticated clients with distinct server-assigned player IDs and movement responses.
+
+Extended native loopback QA with movement, authenticated world exit and
+re-entry, and a generated fragmented catalog. Restored normal queue checks
+after ENet releases a catalog. Updated admission QA to issue game tickets
+before opening gameplay connections.
+
+Added private control v1 with account-wide logout by current refresh token.
+The existing Nemo request format remains compatible for operations 1–4.
+
+Pinned Comfort 1792ba9. Routed movement and despawn through Comfort integrity
+and lifecycle APIs. Added REEF, separate observer rosters, macOS helper
+confinement, a server-side workshop, optional PostgreSQL registration, a
+Comfort ledger recovery fixture and an authenticated simulation benchmark.
+
+Added bounded multi-process ENet movement and PostgreSQL crash recovery
+tests. Recorded Ubuntu release measurements through 5,000 simulated
+sessions and 48 paced ENet clients, including the failed 48-client burst.
+
+Made the first position update reliable for each observer after world entry.
+Added a dropped-datagram regression for the spawn, movement and removal sequence.
+
+## World selection QA
+
+Send verified GrowID before every world menu. Add opt-in synthetic ENet handoff and reject replay, expiration and revocation.
+
+## Item delivery and GrowID
+
+Added optional versioned Nemo CDN routing alongside ENet item refresh.
+New GrowIDs retain their registered capitalization across login and resume.
+Apply migration 002 to Kelp PostgreSQL v1 before starting this build.
+
+## Internal Comfort QA
+
+Pinned Comfort security/1.4-internal at c63b015. Package metadata still reports 1.2.0-rc.1.
+
+## World directory
+
+Fixed the misplaced player count in world selection. Added filter buttons, ranked active worlds, green owned listings and creation with ASCII alphanumeric names.
+
+## Native world generation
+
+Added repeatable rolling terrain, layered stone, soil and caves. Players
+spawn separately near the center and use the current terrain on re-entry.
+
+Internal QA advanced to Comfort security/1.4-internal revision 418e75e.
+
+## Entrance and respawn
+
+Added a main exit on a bedrock pedestal, a population notice after spawn,
+and rate-limited respawn with reliable same-world position updates.
+
+## Player checkpoints and starter inventory
+
+Added /checkpoint, same-world restore, lava respawn and starter fist and
+wrench snapshots. PostgreSQL listeners require migration 003 after 002.
+
+## Native building QA
+
+Fist harvests Dirt and Rock. Wrench inspects nearby tiles. Placement
+consumes inventory, preserves backgrounds and updates same-world observers.
+Supported stacks persist across world changes and listener restarts.
+
+## Kelp Supply
+
+Added native Store actions, Dirt and Rock packs, a one-time 100-credit QA
+allowance and replay rejection. Apply PostgreSQL migration 004 before launch.
+
+## Dialog studio
+
+Added personal in-game panel editing, preview, reset and persisted themes.
+Wrench inspection now opens a themed dialog. Apply migration 005.
+
+## Kelp Supply tabs
+
+Added Featured with daily WIB rotation, discounted Blocks, mixed Bundles,
+History and themed `/receipts`. Migration 006 adds bounded purchase history.
+Local QA reads earlier bag formats and writes KBG2.
+
+Added the offline developer toolkit: core utilities, text, dialogs, messages, items, inventory, worlds with procedural generation and editing, entities, players, effects, commands, permissions, economy, gameplay definitions, social and moderation, events, durable storage and developer tools under `kelp-server dev`. Data formats and the protocol are unchanged. serde and serde_json became direct dependencies.
+
+Added opt-in listener paths built on the toolkit: dialog studio, world terrain, and
+storage of credits, bags and worlds in one crash-safe journal. All are off by
+default. The new store is separate, existing QA records are not read or changed.
+
+Added player trades, item behaviours, rivers, item reconciliation and the
+`dev ledger-inspect` audit.
+
+Extended the offline toolkit in a separate worktree. World generation has optional
+strata, connected dungeons, sky islands and cave decoration, all off by default, so
+existing seeds are unchanged. Added world surveys, seed search, compound editing
+tools, stamp files, multiple choices, rules between dialog inputs, dialog templates,
+player shops, auctions, items on the ground, health, chat channels, command flags,
+durations and positions, a role builder and five developer tools. Added a random
+model test for the economy and a test in which storage fails at every write. Running
+auctions are stored so that a crash between a bid and its record loses neither. Added
+`tools/qa_client.py`, a scripted client for explicit local addresses. The listener
+and its defaults are unchanged.
+
+Moved this branch to the unreleased Comfort 1.6 development at 566315e. A ledger
+written by this build cannot be opened by older ones. Added an upgrade mode to
+`tools/listener_qa.py`. See docs/reports/COMPATIBILITY_AUDIT.md.
+
+World owners can decide who builds: roles, single rights, player limit, listing,
+transfer with consent and an audit log, stored in the same journal as tiles and money.
+Chat, friends, reports, sanctions, auctions, offers, trades and bulk building are now
+reachable from the listener as commands. All of it is off by default. Added a consumer
+for signed Nemo releases, `dev nemo-verify`, receipt archiving that respects running
+auctions, auction cancellation, and the multiplayer checks `tools/world_qa.py` and
+`tools/nemo_contract_qa.py`. The network helper also accepts inventory packets for
+other players. See docs/reports/INTEGRATION_STATUS.md.
+
+Bans now take effect: `/ban`, `/tempban` and `/unban` end sessions, refuse logins and
+survive restarts. `/pardon` ends every overlapping sanction. Edits of one simulation step
+share one journal entry, and clients see them once they are stored. Fixed a journal that
+grew faster than it was trimmed and could prevent a start after a crash. Edits and
+upkeep no longer hold up the simulation, silent clients of the control socket no longer
+hold up logins, and simulation steps follow the clock. No format changed. See docs/reports/REVIEW_0_1.md.
+
+Sessions of connected players are extended, so play no longer ends 15 minutes after
+login. Logout, bans and new logins still end them. Closed reports are deleted after 90
+days and ended sanctions after 365, with `KELP_QA_STORAGE`.
+
+Purchases, changes of rights, `/fill` and entering a stored world no longer hold up the
+simulation, with `KELP_QA_STORAGE`. Players hear of a change once it is stored. Journal
+entries can now hold several receipts, which older builds refuse to read until a clean
+shutdown has folded the journal.
+
+Creating worlds, reports, sanctions, friends, checkpoints and dialog styles no longer hold
+up the simulation. Changes are written after 10 ms instead of with the next step, which
+halves the time until players see them. A write that times out can no longer arrive after
+it was taken back, and a storage failure no longer stops the simulation. When too much is
+pending, changes are refused with a message. The network helper has a new kind of reply
+and must be rebuilt with the server. Added `tools/journal_compat.py`.
+
+Storage, terrain and dialogs now have a single implementation without switches. Everyone
+starts with 100 test credits. Bags of earlier builds are kept but not used, and an older
+ledger is copied before it is opened. `KELP_QA_STORAGE`, `KELP_QA_DIALOGS` and
+`KELP_QA_TERRAIN` accept `toolkit` for existing scripts and refuse other values. Commands
+that name players look them up beside the simulation.
+
+Pinned Comfort e1d92ab, the published 1.6 runtime. Its code equals the unpublished 566315e
+used before, so stored data is not affected.
+
+Kelp prints the fastest movement it accepted, as a basis for limits on speed. Added
+`tools/soak.py` for runs of several hours.
+
+Owned worlds are always protected, without a switch. Visitors need a role to build in
+them. On Linux the network helper confines itself, and Kelp refuses to run with one that
+is not confined. SIGTERM stops Kelp cleanly, and a control socket left by a crash no longer
+prevents a start.
+
+A browser logout after 15 minutes ends its game session, and never a newer one. Clients
+can log in again without a form with `KELP_QA_NATIVE_RESUME=1`. The handoff uses one random
+token instead of two numbers, so the helper and the test clients have to be rebuilt.
+
+Pinned Comfort 1c00bbb, which fixes verified backups. Stored data is not affected.
+
+Other machines can connect through a WireGuard interface on Linux, with `KELP_LISTEN` and
+`KELP_TUNNEL`. Everything else is refused, because clients send login tickets unencrypted.
+Connections and refused logins are limited by the real address. Unused tickets end after
+two minutes instead of 15. The helper has to be rebuilt.

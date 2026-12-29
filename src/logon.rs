@@ -1,0 +1,364 @@
+//! Legacy client initialization using an explicitly supplied local item catalog.
+use std::{
+    fs::File,
+    io::{self, Read},
+    path::Path,
+};
+
+const MAX_CATALOG: u64 = 8 * 1024 * 1024;
+
+pub(crate) struct Catalog {
+    pub(crate) checksum: u32,
+    pub(crate) packet: std::sync::Arc<[u8]>,
+}
+
+pub(crate) fn load_catalog(path: &Path) -> io::Result<Catalog> {
+    let file = File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !(6..=MAX_CATALOG).contains(&metadata.len()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid QA catalog",
+        ));
+    }
+    let mut catalog = Vec::new();
+    file.take(MAX_CATALOG + 1).read_to_end(&mut catalog)?;
+    if catalog.len() as u64 != metadata.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "QA catalog changed during read",
+        ));
+    }
+    let checksum = catalog.iter().fold(0x5555_5555_u32, |sum, byte| {
+        sum.rotate_left(5).wrapping_add(u32::from(*byte))
+    });
+    Ok(Catalog {
+        checksum,
+        packet: catalog_packet(&catalog).into(),
+    })
+}
+
+fn catalog_packet(catalog: &[u8]) -> Vec<u8> {
+    let mut packet = vec![0; 60];
+    packet[0] = 4;
+    packet[4] = 16;
+    packet[16] = 8;
+    packet[56..60].copy_from_slice(&(catalog.len() as u32).to_le_bytes());
+    packet.extend_from_slice(catalog);
+    packet
+}
+
+pub(crate) fn acceptance(protocol: u32, catalog: u32, cdn: Option<&str>) -> Vec<u8> {
+    let prefix = match cdn {
+        Some(_) => format!("cache/gtps-v26-{catalog}/"),
+        None => "cache/".to_owned(),
+    };
+    let properties = format!(
+        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
+    );
+    variant(&[
+        Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
+        Argument::Unsigned(catalog),
+        Argument::Text(cdn.unwrap_or("ubistatic-a.akamaihd.net")),
+        Argument::Text(&prefix),
+        Argument::Text(""),
+        Argument::Text(&properties),
+    ])
+}
+
+enum Argument<'a> {
+    Text(&'a str),
+    Unsigned(u32),
+    Signed(i32),
+    Balance(i64),
+    Vector([f32; 3]),
+    Point(f32, f32),
+}
+
+fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
+    let mut packet = vec![0; 61];
+    packet[0] = 4;
+    packet[4] = 1;
+    packet[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+    packet[16] = 8;
+    packet[60] = arguments.len() as u8;
+    for (index, value) in arguments.iter().enumerate() {
+        packet.push(index as u8);
+        match value {
+            Argument::Unsigned(value) => {
+                packet.push(5);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Point(x, y) => {
+                packet.push(3);
+                packet.extend_from_slice(&x.to_le_bytes());
+                packet.extend_from_slice(&y.to_le_bytes());
+            }
+            Argument::Balance(value) => {
+                packet.push(10);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Vector(v) => {
+                packet.push(4);
+                for value in v {
+                    packet.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            Argument::Signed(value) => {
+                packet.push(9);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Text(value) => {
+                packet.push(2);
+                packet.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                packet.extend_from_slice(value.as_bytes());
+            }
+        }
+    }
+    let length = (packet.len() - 60) as u32;
+    packet[56..60].copy_from_slice(&length.to_le_bytes());
+    packet
+}
+
+pub(crate) mod directory;
+
+pub(crate) fn failed_entry() -> Vec<u8> {
+    variant(&[Argument::Text("OnFailedToEnterWorld")])
+}
+
+/// Tells a client to connect again with a token, which moves its login there.
+pub(crate) fn redirect(to: std::net::SocketAddrV4, token: &str, name: &str) -> Vec<u8> {
+    use Argument::{Signed, Text};
+    variant(&[
+        Text("OnSendToServer"),
+        Signed(to.port().into()),
+        Signed(0),
+        Signed(0),
+        Text(&format!("{}|0|H1.{token}", to.ip())),
+        Signed(1),
+        Text(name),
+    ])
+}
+
+/// The verified name, and what the client may keep to log in again without a form.
+pub(crate) fn account_identity(name: &str, resume: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("SetHasGrowID"),
+        Argument::Signed(1),
+        Argument::Text(name),
+        Argument::Text(resume),
+    ])
+}
+
+/// Every account here is registered and verified. This only changes what the client
+/// shows, never what it may do.
+pub(crate) fn account_secured() -> Vec<u8> {
+    variant(&[Argument::Text("SetHasAccountSecured"), Argument::Signed(1)])
+}
+
+pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
+    let mut reply = Vec::new();
+    reply.extend_from_slice(b"KLP3");
+    for packet in packets {
+        reply.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        reply.extend_from_slice(packet);
+    }
+    reply
+}
+
+pub(crate) fn dialog(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnDialogRequest"), Argument::Text(text)])
+}
+
+pub(crate) fn store_page(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnStoreRequest"), Argument::Text(text)])
+}
+pub(crate) fn purchase_result(text: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnStorePurchaseResult"),
+        Argument::Text(text),
+    ])
+}
+pub(crate) fn credits(balance: i32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSetBux"),
+        Argument::Balance(balance.into()),
+        Argument::Signed(0),
+        Argument::Signed(0),
+        Argument::Vector([0.; 3]),
+    ])
+}
+
+pub(crate) fn console(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnConsoleMessage"), Argument::Text(text)])
+}
+
+pub(crate) fn inventory_frame(
+    inv: &comfort::prelude::Inventory,
+) -> comfort::prelude::ComfortResult<Vec<u8>> {
+    let bad = || comfort::prelude::ComfortError::validation("inventory wire bounds");
+    let capacity = u16::try_from(inv.slots().len()).map_err(|_| bad())?;
+    if capacity > 512 {
+        return Err(bad());
+    }
+    let mut frame = vec![0; 60];
+    frame[0] = 4;
+    frame[4] = 9;
+    frame[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+    frame[16] = 8;
+    frame.push(1);
+    frame.extend_from_slice(&u32::from(capacity).to_le_bytes());
+    frame.extend_from_slice(&capacity.to_le_bytes());
+    for slot in inv.slots() {
+        if let Some(stack) = slot {
+            let item = u16::try_from(stack.item_id.get()).map_err(|_| bad())?;
+            frame.extend_from_slice(&item.to_le_bytes());
+            frame.push(u8::try_from(stack.count).map_err(|_| bad())?);
+            frame.push(0);
+        } else {
+            frame.extend_from_slice(&[0; 4]);
+        }
+    }
+    frame.extend_from_slice(&[0; 3]);
+    let length = (frame.len() - 60) as u32;
+    frame[56..60].copy_from_slice(&length.to_le_bytes());
+    Ok(frame)
+}
+
+pub(crate) fn world_entry(
+    world: &comfort::prelude::WorldInstance,
+    player: u32,
+    account_name: &str,
+    x: f32,
+    y: f32,
+    population: usize,
+    inventory: &comfort::prelude::Inventory,
+) -> comfort::prelude::ComfortResult<Vec<u8>> {
+    use comfort::prelude::ComfortError;
+    let (width, height) = (world.width_tiles(), world.height_tiles());
+    let count = width
+        .checked_mul(height)
+        .filter(|count| *count <= 65_536)
+        .ok_or_else(|| ComfortError::limit_exceeded("QA world tile count"))?;
+    let name = world.id.as_str();
+    let mut map = vec![0; 60];
+    map[0] = 4;
+    map[4] = 4;
+    map[16] = 8;
+    map.extend_from_slice(&[21, 0, 0, 0, 0, 0, name.len() as u8, 0]);
+    map.extend_from_slice(name.as_bytes());
+    for value in [width, height, count] {
+        map.extend_from_slice(&value.to_le_bytes());
+    }
+    map.extend_from_slice(&[0; 5]);
+    for ty in 0..height {
+        for tx in 0..width {
+            let tile = world
+                .get_tile(tx, ty)
+                .ok_or_else(|| ComfortError::validation("missing world tile"))?;
+            let fg = u16::try_from(tile.fg_raw)
+                .map_err(|_| ComfortError::validation("invalid world item"))?;
+            map.extend_from_slice(&fg.to_le_bytes());
+            map.extend_from_slice(&tile.bg_raw.to_le_bytes());
+            if tile.fg_raw == crate::listener::terrain::EXIT {
+                map.extend_from_slice(&0x0001_0000u32.to_le_bytes());
+                map.extend_from_slice(b"\x01\x04\x00EXIT\x00");
+            } else {
+                map.extend_from_slice(&[0; 4]);
+            }
+        }
+    }
+    map.extend_from_slice(&[0; 32]);
+    let length = (map.len() - 60) as u32;
+    map[56..60].copy_from_slice(&length.to_le_bytes());
+    let spawn = avatar(player, account_name, x, y, true);
+    let players = if population == 1 { "player" } else { "players" };
+    let notice=variant(&[
+        Argument::Text("OnConsoleMessage"),
+        Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
+    ]);
+    Ok(ordered_packets(&[
+        &map,
+        &inventory_frame(inventory)?,
+        &spawn,
+        &notice,
+    ]))
+}
+
+pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {
+    let mut packet = variant(&[
+        Argument::Text("OnSetPos"),
+        Argument::Point(x * 32., y * 32. + crate::listener::terrain::Y_OFFSET),
+    ]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
+
+pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnRemove"),
+        Argument::Text(&format!("netID|{player}\n")),
+        Argument::Text("pId|1\n"),
+    ])
+}
+
+pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: bool) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSpawn"),
+        Argument::Text(&format!(
+            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
+            (x * 32.0) as i32, (y * 32.0 + crate::listener::terrain::Y_OFFSET).round() as i32, if local { "\ntype|local" } else { "" },
+        )),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn accepted_qa_destinations_are_unambiguous() {
+        for name in ["KELP", "START", "kelp", "Start", "Island42", "123"] {
+            assert!(super::directory::destination(&format!(
+                "action|join_request\nname|{name}\nflag|0"
+            ))
+            .is_some());
+        }
+        for invalid in ["", "name|", "name|OTHER", "name|KELP\nname|START"] {
+            assert!(super::directory::destination(invalid).is_none());
+        }
+        assert!(super::failed_entry()[67..].starts_with(b"OnFailedToEnterWorld"));
+    }
+
+    #[test]
+    fn account_identity_includes_name_but_no_reusable_credential() {
+        let packet = super::account_identity("nemoqa", "");
+        assert_eq!(packet[60], 4);
+        assert!(packet.windows(6).any(|part| part == b"nemoqa"));
+        assert_eq!(&packet[packet.len() - 6..], &[3, 2, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn catalog_packet_contains_unmodified_payload() {
+        let packet = super::catalog_packet(b"test catalog");
+        assert_eq!((packet[0], packet[4], packet[16]), (4, 16, 8));
+        assert_eq!(&packet[56..60], &12u32.to_le_bytes());
+        assert_eq!(&packet[60..], b"test catalog");
+    }
+
+    #[test]
+    fn acceptance_packet_fits_ipc_and_uses_variant_contract() {
+        let response = super::acceptance(230, 0x12345678, Some("localhost"));
+        assert!(response.len() <= 8196);
+        assert_eq!(&response[..5], &[4, 0, 0, 0, 1]);
+        assert_eq!(
+            u32::from_le_bytes(response[56..60].try_into().unwrap()) as usize,
+            response.len() - 60
+        );
+        assert_eq!(response[60], 6);
+        let first = b"OnSuperMainStartAcceptLogonHrdxs47254722215a";
+        assert_eq!(&response[67..67 + first.len()], first);
+        assert_eq!(
+            &response[67 + first.len()..73 + first.len()],
+            &[1, 5, 0x78, 0x56, 0x34, 0x12]
+        );
+    }
+}

@@ -9,5 +9,23 @@ license-file = "LICENSE"
 publish = false
 
 [dependencies]
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "14b15264301b8e79d8c22a4cdcb5ae3de5be501f", default-features = false, features = ["minimal"] }
-tokio = { version = "1", features = ["macros","rt-multi-thread","signal"] }
+tokio-postgres = { version = "0.7", optional = true }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612", default-features = false, features = ["minimal"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync", "process", "net", "time", "io-util"] }
+
+[dev-dependencies]
+bytes = "1"
+
+# Exercise real password parameters within local IPC deadlines in debug QA.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[features]
+postgres = ["comfort/postgres", "dep:tokio-postgres"]
+
+[[example]]
+name = "postgres_qa"
+required-features = ["postgres"]

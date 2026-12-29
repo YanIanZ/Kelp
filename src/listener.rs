@@ -1,0 +1,1795 @@
+//! Unix-only QA listener. The ENet child has no access to account data via IPC.
+mod arrivals;
+mod browsers;
+mod dialogs;
+mod door;
+mod exposure;
+mod gauge;
+mod generated;
+mod helper;
+mod hub;
+pub(crate) mod ledger;
+mod observers;
+mod personal;
+mod player;
+mod questions;
+mod records;
+mod shop;
+mod tools;
+use player::Checkpoint;
+mod store;
+mod studio;
+pub(crate) mod terrain;
+use crate::logon::directory::{destination, Directory, Page};
+use crate::{
+    accounts,
+    admission::{Admission, Peer},
+    auth::Sessions,
+};
+use comfort::prelude::*;
+use std::{
+    collections::VecDeque,
+    io,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use store::Store;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{UnixListener, UnixStream},
+    process::{ChildStdin, ChildStdout, Command},
+    sync::{mpsc, oneshot, Semaphore},
+    task::JoinSet,
+    time::timeout,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LIMIT: usize = 64;
+const DEADLINE: Duration = Duration::from_secs(4);
+/// Clients of the control socket whose request is being read at the same time.
+const READERS: usize = 16;
+const READ_DEADLINE: Duration = Duration::from_secs(2);
+/// Leaves room in one reply for a large packet and everyone's avatars.
+const MAX_BEFORE_ARRIVAL: u8 = 64;
+const PAUSE: Duration = Duration::from_millis(100);
+
+pub(crate) struct Verified(AccountId, String);
+impl Verified {
+    pub(crate) fn id(&self) -> AccountId {
+        self.0
+    }
+}
+/// How long the loop worked on single events. Waiting for one does not count.
+#[derive(Clone, Copy, Debug, Default)]
+struct Pace {
+    events: u64,
+    over_10_ms: u64,
+    over_50_ms: u64,
+    slowest: Duration,
+    /// Fastest accepted movement of any player over a second, in tiles.
+    across: f32,
+    up: f32,
+    down: f32,
+}
+
+/// Distance of one player since a step. The peaks tell what limits on speed would
+/// have to allow. They name nobody.
+#[derive(Clone, Copy, Default)]
+struct Stride {
+    since: u64,
+    across: f32,
+    up: f32,
+    down: f32,
+}
+impl Stride {
+    fn note(&mut self, pace: &mut Pace, tick: u64, hz: u64, (dx, dy): (f32, f32)) {
+        if tick >= self.since + hz {
+            *self = Self {
+                since: tick,
+                ..Self::default()
+            };
+        }
+        self.across += dx.abs();
+        self.up += (-dy).max(0.);
+        self.down += dy.max(0.);
+        pace.across = pace.across.max(self.across);
+        pace.up = pace.up.max(self.up);
+        pace.down = pace.down.max(self.down);
+    }
+}
+impl Pace {
+    fn note(&mut self, took: Duration) {
+        self.events += 1;
+        self.over_10_ms += u64::from(took > Duration::from_millis(10));
+        self.over_50_ms += u64::from(took > Duration::from_millis(50));
+        self.slowest = self.slowest.max(took);
+    }
+}
+
+/// What an account keeps outside of worlds, read with its login, and the number of
+/// that login.
+type Kept = (Option<Checkpoint>, dialogs::Style, u64);
+struct Known {
+    id: AccountId,
+    name: String,
+    point: Option<Checkpoint>,
+    style: dialogs::Style,
+    login: u64,
+}
+/// Grants that clients keep to log in again without a form, one for each account.
+type Remembered = Arc<std::sync::Mutex<Sessions>>;
+
+enum Control {
+    Login(Verified, Box<Kept>, oneshot::Sender<Option<SecretValue>>),
+    /// Ends sessions of logins up to a number.
+    Logout(AccountId, u64, oneshot::Sender<()>),
+}
+
+async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()> {
+    let bytes = token.expose_bytes();
+    socket.write_u8(u8::try_from(bytes.len())?).await?;
+    socket.write_all(bytes).await?;
+    Ok(())
+}
+
+async fn game_ticket(
+    store: &Store,
+    tx: &mpsc::Sender<Control>,
+    verified: Verified,
+    login: u64,
+) -> Result<SecretValue> {
+    let (send, recv) = oneshot::channel();
+    let id = verified.id();
+    let kept = (store.checkpoint(id).await?, store.style(id).await?, login);
+    tx.send(Control::Login(verified, Box::new(kept), send))
+        .await
+        .map_err(|_| "listener stopped")?;
+    Ok(recv.await?.ok_or("login rejected")?)
+}
+
+enum Request {
+    Password {
+        register: bool,
+        remember: bool,
+        name: String,
+        password: SecretValue,
+    },
+    Refresh(SecretValue),
+    Logout(SecretValue),
+    /// A name and the grant its client kept.
+    Resume(String, SecretValue),
+}
+
+// The private socket has one bounded request per connection. Reading it needs no
+// shared state, so a slow client only delays itself.
+async fn read_request(socket: &mut UnixStream) -> Result<Request> {
+    let mut header = [0; 3];
+    socket.read_exact(&mut header).await?;
+    let versioned = header[0] == 0xff;
+    if versioned {
+        if header[1] != 1 {
+            return Err("unsupported control version".into());
+        }
+        header[0] = header[2];
+        socket.read_exact(&mut header[1..]).await?;
+    }
+    let [op, n, p] = header;
+    if (op == 4 || (versioned && op == 5)) && n == 0 && (1..=128).contains(&p) {
+        let mut bytes = vec![0; p as usize];
+        socket.read_exact(&mut bytes).await?;
+        let token = SecretValue::new(bytes);
+        return Ok(if op == 5 {
+            Request::Logout(token)
+        } else {
+            Request::Refresh(token)
+        });
+    }
+    if versioned && op == 6 && (3..=20).contains(&n) && (1..=128).contains(&p) {
+        let (mut name, mut grant) = (vec![0; n as usize], vec![0; p as usize]);
+        socket.read_exact(&mut name).await?;
+        socket.read_exact(&mut grant).await?;
+        return Ok(Request::Resume(
+            String::from_utf8(name)?,
+            SecretValue::new(grant),
+        ));
+    }
+    if !matches!(op, 1..=3) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
+        return Err("bad request".into());
+    }
+    let mut name = vec![0; n as usize];
+    let mut password = vec![0; p as usize];
+    socket.read_exact(&mut name).await?;
+    socket.read_exact(&mut password).await?;
+    Ok(Request::Password {
+        register: op == 1,
+        remember: op == 3,
+        password: SecretValue::new(password),
+        name: String::from_utf8(name)?,
+    })
+}
+
+fn locked(vault: &Remembered) -> Result<std::sync::MutexGuard<'_, Sessions>> {
+    vault.lock().map_err(|_| "remembered logins".into())
+}
+
+/// Shared by all requests of the control socket.
+struct Desk<'a> {
+    store: &'a Store,
+    tx: mpsc::Sender<Control>,
+    worker: Arc<Semaphore>,
+    browsers: browsers::Browsers,
+    remembered: Option<Remembered>,
+    /// A logout was accepted but is not confirmed. The client must not be told that
+    /// its session is unknown.
+    unconfirmed: bool,
+}
+
+// Browser tokens, remembered grants and game tickets belong to separate vaults.
+async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) -> Result<()> {
+    let (store, tx) = (desk.store, &desk.tx);
+    let (register, remember, name, password) = match request {
+        Request::Password {
+            register,
+            remember,
+            name,
+            password,
+        } => (register, remember, name, password),
+        Request::Logout(token) => {
+            let (id, login) = desk.browsers.ending(&token)?;
+            desk.unconfirmed = true;
+            let (reply, done) = oneshot::channel();
+            let permit = tx.reserve().await.map_err(|_| "listener stopped")?;
+            desk.browsers.forget(id);
+            permit.send(Control::Logout(id, login, reply));
+            done.await?;
+            socket.write_u8(1).await?;
+            return Ok(());
+        }
+        Request::Refresh(old) => {
+            let (id, login, rotated) = desk.browsers.rotate(&old)?;
+            let name = store.name(id).await?;
+            let ticket = game_ticket(store, tx, Verified(id, name), login).await?;
+            write_ticket(socket, &ticket).await?;
+            return write_ticket(socket, &rotated).await;
+        }
+        Request::Resume(name, grant) => {
+            let vault = desk.remembered.as_ref().ok_or("nothing is remembered")?;
+            let id = locked(vault)?.authorize(&grant, Permission::GameplayConnect)?;
+            if !name.eq_ignore_ascii_case(&store.name(id).await?) {
+                return Err("remembered login of another account".into());
+            }
+            // Spent now, unless a logout or ban was faster.
+            if !locked(vault)?.logout(&grant)? {
+                return Err("remembered login was used".into());
+            }
+            let login = desk.browsers.next();
+            return write_ticket(socket, &desk.browsers.remember(id, login)?).await;
+        }
+    };
+    let account = store
+        .authenticate(register, name, password, &desk.worker)
+        .await?;
+    if let Some(verified) = account {
+        let id = verified.id();
+        if let Some(vault) = &desk.remembered {
+            locked(vault)?.revoke_account(id);
+        }
+        let login = desk.browsers.next();
+        let ticket = game_ticket(store, tx, verified, login).await?;
+        let browser_token = if remember {
+            Some(desk.browsers.remember(id, login)?)
+        } else {
+            desk.browsers.forget(id);
+            None
+        };
+        write_ticket(socket, &ticket).await?;
+        if let Some(token) = &browser_token {
+            write_ticket(socket, token).await?;
+        }
+    } else {
+        socket.write_u8(1).await?;
+    }
+    Ok(())
+}
+
+/// Answers one request in time. Zero means refused. Without any answer the client
+/// cannot know what happened, which is the truth about an unconfirmed logout.
+async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, limit: Duration) {
+    desk.unconfirmed = false;
+    let result = timeout(limit, answer(&mut socket, request, desk)).await;
+    if !desk.unconfirmed && !matches!(result, Ok(Ok(()))) {
+        let _ = socket.try_write(&[0]);
+    }
+}
+
+/// Reads one request, or refuses the client. The pause keeps a client that sends
+/// nothing useful from occupying the server.
+async fn receive(mut socket: UnixStream) -> Option<(UnixStream, Request)> {
+    if let Ok(Ok(request)) = timeout(READ_DEADLINE, read_request(&mut socket)).await {
+        return Some((socket, request));
+    }
+    let _ = socket.try_write(&[0]);
+    drop(socket);
+    tokio::time::sleep(PAUSE).await;
+    None
+}
+
+async fn control(listener: UnixListener, mut desk: Desk<'_>) -> Result<()> {
+    let mut readers = JoinSet::new();
+    loop {
+        // Requests are read side by side but answered one after another.
+        let (socket, request) = tokio::select! {
+            Some(read) = readers.join_next() => match read {
+                Ok(Some(read)) => read,
+                _ => continue,
+            },
+            accepted = listener.accept(), if readers.len() < READERS => {
+                if let Ok((socket, _)) = accepted {
+                    readers.spawn(receive(socket));
+                } else {
+                    // For example too many open files. Players who are connected
+                    // keep playing.
+                    eprintln!("qa control socket could not accept");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                continue;
+            }
+        };
+        serve(socket, request, &mut desk, Duration::from_secs(10)).await;
+        tokio::time::sleep(PAUSE).await;
+    }
+}
+
+struct Connections {
+    gate: Admission,
+    peers: [Option<Peer>; LIMIT],
+    active: [bool; LIMIT],
+    last: [Option<u64>; LIMIT],
+    respawn_after: [u64; LIMIT],
+    native_logon: Option<Arc<[u8]>>,
+    catalog: Option<Arc<[u8]>>,
+    catalog_sent: [bool; LIMIT],
+    native_spawned: [bool; LIMIT],
+    names: VecDeque<Known>,
+    pace: Pace,
+    gauges: gauge::Gauges,
+    strides: [Stride; LIMIT],
+    points: [Option<Checkpoint>; LIMIT],
+    save_after: [u64; LIMIT],
+    pending: Option<(AccountId, Checkpoint)>,
+    /// Checkpoints and dialog styles on their way to the store.
+    saving: Vec<personal::Saving>,
+    arrivals: Vec<arrivals::Arrival>,
+    /// Who has logged in, in a world or not.
+    accounts: [Option<AccountId>; LIMIT],
+    styles: [dialogs::Style; LIMIT],
+    entering: store::Bag,
+    dialogs: [dialogs::Editor; LIMIT],
+    hub: hub::Hub,
+    ledger: ledger::Ledger,
+    questions: Vec<questions::Question>,
+    lookups: Arc<Semaphore>,
+    unconfirmed: Vec<tools::Unconfirmed>,
+    shops: [shop::Shop; LIMIT],
+    writers: [Option<AccountId>; LIMIT],
+    tool_after: [u64; LIMIT],
+    directory: Directory,
+    /// Where clients connect a second time, if they have to.
+    redirect: Option<std::net::SocketAddrV4>,
+    door: door::Door,
+    /// Other machines are served, by addresses inside a tunnel.
+    tunnel: bool,
+    remembered: Option<Remembered>,
+    native_names: [Option<String>; LIMIT],
+}
+
+impl Connections {
+    fn report(&self, seconds: u64) -> String {
+        let players = self.writers.iter().flatten().count();
+        let storage = self.ledger.gauges();
+        let network = if self.tunnel { "tunnel" } else { "loopback" };
+        self.gauges
+            .report(seconds, players, (network, self.door.refused), &storage)
+    }
+
+    /// The only place that issues game tickets, for passwords and remembered
+    /// logins alike. Banned accounts get none.
+    fn admit(&mut self, verified: Verified, kept: Kept, now: u64) -> Option<SecretValue> {
+        let id = verified.id();
+        if self.hub.banned(id, now) {
+            eprintln!("qa login refused account={} reason=ban", id.get());
+            return None;
+        }
+        let name = verified.1.clone();
+        let ticket = self.gate.local_ticket(verified).ok()?;
+        self.names.retain(|k| k.id != id);
+        if self.names.len() == LIMIT {
+            self.names.pop_front();
+        }
+        self.names.push_back(Known {
+            id,
+            name,
+            point: kept.0,
+            style: kept.1,
+            login: kept.2,
+        });
+        Some(ticket)
+    }
+
+    fn forget(&mut self, state: &mut EngineState, i: usize) {
+        if let Some(peer) = self.peers[i].take() {
+            let _ = self.gate.disconnect(state, peer);
+        }
+        self.active[i] = false;
+        self.last[i] = None;
+        self.respawn_after[i] = 0;
+        self.save_after[i] = 0;
+        self.points[i] = None;
+        self.strides[i] = Stride::default();
+        self.accounts[i] = None;
+        self.door.leave(i);
+        self.styles[i] = dialogs::Style::default();
+        self.arrivals.retain(|a| a.slot() != i);
+        self.questions.retain(|q| q.slot() != i);
+        self.catalog_sent[i] = false;
+        self.native_spawned[i] = false;
+        self.hub.disconnect(i, self.writers[i].take());
+        self.shops[i] = shop::Shop::default();
+        self.dialogs[i] = dialogs::Editor::default();
+        self.tool_after[i] = 0;
+        self.native_names[i] = None;
+    }
+
+    /// Limits by the address a connection comes from, and by session after the login.
+    fn screen(
+        &mut self,
+        shield: &ShieldEngine,
+        action: u8,
+        slot: usize,
+        wire: &[u8],
+        now: u64,
+    ) -> ComfortResult<()> {
+        let unknown = || ComfortError::unauthorized("connection without an address");
+        if action == 1 {
+            let from: [u8; 4] = wire.try_into().map_err(|_| unknown())?;
+            let active = &self.active;
+            return self.door.connect(slot, from.into(), |i| !active[i], now);
+        }
+        if action != 3 {
+            return Ok(());
+        }
+        let source = self.door.address(slot).ok_or_else(unknown)?;
+        match action {
+            3 if self.active[slot] => {
+                let peer =
+                    self.peers[slot].ok_or_else(|| ComfortError::unauthorized("unknown peer"))?;
+                shield.check_authenticated_session(peer.session()?, source, 1, now)
+            }
+            3 => shield.check_pre_auth(source, 1, now),
+            _ => Ok(()),
+        }
+    }
+
+    // Some clients open the first menu directly. Others initialize the
+    // catalog and request it again with enter_game. Use the verified slot
+    // identity for both paths, even when the client never joins a world.
+    fn native_menu(
+        &self,
+        state: &EngineState,
+        i: usize,
+        acceptance: Option<&[u8]>,
+    ) -> ComfortResult<Arc<[u8]>> {
+        let name = self.native_names[i]
+            .as_deref()
+            .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("missing peer"))?;
+        let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
+        let menu = self.directory.menu(state, account, Page::Home);
+        if self.remembered.is_some() {
+            // Coming back to the menu must not replace what the client has kept.
+            let Some(login) = acceptance else {
+                return Ok(menu.into());
+            };
+            let identity = self.identity(account, name)?;
+            let secured = crate::logon::account_secured();
+            return Ok(crate::logon::ordered_packets(&[login, &identity, &secured, &menu]).into());
+        }
+        let identity = self.identity(account, name)?;
+        Ok(match acceptance {
+            Some(login) => crate::logon::ordered_packets(&[login, &identity, &menu]),
+            None => crate::logon::ordered_packets(&[&identity, &menu]),
+        }
+        .into())
+    }
+
+    fn identity(&self, account: AccountId, name: &str) -> ComfortResult<Vec<u8>> {
+        let internal = || ComfortError::internal("remembered logins");
+        let mut resume = String::new();
+        if let Some(vault) = &self.remembered {
+            let grant = vault
+                .lock()
+                .map_err(|_| internal())?
+                .issue_verified(account)?;
+            let text = std::str::from_utf8(grant.expose_bytes()).map_err(|_| internal())?;
+            resume = format!("K1.{text}");
+        }
+        Ok(crate::logon::account_identity(name, &resume))
+    }
+
+    /// Ends sessions, unused tickets, handoffs and what the client has kept.
+    fn revoke(&mut self, account: AccountId) {
+        self.gate.revoke_account(account);
+        self.names.retain(|k| k.id != account);
+        if let Some(Ok(mut vault)) = self.remembered.as_ref().map(|v| v.lock()) {
+            vault.revoke_account(account);
+        }
+    }
+    /// A logout of an earlier login leaves later ones alone.
+    fn log_out(&mut self, account: AccountId, login: u64) {
+        let newer = |k: &Known| k.id == account && k.login > login;
+        if !self.names.iter().any(newer) {
+            self.revoke(account);
+        }
+    }
+
+    fn respawn(
+        &mut self,
+        state: &mut EngineState,
+        i: usize,
+        id: PlayerId,
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        let world = &state
+            .players
+            .get(&id)
+            .ok_or_else(|| ComfortError::not_found("player"))?
+            .world_id;
+        let point = self.points[i]
+            .as_ref()
+            .and_then(|p| p.position(state, world, Some(id)));
+        let pos = match point {
+            Some(p) => Some(p),
+            None => terrain::safe_position(state, world, Some(id))?,
+        };
+        let Some((x, y)) = pos else {
+            return Ok(Arc::from([]));
+        };
+        state.teleport_player(id, x, y)?;
+        self.respawn_after[i] =
+            tick.saturating_add(u64::from(state.config.engine.tick_rate_hz.max(1)) * 2);
+        self.last[i] = Some(tick);
+        Ok(crate::logon::reposition(id.get() as u32, x, y).into())
+    }
+
+    fn leave_to_menu(
+        &mut self,
+        state: &mut EngineState,
+        i: usize,
+        peer: Peer,
+    ) -> ComfortResult<Arc<[u8]>> {
+        self.gate.leave_world(state, peer)?;
+        self.native_spawned[i] = false;
+        self.hub.disconnect(i, self.writers[i].take());
+        self.shops[i] = shop::Shop::default();
+        self.dialogs[i] = dialogs::Editor::default();
+        self.tool_after[i] = 0;
+        self.last[i] = None;
+        self.native_menu(state, i, None)
+    }
+
+    fn event(
+        &mut self,
+        state: &mut EngineState,
+        action: u8,
+        i: usize,
+        wire: &[u8],
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        match action {
+            0 => return Ok(Arc::from([])),
+            1 => {
+                self.peers[i] = Some(self.gate.connect(i as u32)?);
+                return Ok(Arc::from([1, 0, 0, 0, 0]));
+            }
+            2 => {
+                self.forget(state, i);
+                return Ok(Arc::from([]));
+            }
+            _ => {}
+        }
+        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("unknown slot"))?;
+        let player = if self.active[i] {
+            if self.native_logon.is_some() && !self.native_spawned[i] {
+                let (account, payload) = self.gate.receive(peer, 0, wire)?;
+                if let crate::protocol::Payload::Text(_, text) = payload {
+                    if let Some(page) = Page::button(text) {
+                        return Ok(self.directory.menu(state, account, page).into());
+                    }
+                    if text.lines().any(|line| line == "action|enter_game") {
+                        return self.native_menu(state, i, None);
+                    }
+                    if text.lines().any(|line| line == "action|join_request") {
+                        let Some(world_id) =
+                            destination(text).filter(|id| self.directory.allowed(id, account))
+                        else {
+                            return Ok(crate::logon::failed_entry().into());
+                        };
+                        let Some((x, y)) = self.points[i]
+                            .as_ref()
+                            .and_then(|p| p.position(state, &world_id, None))
+                            .or(terrain::safe_position(state, &world_id, None)?)
+                        else {
+                            return Ok(crate::logon::failed_entry().into());
+                        };
+                        let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
+                        player::equip(state, player)?;
+                        for &(item, qty) in &self.entering {
+                            if matches!(item, 2 | 10) {
+                                state.players.get_mut(&player).unwrap().inventory.try_add(
+                                    &state.items,
+                                    ItemId::new(item.into()).unwrap(),
+                                    qty,
+                                )?;
+                            }
+                        }
+                        let id = u32::try_from(player.get())
+                            .map_err(|_| ComfortError::limit_exceeded("player id"))?;
+                        let account_name = self.native_names[i]
+                            .as_deref()
+                            .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+                        let reply = crate::logon::world_entry(
+                            &state.worlds[&world_id],
+                            id,
+                            account_name,
+                            x,
+                            y,
+                            state
+                                .players
+                                .values()
+                                .filter(|p| p.world_id == world_id)
+                                .count(),
+                            &state.players[&player].inventory,
+                        )?;
+                        self.directory.entered(world_id, account);
+                        self.native_spawned[i] = true;
+                        return Ok(reply.into());
+                    }
+                    if text.lines().any(|line| line == "action|refresh_item_data")
+                        && !self.catalog_sent[i]
+                    {
+                        if self.catalog_sent.iter().filter(|sent| **sent).count() >= 2 {
+                            return Err(ComfortError::limit_exceeded("QA catalog transfer slots"));
+                        }
+                        self.catalog_sent[i] = true;
+                        if let Some(packet) = &self.catalog {
+                            return Ok(packet.clone());
+                        }
+                    }
+                }
+                return Ok(Arc::from([]));
+            }
+            if self.native_spawned[i] {
+                let (account, payload) = self.gate.receive(peer, 0, wire)?;
+                match payload {
+                    crate::protocol::Payload::Update { header, extra }
+                        if header[0] == 7 && extra.is_empty() && header[12] & 8 == 0 =>
+                    {
+                        let x = u32::from_le_bytes(header[44..48].try_into().unwrap());
+                        let y = u32::from_le_bytes(header[48..52].try_into().unwrap());
+                        if self
+                            .gate
+                            .player_id(peer)
+                            .is_some_and(|id| terrain::at_exit(state, id, x, y))
+                        {
+                            return self.leave_to_menu(state, i, peer);
+                        }
+                        return Ok(Arc::from([]));
+                    }
+                    crate::protocol::Payload::Update { header, .. } if header[0] == 0 => {}
+                    crate::protocol::Payload::Text(_, text) => {
+                        let mut actions =
+                            text.lines().filter_map(|line| line.strip_prefix("action|"));
+                        return match (actions.next(), actions.next()) {
+                            (Some("quit_to_exit"), None) => self.leave_to_menu(state, i, peer),
+                            (Some("respawn"), None) if tick >= self.respawn_after[i] => {
+                                let id = self
+                                    .gate
+                                    .player_id(peer)
+                                    .ok_or_else(|| ComfortError::not_found("player"))?;
+                                self.respawn(state, i, id, tick)
+                            }
+                            (Some("input"), None)
+                                if text.lines().any(|l| {
+                                    matches!(l, "|text|/checkpoint" | "text|/checkpoint")
+                                }) =>
+                            {
+                                if tick < self.save_after[i] || self.saves_point(account) {
+                                    return Ok(crate::logon::console(
+                                        "Wait before saving another checkpoint.",
+                                    )
+                                    .into());
+                                }
+                                let Some(point) = self
+                                    .gate
+                                    .player_id(peer)
+                                    .and_then(|id| Checkpoint::capture(state, id))
+                                else {
+                                    return Ok(crate::logon::console(
+                                        "Stand on safe ground to save a checkpoint.",
+                                    )
+                                    .into());
+                                };
+                                self.save_after[i] = tick.saturating_add(
+                                    u64::from(state.config.engine.tick_rate_hz.max(1)) * 5,
+                                );
+                                self.pending = Some((account, point));
+                                Ok(Arc::from([]))
+                            }
+                            (Some("quit"), None) => {
+                                Err(ComfortError::unauthorized("peer requested disconnect"))
+                            }
+                            _ => Ok(Arc::from([])),
+                        };
+                    }
+                    _ => return Ok(Arc::from([])),
+                }
+            }
+            // Keep one authoritative movement per simulation step.
+            if self.last[i] == Some(tick) {
+                return Ok(Arc::from([]));
+            }
+            let mut adjusted = [0; 61];
+            let wire = if self.native_spawned[i] && matches!(wire.len(), 60 | 61) {
+                adjusted[..wire.len()].copy_from_slice(wire);
+                let y = f32::from_le_bytes(wire[32..36].try_into().unwrap()) - terrain::Y_OFFSET;
+                adjusted[32..36].copy_from_slice(&y.to_le_bytes());
+                &adjusted[..wire.len()]
+            } else {
+                wire
+            };
+            let before = self
+                .gate
+                .player_id(peer)
+                .and_then(|id| Some(state.players.get(&id)?.body));
+            let id = match self.gate.movement(state, peer, 0, wire) {
+                Ok(id) => id,
+                Err(error) if self.native_spawned[i] && error.kind() == ErrorKind::Validation => {
+                    return Ok(Arc::from([]));
+                }
+                Err(error) => return Err(error),
+            };
+            self.last[i] = Some(tick);
+            if let (Some(a), Some(b)) = (before, state.players.get(&id).map(|p| p.body)) {
+                let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                self.strides[i].note(&mut self.pace, tick, hz, (b.x - a.x, b.y - a.y));
+            }
+            if self.native_spawned[i] && terrain::on_lava(state, id) {
+                return self.respawn(state, i, id, tick);
+            }
+            id
+        } else {
+            let (account, redirected) = if self.redirect.is_some() {
+                self.gate.redirected_login(peer, wire)?
+            } else {
+                (self.gate.login(peer, 0, wire)?, false)
+            };
+            if let Some(response) = &self.native_logon {
+                self.active[i] = true;
+                let (name, point, style) = self
+                    .names
+                    .iter()
+                    .find(|k| k.id == account)
+                    .map(|k| (k.name.clone(), k.point.clone(), k.style.clone()))
+                    .ok_or_else(|| ComfortError::not_found("verified account name"))?;
+                if let Some(address) = self.redirect.filter(|_| !redirected) {
+                    let token = self.gate.redirect(peer)?;
+                    let identity = self.identity(account, &name)?;
+                    let redirect = crate::logon::redirect(address, &token, &name);
+                    return Ok(crate::logon::ordered_packets(&[&identity, &redirect]).into());
+                }
+                self.points[i] = point;
+                self.styles[i] = style;
+                self.accounts[i] = Some(account);
+                self.native_names[i] = Some(name);
+                return self.native_menu(state, i, Some(response));
+            }
+            let id = self
+                .gate
+                .spawn(state, peer, WorldId::parse("KELP")?, 4., 5.)?;
+            self.active[i] = true;
+            id
+        };
+        let body = &state.players[&player].body;
+        let mut movement = vec![0; 61];
+        movement[0] = 4;
+        let id =
+            u32::try_from(player.get()).map_err(|_| ComfortError::limit_exceeded("player id"))?;
+        movement[8..12].copy_from_slice(&id.to_le_bytes());
+        movement[28..32].copy_from_slice(&(body.x * 32.).to_le_bytes());
+        let offset = if self.native_spawned[i] {
+            terrain::Y_OFFSET
+        } else {
+            0.
+        };
+        movement[32..36].copy_from_slice(&(body.y * 32. + offset).to_le_bytes());
+        Ok(movement.into())
+    }
+}
+
+async fn pump(
+    store: &Store,
+    engine: &mut ComfortEngine,
+    connections: &mut Connections,
+    (child, ip): (&tokio::process::Child, std::net::Ipv4Addr),
+    mut input: ChildStdout,
+    mut output: ChildStdin,
+    mut rx: mpsc::Receiver<Control>,
+) -> Result<()> {
+    let port = timeout(DEADLINE, input.read_u16_le()).await??;
+    if connections.native_logon.is_some() && std::env::var("KELP_QA_HANDOFF").as_deref() == Ok("1")
+    {
+        connections.redirect = Some(std::net::SocketAddrV4::new(ip, port));
+    }
+    if port == 0 {
+        return Err("invalid UDP port".into());
+    }
+    helper::check(child).await?;
+    println!("{{\"event\":\"ready\",\"port\":{port},\"address\":\"{ip}\"}}");
+    let start = Instant::now();
+    let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
+    let mut tick = 0;
+    let metrics = std::env::var("KELP_METRICS").as_deref() == Ok("1");
+    let mut next_report = 60_000;
+    let mut view = observers::View::default();
+    let mut data = [0u8; 8196];
+    let mut trace_budget = if std::env::var_os("KELP_QA_TRACE").is_some() {
+        64
+    } else {
+        0
+    };
+    loop {
+        let mut head = [0; 5];
+        timeout(DEADLINE, input.read_exact(&mut head)).await??;
+        let [action, slot, channel, lo, hi] = head;
+        let i = usize::from(slot);
+        let n = usize::from(u16::from_le_bytes([lo, hi]));
+        let expected = match action {
+            1 => n == 4,
+            3 => n <= data.len(),
+            _ => n == 0,
+        };
+        if action > 3 || i >= LIMIT || channel != 0 || !expected {
+            return Err(io::Error::from(io::ErrorKind::InvalidData).into());
+        }
+        timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
+        let began = Instant::now();
+        let mut changed = false;
+        let mut logged_out = None;
+        match rx.try_recv() {
+            Ok(Control::Logout(id, login, reply)) => {
+                connections.log_out(id, login);
+                changed = true;
+                logged_out = Some(reply);
+            }
+            Ok(Control::Login(verified, kept, reply)) if !reply.is_closed() => {
+                changed = true;
+                let _ = reply.send(connections.admit(verified, *kept, ledger::now_ms()));
+            }
+            _ => {}
+        }
+        let now = start.elapsed().as_millis() as u64;
+        // Counted from the clock, so that waits measured in steps keep their length
+        // when a step begins late.
+        let due = now / step.max(1) + 1;
+        let mut closed = 0u64;
+        if changed || due > tick {
+            for expired in connections.gate.expire(engine.state_mut()) {
+                if let Some(index) = connections.peers.iter().position(|p| *p == Some(expired)) {
+                    connections.forget(engine.state_mut(), index);
+                    closed |= 1u64 << index;
+                }
+            }
+        }
+        if due > tick {
+            let begun = Instant::now();
+            engine.step_tick(now)?;
+            engine.state_mut().events.clear();
+            // The journal still has everything, so a failed save only delays.
+            if connections.ledger.work(now).await.is_err() {
+                eprintln!("qa autosave failed");
+            }
+            connections.market_step(engine.state_mut()).await;
+            connections.purge_step(ledger::now_ms());
+            tick = due;
+            connections.gauges.step.note(begun.elapsed());
+            let pending = connections.unconfirmed.len()
+                + connections.arrivals.len()
+                + connections.questions.len()
+                + connections.saving.len();
+            connections.gauges.pending = connections.gauges.pending.max(pending);
+            if metrics && now >= next_report {
+                next_report = now + 60_000;
+                eprintln!("qa metrics {}", connections.report(now / 1000));
+            }
+        }
+        // Between steps as well, so that changes are written and shown soon.
+        if connections.ledger.hurry(now).await.is_err() {
+            eprintln!("qa autosave failed");
+        }
+        connections.confirm_edits(engine.state_mut()).await;
+        connections.save_records(false).await;
+        connections.confirm_personal(tick * step, false).await;
+        connections.arrivals_step(engine.state()).await;
+        connections.answer_questions(engine.state_mut()).await;
+        let awaiting_login = action == 3 && !connections.active[i];
+        let native_stage =
+            if action == 3 && connections.active[i] && connections.native_logon.is_some() {
+                match crate::protocol::decode(0, &data[..n]) {
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|enter_game") =>
+                    {
+                        Some("enter_game")
+                    }
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|refresh_item_data") =>
+                    {
+                        Some("refresh_item_data")
+                    }
+                    Ok(crate::protocol::Payload::Text(_, text))
+                        if text.lines().any(|line| line == "action|join_request") =>
+                    {
+                        Some("join_request")
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+        let result = match connections.screen(engine.shield(), action, i, &data[..n], now) {
+            Ok(()) => {
+                connections
+                    .dispatch(store, engine.state_mut(), action, i, &data[..n], tick)
+                    .await
+            }
+            Err(err) => Err(err),
+        };
+        if let Some((account, point)) = connections.pending.take() {
+            connections.save_personal(store, account, personal::Personal::Point(point));
+        }
+        if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
+            trace_budget -= 1;
+            eprintln!("qa stage=authenticated_packet_rejected slot={i}");
+        }
+        if let Some(stage) = native_stage.filter(|_| trace_budget > 0) {
+            trace_budget -= 1;
+            eprintln!("qa stage={stage} slot={i}");
+        }
+        if trace_budget > 0 && (action == 1 || action == 2 || awaiting_login) {
+            trace_budget -= 1;
+            let protocol = if awaiting_login {
+                crate::protocol::login_fields(&data[..n])
+                    .ok()
+                    .map(|(version, _)| version)
+            } else {
+                None
+            };
+            eprintln!(
+                "{}",
+                match protocol {
+                    Some(version) => format!(
+                        "qa event={action} slot={i} protocol={version} accepted={}",
+                        result.is_ok()
+                    ),
+                    None => format!("qa event={action} slot={i} accepted={}", result.is_ok()),
+                }
+            );
+        }
+        let response = match result {
+            Ok(response) => response,
+            Err(_) => {
+                if awaiting_login {
+                    connections.door.failed(i, now);
+                }
+                connections.forget(engine.state_mut(), i);
+                closed |= 1u64 << i;
+                Arc::from([])
+            }
+        };
+        let mut frames = if connections.native_logon.is_some() && (action != 0 || closed != 0) {
+            view.update(connections, engine.state(), i, &response)
+        } else {
+            observers::Frames::default()
+        };
+        // A world that is stored by now, for a client that asked earlier.
+        if frames.count <= MAX_BEFORE_ARRIVAL && response.is_empty() {
+            if let Some((slot, wire)) = connections.next_arrival().await {
+                let state = engine.state_mut();
+                match connections
+                    .dispatch(store, state, 3, slot, &wire, tick)
+                    .await
+                {
+                    Ok(map) => {
+                        frames.push_large(slot, &map);
+                        frames.append(view.update(connections, engine.state(), slot, &map));
+                    }
+                    Err(_) => {
+                        connections.forget(state, slot);
+                        closed |= 1u64 << slot;
+                    }
+                }
+            }
+        }
+        connections.hub.drain(&mut frames);
+        let mut reply = [0u8; 12];
+        reply[..8].copy_from_slice(&closed.to_le_bytes());
+        reply[8..].copy_from_slice(&u32::try_from(response.len())?.to_le_bytes());
+        if reply[11] != 0 {
+            return Err("reply exceeds 24 bits".into());
+        }
+        reply[11] = frames.count;
+        connections.pace.note(began.elapsed());
+        connections.gauges.event.note(began.elapsed());
+        timeout(DEADLINE, async {
+            output.write_all(&reply).await?;
+            output.write_all(&response).await?;
+            output.write_all(&frames.bytes).await
+        })
+        .await??;
+        // Confirmed once the helper was told to close the connection.
+        if let Some(reply) = logged_out {
+            let _ = reply.send(());
+        }
+    }
+}
+
+/// Storage, terrain and dialogs have a single implementation, and rights in worlds are
+/// always enforced. Their old switches are
+/// accepted with the value that selected it, so that existing scripts keep working, and
+/// refused with any other. Returns whether new worlds get additional terrain.
+fn retired_switches(value: impl Fn(&str) -> Option<String>) -> Result<bool> {
+    for name in ["KELP_QA_STORAGE", "KELP_QA_DIALOGS", "KELP_QA_PERMISSIONS"] {
+        if value(name).is_some_and(|v| v != "toolkit") {
+            return Err(format!("{name} no longer selects anything, remove it").into());
+        }
+    }
+    match value("KELP_QA_TERRAIN").as_deref() {
+        None | Some("toolkit") => Ok(false),
+        Some("features") => Ok(true),
+        Some(_) => Err("KELP_QA_TERRAIN accepts only features".into()),
+    }
+}
+
+/// Verifies a local copy of a Nemo release against the items of this server. New
+/// items are only counted, because clients have to know them first.
+pub(crate) fn nemo_release(
+    copy: &Path,
+    pin: &crate::integrations::registry::ReleasePin,
+) -> ComfortResult<String> {
+    let release = crate::integrations::registry::Release::load(copy, pin)?;
+    let live = ledger::catalog()?;
+    release.check_compatible(&live)?;
+    Ok(format!(
+        "qa nemo source={:?} items={} not_activated={}",
+        release.source(),
+        release.items().count(),
+        release.unknown_to(&live).count()
+    ))
+}
+
+pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result<()> {
+    accounts::validate(root)?;
+    // A local socket pair exposes this process's OS credentials without an FFI boundary.
+    let (local, _remote) = UnixStream::pair()?;
+    if local.peer_cred()?.uid() != std::fs::metadata(root)?.uid() {
+        return Err("account directory must belong to the operator".into());
+    }
+    let protocol =
+        std::env::var("KELP_QA_PROTOCOL").map_or(Ok(228), |value| value.parse::<u32>())?;
+    let exposure = exposure::Exposure::read(|name| std::env::var(name).ok())?;
+    exposure.verify()?;
+    let local = exposure.tunnel.is_none();
+    let limits = door::Limits::read(|name| std::env::var(name).ok(), local)?;
+    let catalog = std::env::var_os("KELP_QA_ITEMS")
+        .map(|path| crate::logon::load_catalog(Path::new(&path)))
+        .transpose()?;
+    let cdn = std::env::var_os("KELP_QA_CDN_HOST")
+        .map(std::ffi::OsString::into_string)
+        .transpose()
+        .map_err(|_| "invalid CDN host")?;
+    if let Some(host) = &cdn {
+        if catalog.is_none()
+            || host.len() > 253
+            || host.split('.').any(|label| {
+                label.is_empty()
+                    || label.len() > 63
+                    || label.starts_with('-')
+                    || label.ends_with('-')
+                    || !label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+        {
+            return Err("expected a CDN hostname and KELP_QA_ITEMS".into());
+        }
+    }
+    let native_logon = catalog
+        .as_ref()
+        .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum, cdn.as_deref()).into());
+    let more_terrain = retired_switches(|name| std::env::var(name).ok())?;
+    let on = |name: &str| std::env::var(name).as_deref() == Ok("toolkit");
+    let features = hub::Features {
+        social: on("KELP_QA_SOCIAL"),
+        market: on("KELP_QA_MARKET"),
+    };
+    if let Some(copy) = std::env::var_os("KELP_QA_NEMO_COPY") {
+        let pin = crate::integrations::registry::ReleasePin::new(
+            &std::env::var("KELP_QA_NEMO_RELEASE")?,
+            &std::env::var("KELP_QA_NEMO_KEY")?,
+        )?;
+        eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
+    }
+    let options = ledger::Options {
+        market: features.market,
+        features: more_terrain,
+    };
+    let ledger = ledger::Ledger::open(root, options).await?;
+    let remembered = match std::env::var("KELP_QA_NATIVE_RESUME").as_deref() {
+        Ok("1") if native_logon.is_some() => Some(Remembered::new(Sessions::new(LIMIT)?.into())),
+        Ok("1") => return Err("KELP_QA_NATIVE_RESUME needs KELP_QA_ITEMS".into()),
+        _ => None,
+    };
+    let mut connections = Connections {
+        gate: Admission::new(LIMIT, protocol)?,
+        peers: [None; LIMIT],
+        active: [false; LIMIT],
+        last: [None; LIMIT],
+        respawn_after: [0; LIMIT],
+        native_logon,
+        catalog: catalog.map(|catalog| catalog.packet),
+        catalog_sent: [false; LIMIT],
+        native_spawned: [false; LIMIT],
+        names: VecDeque::new(),
+        pace: Pace::default(),
+        gauges: gauge::Gauges::default(),
+        strides: [Stride::default(); LIMIT],
+        points: std::array::from_fn(|_| None),
+        save_after: [0; LIMIT],
+        pending: None,
+        saving: Vec::new(),
+        arrivals: Vec::new(),
+        accounts: [None; LIMIT],
+        styles: std::array::from_fn(|_| dialogs::Style::default()),
+        entering: Vec::new(),
+        dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+        hub: hub::Hub::new(features)?,
+        ledger,
+        questions: Vec::new(),
+        lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
+        unconfirmed: Vec::new(),
+        shops: [shop::Shop::default(); LIMIT],
+        writers: [None; LIMIT],
+        tool_after: [0; LIMIT],
+        directory: Directory::default(),
+        redirect: None,
+        door: door::Door::new(limits, local),
+        tunnel: !local,
+        remembered,
+        native_names: std::array::from_fn(|_| None),
+    };
+    for (id, owner) in connections.ledger.owners().await {
+        if let Some(land) = connections.ledger.land(&id).await {
+            connections.directory.set_listed(&id, land.settings.listed);
+        }
+        connections.directory.entered(id, owner);
+    }
+    connections.hub.load(&connections.ledger).await?;
+    if features.any() {
+        eprintln!("qa {features:?}");
+    }
+    let store = Store::open(root).await?;
+    if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
+        let names = names.into_string().map_err(|_| "invalid operator name")?;
+        for name in names.split(',') {
+            // An unused name could be registered by anyone later.
+            let (id, _) = store
+                .find(name)
+                .await?
+                .ok_or("operators need an existing account")?;
+            connections.hub.add_operator(id)?;
+        }
+    }
+    let path = root.join("control.sock");
+    let listener = helper::bind_control(&path)?;
+    let bound = std::fs::symlink_metadata(&path)?;
+    let result = async {
+        let host = host.canonicalize()?;
+        let mut command = helper::command(root, &host)?;
+        command.args(exposure.arguments());
+        let mut child = command
+            .env_clear()
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let (tx, rx) = mpsc::channel(1);
+        let input = child.stdout.take().ok_or("child stdout")?;
+        let output = child.stdin.take().ok_or("child stdin")?;
+        engine.start()?;
+        let started = Instant::now();
+        let desk = Desk {
+            store: &store,
+            tx,
+            worker: Arc::new(Semaphore::new(1)),
+            browsers: browsers::Browsers::new(LIMIT)?,
+            remembered: connections.remembered.clone(),
+            unconfirmed: false,
+        };
+        let status = tokio::select! {
+            result=pump(&store,engine,&mut connections,(&child, *exposure.address.ip()),input,output,rx)=>result,
+            result=control(listener,desk)=>result,
+            result=helper::stop_requested()=>result,
+        };
+        let seconds = started.elapsed().as_secs();
+        eprintln!("qa metrics {}", connections.report(seconds));
+        for i in 0..LIMIT {
+            connections.forget(engine.state_mut(), i);
+        }
+        connections.confirm_personal(0, true).await;
+        connections.save_records(true).await;
+        connections.ledger.close().await?;
+        eprintln!("qa {:?}", connections.pace);
+        if features.any() {
+            eprintln!("qa {:?}", connections.hub.counts);
+        }
+        if std::env::var_os("KELP_QA_SHIELD_METRICS").is_some() {
+            let (shield, sessions) = engine.shield().snapshot_with_session_metrics();
+            eprintln!(
+                "qa shield admitted={} rejected_ip={} rejected_subnet={} rejected_global={} rejected_session={}",
+                shield.admitted_total,
+                shield.dropped_ip_rate,
+                shield.dropped_subnet_rate,
+                shield.dropped_pre_auth_shed,
+                sessions.dropped_session_rate,
+            );
+        }
+        let stopped = engine.shutdown();
+        if timeout(Duration::from_secs(1), child.wait()).await.is_err() {
+            child.kill().await?;
+        }
+        stopped?;
+        status
+    }
+    .await;
+    if let Ok(now) = std::fs::symlink_metadata(&path) {
+        if (now.dev(), now.ino()) == (bound.dev(), bound.ino()) {
+            std::fs::remove_file(path)?;
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn desk(store: &Store, tx: mpsc::Sender<Control>) -> Result<Desk<'_>> {
+        Ok(Desk {
+            store,
+            tx,
+            worker: Arc::new(Semaphore::new(1)),
+            browsers: browsers::Browsers::new(LIMIT)?,
+            remembered: Some(Remembered::new(Sessions::new(LIMIT)?.into())),
+            unconfirmed: false,
+        })
+    }
+    async fn request(socket: &mut UnixStream, desk: &mut Desk<'_>) -> Result<()> {
+        let request = read_request(socket).await?;
+        answer(socket, request, desk).await
+    }
+
+    pub(super) async fn connections() -> Result<Connections> {
+        Ok(Connections {
+            gate: Admission::new(LIMIT, 228)?,
+            peers: [None; LIMIT],
+            active: [false; LIMIT],
+            last: [None; LIMIT],
+            respawn_after: [0; LIMIT],
+            native_logon: None,
+            catalog: None,
+            catalog_sent: [false; LIMIT],
+            native_spawned: [false; LIMIT],
+            names: VecDeque::new(),
+            pace: Pace::default(),
+            gauges: gauge::Gauges::default(),
+            strides: [Stride::default(); LIMIT],
+            points: std::array::from_fn(|_| None),
+            save_after: [0; LIMIT],
+            pending: None,
+            saving: Vec::new(),
+            arrivals: Vec::new(),
+            accounts: [None; LIMIT],
+            styles: std::array::from_fn(|_| dialogs::Style::default()),
+            entering: Vec::new(),
+            dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+            hub: hub::Hub::new(hub::Features::default())?,
+            ledger: ledger::Ledger::unreliable(ledger::Options::default()).await?,
+            questions: Vec::new(),
+            lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
+            unconfirmed: Vec::new(),
+            shops: [shop::Shop::default(); LIMIT],
+            writers: [None; LIMIT],
+            tool_after: [0; LIMIT],
+            directory: Directory::default(),
+            redirect: None,
+            door: door::Door::new(door::Limits::read(|_| None, true)?, true),
+            tunnel: false,
+            remembered: None,
+            native_names: std::array::from_fn(|_| None),
+        })
+    }
+
+    #[tokio::test]
+    async fn nobody_is_faster_than_a_tile_per_step_however_much_is_sent() -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let hz = u64::from(engine.state().config.engine.tick_rate_hz);
+        let mut slots = connections().await?;
+        let verified = Verified(AccountId::new(1).unwrap(), "Test".into());
+        let ticket = slots.admit(verified, Default::default(), 0).unwrap();
+        let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        wire.extend(ticket.expose_bytes());
+        slots.event(engine.state_mut(), 1, 0, &[], 0)?;
+        slots.event(engine.state_mut(), 3, 0, &wire, 0)?;
+        let place = |engine: &ComfortEngine| {
+            let body = engine.state().players.values().next().unwrap().body;
+            (body.x, body.y)
+        };
+        let to = |x: f32, y: f32| {
+            let mut move_ = [0u8; 61];
+            move_[0] = 4;
+            move_[28..32].copy_from_slice(&(x * 32.).to_le_bytes());
+            move_[32..36].copy_from_slice(&(y * 32.).to_le_bytes());
+            move_
+        };
+        let start = place(&engine);
+        // Ten samples in every step for two seconds, each as far as one may go.
+        for tick in 1..=2 * hz {
+            engine.step_tick(tick * 1000 / hz)?;
+            for _ in 0..10 {
+                let (x, y) = place(&engine);
+                // Too far, or too much for this step, is refused or ignored.
+                let _ = slots.event(engine.state_mut(), 3, 0, &to(x + 0.9, y), tick);
+            }
+            let gone = place(&engine).0 - start.0;
+            assert!(gone <= tick as f32, "{gone} tiles after {tick} steps");
+        }
+        let gone = place(&engine).0 - start.0;
+        assert!(gone > hz as f32, "moves at all: {gone}");
+        assert!(slots.pace.across > 0.8 * hz as f32 && slots.pace.across <= hz as f32);
+        // Silence does not save up distance for later.
+        let later = 100 * hz;
+        engine.step_tick(later * 1000 / hz)?;
+        let (x, y) = place(&engine);
+        assert!(slots
+            .event(engine.state_mut(), 3, 0, &to(x + 1.5, y), later)
+            .is_err());
+        assert_eq!(place(&engine), (x, y));
+        Ok(())
+    }
+
+    #[test]
+    fn retired_switches_cannot_ask_for_what_is_gone() {
+        let with = |name: &'static str, value: &'static str| {
+            retired_switches(move |n| (n == name).then(|| value.into())).ok()
+        };
+        assert_eq!(retired_switches(|_| None).ok(), Some(false));
+        for name in [
+            "KELP_QA_STORAGE",
+            "KELP_QA_DIALOGS",
+            "KELP_QA_PERMISSIONS",
+            "KELP_QA_TERRAIN",
+        ] {
+            assert_eq!(with(name, "toolkit"), Some(false));
+            assert_eq!(with(name, "classic"), None);
+        }
+        assert_eq!(with("KELP_QA_TERRAIN", "features"), Some(true));
+        assert_eq!(with("KELP_QA_STORAGE", "features"), None);
+    }
+
+    #[tokio::test]
+    async fn shield_rejects_bursts_but_allows_cleanup() -> Result<()> {
+        let engine = ComfortEngine::new(ComfortConfig::default())?;
+        let mut slots = connections().await?;
+        let shield = engine.shield();
+        // Without an address, and with one that is not complete.
+        assert!(slots.screen(shield, 3, 0, &[], 0).is_err());
+        assert!(slots.screen(shield, 1, 0, &[127, 0, 0], 0).is_err());
+        slots.screen(shield, 1, 0, &[127, 0, 0, 1], 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, &[], 0).is_err()));
+        slots.peers[0] = Some(slots.gate.connect(0)?);
+        slots.active[0] = true;
+        slots.screen(shield, 3, 0, &[], 0)?;
+        assert!((0..10_000).any(|_| slots.screen(shield, 3, 0, &[], 0).is_err()));
+        slots.screen(shield, 2, 0, &[], 0)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn world_visibility() -> Result<()> {
+        visibility(["KELP", "REEF", "START"]).await?;
+        visibility(["Cove42", "REEF", "COVE42"]).await
+    }
+
+    async fn visibility(worlds: [&str; 3]) -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let mut slots = connections().await?;
+        slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
+        let mut view = observers::View::default();
+        for (i, world) in worlds.into_iter().enumerate() {
+            let id = AccountId::new(i as u64 + 1).unwrap();
+            let name = format!("test{i}");
+            let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
+            slots.names.push_back(Known {
+                id,
+                name,
+                point: None,
+                style: dialogs::Style::default(),
+                login: 0,
+            });
+            slots.event(state, 1, i, &[], 0)?;
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(token.expose_bytes());
+            let accepted = slots.event(state, 3, i, &wire, 0)?;
+            let identity = crate::logon::account_identity(&format!("test{i}"), "");
+            let menu = slots.directory.menu(state, id, Page::Home);
+            assert_eq!(
+                &*accepted,
+                crate::logon::ordered_packets(&[
+                    &crate::logon::acceptance(228, 0, None),
+                    &identity,
+                    &menu,
+                ])
+            );
+            let entered =
+                slots.event(state, 3, i, b"\x02\0\0\0action|enter_game\nname|spoof", 0)?;
+            assert_eq!(
+                &*entered,
+                crate::logon::ordered_packets(&[&identity, &menu])
+            );
+            assert!(!slots.native_spawned[i]);
+            let mut join = b"\x02\0\0\0action|join_request\nname|".to_vec();
+            join.extend(world.as_bytes());
+            // `dispatch` does this before.
+            let id = destination(&format!("action|join_request\nname|{world}")).unwrap();
+            slots.ledger.enter(state, &id, None).await?;
+            let response = slots.event(state, 3, i, &join, 1)?;
+            let frames = view.update(&slots, state, i, &response);
+            assert_eq!(frames.count, if i == 2 { 2 } else { 0 });
+            let mut bytes = frames.bytes.as_slice();
+            while !bytes.is_empty() {
+                let recipients = u64::from_le_bytes(bytes[..8].try_into()?);
+                assert!(matches!(recipients, 1 | 4));
+                let len = u16::from_le_bytes(bytes[8..10].try_into()?) as usize;
+                bytes = &bytes[10 + len..];
+            }
+        }
+        if worlds[0] == "Cove42" {
+            let owner = AccountId::new(1).unwrap();
+            let visitor = AccountId::new(3).unwrap();
+            let busy = slots.directory.menu(state, visitor, Page::Busy);
+            let busy = String::from_utf8_lossy(&busy);
+            assert!(
+                busy.find("add_floater|COVE42|2|").unwrap()
+                    < busy.find("add_floater|REEF|1|").unwrap()
+            );
+            assert!(
+                !String::from_utf8_lossy(&slots.directory.menu(state, visitor, Page::Mine))
+                    .contains("COVE42")
+            );
+            assert!(
+                String::from_utf8_lossy(&slots.directory.menu(state, owner, Page::Mine))
+                    .contains("add_floater|COVE42|2|0.45|1185555199")
+            );
+        }
+        let respawn = b"\x02\0\0\0action|respawn";
+        let position = slots.event(state, 3, 0, respawn, 2)?;
+        assert_eq!(position.get(67..75), Some(b"OnSetPos".as_slice()));
+        let sent = view.update(&slots, state, 0, &position);
+        assert_eq!(sent.count, 1);
+        assert_eq!(&sent.bytes[..8], &4u64.to_le_bytes());
+        assert!(slots.event(state, 3, 0, respawn, 3)?.is_empty());
+        let mut forged = [0u8; 61];
+        forged[0] = 4;
+        forged[4] = 7;
+        forged[48..56].fill(255);
+        assert!(slots.event(state, 3, 0, &forged, 3)?.is_empty());
+        assert!(slots.native_spawned[0]);
+        let mut movement = [0; 61];
+        movement[0] = 4;
+        let frames = view.update(&slots, state, 0, &movement);
+        assert_eq!(frames.count, 1);
+        assert_eq!(&frames.bytes[..8], &4u64.to_le_bytes());
+        assert_eq!(view.update(&slots, state, 1, &movement).count, 0);
+        slots.event(state, 3, 0, b"\x02\0\0\0action|quit_to_exit", 2)?;
+        let frames = view.update(&slots, state, 0, &[]);
+        assert_eq!(frames.count, 1);
+        assert_eq!(&frames.bytes[..8], &4u64.to_le_bytes());
+        assert_eq!(state.players.len(), 2);
+        if worlds[0] == "Cove42" {
+            let mine = slots.event(
+                state,
+                3,
+                0,
+                b"\x02\0\0\0action|world_button\nbuttonClicked|w3_",
+                3,
+            )?;
+            assert!(String::from_utf8_lossy(&mine).contains("add_floater|COVE42|1|0.45|1185555199"));
+            let before = state.worlds.len();
+            for name in [
+                "",
+                "A-B",
+                "123_456",
+                "a.b",
+                " A",
+                "A ",
+                "a|b",
+                "á",
+                "🪸",
+                "A/B",
+                "A#1",
+                "A\nname|B",
+                "1234567890123456789012345",
+            ] {
+                let join = format!("\x02\0\0\0action|join_request\nname|{name}");
+                let denied = slots.event(state, 3, 0, join.as_bytes(), 4)?;
+                assert_eq!(&*denied, crate::logon::failed_entry());
+                assert_eq!(state.worlds.len(), before);
+                assert!(!slots.native_spawned[0]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Nemo on one side and the game on the other, without sockets for players.
+    struct House<'a> {
+        desk: Desk<'a>,
+        rx: mpsc::Receiver<Control>,
+        slots: Connections,
+        engine: ComfortEngine,
+    }
+    impl House<'_> {
+        /// One request as Nemo sends it, and the bytes that come back.
+        async fn call(&mut self, op: u8, name: &str, secret: &[u8]) -> Result<Vec<u8>> {
+            let (mut nemo, kelp) = UnixStream::pair()?;
+            let mut frame = vec![0xff, 1, op, name.len() as u8, secret.len() as u8];
+            frame.extend(name.bytes().chain(secret.iter().copied()));
+            nemo.write_all(&frame).await?;
+            let (request, socket) = {
+                let mut kelp = kelp;
+                (read_request(&mut kelp).await?, kelp)
+            };
+            let served = serve(socket, request, &mut self.desk, Duration::from_secs(20));
+            tokio::pin!(served);
+            loop {
+                tokio::select! {
+                    () = &mut served => break,
+                    Some(message) = self.rx.recv() => match message {
+                        Control::Login(verified, kept, reply) => {
+                            let _ = reply.send(self.slots.admit(verified, *kept, 1));
+                        }
+                        Control::Logout(id, login, reply) => {
+                            self.slots.log_out(id, login);
+                            let _ = reply.send(());
+                        }
+                    },
+                }
+            }
+            let mut answer = Vec::new();
+            nemo.read_to_end(&mut answer).await?;
+            Ok(answer)
+        }
+        /// Ticket and browser token of an answer.
+        fn split(answer: &[u8]) -> (Vec<u8>, Vec<u8>) {
+            let n = usize::from(answer[0]);
+            assert!(n > 1, "refused");
+            (answer[1..=n].to_vec(), answer[n + 2..].to_vec())
+        }
+        /// Connects with a ticket and tells whether that worked.
+        fn play(&mut self, slot: usize, ticket: &[u8]) -> bool {
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(ticket);
+            let state = self.engine.state_mut();
+            self.slots.forget(state, slot);
+            self.slots.event(state, 1, slot, &[], 0).unwrap();
+            self.slots.event(state, 3, slot, &wire, 0).is_ok()
+        }
+        fn plays(&self, slot: usize) -> bool {
+            let peer = self.slots.peers[slot];
+            peer.is_some_and(|p| {
+                let gate = &self.slots.gate;
+                gate.authorize(p, Permission::GameplayConnect).is_ok()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn logins_and_logouts_end_exactly_what_they_should() -> Result<()> {
+        const PASSWORD: &[u8] = b"synthetic passphrase";
+        let dir = ledger::tests::Dir::new();
+        let root = dir.0.canonicalize()?.join("accounts");
+        accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
+        accounts::register(&root, "Player", &SecretValue::new(PASSWORD.to_vec()))?;
+        let id = accounts::lookup_record(&root, "player")?.0;
+        let (tx, rx) = mpsc::channel(1);
+        let desk = desk(&store, tx)?;
+        let mut slots = connections().await?;
+        slots.remembered = desk.remembered.clone();
+        let engine = ComfortEngine::new(ComfortConfig::default())?;
+        let mut h = House {
+            desk,
+            rx,
+            slots,
+            engine,
+        };
+        // The ticket works once. The browser may ask for another one, also once.
+        let (ticket, browser) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        assert!(h.play(0, &ticket) && !h.play(1, &ticket));
+        let (ticket, second) = House::split(&h.call(4, "", &browser).await?);
+        assert_eq!(h.call(4, "", &browser).await?, [0]);
+        assert!(!h.plays(0) && h.play(0, &ticket));
+
+        // Long after the token has ended, its logout still reaches the game.
+        h.desk.browsers.pass(60);
+        assert_eq!(h.call(4, "", &second).await?, [0]);
+        assert!(h.plays(0));
+        assert_eq!(h.call(5, "", &second).await?, [1]);
+        assert!(!h.plays(0));
+        assert_eq!(h.call(5, "", &second).await?, [0], "nothing left to end");
+
+        // The logout of an earlier browser leaves a newer login alone, and so does
+        // one that was accepted before the newer login and is handled after it.
+        let (_, old) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        let (accepted, number) = h.desk.browsers.ending(&SecretValue::new(old.clone()))?;
+        let (ticket, new) = House::split(&h.call(3, "Player", PASSWORD).await?);
+        assert!(h.play(0, &ticket));
+        assert_eq!(h.call(5, "", &old).await?, [0]);
+        h.slots.log_out(accepted, number);
+        assert!(h.plays(0));
+        // A login without a browser ends the rights of every browser.
+        let answer = h.call(2, "Player", PASSWORD).await?;
+        assert!(h.play(0, &answer[1..]));
+        assert_eq!(h.call(5, "", &new).await?, [0]);
+        assert!(h.plays(0));
+
+        // What the client keeps works once, for its own name, and not after a ban.
+        let grant = |h: &House| -> Result<Vec<u8>> {
+            let vault = h.desk.remembered.as_ref().unwrap();
+            Ok(locked(vault)?.issue_verified(id)?.expose_bytes().to_vec())
+        };
+        let kept = grant(&h)?;
+        assert_eq!(h.call(6, "Other", &kept).await?, [0]);
+        let answer = h.call(6, "pLAYER", &kept).await?;
+        assert_eq!(h.call(6, "Player", &kept).await?, [0]);
+        let (ticket, browser) = House::split(&h.call(4, "", &answer[1..]).await?);
+        assert!(h.play(0, &ticket));
+        let kept = grant(&h)?;
+        h.slots.revoke(id);
+        assert!(!h.plays(0));
+        assert_eq!(h.call(6, "Player", &kept).await?, [0]);
+
+        // Without the game nobody can confirm a logout, so nobody claims to.
+        h.rx.close();
+        assert!(h.call(5, "", &browser).await?.is_empty());
+        assert_eq!(h.call(3, "Player", PASSWORD).await?, [0]);
+        assert_eq!(h.call(3, "Player", b"a wrong passphrase").await?, [0]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn silent_control_clients_do_not_delay_a_login() -> Result<()> {
+        // The usual directory is too long for the name of a socket on macOS.
+        let root = Path::new("/tmp").canonicalize()?.join(format!(
+            "kelp-slow-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
+        let path = root.join("control.sock");
+        let listener = UnixListener::bind(&path)?;
+        let (tx, _rx) = mpsc::channel(1);
+        let clients = async {
+            // One says nothing, one stops within the password.
+            let mut silent = UnixStream::connect(&path).await?;
+            let mut partial = UnixStream::connect(&path).await?;
+            partial.write_all(b"\x01\x04\x0cTesttest").await?;
+            let mut login = UnixStream::connect(&path).await?;
+            login.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+            assert_eq!(login.read_u8().await?, 1);
+            // They are still open, so the answer did not wait for them to give up.
+            let mut byte = [0];
+            assert!(silent.try_read(&mut byte).is_err());
+            assert!(partial.try_read(&mut byte).is_err());
+            // Both are refused in the end.
+            assert_eq!(silent.read_u8().await?, 0);
+            assert_eq!(partial.read_u8().await?, 0);
+            Result::Ok(())
+        };
+        let outcome = timeout(Duration::from_secs(40), async {
+            tokio::select! {
+                result = control(listener, desk(&store, tx)?) => result,
+                result = clients => result,
+            }
+        })
+        .await?;
+        std::fs::remove_dir_all(root)?;
+        outcome
+    }
+
+    #[tokio::test]
+    async fn control_to_world() -> Result<()> {
+        let parent = std::env::temp_dir().canonicalize()?;
+        let root = parent.join(format!(
+            "kelp-control-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let mut slots = connections().await?;
+        let (tx, mut rx) = mpsc::channel(1);
+        let mut desk = desk(&store, tx)?;
+        let worker = desk.worker.clone();
+        let (mut a, mut b) = UnixStream::pair()?;
+        let busy = worker.acquire().await?;
+        a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+        assert!(request(&mut b, &mut desk).await.is_err());
+        assert!(accounts::lookup(&root, "Test").is_err());
+        drop(busy);
+        a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+        request(&mut b, &mut desk).await?;
+        assert_eq!(a.read_u8().await?, 1);
+        a.write_all(b"\x02\x04\x0cTestbad--pass-12").await?;
+        assert!(request(&mut b, &mut desk).await.is_err());
+        assert!(rx.try_recv().is_err());
+        a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
+        let deliver = async {
+            let Some(Control::Login(verified, _, reply)) = rx.recv().await else {
+                panic!("expected login")
+            };
+            assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());
+        };
+        // Match the control socket budget, including password verification.
+        let (outcome, ()) = timeout(Duration::from_secs(10), async {
+            tokio::join!(request(&mut b, &mut desk), deliver)
+        })
+        .await?;
+        outcome?;
+        let mut login = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        let n = usize::from(a.read_u8().await?);
+        let offset = login.len();
+        login.resize(offset + n, 0);
+        a.read_exact(&mut login[offset..]).await?;
+        assert_eq!(&*slots.event(state, 1, 0, &[], 0)?, &[1, 0, 0, 0, 0]);
+        let position = slots.event(state, 3, 0, &login, 0)?;
+        assert_eq!(position.len(), 61);
+        slots.event(state, 1, 1, &[], 0)?;
+        assert!(slots.event(state, 3, 1, &login, 0).is_err());
+        assert_eq!(slots.event(state, 3, 0, &position, 1)?.len(), 61);
+        assert!(slots.event(state, 3, 0, &position, 1)?.is_empty());
+        slots.event(state, 2, 0, &[], 2)?;
+        assert!(state.players.is_empty());
+        std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+}

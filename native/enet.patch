@@ -1,0 +1,34 @@
+Change by Kelp to ENet, which is Copyright (c) 2002-2020 Lee Salzman, MIT license.
+Applied by tools/fetch_enet.sh to eikarna/enet 3783e9d.
+
+The new packet header has three numbers. The third is random with only 128 values, and
+the fork drops a packet if it is the same as in the one before. That hits about one in 128
+honest packets and delays them. The numbers can be computed by anyone, so checking them
+protects nothing.
+
+--- a/protocol.c
++++ b/protocol.c
+@@ -1067,22 +1067,8 @@
+            (peer -> outgoingPeerID < ENET_PROTOCOL_MAXIMUM_PEER_ID &&
+             sessionID != peer -> incomingSessionID))
+          return 0;
+-
+-       if (host -> usingNewPacketForServer) {
+-         enet_uint16 integrity [3];
+-         integrity [0] = ENET_NET_TO_HOST_16 (newHeader -> integrity [0]);
+-         integrity [1] = ENET_NET_TO_HOST_16 (newHeader -> integrity [1]);
+-         integrity [2] = ENET_NET_TO_HOST_16 (newHeader -> integrity [2]);
+ 
+-         if ((integrity [0] < 0 ||
+-              integrity [0] > host -> address . port) ||
+-             integrity [0] != (integrity [1] ^ host -> address . port) ||
+-             host -> address . port != (integrity [0] ^ integrity [1]) ||
+-             integrity [2] == peer -> nonce)
+-           return 0;
+-
+-         peer -> nonce = integrity [2];
+-       }
++       /* Kelp: the numbers in the new header are not checked, see native/enet.patch. */
+     }
+  
+     if (flags & ENET_PROTOCOL_HEADER_FLAG_COMPRESSED)

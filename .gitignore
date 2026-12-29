@@ -1,3 +1,7 @@
 /target/
 __pycache__/
 .env*
+.kelp-accounts
+control.sock
+**/id-[0-9]*
+**/user-*

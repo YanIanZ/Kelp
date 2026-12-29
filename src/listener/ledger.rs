@@ -1,0 +1,2402 @@
+//! Durable wallets, bags and worlds. Everything of value is stored here and nowhere
+//! else. Bags in the account directory and `kelp.inventory` are from before and are
+//! neither read nor changed.
+//!
+//! Every change is one journal entry, so a purchase or a dug block is either
+//! complete or did not happen. Worlds and the economy are folded into snapshots
+//! by [`Ledger::maintain`] and [`Ledger::close`].
+mod format;
+mod land;
+#[cfg(test)]
+mod load;
+mod market;
+pub(super) use land::Land;
+
+use super::{gauge, generated, records, shop::History, store::Bag};
+use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
+use crate::economy::{
+    Bundle, Currency, CurrencyRegistry, Economy, Entry, Holder, JournalEntry, Prepared,
+    TransactionBuilder,
+};
+use crate::gameplay::Offer;
+use crate::integrations::comfort_world;
+use crate::inventory::{Container, ContainerKind, ItemStack};
+use crate::items::{ItemBuilder, ItemCatalog};
+use crate::permissions::WorldAction;
+use crate::social::{Moderation, Relations};
+use crate::storage::{Recovered, Repository, StoredAuction, Version};
+use crate::worlds::{Authority, World};
+use comfort::prelude::{
+    AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, TileCell, WalStorage, WorldId,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::runtime::Handle;
+use tokio::sync::{oneshot, Mutex, MutexGuard};
+use tokio::task::JoinHandle;
+
+pub(super) const CAPACITY: u32 = 200;
+const ALLOWANCE: u64 = 100;
+const SAVE_INTERVAL_MS: u64 = 5_000;
+/// Commits between snapshots of the economy.
+const SNAPSHOT_EVERY: u64 = 64;
+/// Most entries deleted per step, because each deletion is synced to disk.
+const TRIM: u64 = 8;
+/// A log below this size is left alone while running.
+const LOG_BYTES: u64 = 16 * 1024 * 1024;
+/// Edits in one journal entry. A step rarely has more than one per player.
+const MAX_BATCH: usize = 256;
+/// How long changes are collected before they are written, unless a step comes first.
+const COLLECT: Duration = Duration::from_millis(10);
+const MAX_WORLDS: usize = 256;
+/// Worlds being generated and stored at the same time.
+const MAX_BIRTHS: usize = 4;
+const DAILY: &str = "daily deal ";
+
+enum Backend {
+    Wal(Box<WalStorage>),
+    #[cfg(feature = "postgres")]
+    Postgres(comfort::adapters::postgres::PostgresStorage),
+    #[cfg(test)]
+    Faulty(Box<tests::Faulty>),
+}
+
+impl Backend {
+    fn kv(&self) -> &dyn KeyValueStore {
+        match self {
+            Self::Wal(store) => store.as_ref(),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(store) => store,
+            #[cfg(test)]
+            Self::Faulty(store) => store.as_ref(),
+        }
+    }
+}
+
+/// Optional behavior. Everything off is what earlier builds did.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Options {
+    /// Auctions, offers and trades.
+    pub market: bool,
+    /// Additional terrain in worlds generated from now on.
+    pub features: bool,
+}
+
+struct Live {
+    world: World,
+    version: Version,
+    saved: u64,
+}
+
+pub(super) type Task<T> = JoinHandle<ComfortResult<T>>;
+
+/// A batch that is being written while the simulation goes on.
+struct Flight {
+    ticket: u64,
+    entry: JournalEntry,
+    phase: Phase,
+}
+enum Phase {
+    /// Ends with what is stored if the batch is not and never will be.
+    Writing(Task<Option<(Box<Recovered>, ComfortError)>>),
+    /// Reads worlds again after a failure.
+    Restoring {
+        task: Task<(Economy, BTreeMap<WorldId, Live>)>,
+        lost: Vec<u64>,
+    },
+}
+impl Flight {
+    fn is_finished(&self) -> bool {
+        match &self.phase {
+            Phase::Writing(task) => task.is_finished(),
+            Phase::Restoring { task, .. } => task.is_finished(),
+        }
+    }
+}
+
+/// Upkeep that is being written while the simulation goes on. It works on copies.
+enum Chore {
+    World {
+        id: WorldId,
+        revision: u64,
+        /// A complete snapshot instead of a delta.
+        full: bool,
+        task: Task<Version>,
+    },
+    Economy {
+        revision: u64,
+        task: Task<()>,
+    },
+    Trim(Task<u64>),
+    Shrink(Task<Option<u64>>),
+}
+impl Chore {
+    fn is_finished(&self) -> bool {
+        match self {
+            Self::World { task, .. } => task.is_finished(),
+            Self::Economy { task, .. } => task.is_finished(),
+            Self::Trim(task) => task.is_finished(),
+            Self::Shrink(task) => task.is_finished(),
+        }
+    }
+}
+
+fn busy() -> ComfortError {
+    ComfortError::rate_limited("Storage is busy. Try again.")
+}
+
+/// Waits for a task. It stays in place if the caller is cancelled.
+pub(super) async fn outcome<T>(task: &mut Task<T>) -> ComfortResult<T> {
+    task.await
+        .unwrap_or_else(|_| Err(ComfortError::storage("storage task ended early")))
+}
+
+/// Worlds still to be saved, one after another.
+struct Round {
+    /// Every edit up to here is in a stored world once the round is complete.
+    from: u64,
+    worlds: Vec<WorldId>,
+}
+
+struct State {
+    economy: Economy,
+    /// Changes in memory that nobody has begun to store. Everything except
+    /// the functions ending in `_later` and [`Ledger::bag`] stores them first, see
+    /// [`Ledger::settled`].
+    batch: Option<JournalEntry>,
+    /// The batch before that. At most one is being written.
+    flight: Option<Flight>,
+    chore: Option<Chore>,
+    /// Changes in the current batch.
+    batched: usize,
+    /// When the first of them was made.
+    since: Instant,
+    /// Number of the current batch.
+    ticket: u64,
+    /// Batches that were taken back since the last [`Ledger::progress`].
+    lost: Vec<u64>,
+    round: Option<Round>,
+    trim_to: u64,
+    trimmed: u64,
+    /// Size of the log after it was last compacted.
+    compacted: u64,
+    worlds: BTreeMap<WorldId, Live>,
+    births: BTreeMap<WorldId, Task<(World, Version)>>,
+    auctions: BTreeMap<String, StoredAuction>,
+    offers: BTreeMap<String, Offer>,
+    offers_version: Version,
+    snapshot: u64,
+    next_save: u64,
+    next_market: u64,
+    /// The store disagrees with memory. Only a restart can resolve that.
+    failed: bool,
+}
+
+pub(super) struct Ledger {
+    /// Shared with the tasks that write. The store locks itself while it waits
+    /// for the disk, so a simulation step must not even read from it.
+    backend: Arc<Backend>,
+    catalog: ItemCatalog,
+    options: Options,
+    /// See [`COLLECT`].
+    collect: Duration,
+    /// Held while upkeep writes, and while the store is read after an error.
+    upkeep: Arc<Mutex<()>>,
+    gauges: Arc<std::sync::Mutex<gauge::Storage>>,
+    state: Mutex<State>,
+}
+
+/// A pack from Kelp Supply at the price that was shown.
+pub(super) struct Order<'a> {
+    pub key: &'a str,
+    /// Identifies the page the offer was on. One page sells one pack.
+    pub page: u64,
+    pub dirt: u32,
+    pub rock: u32,
+    pub cost: u64,
+    /// Day of a daily deal, which each account can claim once.
+    pub day: Option<u32>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Purchase {
+    Done {
+        credits: i32,
+        history: History,
+        bag: Bag,
+    },
+    Poor,
+    Full,
+    Claimed,
+}
+
+fn item(id: u64) -> ItemId {
+    ItemId::new(id).expect("nonzero")
+}
+fn credit() -> CurrencyId {
+    CurrencyId::parse("credit").expect("valid slug")
+}
+fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
+    let mut all = CurrencyRegistry::default();
+    all.register(Currency {
+        id: credit(),
+        name: "Test credit".into(),
+        symbol: "C".into(),
+        decimals: 0,
+        max_balance: 1_000_000,
+        transferable,
+    })?;
+    Ok(all)
+}
+/// The four items the live listener supports.
+pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
+    let block = |id, slug, name| {
+        ItemBuilder::new(id, slug, name)
+            .solid_block(1)
+            .stack(CAPACITY as u16)
+            .build()
+    };
+    let tool = |id, slug, name| {
+        ItemBuilder::new(id, slug, name)
+            .stack(1)
+            .untradable()
+            .build()
+    };
+    ItemCatalog::new([
+        block(2, "dirt", "Dirt")?,
+        block(10, "rock", "Rock")?,
+        tool(18, "fist", "Fist")?,
+        tool(32, "wrench", "Wrench")?,
+    ])
+    .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
+}
+pub(super) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_millis() as u64)
+}
+
+fn contents(container: &Container) -> ComfortResult<Bag> {
+    let mut totals: BTreeMap<u16, u16> = BTreeMap::new();
+    for stack in container.stacks() {
+        let n = totals
+            .entry(crate::base::num::convert(stack.item.get())?)
+            .or_default();
+        *n += crate::base::num::convert::<_, u16>(stack.count)?;
+    }
+    Ok(totals.into_iter().collect())
+}
+
+/// Rebuilds the purchase list from receipts, so it cannot disagree with them.
+fn history(economy: &Economy, account: AccountId) -> History {
+    let holder = Holder::Account(account);
+    let mut balance = economy.balance(account, &credit());
+    let mut out = History::default();
+    let mut rows = Vec::new();
+    for receipt in economy.history(holder) {
+        let (mut cost, mut dirt, mut rock) = (0, 0, 0);
+        for entry in &receipt.entries {
+            match entry {
+                Entry::Money {
+                    from: Some(h),
+                    amount,
+                    ..
+                } if *h == holder => cost += amount,
+                Entry::Money {
+                    to: Some(h),
+                    amount,
+                    ..
+                } if *h == holder => balance = balance.saturating_sub(*amount),
+                Entry::Items {
+                    to: Some(_),
+                    item,
+                    count,
+                    ..
+                } if item.get() == 2 => dirt += count,
+                Entry::Items {
+                    to: Some(_),
+                    item,
+                    count,
+                    ..
+                } if item.get() == 10 => rock += count,
+                _ => {}
+            }
+        }
+        if let Some(day) = receipt.reason.strip_prefix(DAILY) {
+            out.last_daily = out.last_daily.max(day.parse().unwrap_or(0));
+        }
+        // Other payments, such as bids, only matter for the running balance.
+        if !receipt.reason.starts_with("supply ") && !receipt.reason.starts_with(DAILY) {
+            balance += cost;
+        } else if cost > 0 {
+            let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
+            rows.push([
+                small(dirt.into()),
+                small(rock.into()),
+                small(cost),
+                small(balance),
+            ]);
+            balance += cost;
+        }
+    }
+    for (row, value) in out.rows.iter_mut().zip(rows) {
+        *row = value;
+    }
+    out
+}
+
+impl Ledger {
+    /// Opens the store beside the accounts, or in the configured database.
+    pub async fn open(root: &Path, options: Options) -> super::Result<Self> {
+        Ok(Self::start(Self::connect(root).await?, options).await?)
+    }
+    async fn connect(root: &Path) -> super::Result<Backend> {
+        Ok(match std::env::var("KELP_PG_SOCKET") {
+            Err(_) => {
+                format::prepare(root)?;
+                Backend::Wal(Box::new(WalStorage::open_wal(root.join("ledger.wal"))?))
+            }
+            #[cfg(not(feature = "postgres"))]
+            Ok(_) => return Err("KELP_PG_SOCKET requires the postgres feature".into()),
+            #[cfg(feature = "postgres")]
+            Ok(socket) => {
+                use comfort::adapters::postgres::{PostgresConfig, PostgresStorage};
+                let user = std::env::var("PGUSER")?;
+                if [&socket, &user]
+                    .iter()
+                    .any(|s| s.contains([' ', '\'', '\\']))
+                {
+                    return Err("unsupported PostgreSQL socket or user".into());
+                }
+                Backend::Postgres(
+                    PostgresStorage::connect_and_migrate(PostgresConfig {
+                        connection_url: format!(
+                            "host={socket} user={user} dbname=kelp_qa sslmode=disable"
+                        ),
+                        max_concurrency: 4,
+                        query_timeout_ms: 2_000,
+                    })
+                    .await?,
+                )
+            }
+        })
+    }
+
+    async fn start(backend: Backend, options: Options) -> ComfortResult<Self> {
+        let ledger = Self {
+            backend: Arc::new(backend),
+            catalog: catalog()?,
+            options,
+            collect: COLLECT,
+            upkeep: Arc::default(),
+            gauges: Arc::default(),
+            state: Mutex::new(State {
+                economy: Economy::default(),
+                batch: None,
+                flight: None,
+                chore: None,
+                batched: 0,
+                since: Instant::now(),
+                ticket: 0,
+                lost: Vec::new(),
+                round: None,
+                trim_to: 0,
+                trimmed: 0,
+                compacted: 0,
+                worlds: BTreeMap::new(),
+                births: BTreeMap::new(),
+                auctions: BTreeMap::new(),
+                offers: BTreeMap::new(),
+                offers_version: Version::NEW,
+                snapshot: 0,
+                next_save: 0,
+                next_market: 0,
+                failed: false,
+            }),
+        };
+        {
+            let mut guard = ledger.state.lock().await;
+            let state = &mut *guard;
+            let recovered = ledger.recover().await?;
+            // Bring every world up to date first. Then the journal can be folded.
+            let repo = ledger.repo();
+            for id in repo.list_worlds(MAX_WORLDS).await? {
+                let live = read(&ledger.backend, &recovered, &id).await?;
+                state.worlds.insert(id, live);
+            }
+            if let Some(id) = recovered
+                .edits
+                .keys()
+                .find(|id| !state.worlds.contains_key(*id))
+            {
+                return Err(ComfortError::storage(format!("world {id} is missing")));
+            }
+            // Loads the economy again, now together with everything on sale.
+            ledger.resync(state).await?;
+            // Goods set aside by a sale that was never listed.
+            for account in Self::waiting(state) {
+                ledger.collect(state, account).await?;
+            }
+            ledger.fold(state).await?;
+        }
+        ledger.compact()?;
+        Ok(ledger)
+    }
+
+    fn kv(&self) -> &dyn KeyValueStore {
+        self.backend.kv()
+    }
+    fn repo(&self) -> Repository<'_> {
+        Repository::new(self.kv())
+    }
+    async fn recover(&self) -> ComfortResult<Recovered> {
+        recover(&self.backend, self.options.market).await
+    }
+    fn compact(&self) -> ComfortResult<()> {
+        match &*self.backend {
+            Backend::Wal(store) => store.compact().map(drop),
+            #[cfg(feature = "postgres")]
+            Backend::Postgres(_) => Ok(()),
+            #[cfg(test)]
+            Backend::Faulty(_) => Ok(()),
+        }
+    }
+
+    /// Runs storage work on a thread that may wait for the disk.
+    fn background<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Handle, &Backend) -> ComfortResult<T> + Send + 'static,
+    ) -> Task<T> {
+        let (runtime, backend) = (Handle::current(), self.backend.clone());
+        tokio::task::spawn_blocking(move || work(&runtime, &backend))
+    }
+
+    /// The state with every edit stored or taken back and no work in progress.
+    async fn settled(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state.lock().await;
+        // The players concerned learn of a failure from `progress`, and upkeep
+        // is repeated in the next round.
+        let _ = self.settle_all(&mut state).await;
+        state
+    }
+
+    async fn settle_all(&self, state: &mut State) -> ComfortResult<()> {
+        let _ = self.finish_chore(state).await;
+        self.finish_flight(state).await?;
+        if self.launch(state).is_some() {
+            self.finish_flight(state).await?;
+        }
+        Ok(())
+    }
+
+    /// Begins to store the current batch. The receiver hears of its success.
+    fn launch(&self, state: &mut State) -> Option<oneshot::Receiver<()>> {
+        debug_assert!(state.flight.is_none());
+        let entry = state.batch.take()?;
+        let ticket = state.ticket;
+        state.ticket += 1;
+        state.batched = 0;
+        let (stored, after) = oneshot::channel();
+        let copy = entry.clone();
+        let (market, upkeep) = (self.options.market, self.upkeep.clone());
+        let gauges = self.gauges.clone();
+        self.measure(|g| g.waited.note(state.since.elapsed()));
+        let task = self.background(move |runtime, backend| {
+            runtime.block_on(async {
+                let begun = Instant::now();
+                let result = Repository::new(backend.kv()).append(&copy).await;
+                if let Ok(mut gauges) = gauges.lock() {
+                    gauges.commit.note(begun.elapsed());
+                }
+                let Err(error) = result else {
+                    let _ = stored.send(());
+                    return Ok(None);
+                };
+                // Upkeep that needs this batch gives up. Other upkeep must not change
+                // the store while it is read.
+                drop(stored);
+                let _quiet = upkeep.lock().await;
+                match resolve(backend, market, &copy).await? {
+                    Fate::Stored(_) => Ok(None),
+                    Fate::Refused(found) => Ok(Some((found, error))),
+                }
+            })
+        });
+        state.flight = Some(Flight {
+            ticket,
+            entry,
+            phase: Phase::Writing(task),
+        });
+        Some(after)
+    }
+
+    /// Waits until the batch that is being written is decided. If it was not stored,
+    /// takes it back together with the changes made on top of it.
+    async fn finish_flight(&self, state: &mut State) -> ComfortResult<()> {
+        let mut result = Ok(());
+        while state.flight.is_some() {
+            result = self.advance_flight(state).await;
+        }
+        result
+    }
+
+    /// Waits for the current phase. While worlds are read again nothing new is
+    /// accepted, because it would be made on top of changes that do not exist.
+    async fn advance_flight(&self, state: &mut State) -> ComfortResult<()> {
+        let Some(flight) = &mut state.flight else {
+            return Ok(());
+        };
+        let ticket = flight.ticket;
+        match &mut flight.phase {
+            Phase::Writing(task) => match outcome(task).await {
+                Ok(None) => {
+                    state.flight = None;
+                    Ok(())
+                }
+                Ok(Some((found, error))) => {
+                    let mut lost = vec![ticket];
+                    let mut changed: BTreeSet<_> = flight
+                        .entry
+                        .worlds
+                        .iter()
+                        .map(|e| e.world.clone())
+                        .collect();
+                    if let Some(later) = state.batch.take() {
+                        changed.extend(later.worlds.into_iter().map(|e| e.world));
+                        lost.push(state.ticket);
+                        state.ticket += 1;
+                        state.batched = 0;
+                    }
+                    let upkeep = self.upkeep.clone();
+                    let task = self.background(move |runtime, backend| {
+                        runtime.block_on(async {
+                            let _quiet = upkeep.lock().await;
+                            let mut worlds = BTreeMap::new();
+                            for id in changed {
+                                let live = read(backend, &found, &id).await?;
+                                worlds.insert(id, live);
+                            }
+                            Ok((found.economy, worlds))
+                        })
+                    });
+                    flight.phase = Phase::Restoring { task, lost };
+                    Err(error)
+                }
+                Err(error) => {
+                    // Nobody knows whether it was stored, so nothing is taken back.
+                    state.flight = None;
+                    Self::give_up(state, vec![ticket]);
+                    Err(error)
+                }
+            },
+            Phase::Restoring { task, lost } => {
+                let (result, lost) = (outcome(task).await, std::mem::take(lost));
+                state.flight = None;
+                // Its bounds may count edits that no longer exist.
+                state.round = None;
+                match result {
+                    Ok((economy, worlds)) => {
+                        state.economy = economy;
+                        state.worlds.extend(worlds);
+                        state.lost.extend(lost);
+                        Err(ComfortError::storage("changes were taken back"))
+                    }
+                    Err(error) => {
+                        Self::give_up(state, lost);
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+    fn give_up(state: &mut State, lost: Vec<u64>) {
+        state.failed = true;
+        state.round = None;
+        state.lost.extend(lost);
+        if state.batch.take().is_some() {
+            state.lost.push(state.ticket);
+            state.ticket += 1;
+            state.batched = 0;
+        }
+    }
+    /// Whether the result of a write could not be found out. Then what is in memory
+    /// may be stored or not, and only a restart tells.
+    pub async fn is_uncertain(&self) -> bool {
+        self.state.lock().await.failed
+    }
+
+    /// Which edits are decided by now. Never waits for the disk. All with a number
+    /// below the first value are stored, except those of the listed batches.
+    pub async fn progress(&self) -> (u64, Vec<u64>) {
+        let mut state = self.state.lock().await;
+        if state.flight.as_ref().is_some_and(Flight::is_finished) {
+            let _ = self.advance_flight(&mut state).await;
+        }
+        let decided = state.flight.as_ref().map_or(state.ticket, |f| f.ticket);
+        (decided, std::mem::take(&mut state.lost))
+    }
+
+    /// Stores everything done with the functions ending in `_later`, waits for that and returns
+    /// the numbers of batches that did not make it.
+    #[cfg(test)]
+    pub async fn store_edits(&self) -> Vec<u64> {
+        std::mem::take(&mut self.settled().await.lost)
+    }
+
+    /// Stores and publishes a change. If the store fails, finds out whether the
+    /// change was stored anyway, because the caller must not guess.
+    async fn commit(&self, state: &mut State, prepared: Prepared) -> ComfortResult<()> {
+        if state.failed {
+            return Err(ComfortError::storage("ledger needs a restart"));
+        }
+        // Changes prepared on top of edits that are taken back are void as well.
+        self.settle_all(state).await?;
+        let attempted = prepared.journal();
+        let Err(error) = self.repo().commit(&mut state.economy, prepared).await else {
+            return Ok(());
+        };
+        match resolve(&self.backend, self.options.market, &attempted).await {
+            Ok(Fate::Stored(found)) => {
+                state.economy = found.economy;
+                Ok(())
+            }
+            Ok(Fate::Refused(found)) => {
+                state.economy = found.economy;
+                Err(error)
+            }
+            Err(_) => {
+                state.failed = true;
+                Err(error)
+            }
+        }
+    }
+
+    /// Publishes a change and stores it with the current batch. Whoever asked may
+    /// hear of it once [`Self::progress`] says that the returned batch was stored.
+    fn absorb(&self, state: &mut State, prepared: Prepared) -> ComfortResult<u64> {
+        if state.failed {
+            return Err(ComfortError::storage("ledger needs a restart"));
+        }
+        if matches!(&state.flight, Some(f) if matches!(f.phase, Phase::Restoring { .. })) {
+            return Err(busy());
+        }
+        if state.batch.is_none() {
+            state.since = Instant::now();
+        }
+        state.economy.absorb(&mut state.batch, prepared)?;
+        state.batched += 1;
+        self.measure(|g| g.deepest = g.deepest.max(state.batched));
+        Ok(state.ticket)
+    }
+    fn measure(&self, note: impl FnOnce(&mut gauge::Storage)) {
+        if let Ok(mut gauges) = self.gauges.lock() {
+            note(&mut gauges);
+        }
+    }
+    pub fn gauges(&self) -> gauge::Storage {
+        self.gauges.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+    /// Bounds what can pile up while the disk is slow.
+    fn room(state: &State) -> ComfortResult<()> {
+        match state.batch.is_some() && state.batched >= MAX_BATCH {
+            true => Err(busy()),
+            false => Ok(()),
+        }
+    }
+
+    /// [`Self::open_bag`] for changes that are stored one by one.
+    async fn bag_of(
+        &self,
+        state: &mut State,
+        account: AccountId,
+    ) -> ComfortResult<crate::base::ContainerId> {
+        let bag = self.open_bag(state, account)?;
+        if state.batch.is_some() {
+            self.settle_all(state).await?;
+        }
+        Ok(bag)
+    }
+
+    /// Creates the bag and the starting allowance on first use, as part of the
+    /// current batch. If that is lost, the next use creates the same again.
+    fn open_bag(
+        &self,
+        state: &mut State,
+        account: AccountId,
+    ) -> ComfortResult<crate::base::ContainerId> {
+        let find = |e: &Economy| {
+            e.containers()
+                .owned_by(account)
+                .find(|c| c.kind() == ContainerKind::Backpack)
+                .map(Container::id)
+        };
+        let bag = match find(&state.economy) {
+            Some(bag) => bag,
+            None => {
+                let (bag, prepared) = state.economy.prepare_container(|id| {
+                    Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(account))
+                })?;
+                self.absorb(state, prepared)?;
+                bag
+            }
+        };
+        let key = format!("supply:allowance:{}", account.get());
+        if state
+            .economy
+            .receipt_for(&IdempotencyKey::parse(&key)?)
+            .is_none()
+        {
+            let start = Bundle::default()
+                .money(&credit(), ALLOWANCE)
+                .item(item(18), 1)
+                .item(item(32), 1);
+            let tx = TransactionBuilder::new(&key, "allowance")?.reward(account, bag, &start);
+            let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
+            self.absorb(state, prepared)?;
+        }
+        Ok(bag)
+    }
+
+    fn view(&self, state: &State, account: AccountId) -> ComfortResult<(Bag, i32, History)> {
+        let bag = state
+            .economy
+            .containers()
+            .owned_by(account)
+            .find(|c| c.kind() == ContainerKind::Backpack)
+            .ok_or_else(|| ComfortError::not_found("bag"))?;
+        Ok((
+            contents(bag)?,
+            crate::base::num::convert(state.economy.balance(account, &credit()))?,
+            history(&state.economy, account),
+        ))
+    }
+
+    /// Bag, credits and purchases, including changes that are not stored yet. Creates
+    /// them on first use. Never waits for the disk.
+    pub async fn bag(&self, account: AccountId) -> ComfortResult<(Bag, i32, History)> {
+        let mut state = self.state.lock().await;
+        self.open_bag(&mut state, account)?;
+        self.view(&state, account)
+    }
+
+    /// [`Self::purchase_later`] and [`Self::store_edits`].
+    #[cfg(test)]
+    pub async fn purchase(&self, account: AccountId, order: Order<'_>) -> ComfortResult<Purchase> {
+        let (result, ticket) = self.purchase_later(account, order).await?;
+        self.stored(ticket).await.map(|()| result)
+    }
+
+    /// Repeating an order repeats its result, not the purchase. The buyer may be told
+    /// once the returned batch is stored, or right away if there is none.
+    pub async fn purchase_later(
+        &self,
+        account: AccountId,
+        order: Order<'_>,
+    ) -> ComfortResult<(Purchase, Option<u64>)> {
+        let mut state = self.state.lock().await;
+        Self::room(&state)?;
+        let bag = self.open_bag(&mut state, account)?;
+        let ticket;
+        let id = account.get();
+        let (key, reason) = match order.day {
+            Some(day) => (format!("supply:daily:{id}:{day}"), format!("{DAILY}{day}")),
+            None => (
+                format!("supply:{id}:{:016x}", order.page),
+                format!("supply {}", order.key),
+            ),
+        };
+        if let Some(receipt) = state.economy.receipt_for(&IdempotencyKey::parse(&key)?) {
+            if order.day.is_some() || receipt.reason != reason {
+                return Ok((Purchase::Claimed, None));
+            }
+            // What is repeated may itself not be stored yet.
+            ticket = match (&state.batch, &state.flight) {
+                (Some(_), _) => Some(state.ticket),
+                (None, flight) => flight.as_ref().map(|f| f.ticket),
+            };
+        } else {
+            if state.economy.balance(account, &credit()) < order.cost {
+                return Ok((Purchase::Poor, None));
+            }
+            let mut pack = Bundle::default();
+            for (block, n) in [(2, order.dirt), (10, order.rock)] {
+                if n > 0 {
+                    pack = pack.item(item(block), n);
+                }
+            }
+            let held = state.economy.containers().get(bag)?;
+            let fits = |(block, n): (&ItemId, &u32)| {
+                held.count(*block) + u64::from(*n) <= u64::from(CAPACITY)
+            };
+            if !pack.items.iter().all(fits) {
+                return Ok((Purchase::Full, None));
+            }
+            let tx = TransactionBuilder::new(&key, &reason)?
+                .withdraw(account, &credit(), order.cost)
+                .reward(account, bag, &pack);
+            let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
+            ticket = Some(self.absorb(&mut state, prepared)?);
+        }
+        let (bag, credits, history) = self.view(&state, account)?;
+        let done = Purchase::Done {
+            credits,
+            history,
+            bag,
+        };
+        Ok((done, ticket))
+    }
+
+    /// Stores everything and tells whether this batch made it.
+    #[cfg(test)]
+    async fn stored(&self, ticket: Option<u64>) -> ComfortResult<()> {
+        let lost = self.store_edits().await;
+        match ticket.is_some_and(|t| lost.contains(&t)) {
+            true => Err(ComfortError::storage("change was not stored")),
+            false => Ok(()),
+        }
+    }
+
+    /// [`Self::edit_later`] and [`Self::store_edits`].
+    #[cfg(test)]
+    pub async fn edit(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        (x, y): (u32, u32),
+        replacement: TileCell,
+        after: &Bag,
+    ) -> ComfortResult<()> {
+        let ticket = self
+            .edit_later(account, id, (x, y), replacement, after)
+            .await?;
+        self.stored(Some(ticket)).await
+    }
+
+    /// Exchanges one block between a bag and a world. `after` is the bag the
+    /// caller expects, so the engine's copy cannot drift from this one.
+    ///
+    /// Nobody may be told about the edit until [`Self::progress`] says that the
+    /// batch with the returned number was stored.
+    pub async fn edit_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        (x, y): (u32, u32),
+        replacement: TileCell,
+        after: &Bag,
+    ) -> ComfortResult<u64> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let bag = self.open_bag(state, account)?;
+        let world = &state
+            .worlds
+            .get(id)
+            .ok_or_else(|| ComfortError::not_found("live world"))?
+            .world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        let old = world
+            .tile(p)
+            .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
+        let new = comfort_world::tile(replacement)?;
+        if !old.is_open() {
+            world.check_action(account, WorldAction::Break, Some(p))?;
+        }
+        if !new.is_open() {
+            world.check_action(account, WorldAction::Place, Some(p))?;
+        }
+        if old.is_open() && new.is_open() {
+            world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
+        }
+        let containers = state.economy.containers();
+        let mut items = containers.begin();
+        if !old.is_open() {
+            let stack = ItemStack::new(item(old.fg.0.into()), 1);
+            items.add(containers, &self.catalog, bag, stack)?;
+        }
+        if !new.is_open() {
+            items.remove(containers, bag, item(new.fg.0.into()), 1)?;
+        }
+        if contents(items.view(containers, bag)?)? != *after {
+            return Err(ComfortError::conflict("bag is out of date"));
+        }
+        let mut tx = world.begin(1);
+        tx.set(world, p, new)?;
+        // The caller has checked reach, protection and occupancy.
+        let edit = world.stage(&tx, Authority::Server)?;
+        let prepared = state.economy.prepare_terrain(items, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).expect("checked above");
+        live.world.apply_edit(&edit)?;
+        Ok(ticket)
+    }
+    /// What is in a tile, for undoing an edit elsewhere.
+    pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
+        let state = self.state.lock().await;
+        let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
+        let tile = state.worlds.get(id)?.world.tile(p)?;
+        Some(comfort_world::cell(tile))
+    }
+
+    /// Whether a world can be entered without creating it first.
+    pub async fn knows(&self, id: &WorldId) -> bool {
+        self.state.lock().await.worlds.contains_key(id)
+    }
+
+    /// Begins to generate and store a world for its first visitor, who becomes the
+    /// owner of a private one. Returns false if that has to be tried again later.
+    /// [`Self::created`] tells when it is done. One world is only made once.
+    pub async fn create_later(
+        &self,
+        id: &WorldId,
+        size: (u32, u32),
+        owner: Option<AccountId>,
+    ) -> ComfortResult<bool> {
+        let mut state = self.state.lock().await;
+        if state.births.contains_key(id) || state.worlds.contains_key(id) {
+            return Ok(true);
+        }
+        if state.failed {
+            return Err(ComfortError::storage("ledger needs a restart"));
+        }
+        if state.worlds.len() + state.births.len() >= MAX_WORLDS {
+            return Err(ComfortError::limit_exceeded("too many worlds"));
+        }
+        if state.births.len() >= MAX_BIRTHS {
+            return Ok(false);
+        }
+        let (name, features) = (id.clone(), self.options.features);
+        let task = self.background(move |runtime, backend| {
+            runtime.block_on(create(backend, &name, size, features, owner))
+        });
+        state.births.insert(id.clone(), task);
+        Ok(true)
+    }
+
+    /// Worlds that were created since the last call, with their owners, and those
+    /// that could not be. Only waits if told to.
+    pub async fn created(&self, wait: bool) -> Vec<(WorldId, ComfortResult<Option<AccountId>>)> {
+        let mut state = self.state.lock().await;
+        let mut done = Vec::new();
+        for id in state.births.keys().cloned().collect::<Vec<_>>() {
+            let task = state.births.get_mut(&id).expect("listed above");
+            if !wait && !task.is_finished() {
+                continue;
+            }
+            let result = outcome(task).await;
+            state.births.remove(&id);
+            let result = result.map(|(world, version)| {
+                let (owner, saved) = (world.access().owner(), world.revision());
+                let live = Live {
+                    world,
+                    version,
+                    saved,
+                };
+                state.worlds.insert(id.clone(), live);
+                owner
+            });
+            done.push((id, result));
+        }
+        done
+    }
+
+    /// Makes a world available to the engine. Never waits for the disk.
+    pub async fn enter(
+        &self,
+        engine: &mut EngineState,
+        id: &WorldId,
+        owner: Option<AccountId>,
+    ) -> ComfortResult<()> {
+        if engine.worlds.contains_key(id) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        if !self.knows(id).await {
+            self.create_later(id, Self::size(engine), owner).await?;
+            for (_, result) in self.created(true).await {
+                result?;
+            }
+        }
+        #[cfg(not(test))]
+        let _ = owner;
+        let state = self.state.lock().await;
+        let live = state.worlds.get(id);
+        let live = live.ok_or_else(|| ComfortError::not_found("stored world"))?;
+        let published = comfort_world::publish(&live.world, engine);
+        if published.is_err() {
+            engine.worlds.remove(id);
+        }
+        published
+    }
+    /// Tiles of a new world.
+    pub fn size(engine: &EngineState) -> (u32, u32) {
+        let c = &engine.config.world;
+        let side = |chunks: u16| u32::from(chunks) * u32::from(c.chunk_size);
+        (side(c.default_width_chunks), side(c.default_height_chunks))
+    }
+
+    /// Owned worlds, for the world menu after a restart.
+    pub async fn owners(&self) -> Vec<(WorldId, AccountId)> {
+        let state = self.settled().await;
+        let owner = |(id, l): (&WorldId, &Live)| Some((id.clone(), l.world.access().owner()?));
+        state.worlds.iter().filter_map(owner).collect()
+    }
+
+    pub async fn relations(&self) -> ComfortResult<(Relations, Version)> {
+        self.repo().load_relations().await
+    }
+    pub async fn moderation(&self) -> ComfortResult<(Moderation, Version)> {
+        self.repo().load_moderation().await
+    }
+    /// Begins to write a record, or only to read it, see [`records::attempt`].
+    pub fn write<T: records::Record>(
+        &self,
+        value: Option<T>,
+        version: Version,
+    ) -> Task<records::Stored<T>> {
+        self.background(move |runtime, backend| {
+            let repo = Repository::new(backend.kv());
+            runtime.block_on(records::attempt(&repo, value, version))
+        })
+    }
+
+    async fn save(&self, live: &mut Live) -> ComfortResult<()> {
+        let revision = live.world.revision();
+        if revision == live.saved {
+            return Ok(());
+        }
+        let full = needs_snapshot(&live.world);
+        live.version = store_world(&self.repo(), &live.world, live.version, full).await?;
+        if full {
+            live.world.mark_saved();
+        }
+        live.saved = revision;
+        Ok(())
+    }
+
+    async fn fold(&self, state: &mut State) -> ComfortResult<()> {
+        for live in state.worlds.values_mut() {
+            self.save(live).await?;
+        }
+        if state.snapshot != state.economy.revision() {
+            self.repo().snapshot_economy(&state.economy).await?;
+            state.snapshot = state.economy.revision();
+        }
+        while self.repo().trim_journal(256).await? > 0 {}
+        (state.trim_to, state.trimmed) = (state.snapshot, state.snapshot);
+        Ok(())
+    }
+
+    /// Call it with every step. Begins to store the edits made since the last call
+    /// and does a small part of the upkeep, which saves changed worlds every few
+    /// seconds. Never waits for the disk. Fails if earlier upkeep did.
+    pub async fn work(&self, now: u64) -> ComfortResult<()> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        let mut result = Ok(());
+        if state.chore.as_ref().is_some_and(Chore::is_finished) {
+            result = self.finish_chore(state).await;
+        }
+        if state.flight.as_ref().is_some_and(Flight::is_finished) {
+            let _ = self.advance_flight(state).await;
+        }
+        // Edits wait while the previous ones are being written.
+        if state.flight.is_none() {
+            let after = self.launch(state);
+            if state.chore.is_none() && !state.failed {
+                self.upkeep(state, now, after);
+            }
+        }
+        result
+    }
+
+    /// Call it between steps. Does the same as [`Self::work`] if changes have waited
+    /// long enough, so that players need not wait for the next step.
+    pub async fn hurry(&self, now: u64) -> ComfortResult<()> {
+        let due = {
+            let state = self.state.lock().await;
+            state.flight.is_none() && state.batch.is_some() && state.since.elapsed() >= self.collect
+        };
+        match due {
+            true => self.work(now).await,
+            false => Ok(()),
+        }
+    }
+
+    /// Begins the next piece of upkeep. Memory includes the batch that is being
+    /// written, so copies of it may only be stored `after` that batch.
+    fn upkeep(&self, state: &mut State, now: u64, after: Option<oneshot::Receiver<()>>) {
+        let upkeep = self.upkeep.clone();
+        // The lock comes last, because a failed batch needs it to finish.
+        let ready = move || match after.map(oneshot::Receiver::blocking_recv) {
+            Some(Err(_)) => Err(ComfortError::storage("the edits were not stored")),
+            _ => Ok(upkeep.blocking_lock_owned()),
+        };
+        if let Some(round) = &mut state.round {
+            while let Some(id) = round.worlds.pop() {
+                let live = state.worlds.get_mut(&id);
+                let Some(live) = live.filter(|l| l.saved != l.world.revision()) else {
+                    continue;
+                };
+                let (copy, version) = (live.world.clone(), live.version);
+                let (revision, full) = (copy.revision(), needs_snapshot(&copy));
+                if full {
+                    // Edits from now on count from this snapshot.
+                    live.world.mark_saved();
+                }
+                let task = self.background(move |runtime, backend| {
+                    let _quiet = ready()?;
+                    let repo = Repository::new(backend.kv());
+                    runtime.block_on(store_world(&repo, &copy, version, full))
+                });
+                state.chore = Some(Chore::World {
+                    id,
+                    revision,
+                    full,
+                    task,
+                });
+                return;
+            }
+            if state.economy.revision() - state.snapshot >= SNAPSHOT_EVERY {
+                let copy = state.economy.clone();
+                let revision = copy.revision();
+                let task = self.background(move |runtime, backend| {
+                    let _quiet = ready()?;
+                    runtime.block_on(Repository::new(backend.kv()).snapshot_economy(&copy))
+                });
+                state.chore = Some(Chore::Economy { revision, task });
+                return;
+            }
+            state.trim_to = round.from.min(state.snapshot);
+            state.round = None;
+            let (compacted, gauges) = (state.compacted, self.gauges.clone());
+            state.chore = Some(Chore::Shrink(self.background(move |_, backend| {
+                let _quiet = ready()?;
+                let begun = Instant::now();
+                let result = shrink(backend, compacted, LOG_BYTES);
+                if let (Ok(Some(_)), Ok(mut gauges)) = (&result, gauges.lock()) {
+                    gauges.compaction.note(begun.elapsed());
+                }
+                result
+            })));
+            return;
+        }
+        if now >= state.next_save {
+            state.next_save = now + SAVE_INTERVAL_MS;
+            let changed =
+                |(id, l): (&WorldId, &Live)| (l.saved != l.world.revision()).then(|| id.clone());
+            state.round = Some(Round {
+                from: state.economy.revision(),
+                worlds: state.worlds.iter().filter_map(changed).collect(),
+            });
+            return;
+        }
+        let left = state.trim_to.saturating_sub(state.trimmed);
+        if left > 0 {
+            // Keeps up with any load, because more is deleted when more is left.
+            let (limit, to) = ((left / 50).clamp(1, TRIM) as usize, state.trim_to);
+            state.chore = Some(Chore::Trim(self.background(move |runtime, backend| {
+                let _quiet = ready()?;
+                let repo = Repository::new(backend.kv());
+                Ok(runtime.block_on(repo.trim_journal_to(limit, to))? as u64)
+            })));
+        }
+    }
+
+    /// Waits for the current piece of upkeep and notes its result. After an error
+    /// the next round starts over, without deleting anything.
+    async fn finish_chore(&self, state: &mut State) -> ComfortResult<()> {
+        let Some(chore) = &mut state.chore else {
+            return Ok(());
+        };
+        let result = match chore {
+            Chore::World {
+                id,
+                revision,
+                full,
+                task,
+            } => {
+                let result = outcome(task).await;
+                if let Some(live) = state.worlds.get_mut(id) {
+                    match &result {
+                        Ok(version) => (live.version, live.saved) = (*version, *revision),
+                        Err(_) if *full => live.world.mark_unsaved(),
+                        Err(_) => {}
+                    }
+                }
+                result.map(drop)
+            }
+            Chore::Economy { revision, task } => {
+                let result = outcome(task).await;
+                if result.is_ok() {
+                    state.snapshot = *revision;
+                }
+                result
+            }
+            Chore::Trim(task) => outcome(task).await.map(|deleted| {
+                state.trimmed = match deleted {
+                    0 => state.trim_to,
+                    n => state.trimmed + n,
+                };
+            }),
+            Chore::Shrink(task) => outcome(task)
+                .await
+                .map(|size| state.compacted = size.unwrap_or(state.compacted)),
+        };
+        state.chore = None;
+        if result.is_err() {
+            state.round = None;
+        }
+        result
+    }
+
+    /// [`Self::work`] that waits until its work is done.
+    #[cfg(test)]
+    pub async fn maintain(&self, now: u64) -> ComfortResult<()> {
+        self.work(now).await?;
+        let mut state = self.state.lock().await;
+        self.finish_chore(&mut state).await?;
+        self.finish_flight(&mut state).await
+    }
+
+    /// Folds everything on shutdown. Skipping it loses nothing but time.
+    pub async fn close(&self) -> ComfortResult<()> {
+        // A world whose creation failed is simply not there.
+        drop(self.created(true).await);
+        let mut state = self.settled().await;
+        if state.failed {
+            return Err(ComfortError::storage("ledger was not folded"));
+        }
+        self.fold(&mut state).await?;
+        self.compact()
+    }
+}
+
+async fn recover(backend: &Backend, market: bool) -> ComfortResult<Recovered> {
+    Repository::new(backend.kv())
+        .recover(currencies(market)?, &catalog()?)
+        .await
+}
+
+async fn read(backend: &Backend, recovered: &Recovered, id: &WorldId) -> ComfortResult<Live> {
+    let (mut world, version) = Repository::new(backend.kv())
+        .load_world(id)
+        .await?
+        .ok_or_else(|| ComfortError::not_found("stored world"))?;
+    let saved = world.revision();
+    recovered.replay(&mut world)?;
+    Ok(Live {
+        world,
+        version,
+        saved,
+    })
+}
+
+/// What became of an entry after an error.
+enum Fate {
+    Stored(Box<Recovered>),
+    /// It is not stored and never will be.
+    Refused(Box<Recovered>),
+}
+
+/// Finds out whether an entry was stored. A write that ran out of time may still
+/// arrive, so finding nothing proves nothing. An empty entry with the same number
+/// does, because each number can be written once. An error means nobody knows.
+async fn resolve(backend: &Backend, market: bool, entry: &JournalEntry) -> ComfortResult<Fate> {
+    let mut fence = None;
+    for _ in 0..3 {
+        let mut found = Box::new(recover(backend, market).await?);
+        if found.last.as_ref() == Some(entry) {
+            return Ok(Fate::Stored(found));
+        }
+        // The answer to the fence may have been lost as well.
+        if fence.is_some() && found.last == fence {
+            return Ok(Fate::Refused(found));
+        }
+        if found.economy.revision() + 1 != entry.sequence {
+            return Err(ComfortError::storage("journal does not match"));
+        }
+        let nothing = found.economy.containers().begin();
+        let prepared = found.economy.prepare_items(nothing)?;
+        let empty = prepared.journal();
+        let stored = Repository::new(backend.kv())
+            .commit(&mut found.economy, prepared)
+            .await;
+        if stored.is_ok() {
+            found.last = Some(empty);
+            return Ok(Fate::Refused(found));
+        }
+        fence = Some(empty);
+    }
+    Err(ComfortError::storage("result of a write is unknown"))
+}
+
+/// Generates a world and stores it. A world that is already there, for example
+/// because an earlier attempt succeeded without an answer, is used as it is.
+async fn create(
+    backend: &Backend,
+    id: &WorldId,
+    (width, height): (u32, u32),
+    features: bool,
+    owner: Option<AccountId>,
+) -> ComfortResult<(World, Version)> {
+    let mut world = generated::make(id, width, height, features)?;
+    if let Some(owner) = owner {
+        world.claim(owner)?;
+    }
+    let repo = Repository::new(backend.kv());
+    match repo.save_world(&world, Version::NEW).await {
+        Ok(version) => {
+            world.mark_saved();
+            Ok((world, version))
+        }
+        Err(error) => repo.load_world(id).await?.ok_or(error),
+    }
+}
+
+/// Whether so much changed that a delta is not worth it.
+fn needs_snapshot(world: &World) -> bool {
+    let grid = world.grid();
+    let dirty: u64 = grid.dirty_regions().map(|r| r.area()).sum();
+    dirty * 3 > u64::from(grid.dimensions().area())
+}
+
+async fn store_world(
+    repo: &Repository<'_>,
+    world: &World,
+    version: Version,
+    full: bool,
+) -> ComfortResult<Version> {
+    if !full {
+        repo.save_world_delta(world).await?;
+        return Ok(version);
+    }
+    let error = match repo.save_world(world, version).await {
+        Ok(version) => return Ok(version),
+        Err(error) => error,
+    };
+    // Without the new version, no later snapshot of this world could be stored.
+    match repo.load_world(world.id()).await {
+        Ok(Some((found, new))) if new != version && found.revision() == world.revision() => Ok(new),
+        _ => Err(error),
+    }
+}
+
+/// Compacts a log that is larger than `least` and four times its size after the
+/// last time, and returns the new size.
+fn shrink(backend: &Backend, compacted: u64, least: u64) -> ComfortResult<Option<u64>> {
+    match backend {
+        Backend::Wal(store) if store.wal_bytes() > least.max(compacted.saturating_mul(4)) => {
+            store.compact().map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Audits a copy of a log file, so a running server is never disturbed.
+pub(crate) async fn inspect(path: &Path) -> ComfortResult<String> {
+    use std::fmt::Write;
+    let io = |e: std::io::Error| ComfortError::storage(e.to_string());
+    let bytes = std::fs::read(path).map_err(io)?;
+    let dir = std::env::temp_dir().join(format!(
+        "kelp-ledger-{:016x}",
+        crate::accounts::random_id()?.get()
+    ));
+    std::fs::DirBuilder::new().create(&dir).map_err(io)?;
+    let result = async {
+        std::fs::write(dir.join("copy.wal"), bytes).map_err(io)?;
+        let ledger = Ledger::start(
+            Backend::Wal(Box::new(WalStorage::open_wal(dir.join("copy.wal"))?)),
+            Options::default(),
+        )
+        .await?;
+        let state = ledger.state.lock().await;
+        let e = &state.economy;
+        // Recovery has already failed if either total did not match.
+        let mut out = format!(
+            "revision {}, credits issued {}, reconciled\n",
+            e.revision(),
+            e.wallets().issued(&credit())
+        );
+        for c in e.containers().iter() {
+            let owner = c.owner().map_or(0, AccountId::get);
+            let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
+            let _ = writeln!(
+                out,
+                "account {owner}: {credits} credits, bag {:?}",
+                contents(c)?
+            );
+        }
+        for (id, l) in &state.worlds {
+            let owner = l.world.access().owner().map_or(0, AccountId::get);
+            let _ = writeln!(
+                out,
+                "world {id}: revision {}, owner {owner}, terrain {:016x}",
+                l.world.revision(),
+                l.world.terrain_hash()
+            );
+            for r in l.world.audit() {
+                let _ = writeln!(
+                    out,
+                    "  policy {} at {} by {}: {:?}",
+                    r.number,
+                    r.at,
+                    r.actor.get(),
+                    r.change
+                );
+            }
+        }
+        for (id, a) in &state.auctions {
+            let _ = writeln!(out, "auction {id}: leader {:?}", a.leader());
+        }
+        Ok(out)
+    }
+    .await;
+    let _ = std::fs::remove_dir_all(dir);
+    result
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use comfort::prelude::{ComfortConfig, ComfortEngine, StorageActor, TileFlags, VersionToken};
+    use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+    type Reply<'a, T> =
+        std::pin::Pin<Box<dyn std::future::Future<Output = ComfortResult<T>> + Send + 'a>>;
+
+    /// Store whose journal writes fail before (1) or after (2) taking effect, or
+    /// that stops answering afterwards (3). Add 10 for each write that still
+    /// succeeds first, and 100 to fail documents such as auctions instead. With 5
+    /// they hang until that is changed.
+    /// The worker dies with 6. With 7 a write is reported as failed and arrives
+    /// before the next one, with 8 only once [`Faulty::arrive`] is called.
+    pub(super) struct Faulty(
+        pub WalStorage,
+        pub AtomicU8,
+        pub std::sync::Mutex<Vec<Late>>,
+    );
+    type Late = (String, String, bytes::Bytes, Option<VersionToken>);
+    impl Faulty {
+        /// Late writes reach the store. Tells how many of them it accepted.
+        pub async fn arrive(&self) -> usize {
+            let late = std::mem::take(&mut *self.2.lock().unwrap());
+            let mut accepted = 0;
+            for (ns, key, value, expected) in late {
+                let actor = StorageActor::System;
+                let put = self.0.put_cas(actor, &ns, &key, value, expected).await;
+                accepted += usize::from(put.is_ok());
+            }
+            accepted
+        }
+        fn down(&self) -> ComfortResult<()> {
+            match self.1.load(Relaxed) {
+                4 => Err(ComfortError::storage("unreachable")),
+                _ => Ok(()),
+            }
+        }
+    }
+    impl KeyValueStore for Faulty {
+        fn get<'a>(
+            &'a self,
+            ns: &'a str,
+            key: &'a str,
+        ) -> Reply<'a, Option<(bytes::Bytes, VersionToken)>> {
+            Box::pin(async move {
+                self.down()?;
+                self.0.get(ns, key).await
+            })
+        }
+        fn put_cas<'a>(
+            &'a self,
+            actor: StorageActor,
+            ns: &'a str,
+            key: &'a str,
+            value: bytes::Bytes,
+            expected: Option<VersionToken>,
+        ) -> Reply<'a, VersionToken> {
+            Box::pin(async move {
+                self.down()?;
+                let lost = || Err(ComfortError::storage("reply lost"));
+                let fault = self.1.load(Relaxed);
+                if fault == 0 && !self.2.lock().unwrap().is_empty() {
+                    self.arrive().await;
+                }
+                // The hundreds select what fails: the journal or documents.
+                let hit = match fault / 100 {
+                    0 => ns == "journal",
+                    2 => ns == "world",
+                    _ => ns.starts_with("kelp-"),
+                };
+                if fault == 0 || fault == 9 || !hit {
+                    return self.0.put_cas(actor, ns, key, value, expected).await;
+                }
+                if fault % 100 >= 10 {
+                    self.1.store(fault - 10, Relaxed);
+                    return self.0.put_cas(actor, ns, key, value, expected).await;
+                }
+                let kind = fault % 10;
+                if kind == 5 {
+                    while self.1.load(Relaxed) == fault {
+                        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                    }
+                    return self.put_cas(actor, ns, key, value, expected).await;
+                }
+                assert_ne!(kind, 6, "the worker dies as planned");
+                if kind >= 7 {
+                    let late = (ns.to_owned(), key.to_owned(), value, expected);
+                    self.2.lock().unwrap().push(late);
+                    // 9 only marks that late writes are not to arrive by themselves.
+                    self.1.store(if kind == 7 { 0 } else { 9 }, Relaxed);
+                    return lost();
+                }
+                self.1.store(if kind == 3 { 4 } else { 0 }, Relaxed);
+                if kind > 1 {
+                    self.0.put_cas(actor, ns, key, value, expected).await?;
+                }
+                lost()
+            })
+        }
+        fn delete<'a>(&'a self, actor: StorageActor, ns: &'a str, key: &'a str) -> Reply<'a, bool> {
+            self.0.delete(actor, ns, key)
+        }
+        fn list_keys<'a>(
+            &'a self,
+            ns: &'a str,
+            prefix: &'a str,
+            limit: usize,
+        ) -> Reply<'a, Vec<String>> {
+            self.0.list_keys(ns, prefix, limit)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_reply_neither_repeats_nor_forgets_a_purchase() {
+        let store = Faulty(
+            WalStorage::in_memory(),
+            AtomicU8::new(0),
+            Default::default(),
+        );
+        let ledger = Ledger::start(Backend::Faulty(Box::new(store)), Options::default())
+            .await
+            .unwrap();
+        let fault = |n| match &*ledger.backend {
+            Backend::Faulty(f) => f.1.store(n, Relaxed),
+            _ => unreachable!(),
+        };
+        let a = who(1);
+        ledger.bag(a).await.unwrap();
+        fault(1);
+        assert!(ledger.purchase(a, order(1, 5, 0, 10)).await.is_err());
+        assert_eq!(ledger.bag(a).await.unwrap().1, 100, "nothing was stored");
+        fault(2);
+        let done = ledger.purchase(a, order(2, 5, 0, 10)).await.unwrap();
+        assert!(matches!(done, Purchase::Done { credits: 90, .. }));
+        assert_eq!(ledger.purchase(a, order(2, 5, 0, 10)).await.unwrap(), done);
+        // The outcome cannot be determined, so nothing further is accepted.
+        fault(3);
+        assert!(ledger.purchase(a, order(3, 5, 0, 10)).await.is_err());
+        fault(0);
+        assert!(ledger.purchase(a, order(4, 5, 0, 10)).await.is_err());
+        assert!(ledger.close().await.is_err());
+    }
+
+    pub(in crate::listener) struct Dir(pub std::path::PathBuf);
+    impl Dir {
+        pub fn new() -> Self {
+            let n = crate::accounts::random_id().unwrap().get();
+            let dir = std::env::temp_dir().join(format!("kelp-live-ledger-{n}"));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+        async fn open(&self) -> Ledger {
+            self.open_with(Options::default()).await
+        }
+        pub async fn open_with(&self, options: Options) -> Ledger {
+            let wal = WalStorage::open_wal(self.0.join("ledger.wal")).unwrap();
+            Ledger::start(Backend::Wal(Box::new(wal)), options)
+                .await
+                .unwrap()
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    pub(in crate::listener) fn who(n: u64) -> AccountId {
+        AccountId::new(n).unwrap()
+    }
+    pub(super) fn order(page: u64, dirt: u32, rock: u32, cost: u64) -> Order<'static> {
+        Order {
+            key: "pack",
+            page,
+            dirt,
+            rock,
+            cost,
+            day: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn purchases_happen_once_and_survive_a_crash() {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let a = who(1);
+        let start = vec![(18, 1), (32, 1)];
+        assert_eq!(
+            ledger.bag(a).await.unwrap(),
+            (start, ALLOWANCE as i32, History::default())
+        );
+        let first = ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap();
+        let Purchase::Done {
+            credits,
+            history,
+            bag,
+        } = &first
+        else {
+            panic!("{first:?}")
+        };
+        assert_eq!((*credits, history.rows[0]), (85, [0, 5, 15, 85]));
+        assert_eq!(*bag, [(10, 5), (18, 1), (32, 1)]);
+        // The same page again, as after a lost reply.
+        assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
+        // A crash: nothing is folded or closed.
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
+        assert_eq!(ledger.bag(a).await.unwrap().1, 85);
+        assert_eq!(ledger.bag(who(2)).await.unwrap().1, 100);
+    }
+
+    #[tokio::test]
+    async fn refused_purchases_change_nothing() {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let a = who(1);
+        ledger.purchase(a, order(1, 190, 0, 90)).await.unwrap();
+        let before = ledger.bag(a).await.unwrap();
+        let try_order = |o| ledger.purchase(a, o);
+        assert_eq!(try_order(order(2, 1, 0, 11)).await.unwrap(), Purchase::Poor);
+        // Rock would fit, dirt does not: neither is granted.
+        assert_eq!(try_order(order(3, 11, 1, 5)).await.unwrap(), Purchase::Full);
+        assert_eq!(ledger.bag(a).await.unwrap(), before);
+        let daily = |page, day| Order {
+            day: Some(day),
+            ..order(page, 1, 0, 1)
+        };
+        assert!(matches!(
+            try_order(daily(4, 9)).await.unwrap(),
+            Purchase::Done { .. }
+        ));
+        assert_eq!(try_order(daily(5, 9)).await.unwrap(), Purchase::Claimed);
+        assert!(matches!(
+            try_order(daily(6, 10)).await.unwrap(),
+            Purchase::Done { .. }
+        ));
+        assert_eq!(ledger.bag(a).await.unwrap().2.last_daily, 10);
+    }
+
+    #[tokio::test]
+    async fn worlds_owners_and_edits_survive_crash_autosave_and_shutdown() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let id = WorldId::parse("COVE42")?;
+        let a = who(1);
+        let start = vec![(18, 1), (32, 1)];
+        let dirt = TileCell::solid(item(2));
+        let mut spot = None;
+        for round in 0..3u32 {
+            let ledger = dir.open().await;
+            let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+            let state = engine.state_mut();
+            // Another first visitor after the restart does not take ownership.
+            ledger
+                .enter(state, &id, Some(if round == 0 { a } else { who(2) }))
+                .await?;
+            assert_eq!(ledger.owners().await, [(id.clone(), a)]);
+            let w = &state.worlds[&id];
+            let x = w.width_tiles() / 2 + 2;
+            let y = *spot.get_or_insert_with(|| {
+                (0..w.height_tiles())
+                    .find(|y| w.get_tile(x, *y).unwrap().is_solid())
+                    .unwrap()
+            });
+            for n in 0..round {
+                assert_eq!(w.get_tile(x + n, y).unwrap().fg_raw, 0, "round {round}");
+            }
+            assert!(w
+                .get_tile(w.width_tiles() / 2, y)
+                .unwrap()
+                .flags
+                .contains(TileFlags::PROTECTED));
+            ledger.bag(a).await?;
+            // Dig, put it back, then dig again.
+            let mut air = TileCell::AIR;
+            air.bg_raw = w.get_tile(x + round, y).unwrap().bg_raw;
+            let place = (x + round, y);
+            let bag = |n: u16| match n {
+                0 => start.clone(),
+                n => [vec![(2, n)], start.clone()].concat(),
+            };
+            let held = round as u16;
+            // A stale view of the bag is refused.
+            assert!(ledger.edit(a, &id, place, air, &bag(held)).await.is_err());
+            ledger.edit(a, &id, place, air, &bag(held + 1)).await?;
+            let mut back = dirt;
+            back.bg_raw = air.bg_raw;
+            ledger.edit(a, &id, place, back, &bag(held)).await?;
+            ledger.edit(a, &id, place, air, &bag(held + 1)).await?;
+            match round {
+                0 => {} // Crash with everything still in the journal.
+                1 => ledger.maintain(0).await?,
+                _ => ledger.close().await?,
+            }
+        }
+        let report = inspect(&dir.0.join("ledger.wal")).await?;
+        assert!(
+            report.contains("reconciled") && report.contains("COVE42: revision 11"),
+            "{report}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn many_edits_keep_the_journal_short() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("LONG")?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        let a = who(1);
+        ledger.purchase(a, order(1, 1, 0, 1)).await?;
+        let (full, empty) = (vec![(2, 1), (18, 1), (32, 1)], vec![(18, 1), (32, 1)]);
+        for n in 0..100u64 {
+            ledger
+                .edit(a, &id, (0, 0), TileCell::solid(item(2)), &empty)
+                .await?;
+            ledger.edit(a, &id, (0, 0), TileCell::AIR, &full).await?;
+            for step in 0..20 {
+                ledger.maintain(n * SAVE_INTERVAL_MS + step).await?;
+            }
+        }
+        let left = ledger.kv().list_keys("journal", "", 1000).await?.len();
+        assert!(left <= 2 * SNAPSHOT_EVERY as usize, "{left}");
+        ledger.close().await?;
+        assert!(ledger.kv().list_keys("journal", "", 1000).await?.is_empty());
+        Ok(())
+    }
+
+    /// Two players change one world within one step.
+    async fn batch(ledger: &Ledger, id: &WorldId) -> [ComfortResult<u64>; 3] {
+        let bag = |n: u16| match n {
+            0 => vec![(18, 1), (32, 1)],
+            n => vec![(2, n), (18, 1), (32, 1)],
+        };
+        let (dirt, air) = (TileCell::solid(item(2)), TileCell::AIR);
+        [
+            ledger.edit_later(who(1), id, (0, 0), dirt, &bag(4)).await,
+            ledger.edit_later(who(2), id, (1, 0), dirt, &bag(4)).await,
+            ledger.edit_later(who(1), id, (0, 0), air, &bag(5)).await,
+        ]
+    }
+    async fn two_players(ledger: &Ledger) -> ComfortResult<WorldId> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("SHARED")?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        for n in 1..=2 {
+            ledger.purchase(who(n), order(n, 5, 0, 1)).await?;
+        }
+        Ok(id)
+    }
+    async fn dirt(ledger: &Ledger, n: u64) -> u16 {
+        let bag = ledger.bag(who(n)).await.unwrap().0;
+        bag.iter().find(|(i, _)| *i == 2).map_or(0, |(_, n)| *n)
+    }
+
+    #[tokio::test]
+    async fn edits_of_one_step_are_one_write_and_survive_a_crash() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let id = two_players(&ledger).await?;
+        let entries = || async { ledger.kv().list_keys("journal", "", 1000).await };
+        let before = entries().await?.len();
+        for r in batch(&ledger, &id).await {
+            r?;
+        }
+        assert_eq!(entries().await?.len(), before, "nothing is stored yet");
+        assert!(ledger.store_edits().await.is_empty());
+        assert_eq!(entries().await?.len(), before + 1);
+        // Stored together with the purchase that needs it.
+        ledger
+            .edit_later(
+                who(1),
+                &id,
+                (5, 0),
+                TileCell::solid(item(2)),
+                &vec![(2, 4), (18, 1), (32, 1)],
+            )
+            .await?;
+        ledger.purchase(who(2), order(9, 1, 0, 1)).await?;
+        // These are not stored and nobody was told, so they may disappear.
+        let bag = vec![(2, 3), (18, 1), (32, 1)];
+        let dirt_block = TileCell::solid(item(2));
+        ledger
+            .edit_later(who(1), &id, (6, 0), dirt_block, &bag)
+            .await?;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (4, 5));
+        for (x, fg) in [(0, 0), (1, 2), (5, 2), (6, 0)] {
+            assert_eq!(ledger.tile(&id, (x, 0)).await.unwrap().fg_raw, fg, "{x}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_failed_batch_is_taken_back_completely() -> ComfortResult<()> {
+        // Refused, stored without an answer, and an unknown result.
+        for (kind, kept, usable) in [(1, false, true), (2, true, true), (3, false, false)] {
+            let store = Faulty(
+                WalStorage::in_memory(),
+                AtomicU8::new(0),
+                Default::default(),
+            );
+            let backend = Backend::Faulty(Box::new(store));
+            let ledger = Ledger::start(backend, Options::default()).await?;
+            let fault = |n| match &*ledger.backend {
+                Backend::Faulty(f) => f.1.store(n, Relaxed),
+                _ => unreachable!(),
+            };
+            let id = two_players(&ledger).await?;
+            let tickets = batch(&ledger, &id).await.map(|r| r.unwrap());
+            assert!(tickets.iter().all(|t| *t == tickets[0]));
+            fault(kind);
+            let lost = ledger.store_edits().await;
+            fault(0);
+            assert_eq!(lost.contains(&tickets[0]), !kept, "{kind}");
+            if !usable {
+                assert!(batch(&ledger, &id).await.iter().all(Result::is_err));
+                assert!(ledger.close().await.is_err());
+                continue;
+            }
+            let left = if kept { 4 } else { 5 };
+            assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (5, left));
+            let there = ledger.tile(&id, (1, 0)).await.unwrap().fg_raw;
+            assert_eq!(there, if kept { 2 } else { 0 });
+            // Another commit stores the batch first and does not hide its loss.
+            let more = vec![(2, 4), (18, 1), (32, 1)];
+            let dirt_block = TileCell::solid(item(2));
+            let next = ledger
+                .edit_later(who(1), &id, (3, 0), dirt_block, &more)
+                .await?;
+            assert_ne!(next, tickets[0]);
+            fault(1);
+            {
+                let mut state = ledger.settled().await;
+                let (_, prepared) = state.economy.prepare_container(|id| {
+                    Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(who(9)))
+                })?;
+                ledger.commit(&mut state, prepared).await?;
+            }
+            assert_eq!(ledger.store_edits().await, [next]);
+            assert_eq!(dirt(&ledger, 1).await, 5);
+            // A purchase shares the fate of its batch, and can be repeated.
+            ledger
+                .edit_later(who(1), &id, (3, 0), dirt_block, &more)
+                .await?;
+            fault(1);
+            assert!(ledger.purchase(who(1), order(7, 1, 0, 1)).await.is_err());
+            assert_eq!(dirt(&ledger, 1).await, 5);
+            ledger.purchase(who(1), order(7, 1, 0, 1)).await?;
+            assert_eq!(dirt(&ledger, 1).await, 6);
+            ledger.close().await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn edits_on_top_of_a_failed_batch_go_with_it() -> ComfortResult<()> {
+        // Refused, stored without an answer, and an unknown result.
+        for (kind, kept, usable) in [(1, false, true), (2, true, true), (3, false, false)] {
+            let store = Faulty(
+                WalStorage::in_memory(),
+                AtomicU8::new(0),
+                Default::default(),
+            );
+            let backend = Backend::Faulty(Box::new(store));
+            let ledger = Ledger::start(backend, Options::default()).await?;
+            let fault = |n| match &*ledger.backend {
+                Backend::Faulty(f) => f.1.store(n, Relaxed),
+                _ => unreachable!(),
+            };
+            let id = two_players(&ledger).await?;
+            // From here on the world is due to be saved.
+            ledger.maintain(0).await?;
+            let first = batch(&ledger, &id).await.map(|r| r.unwrap())[0];
+            assert_eq!(ledger.progress().await, (first, vec![]), "not begun");
+            fault(kind);
+            // Writes the batch, and a copy of the world that needs it.
+            ledger.state.lock().await.round = Some(Round {
+                from: 0,
+                worlds: vec![id.clone()],
+            });
+            ledger.work(1).await?;
+            assert!(ledger.state.lock().await.chore.is_some());
+            let bag = vec![(2, 4), (18, 1), (32, 1)];
+            let cell = TileCell::solid(item(2));
+            let second = ledger.edit_later(who(1), &id, (3, 0), cell, &bag).await?;
+            assert_eq!(second, first + 1);
+            let mut lost = Vec::new();
+            loop {
+                let (decided, more) = ledger.progress().await;
+                lost.extend(more);
+                if decided > first {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            fault(0);
+            if kept {
+                assert!(lost.is_empty());
+                assert!(ledger.store_edits().await.is_empty());
+            } else {
+                assert_eq!(lost, [first, second]);
+            }
+            if !usable {
+                assert!(ledger.close().await.is_err());
+            }
+            // Only what is stored counts, so a copy saved too early would show.
+            drop(ledger.settled().await);
+            let backend = Arc::try_unwrap(ledger.backend).ok().unwrap();
+            let ledger = Ledger::start(backend, Options::default()).await?;
+            let there = ledger.tile(&id, (1, 0)).await.unwrap().fg_raw;
+            let bags = (dirt(&ledger, 1).await, dirt(&ledger, 2).await);
+            match (kept, usable) {
+                (true, _) => assert_eq!((there, bags), (2, (4, 4))),
+                (false, true) => assert_eq!((there, bags), (0, (5, 5))),
+                // The write had arrived, but nobody could be told.
+                _ => assert_eq!((there, bags), (2, (5, 4))),
+            }
+        }
+        Ok(())
+    }
+
+    impl Ledger {
+        /// A ledger in memory whose store fails on request, see [`Faulty`].
+        pub(in crate::listener) async fn unreliable(options: Options) -> ComfortResult<Self> {
+            let store = Faulty(
+                WalStorage::in_memory(),
+                AtomicU8::new(0),
+                Default::default(),
+            );
+            Self::start(Backend::Faulty(Box::new(store)), options).await
+        }
+        pub(in crate::listener) fn fault(&self, n: u8) {
+            if let Backend::Faulty(f) = &*self.backend {
+                f.1.store(n, Relaxed);
+            }
+        }
+    }
+
+    /// First visit, purchase, rights and a block, each before the last is stored.
+    async fn mixed(ledger: &Ledger, id: &WorldId) -> ComfortResult<Vec<u64>> {
+        let (owner, guest) = (who(1), who(3));
+        assert_eq!(ledger.bag(guest).await?.1, 100);
+        let (done, bought) = ledger.purchase_later(guest, order(1, 5, 0, 10)).await?;
+        assert!(matches!(done, Purchase::Done { credits: 90, .. }));
+        let (_, more) = ledger.purchase_later(guest, order(2, 5, 0, 10)).await?;
+        let cell = TileCell::solid(item(2));
+        let bag = vec![(2, 9), (18, 1), (32, 1)];
+        let place = |x| ledger.edit_later(guest, id, (x, 0), cell, &bag);
+        assert!(place(5).await.is_err(), "not on the list yet");
+        let build = crate::worlds::Policy::Access(crate::permissions::AccessChange::SetLevel {
+            target: guest,
+            level: crate::permissions::Access::Build,
+        });
+        let (_, listed) = ledger.manage_later(owner, id, build).await?;
+        let placed = place(5).await?;
+        let rect = crate::base::TileRect::new(TilePos::new(6, 0), 2, 1);
+        let (tiles, filled) = ledger
+            .fill_later(guest, id, rect, Some(2), |_, _| false)
+            .await?;
+        assert_eq!(tiles.len(), 2);
+        // Entering again needs nothing from the disk either.
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        ledger.enter(engine.state_mut(), id, None).await?;
+        let more = more.expect("new");
+        Ok(vec![bought.expect("new"), more, listed, placed, filled])
+    }
+
+    #[tokio::test]
+    async fn nothing_waits_for_a_stuck_disk_and_all_of_it_counts_or_none() -> ComfortResult<()> {
+        let options = Options::default();
+        // Stored at last, refused, and stored without an answer.
+        for (kind, kept) in [(0, true), (1, false), (2, true)] {
+            let ledger = Ledger::unreliable(options).await?;
+            let fault = |n| ledger.fault(n);
+            let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+            let id = WorldId::parse("MINE")?;
+            ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
+            ledger.purchase(who(2), order(1, 5, 0, 1)).await?;
+            let before = ledger.state.lock().await.economy.revision();
+            // One batch hangs, and everything else happens on top of it.
+            fault(5);
+            let (_, first) = ledger.purchase_later(who(2), order(2, 5, 0, 1)).await?;
+            ledger.work(0).await?;
+            let limit = std::time::Duration::from_secs(5);
+            let quick = tokio::time::timeout(limit, mixed(&ledger, &id)).await;
+            let tickets = quick.expect("waited for the disk")?;
+            assert_eq!(ledger.progress().await, (first.unwrap(), vec![]));
+            assert!(tickets.iter().all(|t| *t == first.unwrap() + 1));
+            fault(0);
+            {
+                let mut state = ledger.state.lock().await;
+                ledger.finish_flight(&mut state).await?;
+                // Purchases, bag, rights and tiles are a single entry.
+                assert_eq!(state.economy.revision(), before + 2);
+            }
+            fault(kind);
+            let lost = ledger.store_edits().await;
+            fault(0);
+            assert_eq!(lost.contains(&tickets[0]), !kept);
+            let live = ledger.state.lock().await.economy.clone();
+            let backend = Arc::try_unwrap(ledger.backend).ok().unwrap();
+            let ledger = Ledger::start(backend, options).await?;
+            assert_eq!(ledger.state.lock().await.economy, live, "as after a crash");
+            let land = ledger.land(&id).await.unwrap();
+            let there = ledger.tile(&id, (6, 0)).await.unwrap().fg_raw;
+            let (bag, credits, history) = ledger.bag(who(3)).await?;
+            let bought = history.rows.iter().filter(|r| r[2] > 0).count();
+            match kept {
+                true => {
+                    assert_eq!((credits, bought, there, land.audit.len()), (80, 2, 2, 1));
+                    assert_eq!(bag, [(2, 7), (18, 1), (32, 1)]);
+                }
+                false => {
+                    assert_eq!((credits, bought, there, land.audit.len()), (100, 0, 0, 0));
+                    assert_eq!(bag, [(18, 1), (32, 1)]);
+                }
+            }
+            assert_eq!(ledger.bag(who(2)).await?.1, 98);
+            // The economy is still consistent and accepts the same order again.
+            let again = ledger.purchase(who(3), order(1, 5, 0, 10)).await?;
+            let credits_left = if kept { 80 } else { 90 };
+            assert!(matches!(again, Purchase::Done { credits, .. } if credits == credits_left));
+        }
+        Ok(())
+    }
+
+    fn level(n: u64, level: crate::permissions::Access) -> crate::worlds::Policy {
+        let target = who(n);
+        crate::worlds::Policy::Access(crate::permissions::AccessChange::SetLevel { target, level })
+    }
+    /// A world of player 1, and 5 dirt for players 1 and 3.
+    async fn owned(ledger: &Ledger) -> ComfortResult<WorldId> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("MINE")?;
+        ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
+        for n in [1, 3] {
+            ledger.purchase(who(n), order(1, 5, 0, 1)).await?;
+        }
+        Ok(id)
+    }
+    async fn place(ledger: &Ledger, n: u64, id: &WorldId, x: u32, left: u16) -> ComfortResult<u64> {
+        let bag = vec![(2, left), (18, 1), (32, 1)];
+        let cell = TileCell::solid(item(2));
+        ledger.edit_later(who(n), id, (x, 0), cell, &bag).await
+    }
+    /// What the listener does between two events, until nothing is undecided.
+    async fn decide(ledger: &Ledger, below: u64) -> Vec<u64> {
+        let mut lost = Vec::new();
+        for _ in 0..5_000 {
+            ledger.work(0).await.ok();
+            let (decided, more) = ledger.progress().await;
+            lost.extend(more);
+            if decided >= below {
+                return lost;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        panic!("still undecided");
+    }
+    fn reopen(ledger: Ledger) -> Backend {
+        Arc::try_unwrap(ledger.backend).ok().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_write_that_arrives_late_is_kept_or_can_never_arrive() -> ComfortResult<()> {
+        // Between the check and the fence, and after the fence.
+        for (kind, kept) in [(7, true), (8, false)] {
+            let ledger = Ledger::unreliable(Options::default()).await?;
+            let id = owned(&ledger).await?;
+            let ticket = place(&ledger, 1, &id, 5, 4).await?;
+            ledger.fault(kind);
+            let lost = decide(&ledger, ticket + 1).await;
+            assert_eq!(lost.contains(&ticket), !kept);
+            ledger.fault(0);
+            let Backend::Faulty(store) = &*ledger.backend else {
+                unreachable!()
+            };
+            assert_eq!(store.arrive().await, 0, "nothing is left to arrive");
+            let dirt_left = if kept { 4 } else { 5 };
+            assert_eq!(dirt(&ledger, 1).await, dirt_left);
+            // Work goes on, and a restart agrees with what players were told.
+            ledger.purchase(who(1), order(2, 1, 0, 1)).await?;
+            let live = ledger.state.lock().await.economy.clone();
+            let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
+            assert_eq!(ledger.state.lock().await.economy, live);
+            let there = ledger.tile(&id, (5, 0)).await.unwrap().fg_raw;
+            assert_eq!(there, if kept { 2 } else { 0 });
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn what_a_lost_grant_allowed_is_lost_too_and_newer_state_stays() -> ComfortResult<()> {
+        use crate::permissions::Access;
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let id = owned(&ledger).await?;
+        ledger.fault(5);
+        let (_, grant) = ledger
+            .manage_later(who(1), &id, level(3, Access::Build))
+            .await?;
+        ledger.work(0).await?;
+        // The guest builds while the grant is still being written.
+        let built = place(&ledger, 3, &id, 7, 4).await?;
+        assert_eq!(built, grant + 1);
+        ledger.fault(1);
+        assert_eq!(decide(&ledger, built + 1).await, [grant, built]);
+        assert_eq!(dirt(&ledger, 3).await, 5);
+        assert_eq!(ledger.tile(&id, (7, 0)).await.unwrap().fg_raw, 0);
+        assert!(place(&ledger, 3, &id, 7, 4).await.is_err());
+        // What happens afterwards is not touched by the rollback.
+        let newer = place(&ledger, 1, &id, 8, 4).await?;
+        assert!(decide(&ledger, newer + 1).await.is_empty());
+        // A revocation counts at once, also while it is being written.
+        ledger.manage(who(1), &id, level(3, Access::Build)).await?;
+        ledger.fault(5);
+        ledger
+            .manage_later(who(1), &id, level(3, Access::Visit))
+            .await?;
+        ledger.work(0).await?;
+        assert!(place(&ledger, 3, &id, 7, 4).await.is_err());
+        ledger.fault(0);
+        ledger.close().await?;
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
+        assert_eq!(ledger.tile(&id, (8, 0)).await.unwrap().fg_raw, 2);
+        assert_eq!(ledger.tile(&id, (7, 0)).await.unwrap().fg_raw, 0);
+        let land = ledger.land(&id).await.unwrap();
+        assert_eq!(land.access.level(who(3)), Access::Visit);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stuck_disk_fills_a_bounded_queue_and_refuses_the_rest() -> ComfortResult<()> {
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let id = owned(&ledger).await?;
+        ledger.fault(5);
+        let first = place(&ledger, 1, &id, 5, 4).await?;
+        ledger.work(0).await?;
+        let begin = std::time::Instant::now();
+        let mut accepted = 0;
+        let refused = loop {
+            let access = [
+                crate::permissions::Access::Build,
+                crate::permissions::Access::Visit,
+            ][accepted % 2];
+            match ledger.manage_later(who(1), &id, level(3, access)).await {
+                Ok(_) => accepted += 1,
+                Err(error) => break error,
+            }
+            ledger.work(0).await?;
+        };
+        assert_eq!(accepted, MAX_BATCH);
+        assert_eq!(refused.kind(), comfort::prelude::ErrorKind::RateLimited);
+        let order = ledger.purchase_later(who(3), order(2, 1, 0, 1)).await;
+        assert!(order.is_err_and(|e| e.kind() == comfort::prelude::ErrorKind::RateLimited));
+        assert!(begin.elapsed() < std::time::Duration::from_secs(20));
+        ledger.fault(0);
+        assert!(decide(&ledger, first + 2).await.is_empty());
+        assert!(place(&ledger, 1, &id, 6, 3).await.is_ok(), "room again");
+        assert!(ledger.store_edits().await.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_dead_worker_stops_changes_until_a_restart() -> ComfortResult<()> {
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let id = owned(&ledger).await?;
+        let ticket = place(&ledger, 1, &id, 5, 4).await?;
+        ledger.fault(6);
+        assert_eq!(decide(&ledger, ticket + 1).await, [ticket]);
+        ledger.fault(0);
+        assert!(ledger.is_uncertain().await);
+        assert!(place(&ledger, 1, &id, 6, 3).await.is_err());
+        assert!(ledger.close().await.is_err());
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
+        assert_eq!(dirt(&ledger, 1).await, 5);
+        assert!(place(&ledger, 1, &id, 6, 4).await.is_ok());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn overlapping_purchases_cannot_overdraw_and_are_told_once() -> ComfortResult<()> {
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        ledger.fault(5);
+        let (a, first) = ledger.purchase_later(who(1), order(1, 5, 0, 60)).await?;
+        ledger.work(0).await?;
+        // The first one is still being written, and its money is gone already.
+        let (b, none) = ledger.purchase_later(who(1), order(2, 5, 0, 60)).await?;
+        assert!(matches!(a, Purchase::Done { credits: 40, .. }));
+        assert_eq!((b, none), (Purchase::Poor, None));
+        // The same order again waits for the same batch.
+        let (again, same) = ledger.purchase_later(who(1), order(1, 5, 0, 60)).await?;
+        assert_eq!((again, same), (a, first));
+        let (_, second) = ledger.purchase_later(who(1), order(3, 5, 0, 40)).await?;
+        ledger.fault(1);
+        let lost = decide(&ledger, second.unwrap() + 1).await;
+        assert_eq!(lost, [first.unwrap(), second.unwrap()]);
+        assert!(ledger.progress().await.1.is_empty(), "told once");
+        let (bag, credits, _) = ledger.bag(who(1)).await?;
+        assert_eq!((credits, bag), (100, vec![(18, 1), (32, 1)]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn closing_stores_what_is_pending() -> ComfortResult<()> {
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let id = owned(&ledger).await?;
+        place(&ledger, 1, &id, 5, 4).await?;
+        ledger.work(0).await?;
+        place(&ledger, 1, &id, 6, 3).await?;
+        let new = WorldId::parse("NEW")?;
+        assert!(ledger.create_later(&new, (100, 60), Some(who(3))).await?);
+        ledger.close().await?;
+        let ledger = Ledger::start(reopen(ledger), Options::default()).await?;
+        assert!(ledger.owners().await.contains(&(new, who(3))));
+        for x in [5, 6] {
+            assert_eq!(ledger.tile(&id, (x, 0)).await.unwrap().fg_raw, 2);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_world_is_made_once_whatever_the_store_answers() -> ComfortResult<()> {
+        // Stored, refused, stored without an answer, and no answer at all.
+        for (kind, works) in [(0, true), (201, false), (212, true), (213, false)] {
+            let ledger = Ledger::unreliable(Options::default()).await?;
+            let id = WorldId::parse("NEW")?;
+            let size = (100, 60);
+            ledger.fault(kind);
+            assert!(ledger.create_later(&id, size, Some(who(1))).await?);
+            // A second visitor joins the same attempt and does not become the owner.
+            assert!(ledger.create_later(&id, size, Some(who(2))).await?);
+            let done = ledger.created(true).await;
+            assert_eq!(done.len(), 1);
+            assert_eq!(done[0].1.is_ok(), works, "{kind}");
+            assert!(ledger.created(true).await.is_empty(), "told once");
+            assert_eq!(ledger.knows(&id).await, works);
+            ledger.fault(0);
+            // Whoever comes next finds a world that was stored without anyone knowing.
+            assert!(ledger.create_later(&id, size, Some(who(2))).await?);
+            ledger.created(true).await;
+            let owner = if kind == 201 { who(2) } else { who(1) };
+            assert_eq!(ledger.owners().await, [(id.clone(), owner)], "{kind}");
+        }
+        // At most a few at once, and the others can be tried again.
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let mut begun = 0;
+        for n in 0..8 {
+            let id = WorldId::parse(format!("W{n}"))?;
+            begun += usize::from(ledger.create_later(&id, (100, 60), None).await?);
+        }
+        assert_eq!(begun, MAX_BIRTHS);
+        Ok(())
+    }
+
+    /// Leaves a log as after a crash, for `tools/journal_compat.py`.
+    #[tokio::test]
+    #[ignore = "writes a file for another program"]
+    async fn journal_fixture() -> ComfortResult<()> {
+        let path = std::path::PathBuf::from(std::env::var_os("KELP_FIXTURE").expect("path"));
+        let store = WalStorage::open_wal(&path)?;
+        let ledger = Ledger::start(Backend::Wal(Box::new(store)), Options::default()).await?;
+        for page in 1..4 {
+            for n in 1..3 {
+                ledger.purchase_later(who(n), order(page, 1, 1, 7)).await?;
+            }
+        }
+        assert!(ledger.store_edits().await.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_torn_log_gives_a_state_that_existed() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open_with(Options::default()).await;
+        let id = owned(&ledger).await?;
+        let path = dir.0.join("ledger.wal");
+        let mut states = vec![ledger.state.lock().await.economy.clone()];
+        let safe = std::fs::metadata(&path).unwrap().len();
+        for (n, x) in (0..3u16).zip(5..) {
+            let (_, ticket) = ledger
+                .purchase_later(who(3), order(10 + u64::from(n), 1, 0, 1))
+                .await?;
+            place(&ledger, 1, &id, x, 4 - n).await?;
+            assert!(ticket.is_some() && ledger.store_edits().await.is_empty());
+            states.push(ledger.state.lock().await.economy.clone());
+        }
+        drop(ledger);
+        let whole = std::fs::read(&path).unwrap();
+        let mut seen = BTreeSet::new();
+        // The power fails at 40 places within the last three entries.
+        for part in 0..=40 {
+            let cut = safe + (whole.len() as u64 - safe) * part / 40;
+            let torn = Dir::new();
+            std::fs::write(torn.0.join("ledger.wal"), &whole[..cut as usize]).unwrap();
+            let ledger = torn.open_with(Options::default()).await;
+            let economy = ledger.state.lock().await.economy.clone();
+            let n = states.iter().position(|s| *s == economy);
+            let n = n.unwrap_or_else(|| panic!("unknown state after {cut} bytes"));
+            for (k, x) in (0..3).zip(5..) {
+                let there = ledger.tile(&id, (x, 0)).await.unwrap().fg_raw;
+                assert_eq!(there, if k < n { 2 } else { 0 });
+            }
+            seen.insert(n);
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_log_shrinks_while_running_and_loses_nothing() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let id = two_players(&ledger).await?;
+        for r in batch(&ledger, &id).await {
+            r?;
+        }
+        let size = || std::fs::metadata(dir.0.join("ledger.wal")).unwrap().len();
+        let mut state = ledger.settled().await;
+        // Entries that are in a snapshot are outdated, but still in the log.
+        ledger.fold(&mut state).await?;
+        let before = size();
+        assert_eq!(shrink(&ledger.backend, state.compacted, before)?, None);
+        assert_eq!(size(), before, "not larger than the limit");
+        state.compacted = shrink(&ledger.backend, state.compacted, 1)?.unwrap();
+        assert!(size() < before && state.compacted == size());
+        let after = size();
+        assert_eq!(shrink(&ledger.backend, state.compacted, 1)?, None);
+        assert_eq!(size(), after, "nothing to gain yet");
+        drop(state);
+        // Writing goes on in the new file and a crash finds everything.
+        ledger.purchase(who(1), order(9, 1, 0, 1)).await?;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (6, 4));
+        assert_eq!(ledger.tile(&id, (1, 0)).await.unwrap().fg_raw, 2);
+        Ok(())
+    }
+}

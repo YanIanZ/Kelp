@@ -12,37 +12,9 @@ fn config(version: &str) -> ComfortResult<ComfortConfig> {
     })
 }
 
-// One captured ENet payload, after decompression. No authority from wire net_id.
-fn coordinates(packet: &[u8]) -> ComfortResult<(f32, f32)> {
-    let bad = || ComfortError::validation("expected a plain movement frame");
-    if !(packet.len() == 60 || (packet.len() == 61 && packet[60] == 0))
-        || packet[..4] != 4u32.to_le_bytes()
-        || packet[4] != 0
-        || packet[16] & 8 != 0
-    {
-        return Err(bad());
-    }
-    let field = |i: usize| f32::from_le_bytes(packet[i..i + 4].try_into().expect("checked header"));
-    let (x, y) = (field(28), field(32));
-    if ![x, y, field(36), field(40)].iter().all(|f| f.is_finite()) {
-        return Err(bad());
-    }
-    Ok((x / 32., y / 32.))
-}
-
-fn apply(state: &mut EngineState, id: PlayerId, packet: &[u8]) -> ComfortResult<()> {
-    let (x, y) = coordinates(packet)?;
-    let p = state
-        .players
-        .get(&id)
-        .ok_or_else(|| ComfortError::not_found("unknown player"))?;
-    let (dx, dy) = (x - p.body.x, y - p.body.y);
-    if dx * dx + dy * dy > 1. {
-        return Err(ComfortError::validation("replay step exceeds one tile"));
-    }
-    state.move_player(id, dx, dy)?;
-    Ok(())
-}
+use kelp_server::motion::apply;
+#[cfg(test)]
+use kelp_server::motion::coordinates;
 
 fn replay(engine: &mut ComfortEngine, packet: &[u8]) -> ComfortResult<()> {
     let id = engine.state_mut().spawn_player(
@@ -70,6 +42,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut engine = ComfortEngine::new(config(&version)?)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        #[cfg(unix)]
+        [cmd, root] if cmd == "init-accounts" => kelp_server::accounts::initialize(root.as_ref())?,
+        #[cfg(unix)]
+        [cmd, root, host] if cmd == "loopback" => {
+            kelp_server::listener::run(&mut engine, root.as_ref(), host.as_ref()).await?
+        }
+        [cmd, rest @ ..] if cmd == "dev" => kelp_server::devtools::run(rest)?,
         [cmd] if cmd == "replay" => {
             let mut packet = Vec::new();
             io::stdin().take(62).read_to_end(&mut packet)?;
@@ -89,7 +68,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.run_until_shutdown().await?;
             signal.await??;
         }
-        _ => return Err("usage: kelp-server [replay]".into()),
+        _ => return Err(
+            "usage: kelp-server [dev [TOOL] | replay | init-accounts ROOT | loopback ROOT HOST]"
+                .into(),
+        ),
     }
     Ok(())
 }

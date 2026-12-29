@@ -1,5 +1,11 @@
 # Framework assessment
-Use public Comfort main revision 14b1526. Local candidate branches contain additional changes. Recheck against the lockfile before enabling any adapter.
+This branch uses the unreleased Comfort 1.6 runtime at 1c00bbb3b4d3ccb99c190322af37a8a7ef8ff612,
+published on the branch `engineering/v1.6-runtime` of `YanIanZ/Comfort`. It is not a
+release. Cargo fetches it without further setup. Read the
+[storage warning](docs/reports/COMPATIBILITY_AUDIT.md) before opening existing data.
+Nemo stays on 418e75ed4737acd5c3f8c304ab103724640cbf5a.
+
+The previous tested public baseline was 1792ba9.
 
 | Source | Contract | Kelp decision |
 |---|---|---|
