@@ -1,7 +1,7 @@
 # Foundation progress
 
-Checkpoint of 2026-12-29 on branch `dev/nemo-world-qa` after 2c91a72. The work is
-on `feature/toolkit-next` and not merged. States per capability are in the
+Checkpoint of 2026-12-29 on branch `dev/nemo-world-qa` after 2c91a72. The work
+is in `main` since 2026-12-30. States per capability are in the
 [utility matrix](UTILITY_MATRIX.md).
 
 ## What was found

@@ -1,6 +1,6 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-30, branch `feature/toolkit-next` after 83948d7.
+2026-12-30, on `main` with pull requests #2, #3 and #4. Work goes on in `v0.9`.
 This is a **self-review**. The independent review is part of 0.9.1.
 
 ## Verdict
