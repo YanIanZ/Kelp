@@ -88,15 +88,15 @@ macro_rules! slug_id {
     };
 }
 
-numeric_id!(/** Committed transaction. */ TransactionId, "txn");
-numeric_id!(/** Published domain event. */ EventId, "evnt");
-numeric_id!(/** Item container of any kind. */ ContainerId, "cont");
+numeric_id! { /** Committed transaction. */ TransactionId, "txn" }
+numeric_id! { /** Published domain event. */ EventId, "evnt" }
+numeric_id! { /** Item container of any kind. */ ContainerId, "cont" }
 
-slug_id!(/** Dialog definition. */ DialogId);
-slug_id!(/** Command definition. */ CommandId);
-slug_id!(/** Currency definition. */ CurrencyId);
-slug_id!(/** Permission node such as `world.edit`. */ PermissionId);
-slug_id!(/** Gameplay definition: recipe, quest, effect, NPC and similar. */ DefId);
+slug_id! { /** Dialog definition. */ DialogId }
+slug_id! { /** Command definition. */ CommandId }
+slug_id! { /** Currency definition. */ CurrencyId }
+slug_id! { /** Permission node such as `world.edit`. */ PermissionId }
+slug_id! { /** Gameplay definition: recipe, quest, effect, NPC and similar. */ DefId }
 
 /// Block occupying a tile layer. Zero is air. Blocks share the item number space.
 #[derive(
