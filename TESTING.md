@@ -27,11 +27,27 @@ The snapshot tools need SQLite and zstd.
 | `python3 -B tools/soak.py target/debug/kelp-server target/transport 2` | Three busy players for the given minutes, with measurements |
 
 `tools/tunnel_qa.py` connects two machines with WireGuard and needs root. The
-[workflow](.github/workflows/check.yml) shows its setup. CI runs everything above on Linux
-x86-64 and ARM64.
+[workflow](.github/workflows/check.yml) shows its setup.
 
 `listener_qa.py` sends its clients through a relay that drops, reverses and repeats packets.
 The item download must still match byte for byte.
+
+## In CI
+
+Every pull request, every push to `main` or a version branch, and a weekly run have to pass
+all jobs. The job `complete` succeeds only if every other one did.
+
+| Job | Checks |
+| --- | --- |
+| `offline` | Formatting, Clippy with and without PostgreSQL, tests, API documentation, ENet events |
+| `hygiene` | Known vulnerabilities, licenses and sources of dependencies, secrets in the whole history, workflows, scripts, links and the version in documents |
+| `minimum-rust` | Rust 1.95, the oldest supported compiler |
+| `database` | The server on PostgreSQL, backup, restore and recovery after a crash |
+| `macos` | Confinement of the helper, tests, and the server with real clients |
+| `server` | On Linux x86-64 and ARM64: sandbox, real clients, crashes, WireGuard and a short run under load |
+
+`python3 -B tools/check_docs.py` checks links and versions without a network. The rules for
+dependencies are in [deny.toml](deny.toml).
 
 ## Complete suite on macOS
 

@@ -8,7 +8,8 @@ target=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,s
 tmp=$(mktemp -d /tmp/kelp-pg.XXXXXX)
 tmp=$(cd "$tmp" && pwd -P)
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGOPTIONS PGPASSWORD PGDATABASE PGUSER
-export PGUSER="$(id -un)" PGHOST="$tmp" PGPORT=5432 PGCONNECT_TIMEOUT=3
+PGUSER=$(id -un)
+export PGUSER PGHOST="$tmp" PGPORT=5432 PGCONNECT_TIMEOUT=3
 cleanup() {
     if [[ -e "$tmp/db/postmaster.pid" ]]; then
         pg_ctl -D "$tmp/db" -m fast -w stop || return

@@ -24,6 +24,8 @@ The foundation of versions 0.1 to 0.8, which were not released separately. The
 - Changes are written beside the simulation, and players see them once they are stored.
 - The network helper must be confined, on Linux and macOS.
 - Comfort is pinned at 1c00bbb.
+- CI also covers PostgreSQL, macOS, the oldest supported compiler, dependencies, secrets and
+  documents.
 - The version is 0.9.0-dev instead of 0.1.0-dev. Behavior and stored data are unchanged.
 - Reorganized the README, roadmap, changelog, architecture and testing guide.
 

@@ -9,7 +9,8 @@ unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGOPTIONS PGPASSWORD PGDATA PGPORT PGAP
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/kelp-recovery.XXXXXX")
 dir=$(cd "$dir" && pwd -P)
-export PGHOST="$dir" PGUSER="$(id -un)" PGDATABASE=postgres PGCONNECT_TIMEOUT=3
+PGUSER=$(id -un)
+export PGUSER PGHOST="$dir" PGDATABASE=postgres PGCONNECT_TIMEOUT=3
 stop() {
     if [[ -f "$dir/db/postmaster.pid" ]]; then pg_ctl -D "$dir/db" -m fast -w stop || return; fi
     rm -rf "$dir"
@@ -39,7 +40,7 @@ pgbench -n -M prepared -c 4 -j 2 -t 500 -l -f work.sql postgres
 awk '{print $3}' pgbench_log.* | sort -n | awk 'NR==1000 || NR==1900 || NR==1980 {print "rank=" NR, "latency_us=" $1} END {if(NR!=2000)exit 1}'
 PGAPPNAME=kelp_uncommitted psql -Xq -v ON_ERROR_STOP=1 -c 'BEGIN; UPDATE kelp.inventory SET quantity=98765; SELECT pg_sleep(15); ROLLBACK' >/dev/null 2>&1 &
 pending=$!
-for i in $(seq 1 25); do
+for _ in $(seq 1 25); do
     ready=$(psql -XAtq -c "SELECT count(*) FROM pg_stat_activity WHERE application_name='kelp_uncommitted' AND wait_event='PgSleep'")
     if [[ $ready == 1 ]]; then break; fi
     sleep .1

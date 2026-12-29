@@ -145,7 +145,9 @@ cargo test --locked
 python3 -B -m unittest discover -s tools
 ```
 
-CI runs these checks, and the complete server with real clients on Linux x86-64 and ARM64.
+CI runs these checks and the complete server with real clients on Linux x86-64, Linux ARM64
+and macOS, also with PostgreSQL. It also checks dependencies, secrets, the oldest supported
+compiler and the links in all documents. See [testing](TESTING.md#in-ci).
 
 ## Documentation
 

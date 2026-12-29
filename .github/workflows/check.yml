@@ -4,19 +4,90 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'v[0-9]*']
+  schedule:
+    - cron: '17 3 * * 1' # new advisories for unchanged dependencies
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --features postgres -- -D warnings
       - run: cargo test --locked
+      - run: cargo doc --locked --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
       - run: python3 -B -m unittest discover -s tools
+      - name: ENet events
+        run: |
+          bash tools/fetch_enet.sh
+          bash tools/loopback.sh target/enet
+  # Dependencies, secrets in the whole history, workflows, scripts and documents.
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 -B tools/check_docs.py
+      - run: shellcheck -S warning tools/*.sh
+      - run: bash tools/ci_tools.sh "$RUNNER_TEMP/tools"
+      - run: '"$RUNNER_TEMP/tools/actionlint"'
+      - run: '"$RUNNER_TEMP/tools/gitleaks" git --redact --no-banner .'
+      - run: '"$RUNNER_TEMP/tools/cargo-deny" --locked check'
+  # The oldest compiler that the README promises.
+  minimum-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 check --locked --all-targets --all-features
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Find PostgreSQL
+        run: |
+          bin=$(find /usr/lib/postgresql -maxdepth 2 -name bin | sort -V | tail -1)
+          "$bin/postgres" --version
+          echo "$bin" >> "$GITHUB_PATH"
+      - run: bash tools/fetch_enet.sh
+      - run: bash tools/build_transport.sh target/enet target/transport
+      - name: Server on PostgreSQL, backup and restore
+        run: bash tools/postgres_qa.sh
+      - name: Recovery after a crash of the database
+        run: bash tools/postgres_recovery.sh
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: bash tools/check_helper.sh
+      - run: bash tools/fetch_enet.sh
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - run: bash tools/build_transport.sh target/enet target/transport
+      - run: python3 -B tools/listener_qa.py
+      - run: python3 -B tools/world_qa.py
   # The complete server with real UDP clients. The sandbox needs a real kernel, so both
   # processors that are supported.
   server:
@@ -50,3 +121,14 @@ jobs:
           sudo python3 -B /opt/kelpqa/tools/tunnel_qa.py /opt/kelpqa/kelp-server /opt/kelpqa/transport kelpqa
       - name: Two minutes with measurements
         run: python3 -B tools/soak.py target/debug/kelp-server target/transport 2
+  # One name for all of the above, for the protection of branches.
+  complete:
+    if: always()
+    needs: [offline, hygiene, minimum-rust, database, macos, server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job must have succeeded
+        env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: test "$FAILED" = false

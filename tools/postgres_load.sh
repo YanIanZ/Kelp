@@ -13,7 +13,8 @@ cargo test -j 6 --release --locked --features postgres --lib --no-run
 unset PGSERVICE PGSERVICEFILE PGHOSTADDR PGOPTIONS PGPASSWORD PGDATABASE PGUSER
 tmp=$(mktemp -d /tmp/kelp-pgload.XXXXXX)
 tmp=$(cd "$tmp" && pwd -P)
-export PGUSER="$(id -un)" PGHOST="$tmp" PGPORT=5432 PGCONNECT_TIMEOUT=3
+PGUSER=$(id -un)
+export PGUSER PGHOST="$tmp" PGPORT=5432 PGCONNECT_TIMEOUT=3
 cleanup() {
     if [[ -e "$tmp/db/postmaster.pid" ]]; then
         pg_ctl -D "$tmp/db" -m fast -w stop > /dev/null || return
