@@ -64,6 +64,36 @@ struct Pace {
     over_10_ms: u64,
     over_50_ms: u64,
     slowest: Duration,
+    /// Fastest accepted movement of any player over a second, in tiles.
+    across: f32,
+    up: f32,
+    down: f32,
+}
+
+/// Distance of one player since a step. The peaks tell what limits on speed would
+/// have to allow. They name nobody.
+#[derive(Clone, Copy, Default)]
+struct Stride {
+    since: u64,
+    across: f32,
+    up: f32,
+    down: f32,
+}
+impl Stride {
+    fn note(&mut self, pace: &mut Pace, tick: u64, hz: u64, (dx, dy): (f32, f32)) {
+        if tick >= self.since + hz {
+            *self = Self {
+                since: tick,
+                ..Self::default()
+            };
+        }
+        self.across += dx.abs();
+        self.up += (-dy).max(0.);
+        self.down += dy.max(0.);
+        pace.across = pace.across.max(self.across);
+        pace.up = pace.up.max(self.up);
+        pace.down = pace.down.max(self.down);
+    }
 }
 impl Pace {
     fn note(&mut self, took: Duration) {
@@ -274,6 +304,7 @@ struct Connections {
     native_spawned: [bool; LIMIT],
     names: VecDeque<Known>,
     pace: Pace,
+    strides: [Stride; LIMIT],
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
@@ -331,6 +362,7 @@ impl Connections {
         self.respawn_after[i] = 0;
         self.save_after[i] = 0;
         self.points[i] = None;
+        self.strides[i] = Stride::default();
         self.accounts[i] = None;
         self.styles[i] = dialogs::Style::default();
         self.arrivals.retain(|a| a.slot() != i);
@@ -609,6 +641,10 @@ impl Connections {
             } else {
                 wire
             };
+            let before = self
+                .gate
+                .player_id(peer)
+                .and_then(|id| Some(state.players.get(&id)?.body));
             let id = match self.gate.movement(state, peer, 0, wire) {
                 Ok(id) => id,
                 Err(error) if self.native_spawned[i] && error.kind() == ErrorKind::Validation => {
@@ -617,6 +653,10 @@ impl Connections {
                 Err(error) => return Err(error),
             };
             self.last[i] = Some(tick);
+            if let (Some(a), Some(b)) = (before, state.players.get(&id).map(|p| p.body)) {
+                let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                self.strides[i].note(&mut self.pace, tick, hz, (b.x - a.x, b.y - a.y));
+            }
             if self.native_spawned[i] && terrain::on_lava(state, id) {
                 return self.respawn(state, i, id, tick);
             }
@@ -971,6 +1011,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
         pace: Pace::default(),
+        strides: [Stride::default(); LIMIT],
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
@@ -1125,6 +1166,7 @@ mod tests {
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
             pace: Pace::default(),
+            strides: [Stride::default(); LIMIT],
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
@@ -1146,6 +1188,54 @@ mod tests {
             redirect_port: None,
             native_names: std::array::from_fn(|_| None),
         })
+    }
+
+    #[tokio::test]
+    async fn nobody_is_faster_than_a_tile_per_step_however_much_is_sent() -> Result<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let hz = u64::from(engine.state().config.engine.tick_rate_hz);
+        let mut slots = connections().await?;
+        let verified = Verified(AccountId::new(1).unwrap(), "Test".into());
+        let ticket = slots.admit(verified, Default::default(), 0).unwrap();
+        let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        wire.extend(ticket.expose_bytes());
+        slots.event(engine.state_mut(), 1, 0, &[], 0)?;
+        slots.event(engine.state_mut(), 3, 0, &wire, 0)?;
+        let place = |engine: &ComfortEngine| {
+            let body = engine.state().players.values().next().unwrap().body;
+            (body.x, body.y)
+        };
+        let to = |x: f32, y: f32| {
+            let mut move_ = [0u8; 61];
+            move_[0] = 4;
+            move_[28..32].copy_from_slice(&(x * 32.).to_le_bytes());
+            move_[32..36].copy_from_slice(&(y * 32.).to_le_bytes());
+            move_
+        };
+        let start = place(&engine);
+        // Ten samples in every step for two seconds, each as far as one may go.
+        for tick in 1..=2 * hz {
+            engine.step_tick(tick * 1000 / hz)?;
+            for _ in 0..10 {
+                let (x, y) = place(&engine);
+                // Too far, or too much for this step, is refused or ignored.
+                let _ = slots.event(engine.state_mut(), 3, 0, &to(x + 0.9, y), tick);
+            }
+            let gone = place(&engine).0 - start.0;
+            assert!(gone <= tick as f32, "{gone} tiles after {tick} steps");
+        }
+        let gone = place(&engine).0 - start.0;
+        assert!(gone > hz as f32, "moves at all: {gone}");
+        assert!(slots.pace.across > 0.8 * hz as f32 && slots.pace.across <= hz as f32);
+        // Silence does not save up distance for later.
+        let later = 100 * hz;
+        engine.step_tick(later * 1000 / hz)?;
+        let (x, y) = place(&engine);
+        assert!(slots
+            .event(engine.state_mut(), 3, 0, &to(x + 1.5, y), later)
+            .is_err());
+        assert_eq!(place(&engine), (x, y));
+        Ok(())
     }
 
     #[test]

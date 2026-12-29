@@ -15,9 +15,12 @@ static int digit(int c) {
 }
 
 int main(int argc, char **argv) {
-    alarm(120);
-    CHECK(argc == 2);
+    CHECK(argc == 2 || argc == 3);
     char *end;
+    // Ends by itself, after two minutes unless told otherwise.
+    long life = argc == 3 ? strtol(argv[2], &end, 10) : 120;
+    CHECK(life > 0 && life <= 7 * 86400 && (argc == 2 || !*end));
+    alarm((unsigned)life);
     long port = strtol(argv[1], &end, 10);
     CHECK(!*end && port > 0 && port <= 65535);
     CHECK(enet_initialize() == 0);

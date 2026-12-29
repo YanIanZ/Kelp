@@ -233,7 +233,11 @@ There is one implementation of each and no switch.
 existing scripts. Any other value stops the start, because what it selected is gone.
 
 At the end Kelp prints how long it worked on single events: `events`, `over_10_ms`,
-`over_50_ms` and `slowest`.
+`over_50_ms` and `slowest`. `across`, `up` and `down` are the fastest movement accepted
+from any player within a second, in tiles.
+
+`tools/soak.py SERVER TRANSPORT MINUTES` keeps three players busy for as long as wanted
+and prints memory, processor time and the size of the ledger.
 
 ## Rights, chat and market
 

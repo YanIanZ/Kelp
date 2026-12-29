@@ -52,17 +52,19 @@ at p50 and up to 1.8 ms. It now costs the simulation 0.007 ms and at most 0.15 m
 |---|---|
 | Comfort | e1d92ab is published on a branch, not released |
 | Nemo | Release checks work. Remembered login is only in `Nemo-resume`, see [divergence](NEMO_DIVERGENCE.md) |
-| Movement | Limits apply to each sample, not to speed over time |
+| Movement | At most one tile for each step, so 20 tiles a second, however much is sent and also after a pause. That is generous, and flying is not detected. Kelp prints the fastest movement it accepted |
 | Memory | 10 to 15 MiB in short runs. No long run yet |
 | Helper isolation | macOS sandbox tested. Linux has none |
-| CI | Can fetch Comfort. Runs on Linux without the UDP and PostgreSQL checks |
+| CI | Passes on Linux since fdda0fc, without the UDP and PostgreSQL checks |
 
 ## Before 0.9.0
 
-1. CI passes with the published Comfort.
+1. Done: CI passes with the published Comfort.
 2. The owner decides whether permissions are on by default. An owned world that anyone
    can change should not enter an integration freeze.
 3. `Nemo-resume` is merged into `Nemo-delivery`, and logout works after 15 minutes.
-4. A speed limit over time, or a decision to leave it to 0.9.x.
+4. A lower speed limit needs the speed of stock clients. It is left to 0.9.1, where Kelp
+   reports `across`, `up` and `down` in tiles per second. A guess could hold back honest
+   players.
 5. A Linux sandbox for the helper, or a decision that production runs elsewhere.
 6. A run of several hours, for memory and the journal.

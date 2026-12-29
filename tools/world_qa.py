@@ -26,11 +26,11 @@ FIST, DIRT, ROCK = 18, 2, 10
 class Player:
     """One connection. Every packet is built and read here, not in the server."""
 
-    def __init__(self, pipe, port, name, token):
+    def __init__(self, pipe, port, name, token, life=120):
         self.name, self.bag, self.credits = name, {}, None
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
         self.map, self.closed, self.buffer = None, False, b""
-        self.process = subprocess.Popen([pipe, port], stdin=subprocess.PIPE,
+        self.process = subprocess.Popen([pipe, port, str(life)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
         self.wait(lambda: self.hello, "hello")
         self.send(b"\x02\0\0\0protocol|228\nltoken|" + token)

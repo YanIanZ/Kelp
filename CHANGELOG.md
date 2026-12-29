@@ -154,3 +154,6 @@ that name players look them up beside the simulation.
 
 Pinned Comfort e1d92ab, the published 1.6 runtime. Its code equals the unpublished 566315e
 used before, so stored data is not affected.
+
+Kelp prints the fastest movement it accepted, as a basis for limits on speed. Added
+`tools/soak.py` for runs of several hours.
