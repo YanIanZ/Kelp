@@ -1,0 +1,63 @@
+# Documentation
+
+Start with the [README](../README.md) for an overview and a first run.
+
+## Operating
+
+| Document | Content |
+|---|---|
+| [Building](../BUILDING.md) | Toolchain, server and network helper |
+| [Configuration](../CONFIGURATION.md) | Settings and item downloads |
+| [Deployment](../DEPLOYMENT.md) | Requirements, WireGuard, systemd |
+| [Listener](LISTENER.md) | Running the server, switches, isolated test client |
+| [Migration](MIGRATION.md) | What is not taken over from the previous server |
+
+## Design
+
+| Document | Content |
+|---|---|
+| [Architecture](../ARCHITECTURE.md) | The running server and its boundaries |
+| [Foundation architecture](engineering/ARCHITECTURE.md) | Modules, layers and decisions |
+| [Persistence](engineering/PERSISTENCE_STATUS.md) | What is stored, when, and how it recovers |
+| [Permissions](engineering/PERMISSIONS.md) | Roles and rights in worlds |
+| [Protocol](PROTOCOL.md) | Packets and what has been verified |
+| [Data boundaries](DATA.md) | Ownership of stored data |
+| [Comfort](engineering/COMFORT.md), [gaps](engineering/COMFORT_GAPS.md) | Framework revision and open requests |
+| [Nemo contract](engineering/NEMO_CONTRACT.md) | Interface to the login gateway |
+| [Dependencies](engineering/DEPENDENCY_MATRIX.md) | Versions, sources and purpose |
+
+## Security
+
+| Document | Content |
+|---|---|
+| [Security policy](../SECURITY.md) | Reporting a vulnerability |
+| [Security notes](engineering/SECURITY_NOTES.md) | Trust boundaries and limits by feature |
+| [Transport](engineering/TRANSPORT_SECURITY.md) | Why other machines need WireGuard |
+| [Public connections](engineering/PUBLIC_CONNECTIVITY.md) | What a public server would need |
+| [Logins](AUTH.md) | Tickets, sessions and connection ownership |
+| [Self-review](reports/SECURITY_REVIEW.md) | Findings of the author |
+
+## Development
+
+| Document | Content |
+|---|---|
+| [Contributing](../CONTRIBUTING.md) | Workflow, rules and license of contributions |
+| [Handbook](HANDBOOK.md) | Building gameplay, with compiled examples |
+| [Testing](../TESTING.md) | Test suites and what they cover |
+| [Utilities](engineering/UTILITY_MATRIX.md) | State of each module |
+| [Progress](engineering/FOUNDATION_PROGRESS.md) | Work on the foundation |
+
+## Release state
+
+| Document | Content |
+|---|---|
+| [Roadmap](../ROADMAP.md) | Versions and release gates |
+| [Changelog](../CHANGELOG.md) | Changes |
+| [Foundation audit](reports/FOUNDATION_AUDIT.md) | Current state and what blocks 0.9.0 |
+| [Blockers](BLOCKERS.md) | Evidence required before a public release |
+| [Qualification 0.9.1](qa/QUALIFICATION_0_9_1.md), [client checklist](qa/MANUAL_CLIENT_CHECKLIST.md) | Checks that need a person |
+| [Performance](reports/PERFORMANCE_BASELINE.md), [history](reports/PERFORMANCE_HISTORY.md) | Measurements |
+
+`reports/` holds dated records. They describe the state on their date and are not updated.
+Pull requests #1 to #4 mentioned there belong to an earlier repository. Their commits are
+part of this history.

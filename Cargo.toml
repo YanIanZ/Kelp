@@ -5,6 +5,9 @@ resolver = "2"
 name = "kelp-server"
 version = "0.1.0-dev"
 edition = "2021"
+rust-version = "1.95"
+description = "Multiplayer game server on the Comfort Framework"
+repository = "https://github.com/YanIanZ/Kelp"
 license-file = "LICENSE"
 publish = false
 

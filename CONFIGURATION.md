@@ -1,4 +1,5 @@
 # Configuration
+
 KELP_CONFIG_VERSION accepts only 1 and defaults to 1 if absent. The runtime takes Comfort defaults with the server name Kelp Server. The default invocation starts no listener. Explicit Unix QA mode requires an initialized fresh account store and a trusted host binary. See [local setup](docs/LISTENER.md). Keep credentials outside the checkout. There is no supported legacy configuration converter yet.
 
 ## Item downloads in native QA

@@ -1,0 +1,47 @@
+Kelp Server
+Copyright (c) 2026 YanIanZ and Kelp contributors
+
+Licensed under A2NC 1.0, the Apache 2.0 No Claude License. See LICENSE.
+
+A2NC consists of the terms of the Apache License 2.0 and an additional
+restriction. The unmodified Apache text is in LICENSES/Apache-2.0.txt for
+reference. It is not offered as an alternative: Kelp may only be used under
+A2NC, including the additional restriction. A2NC is not approved by the OSI.
+
+
+Authorization by the copyright holder
+-------------------------------------
+
+As section 6 of the additional restriction allows, the copyright holder,
+YanIanZ, authorizes the use of Claude for work on this repository that the
+copyright holder requests. This covers such work done before 30 December 2026.
+Nobody else receives any permission by this.
+
+
+Third-party software
+--------------------
+
+ENet, Copyright (c) 2002-2020 Lee Salzman, MIT license. It is not part of this
+repository. tools/fetch_enet.sh fetches a public fork of it, and
+native/enet.patch contains a few of its lines with a change by Kelp:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+Comfort, Copyright (c) 2026 YanIanZ and Comfort Framework contributors, A2NC.
+The Rust crates in Cargo.lock keep their own licenses.

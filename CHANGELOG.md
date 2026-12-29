@@ -173,3 +173,7 @@ Other machines can connect through a WireGuard interface on Linux, with `KELP_LI
 `KELP_TUNNEL`. Everything else is refused, because clients send login tickets unencrypted.
 Connections and refused logins are limited by the real address. Unused tickets end after
 two minutes instead of 15. The helper has to be rebuilt.
+
+Reorganized the documentation, with an [index](docs/README.md), a security policy and
+templates for issues and pull requests. Added NOTICE and the Apache text that A2NC is based
+on. The license itself is unchanged.

@@ -1,0 +1,19 @@
+name: Proposal
+description: An improvement to the foundation
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: New game content is frozen until 1.0, see the roadmap.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution and alternatives
+    validations:
+      required: true

@@ -2,7 +2,7 @@
 
 | Crate | Version | Use | Note |
 |---|---|---|---|
-| comfort | git `1c00bbb` | Runtime, IDs, errors, storage, security | Published, not released, see [setup](../../COMFORT_INTEGRATION.md) |
+| comfort | git `1c00bbb` | Runtime, IDs, errors, storage, security | Published, not released, see [setup](COMFORT.md) |
 | tokio | 1 | Listener, recovery tool | Already present |
 | tokio-postgres | 0.7 | Optional account backend | Already present |
 | serde, serde_json | 1 | Documents and snapshots | New direct dependency. Both were already compiled for Comfort, so nothing was added to the lock file besides the two edges |

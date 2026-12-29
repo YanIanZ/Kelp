@@ -9,7 +9,7 @@ The evidence column records the baseline at 3645949. Exit tests reflect the curr
 | P2 | tools/verify_snapshot.py reads SQLite, JSON and WRLD. No importer. | Initialize empty Kelp storage. Rehearse backup and restore with new records. Reject dangling owner, access and escrow references. |
 | P3 | docs/INVENTORY.md records preservation decisions. Only motion has a partial replay. | Classify by verified behavior and require fixture parity for each row. |
 | P4 | Inventory shape checks alone cannot prove conservation. | Reconcile per-owner balances and item counts. Require atomic debit/credit, retry and crash tests before writes. |
-| P5 | PERFORMANCE.md measures a legacy decoder only. | Run identical paired workloads with CPU, RSS and latency distributions. No capacity claim from loopback. |
+| P5 | [The first measurements](reports/PERFORMANCE_HISTORY.md) cover a legacy decoder only. | Run identical paired workloads with CPU, RSS and latency distributions. No capacity claim from loopback. |
 
 ## Evidence added on the feature branch
 
@@ -18,7 +18,7 @@ The evidence column records the baseline at 3645949. Exit tests reflect the curr
 - P2 has optional [legacy offline archive tools](STAGING.md). They do not establish recovery of Kelp storage. Legacy conversion is outside the release gates.
 - P3 classifications are in [the preservation matrix](INVENTORY.md). No end-to-end gameplay row passes yet.
 - P4 tests a four-worker Comfort in-memory ledger with 32 requests, 16 keys and funds for ten transfers. Ten commits and ten replays conserve the two balances. No item delivery, escrow, crash durability or vending claim.
-- P5 compares [coordinate extraction](../PERFORMANCE.md). The production workload suite remains open.
+- P5 compares [coordinate extraction](reports/PERFORMANCE_HISTORY.md). The production workload suite remains open.
 
 ## Transport and authentication checkpoint
 
