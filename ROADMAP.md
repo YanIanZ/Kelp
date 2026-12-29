@@ -57,5 +57,5 @@ Persist terrain revisions and validate saved positions before restoring them.
 ## Entrance and player follow-up
 
 Check the EXIT label, activation, and respawn with a stock client.
-Persistent checkpoints, hazard damage, saved inventory and restored
-positions remain separate work.
+Verify starter tools, foot contact with lava and /checkpoint on a stock client.
+Persist general inventory and test checkpoint writes under storage contention.

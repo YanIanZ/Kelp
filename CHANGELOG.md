@@ -62,3 +62,8 @@ Internal QA advanced to Comfort security/1.4-internal revision 418e75e.
 
 Added a main exit on a bedrock pedestal, a population notice after spawn,
 and rate-limited respawn with reliable same-world position updates.
+
+## Player checkpoints and starter inventory
+
+Added /checkpoint, same-world restore, lava respawn and starter fist and
+wrench snapshots. PostgreSQL listeners require migration 003 after 002.

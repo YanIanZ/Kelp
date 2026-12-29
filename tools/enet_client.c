@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
 
     int redirect = native_logon && getenv("KELP_QA_HANDOFF") && !strcmp(getenv("KELP_QA_HANDOFF"), "1");
     char verified[21] = {0};
-    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, AVATAR, NATIVE_MOVEMENT, RESPAWN, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -117,7 +117,7 @@ int main(int argc, char **argv) {
         CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
         const unsigned char *b = e.packet->data;
         size_t len = e.packet->dataLength;
-        if (len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
+        if (step != CHECKPOINT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
             CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
             welcomed = 1;
@@ -239,7 +239,7 @@ int main(int argc, char **argv) {
             memcpy(&width, b+72, 4);
             CHECK(width >= 16 && width <= 65536 && world_height <= 65536/width);
             CHECK(len == 89 + 8 * width * world_height + 8 + 32);
-            unsigned soil = 0, stone = 0, pockets = 0;
+            unsigned soil = 0, stone = 0, pockets = 0, lava = 0;
             uint32_t top = world_height, door_row = 0;
             for (uint32_t i=0; i<width*world_height; ++i) {
                 const unsigned char *cell = b+89+8*i+(door_row ? 8 : 0);
@@ -253,12 +253,21 @@ int main(int argc, char **argv) {
                 if (i / width >= world_height-2) CHECK(cell[0] == 8);
                 if (cell[0] == 2) ++soil;
                 if (cell[0] == 10) ++stone;
+                if (cell[0] == 4) ++lava;
                 if (!cell[0] && cell[2] == 14) ++pockets;
                 if (i % width == width/2 && cell[0] && top == world_height) { CHECK(cell[0] == 8); top = i/width; }
             }
-            CHECK(door_row + 1 == top && soil && stone && pockets && top >= 2 && top < world_height-2);
+            CHECK(door_row + 1 == top && soil && stone && lava && pockets && top >= 2 && top < world_height-2);
             spawn_x = (width/2)*32;
             spawn_y = top*32-30;
+            step = INVENTORY;
+        } else if (step == INVENTORY) {
+            CHECK(len >= 78 && b[0] == 4 && b[4] == 9 && b[60] == 1);
+            uint32_t capacity;
+            memcpy(&capacity, b+61, 4);
+            CHECK(capacity >= 2 && capacity <= 512 && len == 70+4*capacity);
+            CHECK(!memcmp(b+67, "\022\0\1\0\040\0\1\0", 8));
+            for (size_t i = 75; i < len; ++i) CHECK(b[i] == 0);
             step = AVATAR;
         } else if (step == AVATAR && observing) {
             unsigned previous = observation.other;
@@ -272,10 +281,11 @@ int main(int argc, char **argv) {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;
             } else {
+                if (create_world && getenv("KELP_QA_RESTORE")) spawn_x += 32;
                 char expected[64];
                 snprintf(expected, sizeof expected, "posXY|%u|%u\n", spawn_x, spawn_y);
                 CHECK(contains_text(b, len, expected));
-                float x = spawn_x + 8.f, y = spawn_y;
+                float x = spawn_x + (create_world ? 24.f : 8.f), y = spawn_y;
                 memcpy(move + 28, &x, sizeof x);
                 memcpy(move + 32, &y, sizeof y);
                 send_frame(peer, move, sizeof move);
@@ -285,9 +295,20 @@ int main(int argc, char **argv) {
             CHECK(welcomed);
             CHECK(len == 61 && b[0] == 4 && !b[4]);
             CHECK(memcmp(b + 8, move + 8, 4) && !memcmp(b + 28, move + 28, 8));
+            memcpy(move+8, b+8, 4);
+            if (create_world) {
+                static const unsigned char save[] = "\002\0\0\0action|input\n|text|/checkpoint";
+                send_frame(peer, save, sizeof save);
+                step = CHECKPOINT;
+            } else {
+                static const unsigned char res[] = "\002\0\0\0action|respawn";
+                send_frame(peer, res, sizeof res);
+                step = RESPAWN;
+            }
+        } else if (step == CHECKPOINT) {
+            CHECK(contains_text(b, len, "Checkpoint saved."));
             static const unsigned char respawn[] = "\002\0\0\0action|respawn";
             send_frame(peer, respawn, sizeof respawn);
-            memcpy(move+8, b+8, 4);
             step = RESPAWN;
         } else if (step == RESPAWN) {
             CHECK(len == 85 && b[4] == 1 && !memcmp(b+67, "OnSetPos", 8));
@@ -295,7 +316,11 @@ int main(int argc, char **argv) {
             float x, y;
             memcpy(&x, b+77, 4);
             memcpy(&y, b+81, 4);
-            CHECK(x == spawn_x && y == spawn_y);
+            CHECK(x == spawn_x + (create_world ? 32 : 0) && y == spawn_y);
+            if (getenv("KELP_QA_RESTORE")) {
+                enet_peer_disconnect(peer, 0);
+                step = CLOSING;
+            } else {
             unsigned char door[61] = {4,0,0,0,7};
             uint32_t tx = spawn_x/32, ty = spawn_y/32;
             memcpy(door+48, &tx, 4);
@@ -303,6 +328,7 @@ int main(int argc, char **argv) {
             send_frame(peer, door, sizeof door);
             returned = 1;
             step = MENU_IDENTITY;
+            }
         } else if (step == IDENTITY || step == MENU_IDENTITY) {
             static const char callback[] = "SetHasGrowID";
             size_t flag = 67 + sizeof callback - 1;

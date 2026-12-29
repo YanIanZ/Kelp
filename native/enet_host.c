@@ -29,13 +29,13 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     size_t offset = 4;
     unsigned count = 0;
     while (offset < size) {
-        if (size - offset < 4 || ++count > 3) return -1;
+        if (size - offset < 4 || ++count > 4) return -1;
         const unsigned char *head = b + offset;
         uint32_t length = (uint32_t)head[0] | (uint32_t)head[1] << 8 |
                           (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;
         offset += 4;
         if (length < 60 || length > size - offset || b[offset] != 4 ||
-            (b[offset + 4] != 1 && b[offset + 4] != 4)) return -1;
+            (b[offset + 4] != 1 && b[offset + 4] != 4 && b[offset + 4] != 9)) return -1;
         ENetPacket *packet = enet_packet_create(b + offset, length, ENET_PACKET_FLAG_RELIABLE);
         if (!packet) return -1;
         if (enet_peer_send(peer, 0, packet) != 0) {

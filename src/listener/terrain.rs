@@ -4,6 +4,7 @@ use comfort::prelude::*;
 pub(crate) const EXIT: u32 = 6;
 const DIRT: u32 = 2;
 const ROCK: u32 = 10;
+const LAVA: u32 = 4;
 const BEDROCK: u32 = 8;
 const CAVE_WALL: u16 = 14;
 
@@ -89,6 +90,17 @@ fn generate(world: &mut WorldInstance) -> ComfortResult<()> {
             }
         }
     }
+    // Two shallow vents outside the entrance and isolated magma at depth.
+    let mut lava = solid(LAVA)?;
+    lava.bg_raw = CAVE_WALL;
+    for x in 0..w {
+        if x == w / 4 || x == w - w / 4 {
+            world.set_tile(x, surface[x as usize], lava)?;
+        }
+        if rng.next(4) == 0 {
+            world.set_tile(x, h - 3, lava)?;
+        }
+    }
     let mut pedestal = bedrock;
     pedestal.flags.0 |= TileFlags::PROTECTED.0;
     world.set_tile(w / 2, base, pedestal)?;
@@ -157,27 +169,55 @@ pub(super) fn safe_position(
         else {
             continue;
         };
-        if top < 2 {
-            continue;
-        }
-        let body = Aabb2D::new(x as f32, top as f32 - HEIGHT, 0.8, HEIGHT)?;
-        if world.intersects_solid(body) {
-            continue;
-        }
-        let occupied = state.players.iter().any(|(pid, p)| {
-            let b = &p.body;
-            Some(*pid) != ignore
-                && &p.world_id == id
-                && b.x < body.x + body.width
-                && body.x < b.x + b.width
-                && b.y < body.y + body.height
-                && body.y < b.y + b.height
-        });
-        if !occupied {
-            return Ok(Some((body.x, body.y)));
+        if let Some(pos) = supported(state, id, x, top, ignore) {
+            return Ok(Some(pos));
         }
     }
     Ok(None)
+}
+
+pub(super) fn supported(
+    state: &EngineState,
+    id: &WorldId,
+    x: u32,
+    floor: u32,
+    ignore: Option<PlayerId>,
+) -> Option<(f32, f32)> {
+    let world = state.worlds.get(id)?;
+    let ground = world.get_tile(x, floor)?;
+    if floor < 2 || !ground.is_solid() || ground.fg_raw == LAVA {
+        return None;
+    }
+    let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, 0.8, HEIGHT).ok()?;
+    if world.intersects_solid(body) {
+        return None;
+    }
+    let occupied = state.players.iter().any(|(pid, p)| {
+        let b = &p.body;
+        Some(*pid) != ignore
+            && &p.world_id == id
+            && b.x < body.x + body.width
+            && body.x < b.x + b.width
+            && b.y < body.y + body.height
+            && body.y < b.y + b.height
+    });
+    (!occupied).then_some((body.x, body.y))
+}
+
+pub(super) fn on_lava(state: &EngineState, id: PlayerId) -> bool {
+    let Some(p) = state.players.get(&id) else {
+        return false;
+    };
+    let body = &p.body;
+    let feet = body.y + body.height;
+    if (feet - feet.round()).abs() > 0.01 {
+        return false;
+    }
+    [body.x, body.x + body.width - 0.001].into_iter().any(|x| {
+        state.worlds[&p.world_id]
+            .get_tile(x as u32, feet.round() as u32)
+            .is_some_and(|cell| cell.fg_raw == LAVA)
+    })
 }
 
 #[cfg(test)]

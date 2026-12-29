@@ -147,6 +147,40 @@ pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
     reply
 }
 
+pub(crate) fn console(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnConsoleMessage"), Argument::Text(text)])
+}
+
+fn inventory_frame(inv: &comfort::prelude::Inventory) -> comfort::prelude::ComfortResult<Vec<u8>> {
+    let bad = || comfort::prelude::ComfortError::validation("inventory wire bounds");
+    let capacity = u16::try_from(inv.slots().len()).map_err(|_| bad())?;
+    if capacity > 512 {
+        return Err(bad());
+    }
+    let mut frame = vec![0; 60];
+    frame[0] = 4;
+    frame[4] = 9;
+    frame[8..12].copy_from_slice(&(-1i32).to_le_bytes());
+    frame[16] = 8;
+    frame.push(1);
+    frame.extend_from_slice(&u32::from(capacity).to_le_bytes());
+    frame.extend_from_slice(&capacity.to_le_bytes());
+    for slot in inv.slots() {
+        if let Some(stack) = slot {
+            let item = u16::try_from(stack.item_id.get()).map_err(|_| bad())?;
+            frame.extend_from_slice(&item.to_le_bytes());
+            frame.push(u8::try_from(stack.count).map_err(|_| bad())?);
+            frame.push(0);
+        } else {
+            frame.extend_from_slice(&[0; 4]);
+        }
+    }
+    frame.extend_from_slice(&[0; 3]);
+    let length = (frame.len() - 60) as u32;
+    frame[56..60].copy_from_slice(&length.to_le_bytes());
+    Ok(frame)
+}
+
 pub(crate) fn world_entry(
     world: &comfort::prelude::WorldInstance,
     player: u32,
@@ -154,6 +188,7 @@ pub(crate) fn world_entry(
     x: f32,
     y: f32,
     population: usize,
+    inventory: &comfort::prelude::Inventory,
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
     let (width, height) = (world.width_tiles(), world.height_tiles());
@@ -198,7 +233,12 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
-    Ok(ordered_packets(&[&map, &spawn, &notice]))
+    Ok(ordered_packets(&[
+        &map,
+        &inventory_frame(inventory)?,
+        &spawn,
+        &notice,
+    ]))
 }
 
 pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {

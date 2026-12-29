@@ -85,3 +85,10 @@ Door activation checks the player's current world, tile coordinates,
 interactive tile type and distance from the authoritative player body.
 Respawn accepts no destination from the client. The cooldown is per peer
 and persists across world transitions within that connection.
+
+Checkpoint writes use the authenticated account and Comfort body only.
+Successful capture starts a five-second per-connection throttle. Restore
+checks world identity, solid support, lava, clearance and occupancy.
+A regenerated world with the same name can reuse a valid point.
+The event loop awaits storage before confirming a save. Slow storage can
+delay other players and must be tested before capacity increases.

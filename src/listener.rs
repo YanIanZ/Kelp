@@ -1,5 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod observers;
+mod player;
+use player::Checkpoint;
 mod store;
 pub(crate) mod terrain;
 use crate::logon::directory::{destination, Directory, Page};
@@ -38,7 +40,11 @@ impl Verified {
     }
 }
 enum Control {
-    Login(Verified, oneshot::Sender<Option<SecretValue>>),
+    Login(
+        Verified,
+        Option<Checkpoint>,
+        oneshot::Sender<Option<SecretValue>>,
+    ),
     Logout(AccountId, oneshot::Sender<()>),
 }
 
@@ -49,9 +55,14 @@ async fn write_ticket(socket: &mut UnixStream, token: &SecretValue) -> Result<()
     Ok(())
 }
 
-async fn game_ticket(tx: &mpsc::Sender<Control>, verified: Verified) -> Result<SecretValue> {
+async fn game_ticket(
+    store: &Store,
+    tx: &mpsc::Sender<Control>,
+    verified: Verified,
+) -> Result<SecretValue> {
     let (send, recv) = oneshot::channel();
-    tx.send(Control::Login(verified, send))
+    let point = store.checkpoint(verified.id()).await?;
+    tx.send(Control::Login(verified, point, send))
         .await
         .map_err(|_| "listener stopped")?;
     Ok(recv.await?.ok_or("login rejected")?)
@@ -93,7 +104,7 @@ async fn request(
         }
         let rotated = refresh.reconnect(&old)?;
         let name = store.name(id).await?;
-        let ticket = game_ticket(tx, Verified(id, name)).await?;
+        let ticket = game_ticket(store, tx, Verified(id, name)).await?;
         write_ticket(socket, &ticket).await?;
         return write_ticket(socket, &rotated).await;
     }
@@ -109,7 +120,7 @@ async fn request(
     let account = store.authenticate(op == 1, name, password, worker).await?;
     if let Some(verified) = account {
         let id = verified.id();
-        let ticket = game_ticket(tx, verified).await?;
+        let ticket = game_ticket(store, tx, verified).await?;
         let browser_token = if op == 3 {
             Some(refresh.issue_verified(id)?)
         } else {
@@ -126,7 +137,7 @@ async fn request(
     Ok(())
 }
 
-async fn control(listener: UnixListener, store: Store, tx: mpsc::Sender<Control>) -> Result<()> {
+async fn control(listener: UnixListener, store: &Store, tx: mpsc::Sender<Control>) -> Result<()> {
     let worker = Arc::new(Semaphore::new(1));
     let mut refresh = Sessions::new(LIMIT)?;
     loop {
@@ -134,7 +145,7 @@ async fn control(listener: UnixListener, store: Store, tx: mpsc::Sender<Control>
         if !matches!(
             timeout(
                 Duration::from_secs(10),
-                request(&mut socket, &store, &tx, &worker, &mut refresh)
+                request(&mut socket, store, &tx, &worker, &mut refresh)
             )
             .await,
             Ok(Ok(()))
@@ -155,7 +166,10 @@ struct Connections {
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
-    names: VecDeque<(AccountId, String)>,
+    names: VecDeque<(AccountId, String, Option<Checkpoint>)>,
+    points: [Option<Checkpoint>; LIMIT],
+    save_after: [u64; LIMIT],
+    pending: Option<(AccountId, Checkpoint)>,
     directory: Directory,
     redirect_port: Option<u16>,
     native_names: [Option<String>; LIMIT],
@@ -169,6 +183,8 @@ impl Connections {
         self.active[i] = false;
         self.last[i] = None;
         self.respawn_after[i] = 0;
+        self.save_after[i] = 0;
+        self.points[i] = None;
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
         self.native_names[i] = None;
@@ -224,6 +240,35 @@ impl Connections {
         .into())
     }
 
+    fn respawn(
+        &mut self,
+        state: &mut EngineState,
+        i: usize,
+        id: PlayerId,
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        let world = &state
+            .players
+            .get(&id)
+            .ok_or_else(|| ComfortError::not_found("player"))?
+            .world_id;
+        let point = self.points[i]
+            .as_ref()
+            .and_then(|p| p.position(state, world, Some(id)));
+        let pos = match point {
+            Some(p) => Some(p),
+            None => terrain::safe_position(state, world, Some(id))?,
+        };
+        let Some((x, y)) = pos else {
+            return Ok(Arc::from([]));
+        };
+        state.teleport_player(id, x, y)?;
+        self.respawn_after[i] =
+            tick.saturating_add(u64::from(state.config.engine.tick_rate_hz.max(1)) * 2);
+        self.last[i] = Some(tick);
+        Ok(crate::logon::reposition(id.get() as u32, x, y).into())
+    }
+
     fn leave_to_menu(
         &mut self,
         state: &mut EngineState,
@@ -273,10 +318,16 @@ impl Connections {
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let Some((x, y)) = terrain::landing(state, &world_id)? else {
+                        let default = terrain::landing(state, &world_id)?;
+                        let Some((x, y)) = self.points[i]
+                            .as_ref()
+                            .and_then(|p| p.position(state, &world_id, None))
+                            .or(default)
+                        else {
                             return Ok(crate::logon::failed_entry().into());
                         };
                         let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
+                        player::equip(state, player)?;
                         let id = u32::try_from(player.get())
                             .map_err(|_| ComfortError::limit_exceeded("player id"))?;
                         let account_name = self.native_names[i]
@@ -293,6 +344,7 @@ impl Connections {
                                 .values()
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
+                            &state.players[&player].inventory,
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -313,7 +365,7 @@ impl Connections {
                 return Ok(Arc::from([]));
             }
             if self.native_spawned[i] {
-                let (_, payload) = self.gate.receive(peer, 0, wire)?;
+                let (account, payload) = self.gate.receive(peer, 0, wire)?;
                 match payload {
                     crate::protocol::Payload::Update { header, extra }
                         if header[0] == 7 && extra.is_empty() && header[12] & 8 == 0 =>
@@ -340,21 +392,34 @@ impl Connections {
                                     .gate
                                     .player_id(peer)
                                     .ok_or_else(|| ComfortError::not_found("player"))?;
-                                let world = &state
-                                    .players
-                                    .get(&id)
-                                    .ok_or_else(|| ComfortError::not_found("player"))?
-                                    .world_id;
-                                let Some((x, y)) = terrain::safe_position(state, world, Some(id))?
+                                self.respawn(state, i, id, tick)
+                            }
+                            (Some("input"), None)
+                                if text.lines().any(|l| {
+                                    matches!(l, "|text|/checkpoint" | "text|/checkpoint")
+                                }) =>
+                            {
+                                if tick < self.save_after[i] {
+                                    return Ok(crate::logon::console(
+                                        "Wait before saving another checkpoint.",
+                                    )
+                                    .into());
+                                }
+                                let Some(point) = self
+                                    .gate
+                                    .player_id(peer)
+                                    .and_then(|id| Checkpoint::capture(state, id))
                                 else {
-                                    return Ok(Arc::from([]));
+                                    return Ok(crate::logon::console(
+                                        "Stand on safe ground to save a checkpoint.",
+                                    )
+                                    .into());
                                 };
-                                state.teleport_player(id, x, y)?;
-                                self.respawn_after[i] = tick.saturating_add(
-                                    u64::from(state.config.engine.tick_rate_hz.max(1)) * 2,
+                                self.save_after[i] = tick.saturating_add(
+                                    u64::from(state.config.engine.tick_rate_hz.max(1)) * 5,
                                 );
-                                self.last[i] = Some(tick);
-                                Ok(crate::logon::reposition(id.get() as u32, x, y).into())
+                                self.pending = Some((account, point));
+                                Ok(Arc::from([]))
                             }
                             (Some("quit"), None) => {
                                 Err(ComfortError::unauthorized("peer requested disconnect"))
@@ -386,6 +451,9 @@ impl Connections {
                 Err(error) => return Err(error),
             };
             self.last[i] = Some(tick);
+            if self.native_spawned[i] && terrain::on_lava(state, id) {
+                return self.respawn(state, i, id, tick);
+            }
             id
         } else {
             let (account, redirected) = if self.redirect_port.is_some() {
@@ -395,16 +463,17 @@ impl Connections {
             };
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
-                let name = self
+                let (name, point) = self
                     .names
                     .iter()
-                    .find(|(id, _)| *id == account)
-                    .map(|(_, name)| name.clone())
+                    .find(|(id, _, _)| *id == account)
+                    .map(|(_, name, point)| (name.clone(), point.clone()))
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 if let Some(port) = self.redirect_port.filter(|_| !redirected) {
                     let pair = self.gate.redirect(peer)?;
                     return Ok(crate::logon::handoff(port, pair, &name).into());
                 }
+                self.points[i] = point;
                 self.native_names[i] = Some(name);
                 return self.native_menu(state, i, Some(response));
             }
@@ -432,6 +501,7 @@ impl Connections {
 }
 
 async fn pump(
+    store: &Store,
     engine: &mut ComfortEngine,
     connections: &mut Connections,
     mut input: ChildStdout,
@@ -473,21 +543,21 @@ async fn pump(
         match rx.try_recv() {
             Ok(Control::Logout(id, reply)) => {
                 connections.gate.revoke_account(id);
-                connections.names.retain(|(key, _)| *key != id);
+                connections.names.retain(|(key, _, _)| *key != id);
                 changed = true;
                 logged_out = Some(reply);
             }
-            Ok(Control::Login(verified, reply)) if !reply.is_closed() => {
+            Ok(Control::Login(verified, point, reply)) if !reply.is_closed() => {
                 changed = true;
                 let id = verified.id();
                 let name = verified.1.clone();
                 let ticket = connections.gate.local_ticket(verified).ok();
                 if ticket.is_some() {
-                    connections.names.retain(|(key, _)| *key != id);
+                    connections.names.retain(|(key, _, _)| *key != id);
                     if connections.names.len() == LIMIT {
                         connections.names.pop_front();
                     }
-                    connections.names.push_back((id, name));
+                    connections.names.push_back((id, name, point));
                 }
                 let _ = reply.send(ticket);
             }
@@ -536,9 +606,17 @@ async fn pump(
             } else {
                 None
             };
-        let result = connections
+        let mut result = connections
             .screen(engine.shield(), action, i, now)
             .and_then(|_| connections.event(engine.state_mut(), action, i, &data[..n], tick));
+        if let Some((account, point)) = connections.pending.take() {
+            result = if store.save_checkpoint(account, &point).await.is_ok() {
+                connections.points[i] = Some(point);
+                Ok(crate::logon::console("Checkpoint saved.").into())
+            } else {
+                Ok(crate::logon::console("Could not save checkpoint.").into())
+            };
+        }
         if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
             trace_budget -= 1;
             eprintln!("qa stage=authenticated_packet_rejected slot={i}");
@@ -643,6 +721,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         catalog_sent: [false; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
+        points: std::array::from_fn(|_| None),
+        save_after: [0; LIMIT],
+        pending: None,
         directory: Directory::default(),
         redirect_port: None,
         native_names: std::array::from_fn(|_| None),
@@ -688,8 +769,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         let output = child.stdin.take().ok_or("child stdin")?;
         engine.start()?;
         let status = tokio::select! {
-            result=pump(engine,&mut connections,input,output,rx)=>result,
-            result=control(listener,store,tx)=>result,
+            result=pump(&store,engine,&mut connections,input,output,rx)=>result,
+            result=control(listener,&store,tx)=>result,
             signal=tokio::signal::ctrl_c()=>signal.map_err(Into::into),
         };
         for i in 0..LIMIT {
@@ -738,6 +819,9 @@ mod tests {
             catalog_sent: [false; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
+            points: std::array::from_fn(|_| None),
+            save_after: [0; LIMIT],
+            pending: None,
             directory: Directory::default(),
             redirect_port: None,
             native_names: std::array::from_fn(|_| None),
@@ -775,7 +859,7 @@ mod tests {
             let id = AccountId::new(i as u64 + 1).unwrap();
             let name = format!("test{i}");
             let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
-            slots.names.push_back((id, name));
+            slots.names.push_back((id, name, None));
             slots.event(state, 1, i, &[], 0)?;
             let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
             wire.extend(token.expose_bytes());
@@ -923,7 +1007,7 @@ mod tests {
         assert!(rx.try_recv().is_err());
         a.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
         let deliver = async {
-            let Some(Control::Login(verified, reply)) = rx.recv().await else {
+            let Some(Control::Login(verified, _, reply)) = rx.recv().await else {
                 panic!("expected login")
             };
             assert!(reply.send(slots.gate.local_ticket(verified).ok()).is_ok());

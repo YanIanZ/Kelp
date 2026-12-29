@@ -19,17 +19,18 @@ trap cleanup EXIT
 initdb -D "$tmp/db" -A trust --no-locale -E UTF8 > /dev/null
 pg_ctl -D "$tmp/db" -l "$tmp/log" -o "-k $tmp -c listen_addresses='' -c unix_socket_permissions=0700" -w start
 createdb kelp_qa
-psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql
+psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql
 KELP_PG_SOCKET="$tmp" python3 -B tools/listener_qa.py
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.player JOIN kelp.account USING (id)") == 2 ]]
 createdb fresh
-psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql -f migrations/002_growid.sql
+psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql
 psql -Xq -v ON_ERROR_STOP=1 -d fresh <<'SQL'
 SET search_path = kelp, pg_catalog;
 -- Inert test records, no login allowed.
 INSERT INTO account(username,password_phc) VALUES ('testone','$argon2id$disabled'),('testtwo','$argon2id$disabled');
 INSERT INTO world(name,snapshot) VALUES ('QA',decode('0102','hex'));
 INSERT INTO player(id,world_name) VALUES (1,'QA'),(2,'QA');
+INSERT INTO checkpoint VALUES (1,'QA',12,24);
 INSERT INTO inventory VALUES (1,1,3);
 SQL
 "$target/debug/examples/postgres_qa" fresh
@@ -42,9 +43,9 @@ for db in fresh restored; do
 SET search_path=kelp,pg_catalog;
 SELECT count(*),
        (SELECT quantity FROM inventory), (SELECT encode(snapshot,'hex') FROM world),
-       (SELECT count(*) FROM account), (SELECT max(version) FROM migration) FROM player;
+       (SELECT count(*) FROM account), (SELECT max(version) FROM migration), (SELECT world || '-' || tile_x || '-' || floor_y FROM checkpoint WHERE player_id=1) FROM player;
 SQL
 )
-    [[ $result == '2|3|0102|2|2' ]]
+    [[ $result == '2|3|0102|2|3|QA-12-24' ]]
 done
 echo "Fresh migration, concurrent retry, conflict, rollback and restore passed"

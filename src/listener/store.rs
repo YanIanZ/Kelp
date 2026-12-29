@@ -37,7 +37,7 @@ impl Store {
             });
             timeout(
                 DEADLINE,
-                client.query_one("SELECT version FROM kelp.migration WHERE version=2", &[]),
+                client.query_one("SELECT version FROM kelp.migration WHERE version=3", &[]),
             )
             .await??;
             Ok(Self::Postgres(client))
@@ -129,5 +129,68 @@ impl Store {
                 Ok(Some(Verified(id, name)))
             }
         }
+    }
+}
+
+impl Store {
+    pub(super) async fn checkpoint(&self, id: AccountId) -> Result<Option<Checkpoint>> {
+        let row: Option<(String, u32, u32)> = match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                tokio::task::spawn_blocking(move || accounts::read_checkpoint(&root, id)).await??
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => {
+                let id = i64::try_from(id.get())?;
+                match db
+                    .query_opt(
+                        "SELECT world,tile_x,floor_y FROM kelp.checkpoint WHERE player_id=$1",
+                        &[&id],
+                    )
+                    .await?
+                {
+                    None => None,
+                    Some(r) => Some((
+                        r.try_get(0)?,
+                        u32::try_from(r.try_get::<_, i32>(1)?)?,
+                        u32::try_from(r.try_get::<_, i32>(2)?)?,
+                    )),
+                }
+            }
+        };
+        let Some((name, x, floor)) = row else {
+            return Ok(None);
+        };
+        if !(1..=24).contains(&name.len())
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        {
+            return Err("invalid checkpoint name".into());
+        }
+        Ok(Some(Checkpoint {
+            world: WorldId::parse(name)?,
+            x,
+            floor,
+        }))
+    }
+
+    pub(super) async fn save_checkpoint(&self, id: AccountId, point: &Checkpoint) -> Result<()> {
+        match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                let body = format!("{}:{}:{}", point.world.as_str(), point.x, point.floor);
+                tokio::task::spawn_blocking(move || accounts::write_checkpoint(&root, id, &body))
+                    .await??;
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => {
+                let id = i64::try_from(id.get())?;
+                db.execute("INSERT INTO kelp.checkpoint(player_id,world,tile_x,floor_y) VALUES($1,$2,$3,$4)
+                    ON CONFLICT(player_id) DO UPDATE SET world=EXCLUDED.world,tile_x=EXCLUDED.tile_x,floor_y=EXCLUDED.floor_y",
+                    &[&id,&point.world.as_str(),&i32::try_from(point.x)?,&i32::try_from(point.floor)?]).await?;
+            }
+        }
+        Ok(())
     }
 }

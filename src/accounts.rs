@@ -193,6 +193,42 @@ pub(crate) fn lookup_record(root: &Path, name: &str) -> ComfortResult<(AccountId
     Ok((id, phc.to_owned(), stored.to_owned()))
 }
 
+pub(crate) fn read_checkpoint(
+    root: &Path,
+    id: AccountId,
+) -> ComfortResult<Option<(String, u32, u32)>> {
+    let path = root.join(format!("checkpoint-{}", id.get()));
+    if !path.try_exists().map_err(io_error)? {
+        return Ok(None);
+    }
+    private_file(&path, 1)?;
+    let text = fs::read_to_string(path).map_err(io_error)?;
+    let mut fields = text.split(':');
+    let world = fields.next().ok_or_else(failed)?.to_owned();
+    let x = fields
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(failed)?;
+    let y = fields
+        .next()
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(failed)?;
+    if fields.next().is_some() {
+        return Err(failed());
+    }
+    Ok(Some((world, x, y)))
+}
+
+pub(crate) fn write_checkpoint(root: &Path, id: AccountId, body: &str) -> ComfortResult<()> {
+    let tmp = root.join(format!(".checkpoint-{}", random_id()?.get()));
+    create(&tmp, body.as_bytes())?;
+    if let Err(e) = fs::rename(&tmp, root.join(format!("checkpoint-{}", id.get()))) {
+        let _ = fs::remove_file(tmp);
+        return Err(io_error(e));
+    }
+    sync(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

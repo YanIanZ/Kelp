@@ -86,3 +86,12 @@ accept 1–24 ASCII alphanumeric world names. Kelp keeps 128 by 64 tiles,
 seeded caverns and a central entrance with two bottom bedrock layers.
 Kelp uses Comfort teleportation to update the player and spatial index
 together. Observer delivery is restricted to the player's world.
+
+## Player return point
+
+Comfort owns the live inventory. Entry grants missing single-stack tools
+18 and 32 and sends a bounded type 9 snapshot before the local spawn.
+Movement checks both feet for lava. Manual and hazard respawn share
+Comfort teleportation. Explicit checkpoints store world name, column and
+floor by account via local file replacement or PostgreSQL migration 003.
+They do not persist world contents, general inventory or continuous movement.

@@ -14,7 +14,7 @@ cluster. It does not contact public game servers or import old data.
 
 For a separate local database, build with `cargo build --locked --features postgres`.
 Apply both migrations once to an empty kelp_qa database with
-`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql`.
+`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql`.
 Existing Kelp v1 QA databases need only 002. Older names keep the spelling previously stored.
 Set PGUSER and KELP_PG_SOCKET to a trusted database role and an absolute
 Unix socket directory. The listener still requires a fresh private root
@@ -69,3 +69,8 @@ synthetic observer. It discards one raw datagram after the other player's
 spawn, before ENet can acknowledge it. The test requires the discard to
 occur and checks the first position before removal. The default QA script
 also runs both protocol versions without intentional loss.
+
+For a schema at version 2 apply only `migrations/003_checkpoint.sql`.
+Listener QA checks the starter snapshot, moves one column, saves, respawns
+and restarts before verifying the same account returns to the saved column.
+PostgreSQL QA also compares the checkpoint row across dump and restore.

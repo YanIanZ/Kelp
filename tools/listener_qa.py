@@ -209,6 +209,11 @@ def run(transport):
             subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
             token, _ = control_v1(root, 4, refresh)
             impaired_world(client, port, token, dict(env, KELP_QA_CREATE_WORLD="1"))
+        with listener(binary, root, host, env) as port:
+            token = request(root, 2, password)
+            subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
+                           env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
+    print("Starter tools, checkpoint respawn and restart restore passed.")
     print("GrowID before world selection, categories, invalid names, green owned world, catalog, map, movement and re-entry passed.")
     print("Fresh registration, login, concurrent ENet movement, rejection, restart and shutdown passed.")
 
