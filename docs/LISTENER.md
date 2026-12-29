@@ -162,3 +162,17 @@ prints the tile name, coordinates and background in the console.
 Starter tools are granted on entry. Collected resources travel with
 the account across worlds and restarts, up to 200 of each.
 Use disposable test worlds. Anyone in the world can edit ordinary tiles.
+
+## Kelp Supply
+
+Open Store while inside a world. The local allowance is 100 test credits
+per account. It has no cash value and cannot be transferred or topped up.
+
+| Pack | Test credits |
+| --- | ---: |
+| 10 Dirt | 10 |
+| 5 Rock | 15 |
+
+The balance is sent when opening Store and after successful purchases.
+Reopen Store after each attempt or after 60 simulation seconds.
+A full stack (200) or insufficient balance prevents the entire purchase.

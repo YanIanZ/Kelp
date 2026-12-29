@@ -109,7 +109,7 @@ pub(crate) fn key(name: &str) -> ComfortResult<String> {
     Ok(name.to_ascii_lowercase())
 }
 
-fn random_id() -> ComfortResult<AccountId> {
+pub(crate) fn random_id() -> ComfortResult<AccountId> {
     let mut bytes = [0; 8];
     File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut bytes))

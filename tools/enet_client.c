@@ -88,8 +88,10 @@ int main(int argc, char **argv) {
     CHECK(peer);
 
     int redirect = native_logon && getenv("KELP_QA_HANDOFF") && !strcmp(getenv("KELP_QA_HANDOFF"), "1");
+    unsigned char buy[96] = {2};
+    static const unsigned char save[] = "\002\0\0\0action|input\n|text|/checkpoint";
     char verified[21] = {0};
-    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, WALLET, SHOP, GRANT, DEBIT, RECEIPT, REPLAY, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
@@ -268,8 +270,8 @@ int main(int argc, char **argv) {
             CHECK(capacity >= 2 && capacity <= 512 && len == 70+4*capacity);
             CHECK(!memcmp(b+67, "\022\0\1\0\040\0\1\0", 8));
             int carried = create_world && (returned || getenv("KELP_QA_RESTORE"));
-            if (carried) CHECK(len >= 79 && !memcmp(b+75, "\2\0\1\0", 4));
-            for (size_t i = carried ? 79 : 75; i < len; ++i) CHECK(b[i] == 0);
+            if (carried) CHECK(len >= 83 && !memcmp(b+75, "\2\0\1\0\12\0\5\0", 8));
+            for (size_t i = carried ? 83 : 75; i < len; ++i) CHECK(b[i] == 0);
             step = AVATAR;
         } else if (step == AVATAR && observing) {
             unsigned previous = observation.other;
@@ -327,7 +329,38 @@ int main(int argc, char **argv) {
         } else if (step == BAG) {
             CHECK(len>=79 && b[4]==9);
             CHECK(!memcmp(b+75,getenv("KELP_QA_RESTORE") ? "\0\0\0\0" : "\2\0\1\0",4));
-            static const unsigned char save[] = "\002\0\0\0action|input\n|text|/checkpoint";
+            static const unsigned char open[] = "\002\0\0\0action|store\nlocation|world";
+            send_frame(peer,open,sizeof open);
+            step = WALLET;
+        } else if (step == WALLET || step == DEBIT) {
+            CHECK(len >= 85 && !memcmp(b+67,"OnSetBux",8) && b[76]==10);
+            int64_t amount;
+            memcpy(&amount,b+77,8);
+            CHECK(amount == (step==DEBIT || getenv("KELP_QA_RESTORE") ? 85 : 100));
+            step = step==DEBIT ? RECEIPT : SHOP;
+        } else if (step == SHOP) {
+            CHECK(contains_text(b,len,"OnStoreRequest") && contains_text(b,len,"kelp_dirt_"));
+            if (getenv("KELP_QA_RESTORE")) {
+                CHECK(contains_text(b,len,"85 test credits"));
+                send_frame(peer,save,sizeof save);
+                step = CHECKPOINT;
+            } else {
+                size_t k=0;
+                while (k+26<len && memcmp(b+k,"kelp_rock_",10)) ++k;
+                CHECK(k+26<len && b[k+26]=='|');
+                snprintf((char*)buy+4,sizeof(buy)-4,"action|buy\nitem|%.26s",(const char*)b+k);
+                send_frame(peer,buy,5+strlen((char*)buy+4));
+                step = GRANT;
+            }
+        } else if (step == GRANT) {
+            CHECK(len>=83 && b[4]==9 && !memcmp(b+79,"\12\0\5\0",4));
+            step=DEBIT;
+        } else if (step == RECEIPT) {
+            CHECK(contains_text(b,len,"OnStorePurchaseResult") && contains_text(b,len,"Received 5 Rock"));
+            send_frame(peer,buy,5+strlen((char*)buy+4));
+            step=REPLAY;
+        } else if (step == REPLAY) {
+            CHECK(contains_text(b,len,"OnStorePurchaseResult") && contains_text(b,len,"expired or invalid"));
             send_frame(peer,save,sizeof save);
             step = CHECKPOINT;
         } else if (step == CHECKPOINT) {

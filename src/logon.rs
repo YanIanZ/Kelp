@@ -70,6 +70,8 @@ enum Argument<'a> {
     Text(&'a str),
     Unsigned(u32),
     Signed(i32),
+    Balance(i64),
+    Vector([f32; 3]),
     Point(f32, f32),
 }
 
@@ -91,6 +93,16 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
                 packet.push(3);
                 packet.extend_from_slice(&x.to_le_bytes());
                 packet.extend_from_slice(&y.to_le_bytes());
+            }
+            Argument::Balance(value) => {
+                packet.push(10);
+                packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Vector(v) => {
+                packet.push(4);
+                for value in v {
+                    packet.extend_from_slice(&value.to_le_bytes());
+                }
             }
             Argument::Signed(value) => {
                 packet.push(9);
@@ -145,6 +157,25 @@ pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
         reply.extend_from_slice(packet);
     }
     reply
+}
+
+pub(crate) fn store_page(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnStoreRequest"), Argument::Text(text)])
+}
+pub(crate) fn purchase_result(text: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnStorePurchaseResult"),
+        Argument::Text(text),
+    ])
+}
+pub(crate) fn credits(balance: i32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSetBux"),
+        Argument::Balance(balance.into()),
+        Argument::Signed(0),
+        Argument::Signed(0),
+        Argument::Vector([0.; 3]),
+    ])
 }
 
 pub(crate) fn console(text: &str) -> Vec<u8> {

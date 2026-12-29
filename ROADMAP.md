@@ -60,3 +60,9 @@ Check the EXIT label, activation, and respawn with a stock client.
 Verify starter tools, foot contact with lava and /checkpoint on a stock client.
 Extend inventory beyond four items. Commit terrain and inventory together,
 add ownership rules, and test storage under contention.
+
+## Kelp Supply follow-up
+
+Verify native Store layout and confirmation on a dedicated client. Keep
+credits in QA pending persistent terrain, durable purchase receipts and
+a reviewed Comfort ledger integration for any transferable economy.

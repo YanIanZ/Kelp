@@ -108,3 +108,15 @@ the tile. The isolated REEF workshop still uses its own item definition.
 Durability covers the account inventory only. A restart regenerates terrain,
 including harvested resources, and removes placed blocks. The inventory and
 world do not share a durable transaction. Keep this mode outside any economy.
+
+## In-world Store
+
+Kelp Supply maps native store and buy actions to server-defined packs.
+The handler stages a Comfort inventory copy and publishes it after saving.
+It uses a non-transferable test allowance independent of the Comfort ledger.
+PostgreSQL migration 004 adds a bounded player allowance. A single SQL
+statement checks the expected balance and writes debit and inventory.
+Local QA stores the balance and stacks together in a KBG1 file via atomic
+replacement. Legacy stack files start with the default allowance on first
+read. Back up the whole account directory before upgrading. Older binaries
+cannot read upgraded bags. One runtime owns the store.

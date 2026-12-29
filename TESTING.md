@@ -14,7 +14,7 @@ cluster. It does not contact public game servers or import old data.
 
 For a separate local database, build with `cargo build --locked --features postgres`.
 Apply both migrations once to an empty kelp_qa database with
-`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql`.
+`psql -X -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql -f migrations/004_store.sql`.
 Existing Kelp v1 QA databases need only 002. Older names keep the spelling previously stored.
 Set PGUSER and KELP_PG_SOCKET to a trusted database role and an absolute
 Unix socket directory. The listener still requires a fresh private root
@@ -70,7 +70,7 @@ spawn, before ENet can acknowledge it. The test requires the discard to
 occur and checks the first position before removal. The default QA script
 also runs both protocol versions without intentional loss.
 
-For a schema at version 2 apply only `migrations/003_checkpoint.sql`.
+For a schema at version 2 apply migrations 003 and 004 in order. For version 3 apply only `migrations/004_store.sql`.
 Listener QA checks the starter snapshot, moves one column, saves, respawns
 and restarts before verifying the same account returns to the saved column.
 PostgreSQL QA also compares the checkpoint row across dump and restore.
@@ -81,3 +81,9 @@ only the tools remain. Rust tests cover private observer filtering, invalid
 coordinates, range, occupancy, protected blocks and failed storage writes.
 On a dedicated local client, check the hotbar and Wrench console text,
 then check that harvesting and placing redraw both clients' tiles.
+
+Store QA opens the native catalog, buys five Rock, repeats the same key,
+and verifies a single grant and 85 remaining credits after changing worlds,
+restarting, and placing a block. PostgreSQL QA checks both stored values.
+On an isolated stock client verify both buttons, the balance, confirmation
+and result message, then reopen Store and verify the updated balance.

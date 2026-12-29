@@ -102,3 +102,13 @@ rejects placement on players and protects the entrance and its headroom.
 Only Dirt, Rock, Fist and Wrench are supported in the native inventory.
 Duplicate or unknown persisted stacks fail entry. File and PostgreSQL
 storage are serialized through the event loop and require latency testing.
+
+## Store limits
+
+Only the active in-world inventory writer can purchase. Each slot has one
+random catalog key valid for one attempt within 60 simulation seconds.
+Reopening replaces it. Leaving the world clears it. The server ignores
+client price claims by rejecting extra buy fields. Store opens are limited
+to two per simulation second. Failed or ambiguous writes terminate the
+session so reconnect loads durable state. A repeated key cannot grant again.
+There is no durable receipt lookup or real-money payment support.

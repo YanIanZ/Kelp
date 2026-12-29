@@ -20,7 +20,7 @@ start() {
 }
 initdb -D "$dir/db" -A trust --no-locale -E UTF8 >/dev/null
 start
-psql -Xq -v ON_ERROR_STOP=1 -f "$migration" -f migrations/002_growid.sql -f migrations/003_checkpoint.sql
+psql -Xq -v ON_ERROR_STOP=1 -f "$migration" -f migrations/002_growid.sql -f migrations/003_checkpoint.sql -f migrations/004_store.sql
 psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO kelp.account(username,password_phc) SELECT 'qa'||i,'$argon2id$disabled' FROM generate_series(1,100) i;
 INSERT INTO kelp.world(name,snapshot) VALUES ('REEF',decode('abcdef','hex'));

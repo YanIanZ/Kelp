@@ -11,7 +11,7 @@ fn storage_error() -> ComfortError {
     ComfortError::validation("inventory unavailable")
 }
 
-fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
+pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
     let mut bag = Vec::new();
     for stack in inv.slots().iter().flatten() {
         let raw = stack.item_id.get();
@@ -36,6 +36,15 @@ impl Connections {
         if action == 3 && self.active[i] && self.native_logon.is_some() {
             let peer = self.peers[i].ok_or_else(storage_error)?;
             let (account, payload) = self.gate.receive(peer, 0, wire)?;
+            if let Payload::Text(_, text) = &payload {
+                if self.native_spawned[i] && self.writers[i] == Some(account) && shop::handles(text)
+                {
+                    let player = self.gate.player_id(peer).ok_or_else(storage_error)?;
+                    return self.shops[i]
+                        .request(store, state, account, player, text, tick)
+                        .await;
+                }
+            }
             match payload {
                 Payload::Text(_, text)
                     if !self.native_spawned[i]
@@ -45,7 +54,8 @@ impl Connections {
                     if self.writers.contains(&Some(account)) {
                         return Ok(logon::failed_entry().into());
                     }
-                    self.entering = store.bag(account).await.map_err(|_| storage_error())?;
+                    (self.entering, self.shops[i].credits) =
+                        store.bag(account).await.map_err(|_| storage_error())?;
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
                     if result.is_ok() && self.native_spawned[i] {
@@ -158,7 +168,7 @@ async fn use_tool(
     update[62..64].copy_from_slice(&replacement.bg_raw.to_le_bytes());
     let reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
     store
-        .save_bag(account, snapshot(&next)?)
+        .save_bag(account, snapshot(&next)?, None)
         .await
         .map_err(|_| storage_error())?;
     state

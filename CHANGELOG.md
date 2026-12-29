@@ -73,3 +73,8 @@ wrench snapshots. PostgreSQL listeners require migration 003 after 002.
 Fist harvests Dirt and Rock. Wrench inspects nearby tiles. Placement
 consumes inventory, preserves backgrounds and updates same-world observers.
 Supported stacks persist across world changes and listener restarts.
+
+## Kelp Supply
+
+Added native Store actions, Dirt and Rock packs, a one-time 100-credit QA
+allowance and replay rejection. Apply PostgreSQL migration 004 before launch.
