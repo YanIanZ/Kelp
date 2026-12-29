@@ -30,8 +30,14 @@ Kelp serves other machines only through a WireGuard interface, on Linux.
 | An interface that is not WireGuard, or another one's address | Refuses to start |
 
 **Players without the tunnel cannot connect from other machines.** That is a limit of the
-client, not a setting. There is no switch around it. A public server for unmodified
-clients is not possible with this design, and nobody should call it secure otherwise.
+client, not a setting, and there is no switch around it. WireGuard is approved for
+development, private tests of 0.9.1 and invited players. It is **not** meant as a condition
+for every future public player. Tests through the tunnel say nothing about public play.
+What could replace it is evaluated in [public connections](PUBLIC_CONNECTIVITY.md).
+
+Three parts stay separate, so that one can be replaced: `native/enet_host.c` moves packets,
+`listener::exposure` decides which network is safe enough, and `admission` knows who
+somebody is. None of them relies on the tunnel for its own checks.
 
 ## How it is enforced
 
@@ -68,7 +74,7 @@ also belongs to a key. Nothing a client says is used, and there is no support fo
 | Connections of one address, `KELP_CONNECTIONS_PER_ADDRESS` | 8, at most 64 |
 | Of those not logged in | 4 |
 | Not logged in, everybody | 32 of 64 |
-| New connections of one address | 20 at once, then one a second |
+| New connections of one address, `KELP_ATTEMPTS_PER_ADDRESS` | 20 at once, then one a second |
 | The same for a `/24` or `/64` network | 100 at once, then ten a second |
 | A refused login | Counts like five connections |
 | Unfinished handshakes | End after three seconds |
@@ -76,7 +82,12 @@ also belongs to a key. Nothing a client says is used, and there is no support fo
 | Time to log in | Ten seconds |
 
 Rates use Comfort's Shield with at most 4,096 entries, which are forgotten after a minute.
-IPv4 addresses written as IPv6 count as the same. With `127.0.0.1` everybody has the same
+IPv4 addresses written as IPv6 count as the same. Real IPv6 addresses cannot occur, because
+the game protocol only knows IPv4, but the limits handle them.
+
+In the measurements `network` is `tunnel` or `loopback`. Addresses inside a tunnel are
+given out by the operator. They do not show where a player is, and are not the addresses
+that a public server would see. With `127.0.0.1` everybody has the same
 address, so only the limits for everybody apply.
 
 A family behind one router shares an address outside, but has one tunnel address for each

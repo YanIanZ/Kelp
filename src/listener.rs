@@ -380,6 +380,8 @@ struct Connections {
     /// Where clients connect a second time, if they have to.
     redirect: Option<std::net::SocketAddrV4>,
     door: door::Door,
+    /// Other machines are served, by addresses inside a tunnel.
+    tunnel: bool,
     remembered: Option<Remembered>,
     native_names: [Option<String>; LIMIT],
 }
@@ -388,7 +390,9 @@ impl Connections {
     fn report(&self, seconds: u64) -> String {
         let players = self.writers.iter().flatten().count();
         let storage = self.ledger.gauges();
-        self.gauges.report(seconds, players, &storage)
+        let network = if self.tunnel { "tunnel" } else { "loopback" };
+        self.gauges
+            .report(seconds, players, (network, self.door.refused), &storage)
     }
 
     /// The only place that issues game tickets, for passwords and remembered
@@ -1087,12 +1091,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let exposure = exposure::Exposure::read(|name| std::env::var(name).ok())?;
     exposure.verify()?;
     let local = exposure.tunnel.is_none();
-    let each = std::env::var("KELP_CONNECTIONS_PER_ADDRESS").ok();
-    let each = if local && each.is_none() {
-        LIMIT
-    } else {
-        door::Door::each(each)?
-    };
+    let limits = door::Limits::read(|name| std::env::var(name).ok(), local)?;
     let catalog = std::env::var_os("KELP_QA_ITEMS")
         .map(|path| crate::logon::load_catalog(Path::new(&path)))
         .transpose()?;
@@ -1175,7 +1174,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         tool_after: [0; LIMIT],
         directory: Directory::default(),
         redirect: None,
-        door: door::Door::new(each, local),
+        door: door::Door::new(limits, local),
+        tunnel: !local,
         remembered,
         native_names: std::array::from_fn(|_| None),
     };
@@ -1241,7 +1241,6 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         connections.save_records(true).await;
         connections.ledger.close().await?;
         eprintln!("qa {:?}", connections.pace);
-        eprintln!("qa refused_connections={}", connections.door.refused);
         if features.any() {
             eprintln!("qa {:?}", connections.hub.counts);
         }
@@ -1325,7 +1324,8 @@ mod tests {
             tool_after: [0; LIMIT],
             directory: Directory::default(),
             redirect: None,
-            door: door::Door::new(LIMIT, true),
+            door: door::Door::new(door::Limits::read(|_| None, true)?, true),
+            tunnel: false,
             remembered: None,
             native_names: std::array::from_fn(|_| None),
         })

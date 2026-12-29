@@ -163,7 +163,7 @@ def main(binary, transport, user):
         alpha.quit()
         server.send_signal(signal.SIGTERM)
         errors = server.communicate(timeout=10)[1]
-        require(server.returncode == 0 and "refused_connections=1" in errors, errors[-300:])
+        require(server.returncode == 0 and '"network":"tunnel","refused":1' in errors, errors[-300:])
     print("Tunnel: play works, nothing is readable outside, and no way around it.")
 
 

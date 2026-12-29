@@ -15,10 +15,11 @@ Auctions, trades and chat exist behind switches. New content is frozen until 1.0
 
 ## Try it
 
-You need Rust, a C compiler and the ENet sources, see [building](BUILDING.md).
+You need Rust, Git and a C compiler, see [building](BUILDING.md).
 
 ```sh
 cargo test --locked
+bash tools/fetch_enet.sh && bash tools/build_transport.sh target/enet target/transport
 cargo run --locked -- init-accounts "$ROOT"
 cargo run --locked -- loopback "$ROOT" target/transport/enet_host
 ```
@@ -33,7 +34,7 @@ It serves only this machine. Other machines need WireGuard, see
 | State and what is missing | [Audit](docs/reports/FOUNDATION_AUDIT.md), [roadmap](ROADMAP.md) |
 | How it is built | [Architecture](ARCHITECTURE.md), [persistence](docs/engineering/PERSISTENCE_STATUS.md), [rights](docs/engineering/PERMISSIONS.md) |
 | Running it | [Listener](docs/LISTENER.md), [deployment](DEPLOYMENT.md) |
-| Security | [Policy](SECURITY.md), [transport](docs/engineering/TRANSPORT_SECURITY.md), [logins](docs/AUTH.md) |
+| Security | [Policy](SECURITY.md), [transport](docs/engineering/TRANSPORT_SECURITY.md), [public connections](docs/engineering/PUBLIC_CONNECTIVITY.md), [logins](docs/AUTH.md) |
 | Working on it | [Contributing](CONTRIBUTING.md), [handbook](docs/HANDBOOK.md), [Comfort](COMFORT_INTEGRATION.md), [Nemo](docs/engineering/NEMO_CONTRACT.md) |
 | Testing for 0.9.1 | [Package](docs/qa/QUALIFICATION_0_9_1.md) |
 

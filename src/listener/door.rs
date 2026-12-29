@@ -13,53 +13,67 @@ const WAITING_ALL: usize = LIMIT / 2;
 /// What a refused login costs, in connection attempts.
 const REFUSED: u32 = 5;
 
+/// Limits for one address.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Limits {
+    /// Connections at the same time, for example of a family behind one router.
+    pub connections: usize,
+    /// Attempts to connect at once. Afterwards there is one more every second.
+    pub attempts: u32,
+}
+impl Limits {
+    /// Reads `KELP_CONNECTIONS_PER_ADDRESS` and `KELP_ATTEMPTS_PER_ADDRESS`. If only
+    /// this machine is served, everybody has the same address, and there is no limit
+    /// for it unless somebody asks for one.
+    pub fn read(value: impl Fn(&str) -> Option<String>, local: bool) -> super::Result<Self> {
+        let number = |name: &str, default: usize, most: usize| match value(name) {
+            None => Ok(default),
+            Some(text) => match text.parse() {
+                Ok(n) if (1..=most).contains(&n) => Ok(n),
+                _ => Err(format!("{name} must be 1 to {most}")),
+            },
+        };
+        let default = if local { (LIMIT, 1_000) } else { (8, 20) };
+        Ok(Self {
+            connections: number("KELP_CONNECTIONS_PER_ADDRESS", default.0, LIMIT)?,
+            attempts: number("KELP_ATTEMPTS_PER_ADDRESS", default.1, 1_000)? as u32,
+        })
+    }
+}
+
 pub(super) struct Door {
     shield: ShieldEngine,
     from: [Option<IpAddr>; LIMIT],
-    /// Connections of one address, for example of a family behind one router.
-    each: usize,
-    /// Those of them that have not logged in.
+    limits: Limits,
+    /// Connections of one address that have not logged in.
     waiting: usize,
     pub refused: u64,
 }
 
 impl Door {
-    /// If only this machine is served, everybody has the same address, and limits for
-    /// each one would only hinder tests.
-    pub fn new(each: usize, local: bool) -> Self {
-        // One attempt costs two, so 20 at once and then one every second.
+    pub fn new(limits: Limits, local: bool) -> Self {
+        // One attempt costs two.
         let strict = ShieldConfig {
             limiter_table_capacity: 4_096,
             per_ip_rps: 2,
-            per_ip_burst: 40,
+            per_ip_burst: 2 * limits.attempts,
             per_subnet_rps: 20,
-            per_subnet_burst: 200,
+            per_subnet_burst: 200.max(2 * limits.attempts),
             pre_auth_global_rps: 100,
             ..ShieldConfig::default()
         };
+        // Tests on one machine start many clients at once.
+        let rates = if local && limits.attempts == 1_000 {
+            ShieldConfig::default()
+        } else {
+            strict
+        };
         Self {
-            shield: ShieldEngine::new(
-                if local {
-                    ShieldConfig::default()
-                } else {
-                    strict
-                },
-                0,
-            ),
+            shield: ShieldEngine::new(rates, 0),
             from: [None; LIMIT],
-            each,
+            limits,
             waiting: if local { LIMIT } else { WAITING_EACH },
             refused: 0,
-        }
-    }
-    /// Reads `KELP_CONNECTIONS_PER_ADDRESS`, 8 by default.
-    pub fn each(value: Option<String>) -> super::Result<usize> {
-        let Some(value) = value else {
-            return Ok(8);
-        };
-        match value.parse() {
-            Ok(n) if (1..=LIMIT).contains(&n) => Ok(n),
-            _ => Err("KELP_CONNECTIONS_PER_ADDRESS must be 1 to 64".into()),
         }
     }
 
@@ -79,7 +93,7 @@ impl Door {
         let open = |i: &usize| *i != slot && self.from[*i].is_some();
         let same = |i: &usize| open(i) && self.from[*i] == Some(from);
         let count = |f: &dyn Fn(&usize) -> bool| (0..LIMIT).filter(f).count();
-        let result = if count(&same) >= self.each {
+        let result = if count(&same) >= self.limits.connections {
             Err("too many connections from one address")
         } else if count(&|i| same(i) && waiting(*i)) >= self.waiting {
             Err("too many logins under way from one address")
@@ -115,13 +129,19 @@ mod tests {
     use super::*;
     use std::net::{Ipv4Addr, Ipv6Addr};
 
+    fn limits(connections: usize) -> Limits {
+        Limits {
+            connections,
+            attempts: 20,
+        }
+    }
     fn ip(n: u32) -> IpAddr {
         Ipv4Addr::from(0x0a08_0000 + n).into()
     }
 
     #[test]
     fn one_address_cannot_take_every_place_but_a_family_can_play() {
-        let mut door = Door::new(8, false);
+        let mut door = Door::new(limits(8), false);
         // Eight people behind one router, one after another.
         for slot in 0..8 {
             assert!(door.connect(slot, ip(1), |_| false, 0).is_ok());
@@ -140,7 +160,7 @@ mod tests {
 
     #[test]
     fn connections_that_never_log_in_are_bounded() {
-        let mut door = Door::new(LIMIT, false);
+        let mut door = Door::new(limits(LIMIT), false);
         for slot in 0..WAITING_EACH {
             assert!(door.connect(slot, ip(1), |_| true, 0).is_ok());
         }
@@ -156,7 +176,7 @@ mod tests {
 
     #[test]
     fn attempts_run_out_come_back_and_are_forgotten() {
-        let mut door = Door::new(8, false);
+        let mut door = Door::new(limits(8), false);
         let attempts = |door: &mut Door, from, now| {
             let mut n = 0;
             while door.connect(0, from, |_| false, now).is_ok() {
@@ -184,11 +204,58 @@ mod tests {
     }
 
     #[test]
-    fn the_number_for_each_address_is_validated() {
-        assert_eq!(Door::each(None).unwrap(), 8);
-        assert_eq!(Door::each(Some("64".into())).unwrap(), 64);
-        for bad in ["0", "65", "-1", "many", ""] {
-            assert!(Door::each(Some(bad.into())).is_err(), "{bad}");
+    fn a_router_that_restarts_brings_everybody_back() {
+        // Eight players behind one address lose their connections together and return at
+        // once, each trying twice. Nobody is locked out.
+        let mut door = Door::new(limits(8), false);
+        for slot in 0..8 {
+            assert!(door.connect(slot, ip(1), |_| false, 0).is_ok());
         }
+        for slot in 0..8 {
+            door.leave(slot);
+        }
+        for slot in 0..8 {
+            for _ in 0..2 {
+                door.leave(slot);
+                assert!(door.connect(slot, ip(1), |_| false, 60_000).is_ok());
+            }
+        }
+        // Somebody who only fails is stopped, also for the others at this address, but
+        // only for seconds and not for players who are in the game.
+        let mut door = Door::new(limits(8), false);
+        while door.connect(0, ip(1), |_| true, 0).is_ok() {
+            door.failed(0, 0);
+            door.leave(0);
+        }
+        assert!(door.connect(1, ip(1), |_| true, 0).is_err());
+        assert!(door.connect(1, ip(2), |_| true, 0).is_ok());
+        assert!(door.connect(2, ip(1), |_| true, 3_000).is_ok());
+    }
+
+    #[test]
+    fn limits_are_validated_and_can_be_changed() {
+        let read = |name: &'static str, text: &'static str, local| {
+            Limits::read(move |n| (n == name).then(|| text.into()), local).ok()
+        };
+        let [each, tries] = ["KELP_CONNECTIONS_PER_ADDRESS", "KELP_ATTEMPTS_PER_ADDRESS"];
+        assert_eq!(read("", "", false), Some(limits(8)));
+        assert_eq!(read("", "", true).map(|l| l.connections), Some(LIMIT));
+        assert_eq!(read(each, "64", false), Some(limits(64)));
+        assert_eq!(read(tries, "5", false).map(|l| l.attempts), Some(5));
+        for bad in ["0", "65", "-1", "many", ""] {
+            assert_eq!(read(each, bad, false), None, "{bad}");
+        }
+        assert_eq!(read(tries, "1001", true), None);
+        // Strict limits also work on one machine, for trying them out.
+        let strict = Limits {
+            connections: 8,
+            attempts: 5,
+        };
+        let mut door = Door::new(strict, true);
+        let tried = (0..9).take_while(|_| {
+            door.leave(0);
+            door.connect(0, ip(1), |_| false, 0).is_ok()
+        });
+        assert_eq!(tried.count(), 5);
     }
 }

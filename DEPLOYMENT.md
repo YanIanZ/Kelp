@@ -18,7 +18,9 @@ WireGuard first, then:
 ```sh
 KELP_LISTEN=10.8.0.1:17091   # address of the WireGuard interface
 KELP_TUNNEL=wg0              # its name
-KELP_CONNECTIONS_PER_ADDRESS=8
+KELP_CONNECTIONS_PER_ADDRESS=8   # 1 to 64
+KELP_ATTEMPTS_PER_ADDRESS=20     # at once, then one a second
+KELP_METRICS=1               # a line of measurements every minute
 ```
 
 Every player needs a WireGuard key of their own. Give each key one address. The firewall

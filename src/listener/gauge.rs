@@ -91,8 +91,19 @@ pub(super) struct Gauges {
     pub pending: usize,
 }
 impl Gauges {
-    pub fn report(&self, seconds: u64, players: usize, storage: &Storage) -> String {
-        let mut out = format!("{{\"seconds\":{seconds},\"players\":{players}");
+    /// `network` says what kind of addresses were counted and how many connections were
+    /// refused. Addresses inside a tunnel say nothing about where players are.
+    pub fn report(
+        &self,
+        seconds: u64,
+        players: usize,
+        network: (&str, u64),
+        storage: &Storage,
+    ) -> String {
+        let (kind, refused) = network;
+        let mut out = format!(
+            "{{\"seconds\":{seconds},\"players\":{players},\"network\":\"{kind}\",\"refused\":{refused}"
+        );
         self.step.write("step", &mut out);
         self.event.write("event", &mut out);
         storage.waited.write("batch_wait", &mut out);
@@ -146,7 +157,7 @@ mod tests {
     fn the_report_is_json() {
         let mut gauges = Gauges::default();
         gauges.step.note(Duration::from_millis(3));
-        let text = gauges.report(60, 2, &Storage::default());
+        let text = gauges.report(60, 2, ("tunnel", 1), &Storage::default());
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(json["step_us"]["max"], 3_000);
         assert_eq!(
