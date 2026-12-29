@@ -553,11 +553,10 @@ fn moderation_is_authorized_and_retained() {
     assert_eq!((sent, m.open_reports(&p, staff, 0).unwrap().len()), (3, 3));
     let id = m.open_reports(&p, staff, 0).unwrap()[0].id;
     m.close_report(&p, staff, id, 160).unwrap();
-    assert_eq!(
-        (m.purge(1000, 900), m.purge(1050, 900), m.purge(1060, 900)),
-        (0, 1, 1),
-        "open reports stay"
-    );
+    // The mute ended at 150, the report was closed at 160.
+    assert_eq!(m.purge(1059, 900, 1000), 0);
+    assert_eq!(m.purge(1060, 900, 1000), 1, "open reports stay");
+    assert_eq!((m.purge(1149, 900, 1000), m.purge(1150, 900, 1000)), (0, 1));
     let json = serde_json::to_string(&m).unwrap();
     let back: Moderation = serde_json::from_str(&json).unwrap();
     assert_eq!(back.open_reports(&p, staff, 0).unwrap().len(), 2);

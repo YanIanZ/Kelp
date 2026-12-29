@@ -334,7 +334,8 @@ impl Admission {
         Ok(())
     }
 
-    /// Invoke from the transport timer and close each returned connection.
+    /// Invoke from the transport timer and close each returned connection. Sessions of
+    /// connected players are extended. Unused tickets and handoffs keep their deadline.
     pub fn expire(&mut self, state: &mut EngineState) -> Vec<Peer> {
         self.transfers.retain(|x| {
             if x.issued.elapsed() >= Duration::from_secs(10) {
@@ -347,10 +348,13 @@ impl Admission {
         let mut closed = Vec::new();
         self.entries.retain(|&slot, e| {
             let active = match &e.grant {
-                Some(t) => self
-                    .sessions
-                    .authorize(t, Permission::GameplayConnect)
-                    .is_ok(),
+                Some(t) => match self.sessions.extend(t) {
+                    Ok(fresh) => {
+                        e.grant = fresh.or(e.grant.take());
+                        true
+                    }
+                    Err(_) => false,
+                },
                 None => e.opened.elapsed() < Duration::from_secs(10),
             };
             if !active {
@@ -410,6 +414,47 @@ mod tests {
             assert!(gate.redirected_login(replay, wire.as_bytes()).is_err());
             gate.disconnect(engine.state_mut(), replay)?;
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn connected_players_stay_until_revoked() -> ComfortResult<()> {
+        const MINUTE: u64 = 60_000;
+        let mut gate = Admission::new(64, 230)?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let [playing, waiting] = [7, 8].map(|n| AccountId::new(n).unwrap());
+        let wire = |t: &SecretValue| {
+            let mut wire = b"\x02\0\0\0protocol|230\nltoken|".to_vec();
+            wire.extend(t.expose_bytes());
+            wire
+        };
+        let ticket = gate.sessions.issue_verified(playing)?;
+        let unused = gate.sessions.issue_verified(waiting)?;
+        let peer = gate.connect(0)?;
+        gate.login(peer, 0, &wire(&ticket))?;
+        let player = gate.spawn(state, peer, WorldId::parse("KELP")?, 0.0, 0.0)?;
+        for _ in 0..180 {
+            gate.sessions.ahead += MINUTE;
+            assert!(gate.expire(state).is_empty());
+            assert!(gate.authorize(peer, Permission::GameplayConnect)? == playing);
+        }
+        assert!(state.players.contains_key(&player));
+        // Nobody connected with this ticket, so it ended on time.
+        let late = gate.connect(1)?;
+        assert!(gate.login(late, 0, &wire(&unused)).is_err());
+        gate.disconnect(state, late)?;
+        // A logout or ban wins, also when an extension is due.
+        gate.sessions.ahead += 8 * MINUTE;
+        gate.sessions.revoke_account(playing);
+        assert!(gate.expire(state) == vec![peer]);
+        assert!(state.players.is_empty());
+        // Without the timer nothing is extended.
+        let ticket = gate.sessions.issue_verified(playing)?;
+        let peer = gate.connect(0)?;
+        gate.login(peer, 0, &wire(&ticket))?;
+        gate.sessions.ahead += 15 * MINUTE;
+        assert!(gate.expire(state) == vec![peer]);
         Ok(())
     }
 

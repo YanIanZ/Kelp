@@ -129,3 +129,7 @@ share one journal entry, and clients see them once they are stored. Fixed a jour
 grew faster than it was trimmed and could prevent a start after a crash. Edits and
 upkeep no longer hold up the simulation, silent clients of the control socket no longer
 hold up logins, and simulation steps follow the clock. No format changed. See docs/reports/REVIEW_0_1.md.
+
+Sessions of connected players are extended, so play no longer ends 15 minutes after
+login. Logout, bans and new logins still end them. Closed reports are deleted after 90
+days and ended sanctions after 365, with `KELP_QA_STORAGE`.

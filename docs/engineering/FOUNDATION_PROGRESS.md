@@ -84,8 +84,8 @@ The [roadmap](../../ROADMAP.md) schedules client checks and the independent revi
 
 1. Publish the Comfort revision so that CI can run, see the
    [review](../reports/REVIEW_0_1.md#ci). Only its maintainer can do this.
-2. 0.3.0: the owner decides on the fixed session deadline.
-3. 0.4.0: the owner decides how long closed reports and ended sanctions are kept.
+2. 0.3.0: sessions of connected players are extended, see [sessions](../AUTH.md).
+3. 0.4.0: closed reports are kept for 90 days, ended sanctions for 365.
    0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
 4. Merge `Nemo-resume` into `Nemo-delivery`, see the
    [plan](../reports/NEMO_DIVERGENCE.md).

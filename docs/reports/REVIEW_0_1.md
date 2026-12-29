@@ -26,6 +26,8 @@ open and belongs to 0.9.1.
 | 8 | Low | One silent client of the control socket delayed every login for up to 10 seconds | Up to 16 requests are read side by side for at most 2 seconds each, and answered one after another | `silent_control_clients_do_not_delay_a_login` |
 | 9 | Medium | The simulation waited for the disk in every step with edits or upkeep | Both are written by other threads, see [below](#writing-beside-the-simulation) | `edits_on_top_of_a_failed_batch_go_with_it` |
 | 10 | Low | Steps were scheduled from the late start of the last one, so waits counted in steps took about a tenth longer, by calculation | The step number comes from the clock | None of its own |
+| 11 | Medium | Every game session ended 15 minutes after login, even during play | Extended while connected, as the owner decided. Logout, bans and new logins still end it | `connected_players_stay_until_revoked` |
+| 12 | Low | Closed reports and ended sanctions were never deleted | Kept for 90 and 365 days, as the owner decided. Checked at start and hourly, with `KELP_QA_STORAGE` | `old_records_are_deleted_from_the_store` |
 
 Bans are separate from world bans, which are entries in the list of one world. They
 use the time of day and survive restarts, SIGKILL and a start without
@@ -37,8 +39,7 @@ failed login, since the control protocol has no reason codes.
 
 | Severity | Finding | Planned |
 |---|---|---|
-| Medium | Every game session ends 15 minutes after login, even during play. [AUTH.md](../AUTH.md) describes the fixed deadline as intended, so changing it is a decision | 0.3.0 |
-| Low | Closed reports and ended sanctions are never purged. `Moderation::purge` exists, but how long to keep them is the owner's decision | 0.4.0 |
+| Low | Browser refresh tokens still end 15 minutes after login. A browser logout after that no longer reaches a session that is still playing. Disconnecting or a new login does | 0.4.0, with Nemo |
 | Low | Purchases, entering a world and changes of rights still wait for the disk within a step | 0.8.0 |
 | Unknown | `tools/listener_qa.py` failed once at the Store page while PostgreSQL QA was compiling. It then passed 45 times, also under load. The cause is not proven, finding 10 is a candidate | Watch |
 

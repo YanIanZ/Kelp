@@ -8,6 +8,9 @@ pub struct Sessions {
     passwords: PasswordVault,
     vault: AuthGuardVault,
     epoch: Instant,
+    /// Lets tests move the clock forward.
+    #[cfg(test)]
+    pub(crate) ahead: u64,
 }
 
 fn invalid() -> ComfortError {
@@ -32,11 +35,16 @@ impl Sessions {
             passwords: PasswordVault::default(),
             vault: AuthGuardVault::new(capacity),
             epoch: Instant::now(),
+            #[cfg(test)]
+            ahead: 0,
         })
     }
 
     fn now(&self) -> u64 {
-        self.epoch.elapsed().as_millis() as u64
+        let now = self.epoch.elapsed().as_millis() as u64;
+        #[cfg(test)]
+        let now = now + self.ahead;
+        now
     }
 
     /// The account and PHC hash must come from the same trusted storage row.
@@ -92,6 +100,21 @@ impl Sessions {
             return Err(invalid());
         }
         self.vault.rotate_session(raw, p.expires_at_ms - now, now)
+    }
+
+    /// Replaces the session of a connected player once half of its time is over. Fails
+    /// if the session was revoked or has expired, so neither can be undone this way.
+    pub(crate) fn extend(&mut self, token: &SecretValue) -> ComfortResult<Option<SecretValue>> {
+        let (raw, now) = (bearer(token)?, self.now());
+        let p = self
+            .vault
+            .authorize(raw, Permission::GameplayConnect, now)
+            .map_err(|_| invalid())?;
+        if p.expires_at_ms - now > TTL_MS / 2 {
+            return Ok(None);
+        }
+        // The old session stays valid if this fails, and the next step tries again.
+        Ok(self.vault.rotate_session(raw, TTL_MS, now).ok())
     }
 
     pub fn logout(&mut self, token: &SecretValue) -> ComfortResult<bool> {

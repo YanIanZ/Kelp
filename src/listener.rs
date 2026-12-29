@@ -711,6 +711,7 @@ async fn pump(
                 }
             }
             connections.market_step(engine.state_mut()).await;
+            connections.purge_step(ledger::now_ms()).await;
             tick = due;
         }
         // Between steps as well, so that edits are shown as soon as they are stored.

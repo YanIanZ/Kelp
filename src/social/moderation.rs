@@ -261,19 +261,20 @@ impl Moderation {
         Ok(())
     }
 
-    /// Deletes closed reports and ended sanctions older than `retention_ms`.
-    pub fn purge(&mut self, now: u64, retention_ms: u64) -> usize {
+    /// Deletes reports closed and sanctions ended at least this many milliseconds ago.
+    /// Open reports and active sanctions always stay.
+    pub fn purge(&mut self, now: u64, reports_ms: u64, sanctions_ms: u64) -> usize {
         let before = self.sanctions.len() + self.reports.len();
-        let old = |t: u64| now.saturating_sub(t) >= retention_ms;
+        let old = |t: u64, keep: u64| now.saturating_sub(t) >= keep;
         self.reports
-            .retain(|_, r| !r.closed.is_some_and(|(_, t)| old(t)));
+            .retain(|_, r| !r.closed.is_some_and(|(_, t)| old(t, reports_ms)));
         self.sanctions.retain(|_, s| {
             let ended = s
                 .revoked
                 .as_ref()
                 .map(|r| r.1)
                 .or(s.until.filter(|t| *t <= now));
-            !ended.is_some_and(old)
+            !ended.is_some_and(|t| old(t, sanctions_ms))
         });
         before - self.sanctions.len() - self.reports.len()
     }

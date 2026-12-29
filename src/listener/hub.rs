@@ -119,6 +119,7 @@ pub(super) struct Hub {
     version: Version,
     moderation: Moderation,
     moderation_version: Version,
+    next_purge: u64,
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
@@ -409,6 +410,11 @@ const OPERATOR: &str = "operator";
 const VOID: &str = "market.void";
 const FILL: &str = "world.fill";
 const BAN: &str = "moderation.ban";
+const DAY_MS: u64 = 24 * 60 * 60_000;
+/// How long closed reports and ended sanctions are kept, as the owner decided.
+const KEEP_REPORTS_MS: u64 = 90 * DAY_MS;
+const KEEP_SANCTIONS_MS: u64 = 365 * DAY_MS;
+const PURGE_EVERY_MS: u64 = 60 * 60_000;
 
 fn staff_commands(features: Features) -> Vec<Definitions> {
     let needs = |c: Definitions, permission: &str| {
@@ -598,6 +604,7 @@ impl Hub {
             version: Version::NEW,
             moderation: Moderation::default(),
             moderation_version: Version::NEW,
+            next_purge: 0,
             groups: Groups::default(),
             permissions,
             has_operators: false,
@@ -691,6 +698,32 @@ impl Connections {
         self.gate.revoke_account(account);
         self.names.retain(|(id, _, _)| *id != account);
         self.hub.transfers.remove(&account);
+    }
+    /// Deletes moderation records past their retention, at start and then hourly.
+    pub(super) async fn purge_step(&mut self, now: u64) {
+        let hub = &mut self.hub;
+        let Some(ledger) = self.ledger.as_ref().filter(|_| now >= hub.next_purge) else {
+            return;
+        };
+        hub.next_purge = now.saturating_add(PURGE_EVERY_MS);
+        let mut next = hub.moderation.clone();
+        let count = next.purge(now, KEEP_REPORTS_MS, KEEP_SANCTIONS_MS);
+        if count == 0 {
+            return;
+        }
+        match ledger.save_moderation(&next, hub.moderation_version).await {
+            Ok(version) => {
+                (hub.moderation, hub.moderation_version) = (next, version);
+                eprintln!("qa moderation purged={count}");
+            }
+            Err(_) => {
+                eprintln!("qa moderation purge failed");
+                // What is stored counts, whether or not this was part of it.
+                if hub.load(ledger).await.is_err() {
+                    eprintln!("qa moderation reload failed");
+                }
+            }
+        }
     }
     pub(super) fn tell(&mut self, account: AccountId, text: &str) {
         if let Some(i) = self.slot_of(account) {
@@ -1661,6 +1694,38 @@ mod tests {
         slots.moderate(&store, staff, unban(), 4).await?;
         assert!(login(&mut slots, player, 5).is_some());
         assert!(slots.moderate(&store, staff, unban(), 6).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn old_records_are_deleted_from_the_store() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [staff, player, _]) = setup(&dir).await;
+        let report = Ask::Report("Staff".into(), "rude in chat".into());
+        slots.moderate(&store, player, report, 1).await?;
+        slots
+            .moderate(&store, staff, Ask::CloseReport(1), 2)
+            .await?;
+        slots.moderate(&store, staff, ban(Some(100)), 3).await?;
+        slots.moderate(&store, staff, ban(None), 4).await?;
+        let mut left = Vec::new();
+        for now in [
+            2 + KEEP_REPORTS_MS - 1,
+            // Too soon after the last look.
+            2 + KEEP_REPORTS_MS,
+            2 + KEEP_REPORTS_MS + PURGE_EVERY_MS,
+            103 + KEEP_SANCTIONS_MS,
+        ] {
+            slots.purge_step(now).await;
+            let ledger = slots.ledger.as_ref().unwrap();
+            let mut stored = ledger.moderation().await?.0;
+            left.push(stored.purge(u64::MAX, 0, 0));
+        }
+        // Everything still stored that has ended. The lasting ban never counts.
+        assert_eq!(left, [2, 2, 1, 0]);
+        assert!(slots.hub.banned(player, u64::MAX));
+        // Changes are still accepted after a purge.
+        slots.moderate(&store, staff, unban(), 5).await?;
         Ok(())
     }
 
