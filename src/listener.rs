@@ -4,6 +4,7 @@ mod browsers;
 mod dialogs;
 mod door;
 mod exposure;
+mod gauge;
 mod generated;
 mod helper;
 mod hub;
@@ -354,6 +355,7 @@ struct Connections {
     native_spawned: [bool; LIMIT],
     names: VecDeque<Known>,
     pace: Pace,
+    gauges: gauge::Gauges,
     strides: [Stride; LIMIT],
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
@@ -383,6 +385,12 @@ struct Connections {
 }
 
 impl Connections {
+    fn report(&self, seconds: u64) -> String {
+        let players = self.writers.iter().flatten().count();
+        let storage = self.ledger.gauges();
+        self.gauges.report(seconds, players, &storage)
+    }
+
     /// The only place that issues game tickets, for passwords and remembered
     /// logins alike. Banned accounts get none.
     fn admit(&mut self, verified: Verified, kept: Kept, now: u64) -> Option<SecretValue> {
@@ -829,6 +837,8 @@ async fn pump(
     let start = Instant::now();
     let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
     let mut tick = 0;
+    let metrics = std::env::var("KELP_METRICS").as_deref() == Ok("1");
+    let mut next_report = 60_000;
     let mut view = observers::View::default();
     let mut data = [0u8; 8196];
     let mut trace_budget = if std::env::var_os("KELP_QA_TRACE").is_some() {
@@ -880,6 +890,7 @@ async fn pump(
             }
         }
         if due > tick {
+            let begun = Instant::now();
             engine.step_tick(now)?;
             engine.state_mut().events.clear();
             // The journal still has everything, so a failed save only delays.
@@ -889,6 +900,16 @@ async fn pump(
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
             tick = due;
+            connections.gauges.step.note(begun.elapsed());
+            let pending = connections.unconfirmed.len()
+                + connections.arrivals.len()
+                + connections.questions.len()
+                + connections.saving.len();
+            connections.gauges.pending = connections.gauges.pending.max(pending);
+            if metrics && now >= next_report {
+                next_report = now + 60_000;
+                eprintln!("qa metrics {}", connections.report(now / 1000));
+            }
         }
         // Between steps as well, so that changes are written and shown soon.
         if connections.ledger.hurry(now).await.is_err() {
@@ -1006,6 +1027,7 @@ async fn pump(
         }
         reply[11] = frames.count;
         connections.pace.note(began.elapsed());
+        connections.gauges.event.note(began.elapsed());
         timeout(DEADLINE, async {
             output.write_all(&reply).await?;
             output.write_all(&response).await?;
@@ -1132,6 +1154,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
         pace: Pace::default(),
+        gauges: gauge::Gauges::default(),
         strides: [Stride::default(); LIMIT],
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
@@ -1195,6 +1218,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         let input = child.stdout.take().ok_or("child stdout")?;
         let output = child.stdin.take().ok_or("child stdin")?;
         engine.start()?;
+        let started = Instant::now();
         let desk = Desk {
             store: &store,
             tx,
@@ -1208,6 +1232,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             result=control(listener,desk)=>result,
             result=helper::stop_requested()=>result,
         };
+        let seconds = started.elapsed().as_secs();
+        eprintln!("qa metrics {}", connections.report(seconds));
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
         }
@@ -1278,6 +1304,7 @@ mod tests {
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
             pace: Pace::default(),
+            gauges: gauge::Gauges::default(),
             strides: [Stride::default(); LIMIT],
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],

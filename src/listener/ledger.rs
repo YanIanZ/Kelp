@@ -12,7 +12,7 @@ mod load;
 mod market;
 pub(super) use land::Land;
 
-use super::{generated, records, shop::History, store::Bag};
+use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
 use crate::economy::{
     Bundle, Currency, CurrencyRegistry, Economy, Entry, Holder, JournalEntry, Prepared,
@@ -204,6 +204,7 @@ pub(super) struct Ledger {
     collect: Duration,
     /// Held while upkeep writes, and while the store is read after an error.
     upkeep: Arc<Mutex<()>>,
+    gauges: Arc<std::sync::Mutex<gauge::Storage>>,
     state: Mutex<State>,
 }
 
@@ -390,6 +391,7 @@ impl Ledger {
             options,
             collect: COLLECT,
             upkeep: Arc::default(),
+            gauges: Arc::default(),
             state: Mutex::new(State {
                 economy: Economy::default(),
                 batch: None,
@@ -499,9 +501,16 @@ impl Ledger {
         let (stored, after) = oneshot::channel();
         let copy = entry.clone();
         let (market, upkeep) = (self.options.market, self.upkeep.clone());
+        let gauges = self.gauges.clone();
+        self.measure(|g| g.waited.note(state.since.elapsed()));
         let task = self.background(move |runtime, backend| {
             runtime.block_on(async {
-                let Err(error) = Repository::new(backend.kv()).append(&copy).await else {
+                let begun = Instant::now();
+                let result = Repository::new(backend.kv()).append(&copy).await;
+                if let Ok(mut gauges) = gauges.lock() {
+                    gauges.commit.note(begun.elapsed());
+                }
+                let Err(error) = result else {
                     let _ = stored.send(());
                     return Ok(None);
                 };
@@ -678,7 +687,16 @@ impl Ledger {
         }
         state.economy.absorb(&mut state.batch, prepared)?;
         state.batched += 1;
+        self.measure(|g| g.deepest = g.deepest.max(state.batched));
         Ok(state.ticket)
+    }
+    fn measure(&self, note: impl FnOnce(&mut gauge::Storage)) {
+        if let Ok(mut gauges) = self.gauges.lock() {
+            note(&mut gauges);
+        }
+    }
+    pub fn gauges(&self) -> gauge::Storage {
+        self.gauges.lock().map(|g| g.clone()).unwrap_or_default()
     }
     /// Bounds what can pile up while the disk is slow.
     fn room(state: &State) -> ComfortResult<()> {
@@ -1153,10 +1171,15 @@ impl Ledger {
             }
             state.trim_to = round.from.min(state.snapshot);
             state.round = None;
-            let compacted = state.compacted;
+            let (compacted, gauges) = (state.compacted, self.gauges.clone());
             state.chore = Some(Chore::Shrink(self.background(move |_, backend| {
                 let _quiet = ready()?;
-                shrink(backend, compacted, LOG_BYTES)
+                let begun = Instant::now();
+                let result = shrink(backend, compacted, LOG_BYTES);
+                if let (Ok(Some(_)), Ok(mut gauges)) = (&result, gauges.lock()) {
+                    gauges.compaction.note(begun.elapsed());
+                }
+                result
             })));
             return;
         }
