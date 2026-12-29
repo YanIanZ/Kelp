@@ -64,7 +64,7 @@ add ownership rules, and test storage under contention.
 ## Kelp Supply follow-up
 
 Verify native Store layout and confirmation on a dedicated client. Keep
-credits in QA pending persistent terrain, durable purchase receipts and
+credits in QA pending persistent terrain, auditable transaction IDs and
 a reviewed Comfort ledger integration for any transferable economy.
 
 Validate the dialog studio, preview and Wrench colors on stock clients.

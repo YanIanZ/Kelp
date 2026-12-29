@@ -110,6 +110,14 @@ fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     (values.next().is_none() && !value.contains('|')).then_some(value)
 }
 
+pub(super) fn command(text: &str) -> Option<&str> {
+    if field(text, "action") == Some("input") {
+        field(text, "text")
+    } else {
+        None
+    }
+}
+
 impl Editor {
     fn show(
         &mut self,

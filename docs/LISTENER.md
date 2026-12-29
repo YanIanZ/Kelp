@@ -158,7 +158,7 @@ The starter inventory contains a fist and wrench.
 
 Select Fist and target Dirt or Rock within four tiles. One hit collects
 one block. Select the block and target empty space to place it. Wrench
-prints the tile name, coordinates and background in the console.
+shows the tile name, coordinates and background in a themed dialog.
 Starter tools are granted on entry. Collected resources travel with
 the account across worlds and restarts, up to 200 of each.
 Use disposable test worlds. Anyone in the world can edit ordinary tiles.
@@ -172,6 +172,16 @@ per account. It has no cash value and cannot be transferred or topped up.
 | --- | ---: |
 | 10 Dirt | 10 |
 | 5 Rock | 15 |
+| Garden plot, 30 Dirt | 25 |
+| Quarry, 12 Rock | 30 |
+| Campsite, 10 Dirt and 3 Rock | 16 |
+| Cliff cabin, 20 Dirt and 8 Rock | 35 |
+| Harbor works, 45 Dirt and 15 Rock | 65 |
+
+Featured rotates a daily deal at midnight WIB, once per account per day.
+Blocks includes bulk discounts. Bundles grants both materials together.
+History shows up to five recent purchases. Type `/receipts` to see the
+same quantities, prices and remaining balances in your personal theme.
 
 The balance is sent when opening Store and after successful purchases.
 Reopen Store after each attempt or after 60 simulation seconds.

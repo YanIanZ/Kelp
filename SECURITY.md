@@ -111,7 +111,9 @@ Reopening replaces it. Leaving the world clears it. The server ignores
 client price claims by rejecting extra buy fields. Store opens are limited
 to two per simulation second. Failed or ambiguous writes terminate the
 session so reconnect loads durable state. A repeated key cannot grant again.
-There is no durable receipt lookup or real-money payment support.
+The last five grants are visible only to the account writer. They are
+not an audit ledger. No real-money payments are supported. A tab change
+replaces the previous offers. Daily purchases recheck the WIB day.
 
 Dialog edits are private to the authenticated in-world writer. Only typed
 fields pass the allowlist. No raw markup, arbitrary actions or global edits

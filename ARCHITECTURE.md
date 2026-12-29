@@ -42,8 +42,8 @@ local Unix connection to kelp_qa uses a single statement for registration
 and creation of the player row. Connection failure prevents startup.
 Comfort PostgresStorage owns receipts, audit entries and balances in the
 database exercise. Player coordinates, world snapshot and inventory tables
-are schema foundations. Live world snapshots and player inventory saves
-remain disconnected from the network runtime.
+are schema foundations. Live terrain snapshots remain disconnected. The listener
+persists the four supported inventory items.
 
 Admission::edit_tile validates the session and enforces one attempt per tick.
 The REEF workshop stages changes in a cloned Comfort inventory before
@@ -116,11 +116,12 @@ The handler stages a Comfort inventory copy and publishes it after saving.
 It uses a non-transferable test allowance independent of the Comfort ledger.
 PostgreSQL migration 004 adds a bounded player allowance. A single SQL
 statement checks the expected balance and writes debit and inventory.
-Local QA stores the balance and stacks together in a KBG1 file via atomic
-replacement. Legacy stack files start with the default allowance on first
+Migration 006 stores the last claimed WIB day and five four-byte receipts
+in the same update. Local QA stores this record, balance and stacks
+together via atomic KBG2 file replacement. KBG1 balances are preserved. Legacy stack files start with the default allowance on first
 read. Back up the whole account directory before upgrading. Older binaries
 cannot read upgraded bags. One runtime owns the store.
 
 The dialog module renders typed panels and manages one preview per peer.
-Account settings live in a private file or a bounded PostgreSQL player field.
+Account settings live in a private file or a bounded PostgreSQL player field added by migration 005.
 The editor uses a fixed readable palette even if the saved theme has low contrast.

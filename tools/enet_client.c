@@ -91,13 +91,14 @@ int main(int argc, char **argv) {
     unsigned char buy[96] = {2};
     static const unsigned char save[] = "\002\0\0\0action|input\n|text|/checkpoint";
     char verified[21] = {0};
-    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, WALLET, SHOP, GRANT, DEBIT, RECEIPT, REPLAY, EDITOR, PREVIEW, SAVED, PANEL, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
+    enum { CATEGORIES, BUSY, INVALID_NAME, REDIRECT, CONNECTING, HELLO, SPAWN, MOVED, MENU, CATALOG, WORLD_MENU, IDENTITY, MENU_IDENTITY, MAP, INVENTORY, AVATAR, NATIVE_MOVEMENT, INSPECT, TILE, BAG, WALLET, SHOP, HISTORY_PANEL, GRANT, DEBIT, RECEIPT, REPLAY, EDITOR, PREVIEW, SAVED, PANEL, CHECKPOINT, RESPAWN, CLOSING } step = CONNECTING;
     unsigned char move[61] = {4};
     move[8] = 0x78; move[9] = 0x56; move[10] = 0x34; move[11] = 0x12;
     // Little-endian IEEE 754 pixel coordinates (144, 160).
     move[30] = 0x10; move[31] = 0x43; move[34] = 0x20; move[35] = 0x43;
     unsigned char owner[4] = {0};
     uint32_t world_height = 0, spawn_x = 0, spawn_y = 0;
+    int tab = 0;
     int returned = 0, filtered = 0, welcomed = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
     for (;;) {
@@ -340,12 +341,30 @@ int main(int argc, char **argv) {
             CHECK(amount == (step==DEBIT || getenv("KELP_QA_RESTORE") ? 85 : 100));
             step = step==DEBIT ? RECEIPT : SHOP;
         } else if (step == SHOP) {
-            CHECK(contains_text(b,len,"OnStoreRequest") && contains_text(b,len,"kelp_dirt_"));
-            if (getenv("KELP_QA_RESTORE")) {
-                CHECK(contains_text(b,len,"85 test credits"));
-                send_frame(peer,save,sizeof save);
-                step = CHECKPOINT;
+            CHECK(contains_text(b,len,"OnStoreRequest") && contains_text(b,len,"enable_tabs|1|"));
+            if (!tab) {
+                CHECK(contains_text(b,len,"Daily - ") && contains_text(b,len,"|History|"));
+                static const unsigned char packs[]="\002\0\0\0action|buy\nitem|itempack";
+                static const unsigned char history[]="\002\0\0\0action|buy\nitem|token_menu";
+                usleep(700000);
+                if(getenv("KELP_QA_RESTORE")) send_frame(peer,history,sizeof history);
+                else send_frame(peer,packs,sizeof packs);
+                tab=1;
+                step=WALLET;
+            } else if (getenv("KELP_QA_RESTORE")) {
+                CHECK(contains_text(b,len,"85 test credits") && contains_text(b,len,"5 Rock - 15 credits"));
+                static const unsigned char receipts[]="\002\0\0\0action|input\n|text|/receipts";
+                send_frame(peer,receipts,sizeof receipts);
+                step=HISTORY_PANEL;
+            } else if (tab==1) {
+                CHECK(contains_text(b,len,"kelp_cabin_") && !contains_text(b,len,"kelp_rock_"));
+                static const unsigned char blocks[]="\002\0\0\0action|buy\nitem|locks";
+                usleep(700000);
+                send_frame(peer,blocks,sizeof blocks);
+                tab=2;
+                step=WALLET;
             } else {
+                CHECK(contains_text(b,len,"kelp_stone_"));
                 size_t k=0;
                 while (k+26<len && memcmp(b+k,"kelp_rock_",10)) ++k;
                 CHECK(k+26<len && b[k+26]=='|');
@@ -353,6 +372,11 @@ int main(int argc, char **argv) {
                 send_frame(peer,buy,5+strlen((char*)buy+4));
                 step = GRANT;
             }
+        } else if (step == HISTORY_PANEL) {
+            CHECK(contains_text(b,len,"OnDialogRequest") && contains_text(b,len,"5 Rock - 15 credits"));
+            CHECK(contains_text(b,len,"set_bg_color|16,32,48,255|"));
+            send_frame(peer,save,sizeof save);
+            step=CHECKPOINT;
         } else if (step == GRANT) {
             CHECK(len>=83 && b[4]==9 && !memcmp(b+79,"\12\0\5\0",4));
             step=DEBIT;

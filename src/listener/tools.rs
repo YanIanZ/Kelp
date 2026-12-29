@@ -51,9 +51,15 @@ impl Connections {
                         return Ok(reply);
                     }
                 }
-                if self.native_spawned[i] && self.writers[i] == Some(account) && shop::handles(text)
+                if self.native_spawned[i]
+                    && self.writers[i] == Some(account)
+                    && (shop::handles(text) || dialogs::command(text) == Some("/receipts"))
                 {
                     let player = self.gate.player_id(peer).ok_or_else(storage_error)?;
+                    if dialogs::command(text) == Some("/receipts") {
+                        let body = self.shops[i].history.summary();
+                        return Ok(self.dialogs[i].style.panel("Recent purchases", &body, 32));
+                    }
                     return self.shops[i]
                         .request(store, state, account, player, text, tick)
                         .await;
@@ -68,7 +74,7 @@ impl Connections {
                     if self.writers.contains(&Some(account)) {
                         return Ok(logon::failed_entry().into());
                     }
-                    (self.entering, self.shops[i].credits) =
+                    (self.entering, self.shops[i].credits, self.shops[i].history) =
                         store.bag(account).await.map_err(|_| storage_error())?;
                     self.dialogs[i].style =
                         store.style(account).await.map_err(|_| storage_error())?;
