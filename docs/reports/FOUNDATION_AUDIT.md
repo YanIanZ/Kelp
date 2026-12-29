@@ -1,6 +1,6 @@
 # Audit of 0.1.0 to 0.8.0
 
-2026-12-30, branch `feature/toolkit-next` after 4a52c0f.
+2026-12-30, branch `feature/toolkit-next` after 83948d7.
 This is a **self-review**. The independent review is part of 0.9.1.
 
 ## Verdict

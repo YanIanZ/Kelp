@@ -75,19 +75,19 @@ this store needed no reset and no migration. Every account starts with 100 credi
 ## Versions and rollback
 
 Every document names its kind and version. The journal is still version 1. An entry with
-several receipts has the additional field `later`. Builds up to 277a91b do not know it.
+several receipts has the additional field `later`. Builds up to 874ab72 do not know it.
 Raising the version instead would have made every entry unreadable for them, also after
 a clean stop.
 
 | Case | Result |
 |---|---|
 | Older ledger, also after a crash, newer build | Opens, after making a copy |
-| Newer ledger after a clean stop, 277a91b | Opens, the journal is folded and empty |
-| Newer ledger after a crash, 277a91b | Refuses to start with `unknown field later`. The file is unchanged |
+| Newer ledger after a clean stop, 874ab72 | Opens, the journal is folded and empty |
+| Newer ledger after a crash, 874ab72 | Refuses to start with `unknown field later`. The file is unchanged |
 | The same ledger, newer build | Recovers everything |
 | Copy of the file from after the crash | Restores the same state |
 
-Checked with `tools/journal_compat.py` against a real build of 277a91b, with the file
+Checked with `tools/journal_compat.py` against a real build of 874ab72, with the file
 log. PostgreSQL uses the same entries, but this was not run there. Ledgers from before
 Comfort 1.6 and worlds with roles have older limits, see the
 [integration status](../reports/INTEGRATION_STATUS.md#migration).

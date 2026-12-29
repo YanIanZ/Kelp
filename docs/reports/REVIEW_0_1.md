@@ -1,6 +1,6 @@
 # Review for 0.1.0-dev
 
-2026-12-29, branch `feature/toolkit-next` after a1156bc. Reviewed in the order of the
+2026-12-29, branch `feature/toolkit-next` after 00802fd. Reviewed in the order of the
 pull requests: #2 (accounts, admission, sessions, network helper), #3 (concurrent
 clients), #4 (rights, ledger, hub, storage).
 
@@ -167,7 +167,7 @@ for the size of the log.
 
 ## Long run
 
-29 and 30 December 2026, Apple M2, release build of 56195db, file log, `tools/soak.py` with
+29 and 30 December 2026, Apple M2, release build of ab9a27c, file log, `tools/soak.py` with
 **three** players on one machine for 120 minutes. This is about leaks and sessions, not
 about how many players a server can hold.
 
