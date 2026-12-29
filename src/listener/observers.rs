@@ -24,7 +24,7 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    fn push(&mut self, recipients: u64, packet: &[u8]) {
+    pub(super) fn push(&mut self, recipients: u64, packet: &[u8]) {
         if recipients == 0 {
             return;
         }

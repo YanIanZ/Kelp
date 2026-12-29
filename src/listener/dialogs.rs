@@ -4,7 +4,7 @@ use crate::logon;
 use std::fmt::Write;
 
 const DEFAULT: &str = "Kelp Cove|Welcome to my world!|10354AEB|54E7CBFF|w|2";
-const FIELDS: [(&str, &str, usize); 6] = [
+pub(super) const FIELDS: [(&str, &str, usize); 6] = [
     ("title", "Panel title", 28),
     ("body", "Message", 96),
     ("bg", "Background RGBA", 8),
@@ -14,7 +14,7 @@ const FIELDS: [(&str, &str, usize); 6] = [
 ];
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Style([String; 6]);
+pub(super) struct Style(pub(super) [String; 6]);
 
 impl Default for Style {
     fn default() -> Self {
@@ -74,7 +74,7 @@ impl Style {
         ))
         .into()
     }
-    fn edit(&self, name: &str, error: &str) -> Arc<[u8]> {
+    pub(super) fn edit(&self, name: &str, error: &str) -> Arc<[u8]> {
         // Keep the editor legible even when preview colors have no contrast.
         let mut ui = Self::default().start("Dialog studio", 32);
         if !error.is_empty() {
@@ -87,7 +87,7 @@ impl Style {
         write!(ui,"add_button|preview|Preview|0|0|\nadd_button|reset|Preview defaults|0|0|\nend_dialog|{name}|Cancel||").unwrap();
         logon::dialog(&ui).into()
     }
-    fn preview(&self, name: &str) -> Arc<[u8]> {
+    pub(super) fn preview(&self, name: &str) -> Arc<[u8]> {
         let mut ui = self.start(&self.0[0], 32);
         write!(ui,"add_textbox|{}|left|\nadd_spacer|small|\nadd_button|save|Save style|0|0|\nadd_button|edit|Keep editing|0|0|\nend_dialog|{name}|Cancel||",self.0[1]).unwrap();
         logon::dialog(&ui).into()
@@ -99,9 +99,10 @@ pub(super) struct Editor {
     pub style: Style,
     pending: Option<(String, u64, Style, bool)>,
     next_save: u64,
+    pub(super) studio: studio::Studio,
 }
 
-fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(super) fn field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let mut values = text
         .lines()
         .filter_map(|l| l.strip_prefix('|').unwrap_or(l).split_once('|'))

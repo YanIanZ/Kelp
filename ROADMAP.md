@@ -68,3 +68,9 @@ credits in QA pending persistent terrain, auditable transaction IDs and
 a reviewed Comfort ledger integration for any transferable economy.
 
 Validate the dialog studio, preview and Wrench colors on stock clients.
+
+## Developer toolkit
+
+Verdict on 2026-12-29: [FOUNDATION_PARTIAL](docs/reports/FOUNDATION_READINESS.md).
+Connect the listener in the order given in the
+[progress file](docs/engineering/FOUNDATION_PROGRESS.md) before adding content.

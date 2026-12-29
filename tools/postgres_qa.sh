@@ -22,8 +22,18 @@ createdb kelp_qa
 psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql -f migrations/004_store.sql -f migrations/005_dialogs.sql -f migrations/006_supply.sql
 KELP_PG_SOCKET="$tmp" python3 -B tools/listener_qa.py
 [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.player JOIN kelp.account USING (id)") == 2 ]]
-[[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT string_agg(item_id::text, ',' ORDER BY item_id) FROM kelp.inventory WHERE quantity=1") == '18,32' ]]
-[[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT p.store_credits,i.quantity FROM kelp.player p JOIN kelp.inventory i ON i.owner_id=p.id WHERE i.item_id=10") == '85|5' ]]
+if [[ ${KELP_QA_STORAGE:-} == toolkit ]]; then
+    [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FILTER (WHERE namespace='journal'), count(*) FILTER (WHERE namespace='economy' AND k='state') FROM comfort_kv") == '0|1' ]]
+    [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT count(*) FROM kelp.inventory") == 0 ]]
+    # Several players with rights, chat and market, on a database of their own.
+    dropdb kelp_qa
+    createdb kelp_qa
+    psql -Xq -v ON_ERROR_STOP=1 -d kelp_qa -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql -f migrations/004_store.sql -f migrations/005_dialogs.sql -f migrations/006_supply.sql
+    KELP_PG_SOCKET="$tmp" python3 -B tools/world_qa.py
+else
+    [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT string_agg(item_id::text, ',' ORDER BY item_id) FROM kelp.inventory WHERE quantity=1") == '18,32' ]]
+    [[ $(psql -XAtq -v ON_ERROR_STOP=1 -d kelp_qa -c "SELECT p.store_credits,i.quantity FROM kelp.player p JOIN kelp.inventory i ON i.owner_id=p.id WHERE i.item_id=10") == '85|5' ]]
+fi
 createdb fresh
 psql -Xq -v ON_ERROR_STOP=1 -d fresh -f migrations/001_fresh.sql -f migrations/002_growid.sql -f migrations/003_checkpoint.sql -f migrations/004_store.sql -f migrations/005_dialogs.sql -f migrations/006_supply.sql
 psql -Xq -v ON_ERROR_STOP=1 -d fresh <<'SQL'

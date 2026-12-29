@@ -43,9 +43,9 @@ const DAILY: [Offer; 3] = [
 
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub(super) struct History {
-    last_daily: u32,
+    pub(super) last_daily: u32,
     // Most recent first. Each record contains quantities, cost and resulting balance.
-    rows: [[u8; 4]; 5],
+    pub(super) rows: [[u8; 4]; 5],
 }
 
 impl History {
@@ -220,7 +220,7 @@ impl Shop {
         )
     }
 
-    fn take(&mut self, text: &str, tick: u64) -> Option<Offer> {
+    fn take(&mut self, text: &str, tick: u64) -> Option<(Offer, u64)> {
         let (nonce, until) = self.page.take()?;
         if tick >= until {
             return None;
@@ -229,11 +229,14 @@ impl Shop {
         self.offers()
             .into_iter()
             .find(|o| item == format!("kelp_{}_{nonce:016x}", o.key))
+            .map(|o| (o, nonce))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn request(
         &mut self,
         store: &Store,
+        ledger: Option<&ledger::Ledger>,
         state: &mut EngineState,
         account: AccountId,
         id: PlayerId,
@@ -251,7 +254,7 @@ impl Shop {
                 return self.open(*tab, tick, hz);
             }
         }
-        let Some(o) = self.take(text, tick) else {
+        let Some((o, page)) = self.take(text, tick) else {
             return Ok(result("Offer expired or invalid. Reopen the store."));
         };
         let daily = DAILY.iter().any(|d| d.key == o.key).then_some(self.day);
@@ -279,19 +282,48 @@ impl Shop {
             }
         }
         let inventory = logon::inventory_frame(&next)?;
-        let mut history = self.history;
-        history.record(o, self.credits - cost, daily);
-        store
-            .save_bag(
-                account,
-                tools::snapshot(&next)?,
-                Some((self.credits, cost, history)),
-            )
-            .await
-            .map_err(|_| ComfortError::storage("purchase not confirmed"))?;
+        let unconfirmed = || ComfortError::storage("purchase not confirmed");
+        let expected = tools::snapshot(&next)?;
+        if let Some(ledger) = ledger {
+            let order = ledger::Order {
+                key: o.key,
+                page,
+                dirt: o.dirt.into(),
+                rock: o.rock.into(),
+                cost: o.cost.into(),
+                day: daily,
+            };
+            match ledger.purchase(account, order).await? {
+                ledger::Purchase::Done {
+                    credits,
+                    history,
+                    mut bag,
+                } => {
+                    let mut expected = expected;
+                    expected.sort_unstable();
+                    bag.sort_unstable();
+                    if bag != expected {
+                        return Err(unconfirmed());
+                    }
+                    (self.credits, self.history) = (credits, history);
+                }
+                ledger::Purchase::Poor => return Ok(result("Not enough test credits.")),
+                ledger::Purchase::Full => return Ok(result("Not enough backpack space.")),
+                ledger::Purchase::Claimed => {
+                    return Ok(result("Already purchased. Reopen the store."))
+                }
+            }
+        } else {
+            let mut history = self.history;
+            history.record(o, self.credits - cost, daily);
+            store
+                .save_bag(account, expected, Some((self.credits, cost, history)))
+                .await
+                .map_err(|_| unconfirmed())?;
+            self.credits -= cost;
+            self.history = history;
+        }
         player.inventory = next;
-        self.credits -= cost;
-        self.history = history;
         let message = format!(
             "Received {}. Balance: {} test credits. Reopen the store or use /receipts.",
             contents(o.dirt, o.rock),
@@ -326,7 +358,7 @@ mod tests {
         shop.page = Some((1, 60));
         assert!(shop.take(valid, 60).is_none());
         shop.page = Some((1, 60));
-        assert_eq!(shop.take(valid, 59).unwrap().cost, 10);
+        assert_eq!(shop.take(valid, 59).unwrap().0.cost, 10);
         assert!(shop.take(valid, 59).is_none());
     }
 
@@ -356,7 +388,9 @@ mod tests {
                     .inventory
                     .try_add(&state.items, dirt, held)?;
             }
-            let reply = shop.request(&unavailable, state, account, id, buy, 1).await;
+            let reply = shop
+                .request(&unavailable, None, state, account, id, buy, 1)
+                .await;
             if credits == 100 && held == 0 {
                 assert!(reply.is_err())
             } else {
@@ -404,7 +438,9 @@ mod tests {
         };
         let daily = shop.offers()[0];
         let buy = format!("action|buy\nitem|kelp_{}_0000000000000001", daily.key);
-        let response = shop.request(&store, state, account, id, &buy, 1).await?;
+        let response = shop
+            .request(&store, None, state, account, id, &buy, 1)
+            .await?;
         assert!(response.starts_with(b"KLP3"));
         let saved = store.bag(account).await?;
         assert_eq!(saved.1, 100 - i32::from(daily.cost));
@@ -431,6 +467,7 @@ mod tests {
         let reply = restored
             .request(
                 &store,
+                None,
                 state,
                 account,
                 id,

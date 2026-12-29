@@ -48,6 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         [cmd, root, host] if cmd == "loopback" => {
             kelp_server::listener::run(&mut engine, root.as_ref(), host.as_ref()).await?
         }
+        [cmd, rest @ ..] if cmd == "dev" => kelp_server::devtools::run(rest)?,
         [cmd] if cmd == "replay" => {
             let mut packet = Vec::new();
             io::stdin().take(62).read_to_end(&mut packet)?;
@@ -67,11 +68,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine.run_until_shutdown().await?;
             signal.await??;
         }
-        _ => {
-            return Err(
-                "usage: kelp-server [replay | init-accounts ROOT | loopback ROOT HOST]".into(),
-            )
-        }
+        _ => return Err(
+            "usage: kelp-server [dev [TOOL] | replay | init-accounts ROOT | loopback ROOT HOST]"
+                .into(),
+        ),
     }
     Ok(())
 }

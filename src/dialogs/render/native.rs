@@ -1,0 +1,243 @@
+use super::super::component::*;
+use super::super::response::DialogResponse;
+use super::Renderer;
+use crate::base::{ComfortError, ComfortResult};
+use crate::text::rich::{escape_native as esc, Rgba, RichText, TextColor};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+/// Line-oriented dialog text for the native client. Emits only the commands
+/// that the dialog studio and store already use.
+///
+/// Fallbacks: rows, columns and grids stack vertically. Tables, lists, items and
+/// progress become text. Tabs become buttons. Tooltips follow their component.
+/// Disabled buttons become text. Numbers use a text field.
+///
+/// Errors: images, toggles, choices, passwords and multiline text, because no
+/// verified native command exists for them in Kelp yet.
+pub struct NativeRenderer;
+
+impl Renderer for NativeRenderer {
+    fn render(&self, d: &Dialog, token: &str) -> ComfortResult<String> {
+        let rgba = |c: Rgba| c.0.map(|v| v.to_string()).join(",");
+        // The reset code is not a color, so it cannot be the default.
+        let text = match d.theme.text {
+            TextColor::Default => TextColor::White,
+            color => color,
+        };
+        let mut out = format!(
+            "set_default_color|`{}\nset_bg_color|{}|\nset_border_color|{}|\nadd_label_with_icon|big|{}|left|{}|\nadd_spacer|small|\n",
+            text.native_code(),
+            rgba(d.theme.background),
+            rgba(d.theme.border),
+            d.title().native(),
+            d.icon.map_or(0, |i| i.get()),
+        );
+        let mut close = "Close".to_owned();
+        for c in d.body() {
+            component(c, &mut out, &mut close)?;
+        }
+        let _ = write!(out, "end_dialog|{}|{close}||", esc(token));
+        Ok(out)
+    }
+}
+
+fn unsupported(what: &str) -> ComfortError {
+    ComfortError::validation(format!("native renderer does not support {what}"))
+}
+
+/// Everything about a dialog that a native client cannot show, or shows
+/// differently from its definition. Hidden tabs are included. Messages starting
+/// with `error` make [`NativeRenderer`] fail.
+pub fn native_issues(d: &Dialog) -> Vec<String> {
+    fn visit(c: &Component, out: &mut Vec<String>) {
+        match c {
+            Component::Tabs { tabs, .. } => tabs
+                .iter()
+                .flat_map(|t| &t.body)
+                .for_each(|c| visit(c, out)),
+            _ => c.children().iter().for_each(|c| visit(c, out)),
+        }
+        let note = match c {
+            Component::Image { asset, .. } => format!("error: image '{asset}'"),
+            Component::Input(i) => {
+                let what = match &i.kind {
+                    InputKind::Text { secret: true, .. } => "a password",
+                    InputKind::Text { rules, .. } if rules.multiline => "multiline text",
+                    InputKind::Toggle { .. } => "a toggle",
+                    InputKind::Choice { .. } | InputKind::Multi { .. } => "a choice",
+                    InputKind::Number { slider: true, .. } => {
+                        out.push(format!("note: slider '{}' becomes a text field", i.name));
+                        return;
+                    }
+                    _ => return,
+                };
+                format!("error: input '{}' is {what}", i.name)
+            }
+            Component::Row(_) | Component::Grid { .. } => "note: columns are stacked".into(),
+            Component::Table { .. } => "note: a table becomes lines of text".into(),
+            Component::Tooltip { .. } => "note: a tooltip is always visible".into(),
+            Component::Progress { .. } => "note: a progress bar becomes text".into(),
+            Component::Text {
+                align: crate::text::Align::Center | crate::text::Align::Right,
+                ..
+            } => "note: text is always aligned left".into(),
+            _ => return,
+        };
+        out.push(note);
+    }
+    let mut out = Vec::new();
+    d.body().iter().for_each(|c| visit(c, &mut out));
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn text(out: &mut String, t: &RichText) {
+    let _ = writeln!(out, "add_textbox|{}|left|", t.native());
+}
+
+fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResult<()> {
+    match c {
+        Component::Header(t) => text(
+            out,
+            &RichText::default().colored(t.plain(), TextColor::Gold),
+        ),
+        Component::Subtitle(t) | Component::Text { text: t, .. } => text(out, t),
+        Component::Notice { kind, text: t } => {
+            let color = match kind {
+                NoticeKind::Info => TextColor::White,
+                NoticeKind::Success => TextColor::Green,
+                NoticeKind::Warning => TextColor::Yellow,
+                NoticeKind::Error => TextColor::Red,
+            };
+            text(out, &RichText::default().colored(t.plain(), color));
+        }
+        Component::Divider | Component::Spacer => out.push_str("add_spacer|small|\n"),
+        Component::Image { .. } => return Err(unsupported("images")),
+        Component::Item {
+            item,
+            count,
+            caption,
+        } => {
+            let line = RichText::new(format!("{count} x ")).append(caption.clone());
+            let _ = writeln!(
+                out,
+                "add_label_with_icon|small|{}|left|{}|",
+                line.native(),
+                item.get()
+            );
+        }
+        Component::Progress { label, value, max } => {
+            text(out, &label.clone().text(format!(": {value} of {max}")))
+        }
+        Component::List(items) => items
+            .iter()
+            .for_each(|i| text(out, &RichText::new("- ").append(i.clone()))),
+        Component::Table { headers, rows } => {
+            for row in rows {
+                let cells = headers
+                    .iter()
+                    .zip(row)
+                    .map(|(h, c)| format!("{}: {}", h.plain(), c.plain()));
+                text(out, &cells.collect::<Vec<_>>().join(", ").into());
+            }
+        }
+        Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
+        Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
+        Component::Button(b) => {
+            let _ = writeln!(out, "add_button|{}|{}|0|0|", b.action, b.label.native());
+        }
+        Component::Input(i) => input(i, out)?,
+        Component::Section { title, body } => {
+            text(out, title);
+            body.iter().try_for_each(|c| component(c, out, close))?;
+        }
+        Component::Row(body) | Component::Column(body) | Component::Grid { cells: body, .. } => {
+            body.iter().try_for_each(|c| component(c, out, close))?
+        }
+        Component::Tabs { active, tabs } => {
+            for t in tabs {
+                let mark = if t.key == *active { "> " } else { "" };
+                let _ = writeln!(
+                    out,
+                    "add_button|tab.{}|{mark}{}|0|0|",
+                    t.key,
+                    t.title.native()
+                );
+            }
+            c.children()
+                .iter()
+                .try_for_each(|c| component(c, out, close))?;
+        }
+        Component::Tooltip { body, text: t } => {
+            component(body, out, close)?;
+            text(out, t);
+        }
+    }
+    Ok(())
+}
+
+fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
+    let (value, max) = match &i.kind {
+        InputKind::Text { secret: true, .. } => return Err(unsupported("password inputs")),
+        InputKind::Text { rules, .. } if rules.multiline => {
+            return Err(unsupported("multiline inputs"))
+        }
+        InputKind::Text { value, rules, .. } => (value.clone(), rules.max),
+        InputKind::Number { value, .. } => (value.to_string(), 20),
+        InputKind::Toggle { .. } => return Err(unsupported("toggles")),
+        InputKind::Choice { .. } | InputKind::Multi { .. } => return Err(unsupported("choices")),
+    };
+    if i.read_only {
+        text(out, &i.label.clone().text(format!(": {value}")));
+        return Ok(());
+    }
+    if let Some(e) = &i.error {
+        text(
+            out,
+            &RichText::default().colored(format!("{} {e}", i.label.plain()), TextColor::Red),
+        );
+    }
+    let _ = writeln!(
+        out,
+        "add_text_input|{}|{}|{}|{max}|",
+        i.name,
+        i.label.native(),
+        esc(&value)
+    );
+    Ok(())
+}
+
+/// Decodes a native `dialog_return` text packet. Duplicate keys are rejected
+/// because the two readers of an ambiguous message could disagree.
+pub fn parse_response(packet: &str) -> ComfortResult<DialogResponse> {
+    let bad = |m: &str| ComfortError::validation(format!("dialog response: {m}"));
+    if packet.len() > 16 * 1024 {
+        return Err(ComfortError::limit_exceeded("dialog response too large"));
+    }
+    let mut fields = BTreeMap::new();
+    for line in packet.lines() {
+        let line = line.trim_end_matches('\0');
+        let line = line.strip_prefix('|').unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('|')
+            .ok_or_else(|| bad("missing separator"))?;
+        if value.contains('|') || fields.insert(key.to_owned(), value.to_owned()).is_some() {
+            return Err(bad("ambiguous field"));
+        }
+    }
+    if fields.remove("action").as_deref() != Some("dialog_return") {
+        return Err(bad("wrong action"));
+    }
+    Ok(DialogResponse {
+        token: fields
+            .remove("dialog_name")
+            .ok_or_else(|| bad("missing name"))?,
+        action: fields.remove("buttonClicked").filter(|a| !a.is_empty()),
+        fields,
+    })
+}

@@ -1,0 +1,1502 @@
+//! Chat lines and commands of players in a world. The text only names what is
+//! wanted. Who is asking, where they are and what they may do comes from the
+//! authenticated connection and the ledger.
+//!
+//! Replies use packets the listener already sent before: console lines, panels,
+//! the inventory and the credit balance.
+use super::*;
+use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
+use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
+use crate::gameplay::Trade;
+use crate::logon;
+use crate::messages::Recipient;
+use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
+use crate::players::Location;
+use crate::social::{
+    Channel, Chat, ChatContext, Groups, Moderation, Relations, SanctionKind, WordFilter,
+};
+use crate::storage::Version;
+use crate::text::{escape_native, format, RichText};
+use crate::worlds::{Policy, WorldSettings};
+use std::collections::BTreeMap;
+
+const GLOBAL_SLOW_MS: u64 = 10_000;
+const OFFER_MS: u64 = 60_000;
+/// Frames the network helper accepts with one event, see `deliver_observers`.
+const MAX_FRAMES: usize = 128;
+/// Undelivered pushes beyond this are dropped, oldest first.
+const MAX_QUEUE: usize = 1024;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Features {
+    pub permissions: bool,
+    pub social: bool,
+    pub market: bool,
+}
+impl Features {
+    pub fn any(self) -> bool {
+        self.permissions || self.social || self.market
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Counts {
+    pub denied_edits: u64,
+    pub refused_entries: u64,
+    commands: u64,
+    refused: u64,
+    policy: u64,
+    messages: u64,
+    market: u64,
+    dropped: u64,
+}
+
+/// What a command asks for. Names are resolved later, against the account store.
+#[derive(Clone, Debug, PartialEq)]
+enum Ask {
+    Help(String),
+    World,
+    WorldLog,
+    Role(String, Access),
+    Unlist(String),
+    Right(String, WorldAction, Option<bool>),
+    Open(bool),
+    Limit(u16),
+    Listed(bool),
+    Transfer(String),
+    Accept,
+    Global(String),
+    Whisper(String, String),
+    Who,
+    Ignore(String, bool),
+    Friend(String, bool),
+    Friends,
+    Auctions,
+    Auction((u64, u32), u64, u64),
+    Bid(String, u64),
+    CancelAuction(String),
+    Offers,
+    Offer((u64, u32), u64, u32),
+    Buy(String, u32, u32),
+    Reprice(String, u64),
+    CloseOffer(String),
+    Claim,
+    Trade(String),
+    Give(u32, u32, u64),
+    AcceptTrade(u32),
+    LeaveTrade,
+    Report(String, String),
+    Reports,
+    CloseReport(u64),
+    Sanction(SanctionKind, String, u64, String),
+    Pardon(SanctionKind, String, String),
+    Void(String),
+    Fill(Option<u16>, TilePos, TilePos),
+}
+
+enum Reply {
+    Line(String),
+    Panel(&'static str, Vec<String>),
+}
+fn say(text: impl Into<String>) -> ComfortResult<Reply> {
+    Ok(Reply::Line(text.into()))
+}
+
+struct Deal {
+    with: AccountId,
+    trade: Trade,
+    /// False until the other side answers the invitation.
+    open: bool,
+}
+
+pub(super) struct Hub {
+    pub features: Features,
+    pub counts: Counts,
+    commands: Commands<Vec<Ask>>,
+    chat: Chat,
+    relations: Relations,
+    version: Version,
+    moderation: Moderation,
+    moderation_version: Version,
+    groups: Groups,
+    /// Operators named in the server's environment. Not changeable by players.
+    permissions: Permissions,
+    /// Recipient of a world, then world, owner and end of the offer.
+    transfers: BTreeMap<AccountId, (WorldId, AccountId, u64)>,
+    /// By the account that started the trade.
+    deals: BTreeMap<AccountId, Deal>,
+    queue: VecDeque<(u64, Vec<u8>)>,
+}
+
+type Definitions = Definition<Vec<Ask>>;
+fn command(
+    name: &str,
+    about: &str,
+    arguments: impl IntoIterator<Item = Argument>,
+    intent: impl Fn(&crate::commands::Call) -> ComfortResult<Ask> + Send + Sync + 'static,
+) -> Definitions {
+    let start = Definition::new(name, about);
+    arguments
+        .into_iter()
+        .fold(start, Definition::argument)
+        .run(move |out: &mut Vec<Ask>, call| {
+            out.push(intent(call)?);
+            Ok(RichText::default())
+        })
+}
+fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
+    parts
+        .into_iter()
+        .fold(Definition::new(name, about), Definition::subcommand)
+}
+fn goods() -> [Argument; 2] {
+    [
+        Argument::one_of("item", &["dirt", "rock"]),
+        Argument::integer("count", 1, 200),
+    ]
+}
+fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
+    T::try_from(call.integer(name)?).map_err(|_| ComfortError::validation("number out of range"))
+}
+fn picked(call: &crate::commands::Call) -> ComfortResult<(u64, u32)> {
+    let id = if call.text("item")? == "dirt" { 2 } else { 10 };
+    Ok((id, small(call, "count")?))
+}
+
+fn world_commands() -> Definitions {
+    let player = || Argument::word("player");
+    let rights: Vec<_> = WorldAction::ALL
+        .iter()
+        .filter(|a| **a != WorldAction::TransferOwnership)
+        .map(|a| a.name())
+        .collect();
+    let right = |name: &str, about: &str, allowed: Option<bool>| {
+        command(
+            name,
+            about,
+            [player(), Argument::one_of("right", &rights)],
+            move |c| {
+                let action = WorldAction::parse(c.text("right")?)
+                    .ok_or_else(|| ComfortError::validation("unknown right"))?;
+                Ok(Ask::Right(c.text("player")?.into(), action, allowed))
+            },
+        )
+    };
+    let roles = ["visitor", "builder", "administrator", "co-owner"];
+    group(
+        "world",
+        "Ownership and rights of this world",
+        vec![
+            command("info", "Owner, your role and members", [], |_| {
+                Ok(Ask::World)
+            }),
+            command("log", "Latest changes of rights", [], |_| Ok(Ask::WorldLog)),
+            command(
+                "role",
+                "Give a player a role",
+                [player(), Argument::one_of("role", &roles)],
+                |c| {
+                    let level = match c.text("role")? {
+                        "visitor" => Access::Visit,
+                        "builder" => Access::Build,
+                        "administrator" => Access::Manage,
+                        "co-owner" => Access::CoOwner,
+                        _ => return Err(ComfortError::validation("unknown role")),
+                    };
+                    Ok(Ask::Role(c.text("player")?.into(), level))
+                },
+            ),
+            command("remove", "Take a player off the list", [player()], |c| {
+                Ok(Ask::Unlist(c.text("player")?.into()))
+            }),
+            right("allow", "Add one right to a role", Some(true)),
+            right("deny", "Take one right from a role", Some(false)),
+            right("reset", "Return one right to the role", None),
+            command("open", "Let everyone build", [], |_| Ok(Ask::Open(true))),
+            command("lock", "Only listed players build", [], |_| {
+                Ok(Ask::Open(false))
+            }),
+            command(
+                "limit",
+                "Most players at a time",
+                [Argument::integer("players", 1, LIMIT as i64)],
+                |c| Ok(Ask::Limit(small(c, "players")?)),
+            ),
+            command("show", "List this world in the menu", [], |_| {
+                Ok(Ask::Listed(true))
+            }),
+            command("hide", "Remove this world from the menu", [], |_| {
+                Ok(Ask::Listed(false))
+            }),
+            command(
+                "transfer",
+                "Offer this world to a player",
+                [player()],
+                |c| Ok(Ask::Transfer(c.text("player")?.into())),
+            ),
+            command("accept", "Accept a world offered to you", [], |_| {
+                Ok(Ask::Accept)
+            }),
+        ],
+    )
+}
+
+fn social_commands() -> Vec<Definitions> {
+    let player = || Argument::word("player");
+    let toggle = |name: &str, about: &str, make: fn(String) -> Ask| {
+        command(name, about, [player()], move |c| {
+            Ok(make(c.text("player")?.into()))
+        })
+    };
+    vec![
+        command(
+            "all",
+            "Speak to every world",
+            [Argument::text("text")],
+            |c| Ok(Ask::Global(c.text("text")?.into())),
+        ),
+        command(
+            "msg",
+            "Speak to one player",
+            [player(), Argument::text("text")],
+            |c| {
+                Ok(Ask::Whisper(
+                    c.text("player")?.into(),
+                    c.text("text")?.into(),
+                ))
+            },
+        ),
+        command("who", "Players in this world", [], |_| Ok(Ask::Who)),
+        toggle("ignore", "Stop reading a player", |n| Ask::Ignore(n, true)),
+        toggle("unignore", "Read a player again", |n| Ask::Ignore(n, false)),
+        toggle("friend", "Ask for or accept friendship", |n| {
+            Ask::Friend(n, true)
+        }),
+        toggle("unfriend", "End or decline a friendship", |n| {
+            Ask::Friend(n, false)
+        }),
+        command("friends", "Friends and open requests", [], |_| {
+            Ok(Ask::Friends)
+        }),
+    ]
+}
+
+fn market_commands() -> Vec<Definitions> {
+    let id = || Argument::word("id");
+    let price = |name: &str| Argument::integer(name, 1, 1_000_000);
+    let [kind, count] = goods();
+    let auction = group(
+        "auction",
+        "Sell to the highest bidder",
+        vec![
+            command("list", "Running auctions", [], |_| Ok(Ask::Auctions)),
+            command(
+                "sell",
+                "Start an auction",
+                [
+                    kind,
+                    count,
+                    price("minimum"),
+                    Argument::duration("time", 86_400_000),
+                ],
+                |c| {
+                    let ms = c.duration("time")?;
+                    if ms < 10_000 {
+                        return Err(ComfortError::validation("at least 10 seconds"));
+                    }
+                    Ok(Ask::Auction(picked(c)?, small(c, "minimum")?, ms))
+                },
+            ),
+            command("bid", "Bid credits", [id(), price("credits")], |c| {
+                Ok(Ask::Bid(c.text("id")?.into(), small(c, "credits")?))
+            }),
+            command("cancel", "End an auction without bids", [id()], |c| {
+                Ok(Ask::CancelAuction(c.text("id")?.into()))
+            }),
+        ],
+    );
+    let [kind, count] = goods();
+    let offer = group(
+        "offer",
+        "Sell at a fixed price",
+        vec![
+            command("list", "Everything on offer", [], |_| Ok(Ask::Offers)),
+            command(
+                "sell",
+                "Offer packs of items",
+                [
+                    kind,
+                    count,
+                    price("price"),
+                    Argument::integer("packs", 1, 200),
+                ],
+                |c| {
+                    Ok(Ask::Offer(
+                        picked(c)?,
+                        small(c, "price")?,
+                        small(c, "packs")?,
+                    ))
+                },
+            ),
+            command(
+                "buy",
+                "Buy packs of a listed version",
+                [
+                    id(),
+                    Argument::integer("version", 1, i64::from(u32::MAX)),
+                    Argument::integer("packs", 1, 200),
+                ],
+                |c| {
+                    Ok(Ask::Buy(
+                        c.text("id")?.into(),
+                        small(c, "version")?,
+                        small(c, "packs")?,
+                    ))
+                },
+            ),
+            command("price", "Change your price", [id(), price("price")], |c| {
+                Ok(Ask::Reprice(c.text("id")?.into(), small(c, "price")?))
+            }),
+            command("close", "Take your goods back", [id()], |c| {
+                Ok(Ask::CloseOffer(c.text("id")?.into()))
+            }),
+        ],
+    );
+    let trade = group(
+        "trade",
+        "Exchange with a player in this world",
+        vec![
+            command(
+                "with",
+                "Invite a player, or answer them",
+                [Argument::word("player")],
+                |c| Ok(Ask::Trade(c.text("player")?.into())),
+            ),
+            command(
+                "give",
+                "Set what you give",
+                [
+                    Argument::integer("dirt", 0, 200),
+                    Argument::integer("rock", 0, 200),
+                    Argument::integer("credits", 0, 1_000_000),
+                ],
+                |c| {
+                    Ok(Ask::Give(
+                        small(c, "dirt")?,
+                        small(c, "rock")?,
+                        small(c, "credits")?,
+                    ))
+                },
+            ),
+            command(
+                "accept",
+                "Accept the version you were shown",
+                [Argument::integer("version", 1, i64::from(u32::MAX))],
+                |c| Ok(Ask::AcceptTrade(small(c, "version")?)),
+            ),
+            command("cancel", "Leave the trade", [], |_| Ok(Ask::LeaveTrade)),
+        ],
+    );
+    let claim = command("claim", "Fetch goods that waited for room", [], |_| {
+        Ok(Ask::Claim)
+    });
+    vec![auction, offer, trade, claim]
+}
+
+const OPERATOR: &str = "operator";
+const VOID: &str = "market.void";
+const FILL: &str = "world.fill";
+
+fn staff_commands(features: Features) -> Vec<Definitions> {
+    let needs = |c: Definitions, permission: &str| {
+        c.requires(PermissionId::parse(permission).expect("valid permission"))
+    };
+    let player = || Argument::word("player");
+    let kind = || Argument::one_of("kind", &["mute", "trade"]);
+    let parse = |c: &crate::commands::Call| -> ComfortResult<SanctionKind> {
+        Ok(match c.text("kind")? {
+            "mute" => SanctionKind::Mute,
+            _ => SanctionKind::TradeRestriction,
+        })
+    };
+    let mut out = Vec::new();
+    if features.social {
+        out.push(command(
+            "report",
+            "Tell the operators about a player",
+            [player(), Argument::text("text")],
+            |c| {
+                Ok(Ask::Report(
+                    c.text("player")?.into(),
+                    c.text("text")?.into(),
+                ))
+            },
+        ));
+        let list = command("reports", "Open reports", [], |_| Ok(Ask::Reports));
+        out.push(needs(list, "moderation.view"));
+        let close = command(
+            "close-report",
+            "Close a report",
+            [Argument::integer("number", 1, i64::MAX)],
+            |c| Ok(Ask::CloseReport(small(c, "number")?)),
+        );
+        out.push(needs(close, "moderation.view"));
+        let sanction = command(
+            "sanction",
+            "Stop a player from speaking or trading",
+            [
+                kind(),
+                player(),
+                Argument::duration("time", 30 * 86_400_000),
+                Argument::text("reason"),
+            ],
+            move |c| {
+                Ok(Ask::Sanction(
+                    parse(c)?,
+                    c.text("player")?.into(),
+                    c.duration("time")?,
+                    c.text("reason")?.into(),
+                ))
+            },
+        );
+        out.push(needs(sanction, "moderation.mute"));
+        let pardon = command(
+            "pardon",
+            "End a sanction early",
+            [kind(), player(), Argument::text("reason")],
+            move |c| {
+                Ok(Ask::Pardon(
+                    parse(c)?,
+                    c.text("player")?.into(),
+                    c.text("reason")?.into(),
+                ))
+            },
+        );
+        out.push(needs(pardon, "moderation.mute"));
+    }
+    if features.market {
+        let void = command(
+            "void-auction",
+            "End an auction and return everything",
+            [Argument::word("id")],
+            |c| Ok(Ask::Void(c.text("id")?.into())),
+        );
+        out.push(needs(void, VOID));
+    }
+    if features.permissions {
+        let fill = command(
+            "fill",
+            "Fill or clear a rectangle using your bag",
+            [
+                Argument::one_of("block", &["dirt", "rock", "air"]),
+                Argument::position("from"),
+                Argument::position("to"),
+            ],
+            |c| {
+                let block = match c.text("block")? {
+                    "dirt" => Some(2),
+                    "rock" => Some(10),
+                    _ => None,
+                };
+                Ok(Ask::Fill(block, c.position("from")?, c.position("to")?))
+            },
+        );
+        out.push(needs(fill, FILL));
+    }
+    out
+}
+
+impl Hub {
+    pub fn new(features: Features) -> ComfortResult<Self> {
+        let mut commands = Commands::new(256);
+        commands.register(command(
+            "help",
+            "What you can type",
+            [Argument::text("command").optional()],
+            |c| Ok(Ask::Help(c.try_text("command").unwrap_or("").into())),
+        ))?;
+        if features.permissions {
+            commands.register(world_commands())?;
+        }
+        if features.social {
+            social_commands()
+                .into_iter()
+                .try_for_each(|c| commands.register(c))?;
+        }
+        if features.market {
+            market_commands()
+                .into_iter()
+                .try_for_each(|c| commands.register(c))?;
+        }
+        staff_commands(features)
+            .into_iter()
+            .try_for_each(|c| commands.register(c))?;
+        let mut permissions = Permissions::default();
+        RoleBuilder::new(OPERATOR)
+            .allow("moderation.*")
+            .allow(VOID)
+            .allow(FILL)
+            .define(&mut permissions)?;
+        let mut chat = Chat::new(WordFilter::default())?;
+        chat.slow_mode(&Channel::Global, GLOBAL_SLOW_MS);
+        Ok(Self {
+            features,
+            counts: Counts::default(),
+            commands,
+            chat,
+            relations: Relations::default(),
+            version: Version::NEW,
+            moderation: Moderation::default(),
+            moderation_version: Version::NEW,
+            groups: Groups::default(),
+            permissions,
+            transfers: BTreeMap::new(),
+            deals: BTreeMap::new(),
+            queue: VecDeque::new(),
+        })
+    }
+    pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
+        (self.relations, self.version) = ledger.relations().await?;
+        (self.moderation, self.moderation_version) = ledger.moderation().await?;
+        Ok(())
+    }
+    pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
+        let role = crate::base::DefId::parse(OPERATOR)?;
+        self.permissions.assign_role(None, account, &role, None, 0)
+    }
+    fn push(&mut self, slots: u64, packet: Vec<u8>) {
+        // Longer packets would stop the helper. All of ours are far shorter.
+        if slots == 0 || !(60..=512).contains(&packet.len()) {
+            return;
+        }
+        if self.queue.len() >= MAX_QUEUE {
+            self.queue.pop_front();
+            self.counts.dropped += 1;
+        }
+        self.queue.push_back((slots, packet));
+    }
+    /// Moves waiting pushes into the frames of the current event.
+    pub fn drain(&mut self, frames: &mut observers::Frames) {
+        while usize::from(frames.count) < MAX_FRAMES {
+            let Some((slots, packet)) = self.queue.pop_front() else {
+                return;
+            };
+            frames.push(slots, &packet);
+        }
+    }
+    /// Pushes for a slot must not reach the next player using it.
+    pub fn disconnect(&mut self, slot: usize, account: Option<AccountId>) {
+        for (slots, _) in &mut self.queue {
+            *slots &= !(1 << slot);
+        }
+        self.queue.retain(|(slots, _)| *slots != 0);
+        if let Some(account) = account {
+            self.deals
+                .retain(|by, d| *by != account && d.with != account);
+        }
+    }
+}
+
+/// Limits must not end when a player leaves and enters again, which changes the
+/// engine's player ID. The account does not change.
+fn speaker(account: AccountId) -> PlayerId {
+    PlayerId::new(account.get()).expect("accounts are nonzero")
+}
+
+fn person(name: &str) -> String {
+    escape_native(name)
+}
+
+/// Longest reply that fits a pushed packet.
+fn console(text: &str) -> Vec<u8> {
+    let cut: String = text.chars().filter(char::is_ascii).take(380).collect();
+    logon::console(&cut)
+}
+
+impl Connections {
+    fn slot_of(&self, account: AccountId) -> Option<usize> {
+        self.writers.iter().position(|w| *w == Some(account))
+    }
+    fn tell(&mut self, account: AccountId, text: &str) {
+        if let Some(i) = self.slot_of(account) {
+            self.hub.push(1 << i, console(text));
+        }
+    }
+    fn here(&self, state: &EngineState, slot: usize) -> Option<(PlayerId, WorldId)> {
+        let id = self.gate.player_id(self.peers[slot]?)?;
+        Some((id, state.players.get(&id)?.world_id.clone()))
+    }
+    /// Every player in a world, with the connection slot.
+    fn online(&self, state: &EngineState) -> Vec<(usize, Recipient)> {
+        let find = |i: usize| {
+            let account = self.writers[i]?;
+            let (player, world) = self.here(state, i)?;
+            let body = &state.players[&player].body;
+            Some((
+                i,
+                Recipient {
+                    player: speaker(account),
+                    account,
+                    language: crate::text::Language::parse("en").ok()?,
+                    location: Some(Location {
+                        world,
+                        position: crate::base::Vec2::new(body.x, body.y),
+                    }),
+                },
+            ))
+        };
+        (0..LIMIT).filter_map(find).collect()
+    }
+    fn name_of(&self, slot: usize) -> String {
+        person(self.native_names[slot].as_deref().unwrap_or("Someone"))
+    }
+
+    /// Makes the engine's copy and the client agree with the ledger.
+    async fn refresh(&mut self, state: &mut EngineState, account: AccountId) -> ComfortResult<()> {
+        let (Some(ledger), Some(i)) = (&self.ledger, self.slot_of(account)) else {
+            return Ok(());
+        };
+        let (bag, credits, history) = ledger.bag(account).await?;
+        let Some((player, _)) = self.here(state, i) else {
+            return Ok(());
+        };
+        let actor = state.players.get_mut(&player).expect("found above");
+        for raw in [2u16, 10] {
+            let item = ItemId::new(raw.into()).expect("nonzero");
+            let want = bag.iter().find(|(id, _)| *id == raw).map_or(0, |(_, n)| *n);
+            let have = u16::try_from(actor.inventory.count_of(item)).unwrap_or(u16::MAX);
+            if want > have {
+                actor.inventory.try_add(&state.items, item, want - have)?;
+            } else if have > want {
+                actor.inventory.try_remove(item, have - want)?;
+            }
+        }
+        let frame = logon::inventory_frame(&actor.inventory)?;
+        self.shops[i].credits = credits;
+        self.shops[i].history = history;
+        self.hub.push(1 << i, frame);
+        self.hub.push(1 << i, logon::credits(credits));
+        Ok(())
+    }
+
+    /// Settles due auctions. Called with every simulation step.
+    pub(super) async fn market_step(&mut self, state: &mut EngineState) {
+        let Some(ledger) = self.ledger.as_ref().filter(|_| self.hub.features.market) else {
+            return;
+        };
+        for notice in ledger.market_tick().await {
+            self.hub.counts.market += 1;
+            self.tell(notice.account, &notice.text);
+            if self.refresh(state, notice.account).await.is_err() {
+                eprintln!("qa inventory refresh failed");
+            }
+        }
+    }
+
+    /// Handles a line typed by the player in this slot. Refusals are answers, not
+    /// reasons to disconnect.
+    pub(super) async fn typed(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        line: &str,
+        now: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        if self.here(state, slot).is_none() {
+            return Ok(Arc::from([]));
+        }
+        let result = if line.starts_with('/') {
+            self.hub.counts.commands += 1;
+            let actor = Actor::Player {
+                player: speaker(account),
+                account,
+            };
+            let permissions = &self.hub.permissions;
+            let env = Environment {
+                directory: &NoDirectory,
+                authorize: &|_, p| {
+                    permissions
+                        .inspect(account, p, &Scope::Global, now)
+                        .allowed()
+                },
+                now,
+            };
+            let mut intents = Vec::new();
+            match self.hub.commands.execute(&mut intents, &env, actor, line) {
+                Err(error) => Err(error),
+                Ok(_) => match intents.pop() {
+                    Some(Ask::Help(path)) => self
+                        .hub
+                        .commands
+                        .help(&env, actor, &path)
+                        .map(|lines| Reply::Panel("Commands", lines)),
+                    Some(intent) => self.perform(store, state, slot, account, intent, now).await,
+                    None => say(""),
+                },
+            }
+        } else if self.hub.features.social {
+            self.speak(state, slot, account, &Channel::World, line, now)
+        } else {
+            return Ok(Arc::from([]));
+        };
+        Ok(match result {
+            Ok(Reply::Line(text)) if text.is_empty() => Arc::from([]),
+            Ok(Reply::Line(text)) => console(&text).into(),
+            Ok(Reply::Panel(title, lines)) => {
+                let body: Vec<_> = lines.iter().map(|l| escape_native(l)).collect();
+                self.dialogs[slot]
+                    .style
+                    .panel(title, &body.join("<CR>"), 32)
+            }
+            Err(error) => {
+                self.hub.counts.refused += 1;
+                let text = match error.kind() {
+                    ErrorKind::Storage | ErrorKind::Internal => {
+                        "That could not be saved. Try later."
+                    }
+                    _ => error.message(),
+                };
+                console(&escape_native(text)).into()
+            }
+        })
+    }
+
+    fn speak(
+        &mut self,
+        state: &EngineState,
+        slot: usize,
+        account: AccountId,
+        channel: &Channel,
+        text: &str,
+        now: u64,
+    ) -> ComfortResult<Reply> {
+        let slots = self.online(state);
+        let online: Vec<_> = slots.iter().map(|(_, r)| r.clone()).collect();
+        let hub = &mut self.hub;
+        let context = ChatContext {
+            permissions: &hub.permissions,
+            moderation: &hub.moderation,
+            relations: &hub.relations,
+            groups: &hub.groups,
+            online: &online,
+            now,
+        };
+        let spoken = hub.chat.speak(&context, speaker(account), channel, text)?;
+        let mask = slots
+            .iter()
+            .filter(|(_, r)| spoken.audience.includes(r, &hub.permissions, now))
+            .fold(0u64, |mask, (i, _)| mask | 1 << i);
+        hub.counts.messages += 1;
+        let tag = match channel {
+            Channel::Global => "[all] ",
+            Channel::Private(_) => "[private] ",
+            _ => "",
+        };
+        let crate::messages::Content::Text(words) = &spoken.message.content else {
+            return Err(ComfortError::internal("chat without text"));
+        };
+        let line = format!("{tag}{}: {}", self.name_of(slot), words.native());
+        self.hub.push(mask, console(&line));
+        say("")
+    }
+
+    /// Account with a name, whether online or not.
+    async fn account(&self, store: &Store, name: &str) -> ComfortResult<(AccountId, String)> {
+        let unknown = || ComfortError::not_found("no player with this name");
+        store
+            .find(name)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(unknown)
+            .map(|(id, name)| (id, person(&name)))
+    }
+
+    async fn policy(
+        &mut self,
+        world: &WorldId,
+        actor: AccountId,
+        change: Policy,
+    ) -> ComfortResult<()> {
+        let ledger = self
+            .ledger
+            .as_ref()
+            .ok_or_else(|| ComfortError::conflict("worlds are not stored"))?;
+        let record = ledger.manage(actor, world, change).await?;
+        self.hub.counts.policy += 1;
+        eprintln!(
+            "qa policy world={world} number={} actor={}",
+            record.number,
+            actor.get()
+        );
+        Ok(())
+    }
+
+    async fn perform(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        intent: Ask,
+        now: u64,
+    ) -> ComfortResult<Reply> {
+        let (_, world) = self
+            .here(state, slot)
+            .ok_or_else(|| ComfortError::not_found("player"))?;
+        use self::Ask::*;
+        match intent {
+            Help(_) => say(""),
+            World | WorldLog => {
+                self.describe(store, &world, account, intent == WorldLog)
+                    .await
+            }
+            Role(name, level) => {
+                let (target, name) = self.account(store, &name).await?;
+                let change = AccessChange::SetLevel { target, level };
+                self.policy(&world, account, Policy::Access(change)).await?;
+                self.tell(target, &format!("You are now {} in {world}.", level.role()));
+                say(format!("{name} is now {}.", level.role()))
+            }
+            Unlist(name) => {
+                let (target, name) = self.account(store, &name).await?;
+                let change = AccessChange::Remove { target };
+                self.policy(&world, account, Policy::Access(change)).await?;
+                self.tell(target, &format!("You no longer have a role in {world}."));
+                say(format!("{name} was taken off the list."))
+            }
+            Right(name, action, allowed) => {
+                let (target, name) = self.account(store, &name).await?;
+                let change = AccessChange::SetRight {
+                    target,
+                    action,
+                    allowed,
+                };
+                self.policy(&world, account, Policy::Access(change)).await?;
+                self.tell(target, &format!("Your rights in {world} have changed."));
+                let how = match allowed {
+                    Some(true) => "allowed for",
+                    Some(false) => "denied to",
+                    None => "back to the role of",
+                };
+                say(format!("{} is {how} {name}.", action.name()))
+            }
+            Open(open) => {
+                let level = if open { Access::Build } else { Access::Visit };
+                let change = AccessChange::SetPublic { level };
+                self.policy(&world, account, Policy::Access(change)).await?;
+                say(match open {
+                    true => "Everyone may build here now.",
+                    false => "Only listed players may build here now.",
+                })
+            }
+            Limit(_) | Listed(_) => {
+                let land = self.land(&world).await?;
+                let settings = match intent {
+                    Limit(max_players) => WorldSettings {
+                        max_players,
+                        ..land.settings
+                    },
+                    _ => WorldSettings {
+                        listed: intent == Listed(true),
+                        ..land.settings
+                    },
+                };
+                let listed = settings.listed;
+                self.policy(&world, account, Policy::Settings(settings))
+                    .await?;
+                self.directory.set_listed(&world, listed);
+                say("World settings saved.")
+            }
+            Transfer(name) => {
+                let (to, name) = self.account(store, &name).await?;
+                if self.land(&world).await?.access.owner() != Some(account) {
+                    return Err(ComfortError::forbidden("only the owner can do this"));
+                }
+                if to == account {
+                    return Err(ComfortError::validation("you already own this world"));
+                }
+                if self.slot_of(to).is_none() {
+                    return Err(ComfortError::not_found("this player is not in a world"));
+                }
+                self.hub.transfers.retain(|_, (_, _, until)| *until > now);
+                self.hub
+                    .transfers
+                    .insert(to, (world.clone(), account, now + OFFER_MS));
+                let from = self.name_of(slot);
+                self.tell(
+                    to,
+                    &format!("{from} offers you {world}. Type /world accept within a minute."),
+                );
+                say(format!(
+                    "{name} has a minute to accept. You will lose all rights here."
+                ))
+            }
+            Accept => {
+                let offer = self.hub.transfers.remove(&account);
+                let (id, from, _) = offer
+                    .filter(|(_, _, until)| *until > now)
+                    .ok_or_else(|| ComfortError::not_found("nobody offers you a world"))?;
+                if !self.directory.may_own_more(account) {
+                    return Err(ComfortError::limit_exceeded("you own too many worlds"));
+                }
+                // Fails if the other side is no longer the owner.
+                let change = AccessChange::Transfer { to: account };
+                self.policy(&id, from, Policy::Access(change)).await?;
+                self.directory.set_owner(&id, account);
+                self.tell(from, &format!("{id} has a new owner."));
+                say(format!("You own {id} now."))
+            }
+            Global(text) => self.speak(state, slot, account, &Channel::Global, &text, now),
+            Whisper(name, text) => {
+                let (to, _) = self.account(store, &name).await?;
+                let offline = || ComfortError::not_found("this player is not in a world");
+                self.slot_of(to).ok_or_else(offline)?;
+                if to == account {
+                    return Err(ComfortError::validation("that is you"));
+                }
+                let channel = Channel::Private(speaker(to));
+                self.speak(state, slot, account, &channel, &text, now)
+            }
+            Who => {
+                let names: Vec<_> = self
+                    .online(state)
+                    .iter()
+                    .filter(|(_, r)| r.location.as_ref().is_some_and(|l| l.world == world))
+                    .map(|(i, _)| self.name_of(*i))
+                    .collect();
+                Ok(Reply::Panel("Players here", names))
+            }
+            Ignore(..) | Friend(..) => self.relate(store, slot, account, intent).await,
+            Friends => {
+                let mut lines = Vec::new();
+                for id in self.hub.relations.friends(account) {
+                    let name = store.name(id).await.unwrap_or_default();
+                    let there = self.slot_of(id).map_or("", |_| " (in a world)");
+                    lines.push(format!("{}{there}", person(&name)));
+                }
+                for id in self.hub.relations.requests_to(account) {
+                    let name = store.name(id).await.unwrap_or_default();
+                    lines.push(format!("{} asks to be your friend", person(&name)));
+                }
+                if lines.is_empty() {
+                    lines.push("Nobody yet. Type /friend and a name.".into());
+                }
+                Ok(Reply::Panel("Friends", lines))
+            }
+            Report(..) | Reports | CloseReport(_) | Sanction(..) | Pardon(..) => {
+                self.moderate(store, account, intent, now).await
+            }
+            Void(id) => {
+                let ledger = self.ledger.as_ref();
+                let ledger = ledger.ok_or_else(|| ComfortError::conflict("the market is off"))?;
+                for who in ledger.auction_void(&id).await? {
+                    self.tell(who, &format!("An operator ended auction {id}."));
+                    self.refresh(state, who).await?;
+                }
+                eprintln!("qa auction {id} voided by {}", account.get());
+                say(format!("Auction {id} ended, everything was returned."))
+            }
+            Fill(block, a, b) => self.fill(state, account, &world, block, (a, b)).await,
+            _ => {
+                let restriction = SanctionKind::TradeRestriction;
+                if self
+                    .hub
+                    .moderation
+                    .active(account, restriction, now)
+                    .is_some()
+                {
+                    return Err(ComfortError::forbidden("you may not trade at the moment"));
+                }
+                self.deal(store, state, slot, account, intent).await
+            }
+        }
+    }
+
+    async fn fill(
+        &mut self,
+        state: &mut EngineState,
+        account: AccountId,
+        world: &WorldId,
+        block: Option<u16>,
+        (a, b): (TilePos, TilePos),
+    ) -> ComfortResult<Reply> {
+        let ledger = self.ledger.as_ref();
+        let ledger = ledger.ok_or_else(|| ComfortError::conflict("worlds are not stored"))?;
+        let side = |a: i32, b: i32| a.abs_diff(b).saturating_add(1).min(u16::MAX.into()) as u16;
+        let start = TilePos::new(a.x.min(b.x), a.y.min(b.y));
+        let rect = TileRect::new(start, side(a.x, b.x).into(), side(a.y, b.y).into());
+        let live = state
+            .worlds
+            .get(world)
+            .ok_or_else(|| ComfortError::not_found("live world"))?;
+        // The same exceptions as for single blocks.
+        let keep = |x: u32, y: u32| {
+            let entrance = x == live.width_tiles() / 2
+                && live
+                    .get_tile(x, y + 1)
+                    .is_some_and(|t| t.fg_raw == terrain::EXIT);
+            entrance
+                || state
+                    .players
+                    .values()
+                    .any(|p| p.world_id == *world && crate::building::overlaps(p.body, x, y))
+        };
+        let changed = ledger.fill(account, world, rect, block, keep).await?;
+        let mask = self
+            .online(state)
+            .iter()
+            .filter(|(_, r)| r.location.as_ref().is_some_and(|l| l.world == *world))
+            .fold(0u64, |mask, (i, _)| mask | 1 << i);
+        let live = state.worlds.get_mut(world).expect("found above");
+        for &(x, y, cell) in &changed {
+            live.set_tile(x, y, cell)?;
+            self.hub.push(mask, tools::tile_frame(x, y, cell).to_vec());
+        }
+        self.refresh(state, account).await?;
+        say(format!("{} tiles changed.", changed.len()))
+    }
+
+    async fn moderate(
+        &mut self,
+        store: &Store,
+        account: AccountId,
+        intent: Ask,
+        now: u64,
+    ) -> ComfortResult<Reply> {
+        let mut notice = None;
+        let reply = match intent {
+            Ask::Reports => {
+                let open = self
+                    .hub
+                    .moderation
+                    .open_reports(&self.hub.permissions, account, now)?;
+                let mut lines = Vec::new();
+                for r in open.into_iter().take(10) {
+                    let from = store.name(r.from).await.unwrap_or_default();
+                    let about = store.name(r.about).await.unwrap_or_default();
+                    let text: String = r.text.chars().take(80).collect();
+                    lines.push(format!("{}. {from} about {about}: {text}", r.id));
+                }
+                if lines.is_empty() {
+                    lines.push("No open reports.".into());
+                }
+                return Ok(Reply::Panel("Reports", lines));
+            }
+            Ask::Report(name, text) => {
+                let (about, _) = self.account(store, &name).await?;
+                let id = self.hub.moderation.report(account, about, &text, now)?;
+                format!("Report {id} was sent to the operators.")
+            }
+            Ask::CloseReport(id) => {
+                let hub = &mut self.hub;
+                hub.moderation
+                    .close_report(&hub.permissions, account, id, now)?;
+                format!("Report {id} closed.")
+            }
+            Ask::Sanction(kind, name, ms, reason) => {
+                let (target, name) = self.account(store, &name).await?;
+                let hub = &mut self.hub;
+                let until = Some(now.saturating_add(ms));
+                hub.moderation.sanction(
+                    &hub.permissions,
+                    Some(account),
+                    target,
+                    kind,
+                    &reason,
+                    until,
+                    Vec::new(),
+                    now,
+                )?;
+                let time = format::duration(ms);
+                notice = Some((
+                    target,
+                    format!(
+                        "An operator restricted you for {time}: {}",
+                        escape_native(&reason)
+                    ),
+                ));
+                format!("{name} is restricted for {time}.")
+            }
+            Ask::Pardon(kind, name, reason) => {
+                let (target, name) = self.account(store, &name).await?;
+                let hub = &mut self.hub;
+                let active = hub.moderation.active(target, kind, now).map(|s| s.id);
+                let id = active.ok_or_else(|| ComfortError::not_found("no such restriction"))?;
+                hub.moderation
+                    .revoke(&hub.permissions, account, id, &reason, now)?;
+                notice = Some((target, "An operator lifted a restriction.".into()));
+                format!("{name} is no longer restricted.")
+            }
+            _ => return say(""),
+        };
+        if let Some(ledger) = &self.ledger {
+            let hub = &mut self.hub;
+            match ledger
+                .save_moderation(&hub.moderation, hub.moderation_version)
+                .await
+            {
+                Ok(version) => hub.moderation_version = version,
+                Err(error) => {
+                    // What is stored counts, whether or not this was part of it.
+                    hub.load(ledger).await?;
+                    return Err(error);
+                }
+            }
+        }
+        if let Some((target, text)) = notice {
+            eprintln!("qa sanction target={} by={}", target.get(), account.get());
+            self.tell(target, &text);
+        }
+        say(reply)
+    }
+
+    async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {
+        match &self.ledger {
+            Some(ledger) => ledger.land(world).await,
+            None => None,
+        }
+        .ok_or_else(|| ComfortError::conflict("worlds are not stored"))
+    }
+
+    async fn describe(
+        &self,
+        store: &Store,
+        world: &WorldId,
+        viewer: AccountId,
+        log: bool,
+    ) -> ComfortResult<Reply> {
+        let land = self.land(world).await?;
+        let list = &land.access;
+        let manages = list.allows(viewer, WorldAction::ManageAccess);
+        let name = |id: AccountId| async move {
+            let name = store.name(id).await.unwrap_or_else(|_| "unknown".into());
+            person(&name)
+        };
+        if log {
+            if !manages {
+                return Err(ComfortError::forbidden("only managers can read this"));
+            }
+            let mut lines = Vec::new();
+            for r in land.audit.iter().rev().take(15) {
+                let what = match &r.change {
+                    Policy::Access(AccessChange::SetLevel { target, level }) => {
+                        format!("{} became {}", name(*target).await, level.role())
+                    }
+                    Policy::Access(AccessChange::Remove { target }) => {
+                        format!("{} was removed", name(*target).await)
+                    }
+                    Policy::Access(AccessChange::SetRight {
+                        target,
+                        action,
+                        allowed,
+                    }) => {
+                        let how = match allowed {
+                            Some(true) => "allowed",
+                            Some(false) => "denied",
+                            None => "reset",
+                        };
+                        format!("{} {how} for {}", action.name(), name(*target).await)
+                    }
+                    Policy::Access(AccessChange::SetPublic { level }) => match level {
+                        Access::Build => "opened for everyone".into(),
+                        _ => "locked".into(),
+                    },
+                    Policy::Access(AccessChange::Transfer { to }) => {
+                        format!("given to {}", name(*to).await)
+                    }
+                    Policy::Settings(_) => "settings changed".into(),
+                };
+                lines.push(format!("{}. {}: {what}", r.number, name(r.actor).await));
+            }
+            if lines.is_empty() {
+                lines.push("No changes yet.".into());
+            }
+            return Ok(Reply::Panel("World log", lines));
+        }
+        let Some(owner) = list.owner() else {
+            return say("Nobody owns this world. Everyone may build here.");
+        };
+        let state = match list.public {
+            Access::Build => "open for building by everyone",
+            _ => "locked",
+        };
+        let mut lines = vec![
+            format!("{world} belongs to {}, {state}", name(owner).await),
+            format!("Your role: {}", list.level(viewer).role()),
+        ];
+        if manages {
+            lines.push(format!(
+                "Up to {} players, {}",
+                land.settings.max_players,
+                match land.settings.listed {
+                    true => "listed in the menu",
+                    false => "not listed",
+                }
+            ));
+            let total = list.members().count();
+            for (id, level) in list.members().take(20) {
+                let extra: String = list
+                    .exceptions(id)
+                    .map(|(a, on)| format!(" {}{}", if on { "+" } else { "-" }, a.name()))
+                    .collect();
+                lines.push(format!("{}: {}{extra}", name(id).await, level.role()));
+            }
+            if total > 20 {
+                lines.push(format!("and {} more", total - 20));
+            }
+        }
+        Ok(Reply::Panel("This world", lines))
+    }
+
+    async fn relate(
+        &mut self,
+        store: &Store,
+        slot: usize,
+        account: AccountId,
+        intent: Ask,
+    ) -> ComfortResult<Reply> {
+        let (Ask::Ignore(name, _) | Ask::Friend(name, _)) = &intent else {
+            return say("");
+        };
+        let (other, name) = self.account(store, name).await?;
+        let mut next = self.hub.relations.clone();
+        let mut notice = None;
+        let reply = match intent {
+            Ask::Ignore(_, true) => {
+                next.ignore(account, other)?;
+                format!("You no longer read {name}.")
+            }
+            Ask::Ignore(..) => {
+                next.unignore(account, other);
+                format!("You read {name} again.")
+            }
+            Ask::Friend(_, true) => {
+                let friends = next.request(account, other)?;
+                let me = self.name_of(slot);
+                // Whoever ignores the sender is not told, and neither is the sender.
+                if friends {
+                    notice = Some(format!("{me} is your friend now."));
+                } else if !next.ignores(other, account) {
+                    notice = Some(format!("{me} asks to be your friend. Type /friend {me}."));
+                }
+                match friends {
+                    true => format!("{name} is your friend now."),
+                    false => format!("{name} was asked."),
+                }
+            }
+            _ => {
+                next.unfriend(account, other);
+                next.decline(account, other);
+                format!("{name} is not your friend.")
+            }
+        };
+        if next != self.hub.relations {
+            if let Some(ledger) = &self.ledger {
+                match ledger.save_relations(&next, self.hub.version).await {
+                    Ok(version) => self.hub.version = version,
+                    Err(error) => {
+                        // The write may have happened. Continue from what is stored.
+                        self.hub.load(ledger).await?;
+                        if self.hub.relations != next {
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+            self.hub.relations = next;
+        }
+        if let Some(text) = notice {
+            self.tell(other, &text);
+        }
+        say(reply)
+    }
+
+    async fn deal(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        intent: Ask,
+    ) -> ComfortResult<Reply> {
+        let off = || ComfortError::conflict("the market is off");
+        let ledger = self.ledger.as_ref().ok_or_else(off)?;
+        let list = |title, lines: Vec<String>, empty: &str| {
+            Ok(Reply::Panel(
+                title,
+                if lines.is_empty() {
+                    vec![empty.into()]
+                } else {
+                    lines
+                },
+            ))
+        };
+        let (reply, other) = match intent {
+            Ask::Auctions => {
+                let lines = ledger.auctions(account).await;
+                return list("Auctions", lines, "No auctions are running.");
+            }
+            Ask::Offers => {
+                let lines = ledger.offers(account).await;
+                return list("Offers", lines, "Nothing is on offer.");
+            }
+            Ask::Auction(goods, minimum, ms) => {
+                let id = ledger.auction_open(account, goods, minimum, ms).await?;
+                let time = format::duration(ms);
+                (format!("Auction {id} started, it ends in {time}."), None)
+            }
+            Ask::Bid(id, amount) => {
+                let before = ledger.auction_bid(account, &id, amount).await?;
+                let note = format!("You were outbid in auction {id}. Your credits are back.");
+                (
+                    format!("You lead auction {id} with {amount} credits."),
+                    before.map(|who| (who, note)),
+                )
+            }
+            Ask::CancelAuction(id) => {
+                ledger.auction_cancel(account, &id).await?;
+                (
+                    format!("Auction {id} cancelled, your goods are back."),
+                    None,
+                )
+            }
+            Ask::Offer(goods, price, packs) => {
+                let id = ledger.offer_open(account, goods, price, packs).await?;
+                (format!("Offer {id} is listed."), None)
+            }
+            Ask::Buy(id, version, packs) => {
+                let seller = ledger.offer_buy(account, &id, version, packs).await?;
+                let note = format!("{packs} packs of your offer {id} were sold.");
+                (format!("Bought {packs} packs."), Some((seller, note)))
+            }
+            Ask::Reprice(id, price) => {
+                ledger.offer_reprice(account, &id, price).await?;
+                (format!("Offer {id} now costs {price} credits."), None)
+            }
+            Ask::CloseOffer(id) => {
+                ledger.offer_close(account, &id).await?;
+                (format!("Offer {id} closed."), None)
+            }
+            Ask::Claim => {
+                ledger.claim(account).await?;
+                ("Everything that fits is in your bag.".into(), None)
+            }
+            other => return self.trade(store, state, slot, account, other).await,
+        };
+        self.hub.counts.market += 1;
+        self.refresh(state, account).await?;
+        if let Some((who, note)) = other {
+            self.tell(who, &note);
+            self.refresh(state, who).await?;
+        }
+        say(reply)
+    }
+
+    async fn trade(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        intent: Ask,
+    ) -> ComfortResult<Reply> {
+        let ledger = self
+            .ledger
+            .as_ref()
+            .ok_or_else(|| ComfortError::conflict("the market is off"))?;
+        let me = self.name_of(slot);
+        let party = |by: &AccountId, d: &Deal| *by == account || d.with == account;
+        if let Ask::Trade(name) = &intent {
+            let (other, name) = self.account(store, name).await?;
+            let same_world = self
+                .slot_of(other)
+                .and_then(|i| self.here(state, i))
+                .is_some_and(|(_, w)| Some(w) == self.here(state, slot).map(|(_, w)| w));
+            if !same_world || other == account {
+                return Err(ComfortError::not_found("this player is not here"));
+            }
+            // Answering an invitation opens the trade.
+            if let Some(d) = self.hub.deals.get_mut(&other).filter(|d| d.with == account) {
+                d.open = true;
+                self.tell(other, &format!("{me} joined the trade. Type /trade give."));
+                return say(format!("Trading with {name}. Type /trade give."));
+            }
+            if self.hub.relations.ignores(other, account) {
+                return say(format!("{name} was invited."));
+            }
+            if self
+                .hub
+                .deals
+                .iter()
+                .any(|(by, d)| party(by, d) || (d.open && (*by == other || d.with == other)))
+            {
+                return Err(ComfortError::conflict("one of you is already trading"));
+            }
+            let sides = [
+                (account, ledger.bag_id(account).await?),
+                (other, ledger.bag_id(other).await?),
+            ];
+            let id = format!("{:016x}", accounts::random_id()?.get());
+            let deal = Deal {
+                with: other,
+                trade: Trade::new(&id, sides[0], sides[1])?,
+                open: false,
+            };
+            self.hub.deals.insert(account, deal);
+            self.tell(
+                other,
+                &format!("{me} wants to trade. Type /trade with {me}."),
+            );
+            return say(format!("{name} was invited."));
+        }
+        let key = self
+            .hub
+            .deals
+            .iter()
+            .find(|(by, d)| party(by, d) && (d.open || **by == account))
+            .map(|(by, _)| *by)
+            .ok_or_else(|| ComfortError::not_found("you are not trading"))?;
+        let deal = self.hub.deals.get_mut(&key).expect("found above");
+        let other = if key == account { deal.with } else { key };
+        if intent == Ask::LeaveTrade {
+            self.hub.deals.remove(&key);
+            self.tell(other, &format!("{me} left the trade."));
+            return say("Trade ended.");
+        }
+        if !deal.open {
+            return Err(ComfortError::conflict("the other player has not answered"));
+        }
+        match intent {
+            Ask::Give(dirt, rock, credits) => {
+                let parcel = ledger::Ledger::parcel(dirt, rock, credits);
+                let version = deal.trade.offer(account, parcel)?;
+                let text = format!(
+                    "gives {dirt} Dirt, {rock} Rock and {credits} credits. To agree type /trade accept {version}."
+                );
+                self.tell(other, &format!("{me} {text}"));
+                say(format!("You: {text}"))
+            }
+            Ask::AcceptTrade(version) => {
+                if !deal.trade.accept(account, version)? {
+                    self.tell(other, &format!("{me} accepted version {version}."));
+                    return say("Waiting for the other player.");
+                }
+                let deal = self.hub.deals.remove(&key).expect("found above");
+                let result = ledger.settle_trade(&deal.trade).await;
+                self.hub.counts.market += 1;
+                self.refresh(state, account).await?;
+                self.refresh(state, other).await?;
+                let text = match &result {
+                    Ok(()) => "Trade complete.",
+                    Err(_) => "The trade failed and nothing was exchanged.",
+                };
+                self.tell(other, text);
+                result.and_then(|()| say(text))
+            }
+            _ => say(""),
+        }
+    }
+}

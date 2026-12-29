@@ -65,7 +65,7 @@ static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *sou
         if (fread(header, 1, sizeof header, stdin) != sizeof header) return -1;
         unsigned length = header[8] | (unsigned)header[9] << 8;
         if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
-            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5)) return -1;
+            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5 && body[4] != 9)) return -1;
         for (unsigned i = 0; i < PEER_LIMIT; i++) {
             if (!(header[i/8] & (1u << (i%8)))) continue;
             ENetPeer *target = &host->peers[i];

@@ -70,7 +70,7 @@ select the server file or change registered GrowID spelling.
 
 ## Internal Comfort QA
 
-The internal build requires access to Comfort commit 418e75e. Keep the Git source and lockfile aligned. The branch name does not establish release status.
+The internal build requires access to Comfort commit 566315e. Keep the Git source and lockfile aligned. The branch name does not establish release status.
 
 ## World directory
 
@@ -119,3 +119,10 @@ Dialog edits are private to the authenticated in-world writer. Only typed
 fields pass the allowlist. No raw markup, arbitrary actions or global edits
 are accepted. Each editor step consumes a session-specific dialog name
 valid for 120 simulation seconds. Save uses the previewed server draft.
+
+## World rights, commands and the market
+
+Off by default. See docs/engineering/PERMISSIONS.md for the rules and
+docs/reports/INTEGRATION_STATUS.md for open points. Typed lines name a wish. Account,
+world, prices and rights come from the server. Unknown and forbidden commands get the
+same answer. Operators are named in the server's environment and must already exist.

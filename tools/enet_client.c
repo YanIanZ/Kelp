@@ -101,6 +101,8 @@ int main(int argc, char **argv) {
     int tab = 0;
     int returned = 0, filtered = 0, welcomed = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
+    const char *storage = getenv("KELP_QA_STORAGE");
+    int persisted = storage && !strcmp(storage,"toolkit") && create_world && getenv("KELP_QA_RESTORE");
     for (;;) {
         ENetEvent e;
         int rc = enet_host_service(host, &e, 10);
@@ -244,6 +246,7 @@ int main(int argc, char **argv) {
             CHECK(len == 89 + 8 * width * world_height + 8 + 32);
             unsigned soil = 0, stone = 0, pockets = 0, lava = 0;
             uint32_t top = world_height, door_row = 0;
+            uint16_t dug = 0xffff;
             for (uint32_t i=0; i<width*world_height; ++i) {
                 const unsigned char *cell = b+89+8*i+(door_row ? 8 : 0);
                 if (cell[0] == 6) {
@@ -258,9 +261,12 @@ int main(int argc, char **argv) {
                 if (cell[0] == 10) ++stone;
                 if (cell[0] == 4) ++lava;
                 if (!cell[0] && cell[2] == 14) ++pockets;
+                if (i % width == width/2+2 && i/width == top) dug = cell[0];
                 if (i % width == width/2 && cell[0] && top == world_height) { CHECK(cell[0] == 8); top = i/width; }
             }
             CHECK(door_row + 1 == top && soil && stone && lava && pockets && top >= 2 && top < world_height-2);
+            /* The block dug before the restart must still be missing. */
+            if (persisted) CHECK(dug == 0);
             spawn_x = (width/2)*32;
             spawn_y = top*32-30;
             step = INVENTORY;
@@ -290,7 +296,8 @@ int main(int argc, char **argv) {
                 char expected[64];
                 snprintf(expected, sizeof expected, "posXY|%u|%u\n", spawn_x, spawn_y);
                 CHECK(contains_text(b, len, expected));
-                float x = spawn_x + (create_world ? 24.f : 8.f), y = spawn_y;
+                /* A persisted world has a hole where the longer step would end. */
+                float x = spawn_x + (create_world && !persisted ? 24.f : 8.f), y = spawn_y;
                 memcpy(move + 28, &x, sizeof x);
                 memcpy(move + 32, &y, sizeof y);
                 send_frame(peer, move, sizeof move);
@@ -394,11 +401,16 @@ int main(int argc, char **argv) {
             if (step==EDITOR) CHECK(contains_text(b,len,"add_text_input|bg|"));
             else CHECK(contains_text(b,len,"Coral Bay") && contains_text(b,len,"set_border_color|0,255,204,255|"));
             size_t k=0;
-            while (k+30<len && memcmp(b+k,"end_dialog|kd_",14)) ++k;
-            CHECK(k+30<len && b[k+30]=='|');
+            while (k+14<len && memcmp(b+k,"end_dialog|kd_",14)) ++k;
+            size_t end=k+14;
+            while (end<len && b[end]!='|') ++end;
+            CHECK(end<len && end-k-11<64);
+            /* The two dialog paths use different token lengths. */
+            const char *dialogs=getenv("KELP_QA_DIALOGS");
+            CHECK((end-k-11!=19) == (dialogs && !strcmp(dialogs,"toolkit")));
             unsigned char form[320]={2};
-            int n=snprintf((char*)form+4,sizeof(form)-4,"action|dialog_return\ndialog_name|%.19s\nbuttonClicked|%s",
-                (const char*)b+k+11,step==EDITOR ? "preview\ntitle|Coral Bay\nbody|Hello Kelp!\nbg|102030FF\nedge|00FFCCFF\ntextcolor|w\naccent|2" : "save");
+            int n=snprintf((char*)form+4,sizeof(form)-4,"action|dialog_return\ndialog_name|%.*s\nbuttonClicked|%s",
+                (int)(end-k-11),(const char*)b+k+11,step==EDITOR ? "preview\ntitle|Coral Bay\nbody|Hello Kelp!\nbg|102030FF\nedge|00FFCCFF\ntextcolor|w\naccent|2" : "save");
             CHECK(n>0 && n<315);
             send_frame(peer,form,n+5);
             step=step==EDITOR ? PREVIEW : SAVED;
@@ -422,7 +434,7 @@ int main(int argc, char **argv) {
             float x, y;
             memcpy(&x, b+77, 4);
             memcpy(&y, b+81, 4);
-            CHECK(x == spawn_x + (create_world ? 32 : 0) && y == spawn_y);
+            CHECK(x == spawn_x + (create_world && !persisted ? 32 : 0) && y == spawn_y);
             if (getenv("KELP_QA_RESTORE")) {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;

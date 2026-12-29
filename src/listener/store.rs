@@ -67,6 +67,34 @@ impl Store {
         }
     }
 
+    /// Account and display name for a name typed by a player.
+    pub(super) async fn find(&self, name: &str) -> Result<Option<(AccountId, String)>> {
+        let index_name = accounts::key(name)?;
+        match self {
+            Self::Files(root) => {
+                let root = root.clone();
+                Ok(tokio::task::spawn_blocking(move || {
+                    accounts::lookup_record(&root, &index_name)
+                        .ok()
+                        .map(|(id, _, name)| (id, name))
+                })
+                .await?)
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => db
+                .query_opt(
+                    "SELECT id,COALESCE(display_name,username) FROM kelp.account WHERE username=$1",
+                    &[&index_name],
+                )
+                .await?
+                .map(|row| {
+                    let id = AccountId::new(u64::try_from(row.try_get::<_, i64>(0)?)?);
+                    Ok((id.ok_or("invalid account")?, row.try_get(1)?))
+                })
+                .transpose(),
+        }
+    }
+
     pub(super) async fn authenticate(
         &self,
         register: bool,

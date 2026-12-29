@@ -89,3 +89,36 @@ Wrench inspection now opens a themed dialog. Apply migration 005.
 Added Featured with daily WIB rotation, discounted Blocks, mixed Bundles,
 History and themed `/receipts`. Migration 006 adds bounded purchase history.
 Local QA reads earlier bag formats and writes KBG2.
+
+Added the offline developer toolkit: core utilities, text, dialogs, messages, items, inventory, worlds with procedural generation and editing, entities, players, effects, commands, permissions, economy, gameplay definitions, social and moderation, events, durable storage and developer tools under `kelp-server dev`. Data formats and the protocol are unchanged. serde and serde_json became direct dependencies.
+
+Added opt-in listener paths built on the toolkit: dialog studio, world terrain, and
+storage of credits, bags and worlds in one crash-safe journal. All are off by
+default. The new store is separate, existing QA records are not read or changed.
+
+Added player trades, item behaviours, rivers, item reconciliation and the
+`dev ledger-inspect` audit.
+
+Extended the offline toolkit in a separate worktree. World generation has optional
+strata, connected dungeons, sky islands and cave decoration, all off by default, so
+existing seeds are unchanged. Added world surveys, seed search, compound editing
+tools, stamp files, multiple choices, rules between dialog inputs, dialog templates,
+player shops, auctions, items on the ground, health, chat channels, command flags,
+durations and positions, a role builder and five developer tools. Added a random
+model test for the economy and a test in which storage fails at every write. Running
+auctions are stored so that a crash between a bid and its record loses neither. Added
+`tools/qa_client.py`, a scripted client for explicit local addresses. The listener
+and its defaults are unchanged.
+
+Moved this branch to the unreleased Comfort 1.6 development at 566315e. A ledger
+written by this build cannot be opened by older ones. Added an upgrade mode to
+`tools/listener_qa.py`. See docs/reports/COMPATIBILITY_AUDIT.md.
+
+World owners can decide who builds: roles, single rights, player limit, listing,
+transfer with consent and an audit log, stored in the same journal as tiles and money.
+Chat, friends, reports, sanctions, auctions, offers, trades and bulk building are now
+reachable from the listener as commands. All of it is off by default. Added a consumer
+for signed Nemo releases, `dev nemo-verify`, receipt archiving that respects running
+auctions, auction cancellation, and the multiplayer checks `tools/world_qa.py` and
+`tools/nemo_contract_qa.py`. The network helper also accepts inventory packets for
+other players. See docs/reports/INTEGRATION_STATUS.md.

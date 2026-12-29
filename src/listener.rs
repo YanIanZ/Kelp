@@ -1,11 +1,15 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod dialogs;
+mod generated;
+mod hub;
+pub(crate) mod ledger;
 mod observers;
 mod player;
 mod shop;
 mod tools;
 use player::Checkpoint;
 mod store;
+mod studio;
 pub(crate) mod terrain;
 use crate::logon::directory::{destination, Directory, Page};
 use crate::{
@@ -175,6 +179,11 @@ struct Connections {
     pending: Option<(AccountId, Checkpoint)>,
     entering: store::Bag,
     dialogs: [dialogs::Editor; LIMIT],
+    toolkit_dialogs: bool,
+    toolkit_terrain: bool,
+    toolkit_features: bool,
+    hub: hub::Hub,
+    ledger: Option<ledger::Ledger>,
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
@@ -195,7 +204,7 @@ impl Connections {
         self.points[i] = None;
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
-        self.writers[i] = None;
+        self.hub.disconnect(i, self.writers[i].take());
         self.shops[i] = shop::Shop::default();
         self.dialogs[i] = dialogs::Editor::default();
         self.tool_after[i] = 0;
@@ -289,7 +298,7 @@ impl Connections {
     ) -> ComfortResult<Arc<[u8]>> {
         self.gate.leave_world(state, peer)?;
         self.native_spawned[i] = false;
-        self.writers[i] = None;
+        self.hub.disconnect(i, self.writers[i].take());
         self.shops[i] = shop::Shop::default();
         self.dialogs[i] = dialogs::Editor::default();
         self.tool_after[i] = 0;
@@ -334,7 +343,11 @@ impl Connections {
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let default = terrain::landing(state, &world_id)?;
+                        let default = if self.toolkit_terrain {
+                            generated::landing(state, &world_id, self.toolkit_features)?
+                        } else {
+                            terrain::landing(state, &world_id)?
+                        };
                         let Some((x, y)) = self.points[i]
                             .as_ref()
                             .and_then(|p| p.position(state, &world_id, None))
@@ -604,6 +617,13 @@ async fn pump(
         if now >= next {
             engine.step_tick(now)?;
             engine.state_mut().events.clear();
+            if let Some(ledger) = &connections.ledger {
+                // The journal still has everything, so a failed save only delays.
+                if ledger.maintain(now).await.is_err() {
+                    eprintln!("qa autosave failed");
+                }
+            }
+            connections.market_step(engine.state_mut()).await;
             next = now + step.max(1);
             tick += 1;
         }
@@ -683,11 +703,12 @@ async fn pump(
                 Arc::from([])
             }
         };
-        let frames = if connections.native_logon.is_some() && (action != 0 || closed != 0) {
+        let mut frames = if connections.native_logon.is_some() && (action != 0 || closed != 0) {
             view.update(connections, engine.state(), i, &response)
         } else {
             observers::Frames::default()
         };
+        connections.hub.drain(&mut frames);
         let mut reply = [0u8; 12];
         reply[..8].copy_from_slice(&closed.to_le_bytes());
         reply[8..].copy_from_slice(&u32::try_from(response.len())?.to_le_bytes());
@@ -702,6 +723,23 @@ async fn pump(
         })
         .await??;
     }
+}
+
+/// Verifies a local copy of a Nemo release against the items of this server. New
+/// items are only counted, because clients have to know them first.
+pub(crate) fn nemo_release(
+    copy: &Path,
+    pin: &crate::integrations::registry::ReleasePin,
+) -> ComfortResult<String> {
+    let release = crate::integrations::registry::Release::load(copy, pin)?;
+    let live = ledger::catalog()?;
+    release.check_compatible(&live)?;
+    Ok(format!(
+        "qa nemo source={:?} items={} not_activated={}",
+        release.source(),
+        release.items().count(),
+        release.unknown_to(&live).count()
+    ))
 }
 
 pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result<()> {
@@ -740,6 +778,20 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     let native_logon = catalog
         .as_ref()
         .map(|catalog| crate::logon::acceptance(protocol, catalog.checksum, cdn.as_deref()).into());
+    let terrain = std::env::var("KELP_QA_TERRAIN");
+    let on = |name: &str| std::env::var(name).as_deref() == Ok("toolkit");
+    let features = hub::Features {
+        permissions: on("KELP_QA_PERMISSIONS"),
+        social: on("KELP_QA_SOCIAL"),
+        market: on("KELP_QA_MARKET"),
+    };
+    if let Some(copy) = std::env::var_os("KELP_QA_NEMO_COPY") {
+        let pin = crate::integrations::registry::ReleasePin::new(
+            &std::env::var("KELP_QA_NEMO_RELEASE")?,
+            &std::env::var("KELP_QA_NEMO_KEY")?,
+        )?;
+        eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
+    }
     let mut connections = Connections {
         gate: Admission::new(LIMIT, protocol)?,
         peers: [None; LIMIT],
@@ -756,6 +808,11 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         pending: None,
         entering: Vec::new(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+        toolkit_dialogs: std::env::var("KELP_QA_DIALOGS").as_deref() == Ok("toolkit"),
+        toolkit_terrain: matches!(terrain.as_deref(), Ok("toolkit" | "features")),
+        toolkit_features: terrain.as_deref() == Ok("features"),
+        hub: hub::Hub::new(features)?,
+        ledger: None,
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
@@ -763,7 +820,54 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         redirect_port: None,
         native_names: std::array::from_fn(|_| None),
     };
+    if std::env::var("KELP_QA_STORAGE").as_deref() == Ok("toolkit") {
+        if !connections.toolkit_terrain {
+            return Err(
+                "KELP_QA_STORAGE=toolkit requires KELP_QA_TERRAIN=toolkit or features".into(),
+            );
+        }
+        let options = ledger::Options {
+            enforce: features.permissions,
+            market: features.market,
+            features: connections.toolkit_features,
+        };
+        let ledger = ledger::Ledger::open(root, options).await?;
+        for (id, owner) in ledger.owners().await {
+            if features.permissions {
+                if let Some(land) = ledger.land(&id).await {
+                    connections.directory.set_listed(&id, land.settings.listed);
+                }
+            }
+            connections.directory.entered(id, owner);
+        }
+        connections.hub.load(&ledger).await?;
+        connections.ledger = Some(ledger);
+    } else if features.permissions || features.market {
+        return Err("permissions and market require KELP_QA_STORAGE=toolkit".into());
+    }
+    if features.any() {
+        eprintln!("qa {features:?}");
+    }
+    if connections.toolkit_dialogs || connections.toolkit_terrain {
+        eprintln!(
+            "qa toolkit dialogs={} terrain={} storage={}",
+            connections.toolkit_dialogs,
+            connections.toolkit_terrain,
+            connections.ledger.is_some()
+        );
+    }
     let store = Store::open(root).await?;
+    if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
+        let names = names.into_string().map_err(|_| "invalid operator name")?;
+        for name in names.split(',') {
+            // An unused name could be registered by anyone later.
+            let (id, _) = store
+                .find(name)
+                .await?
+                .ok_or("operators need an existing account")?;
+            connections.hub.add_operator(id)?;
+        }
+    }
     let path = root.join("control.sock");
     let listener = UnixListener::bind(&path)?;
     let bound = std::fs::symlink_metadata(&path)?;
@@ -810,6 +914,12 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         };
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
+        }
+        if let Some(ledger) = &connections.ledger {
+            ledger.close().await?;
+        }
+        if features.any() {
+            eprintln!("qa {:?}", connections.hub.counts);
         }
         if std::env::var_os("KELP_QA_SHIELD_METRICS").is_some() {
             let (shield, sessions) = engine.shield().snapshot_with_session_metrics();
@@ -859,6 +969,11 @@ mod tests {
             pending: None,
             entering: Vec::new(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+            toolkit_dialogs: false,
+            toolkit_terrain: false,
+            toolkit_features: false,
+            hub: hub::Hub::new(hub::Features::default())?,
+            ledger: None,
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],

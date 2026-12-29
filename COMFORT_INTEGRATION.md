@@ -1,6 +1,8 @@
 # Framework assessment
-Internal QA uses security/1.4-internal at 418e75ed4737acd5c3f8c304ab103724640cbf5a.
-Use the same source for Nemo. On a new machine with a trusted local clone
+This branch uses the unreleased 1.6 development at 566315eca53d4bde613d9a80e61244609e2c4ca6,
+branch engineering/post-1.5-development of the local comfort-next clone. Read the
+[storage warning](docs/reports/COMPATIBILITY_AUDIT.md) before opening existing data.
+Nemo stays on 418e75ed4737acd5c3f8c304ab103724640cbf5a. On a new machine with a trusted local clone
 containing the commit, point Git at that clone for this fetch only.
 
 ```sh

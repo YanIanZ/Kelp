@@ -2,7 +2,7 @@
 
 ## Current runtime
 
-`src/main.rs` starts ComfortEngine, offers a single-frame replay, and exposes a Unix-only QA listener. Cargo pins Comfort at `418e75ed4737acd5c3f8c304ab103724640cbf5a`. The listener uses Comfort's lifecycle, tick, spawn, motion and spatial state APIs. Kelp owns the legacy protocol adapter and maps ENet slots to authenticated sessions.
+`src/main.rs` starts ComfortEngine, offers a single-frame replay, and exposes a Unix-only QA listener. Cargo pins Comfort at `566315eca53d4bde613d9a80e61244609e2c4ca6`. The listener uses Comfort's lifecycle, tick, spawn, motion and spatial state APIs. Kelp owns the legacy protocol adapter and maps ENet slots to authenticated sessions.
 
 | Boundary | Implementation |
 |---|---|
@@ -125,3 +125,9 @@ cannot read upgraded bags. One runtime owns the store.
 The dialog module renders typed panels and manages one preview per peer.
 Account settings live in a private file or a bounded PostgreSQL player field added by migration 005.
 The editor uses a fixed readable palette even if the saved theme has low contrast.
+
+## Developer toolkit
+
+Reusable gameplay modules live beside the listener and are described in
+[their own document](docs/engineering/ARCHITECTURE.md). The listener keeps its
+terrain, dialogs and store until each is replaced and checked on a stock client.

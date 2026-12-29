@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "reserved": [[4, 8], [14, 14]],
+  "items": [
+    {"key": "dirt", "id": 2, "builtin": true, "category": "block", "version": 1, "rarity": 0, "tradeable": true, "stack": 200},
+    {"key": "rock", "id": 10, "builtin": true, "category": "block", "version": 1, "rarity": 0, "tradeable": true, "stack": 200},
+    {"key": "fist", "id": 18, "builtin": true, "category": "tool", "version": 1, "rarity": 0, "tradeable": false, "stack": 1},
+    {"key": "wrench", "id": 32, "builtin": true, "category": "tool", "version": 1, "rarity": 0, "tradeable": false, "stack": 1},
+    {"key": "reed", "category": "plant", "version": 1, "rarity": 1, "tradeable": true, "stack": 100, "texture": "reed.txt", "sprite": [0, 0], "dependencies": ["dirt"]}
+  ]
+}

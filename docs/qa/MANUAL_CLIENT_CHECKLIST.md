@@ -1,0 +1,113 @@
+# Manual client checklist
+
+Status of every item: **PENDING_MANUAL_QA**. Automated tests cover the same flows
+with a scripted client, which cannot judge what a stock client draws. Write the
+result, date and client version next to each item. A toolkit path becomes the
+default only after its section passes.
+
+## Setup
+
+1. The login host must resolve to this machine. `/etc/hosts` needs
+   `127.0.0.1` entries for `www.growtopia1.com`, `growtopia1.com`,
+   `www.growtopia2.com` and `growtopia2.com`. Remove them after testing.
+2. Start Nemo and then Kelp as described in [LISTENER.md](../LISTENER.md) with
+
+   ```sh
+   KELP_QA_DIALOGS=toolkit KELP_QA_TERRAIN=toolkit KELP_QA_STORAGE=toolkit
+   ```
+
+   Kelp must print `qa toolkit dialogs=true terrain=true storage=true`.
+3. Use a disposable account. To compare with the old behaviour, stop Kelp and start
+   it without the three variables. Both keep their own bags and credits.
+
+## A. Dialog studio (`KELP_QA_DIALOGS`)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| A1 | Type `/dialogs` | Six text fields, Preview, Preview defaults, Cancel. Same look as without the switch | |
+| A2 | Change title, message and colors, press Preview | Your colors on background, border, title and text | |
+| A3 | Enter `nothex` as background, press Preview | Editor stays open with a red message and keeps your other text | |
+| A4 | Enter a title with more than 28 characters, if the client allows it | Red message at the title | |
+| A5 | Press Save style, then type `/panel` | "Style saved." and a panel in your style | |
+| A6 | Save twice within three seconds | Preview stays open and asks you to wait | |
+| A7 | Try text codes `0 1 3 5 7 8 o p` | Each gives a distinct color. Note the color, Kelp's previews approximate it | |
+| A8 | Press Cancel or Esc in each dialog | It closes and movement works | |
+
+## B. Terrain (`KELP_QA_TERRAIN`)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| B1 | Enter a new world name | Rolling ground, caves, EXIT door on bedrock near the center | |
+| B2 | Look at your feet at the entrance and on slopes | Standing on the ground, not in or above it | |
+| B3 | Walk to both edges | No missing or wrong tiles, no rubber-banding | |
+| B4 | Step onto lava | Respawn at the entrance or checkpoint | |
+| B5 | Dig next to the door, then the block below it | Next to it works, below it is protected | |
+| B6 | Judge the landscape | Acceptable as the default for new worlds? | |
+
+## C. Storage and Kelp Supply (`KELP_QA_STORAGE`)
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| C1 | Open the store on first login | 100 test credits | |
+| C2 | Buy Rock | 85 credits, 5 Rock in the backpack, shown at once | |
+| C3 | Double-click a purchase quickly | One purchase | |
+| C4 | Buy the daily deal, reopen the store | The deal is gone until 00:00 WIB | |
+| C5 | Spend until a pack is too expensive, then try it | "Not enough test credits." Nothing changes | |
+| C6 | Fill the backpack with 200 Dirt, buy a bundle | "Not enough backpack space." Nothing changes | |
+| C7 | Dig a visible pattern, place blocks, leave and return | Pattern is still there | |
+| C8 | Restart Kelp with SIGINT, log in again | Pattern, bag, credits, `/receipts` and green own world are the same | |
+| C9 | Dig, then stop Kelp with SIGKILL within five seconds, remove the stale `control.sock`, restart | As C8, including the last block | |
+| C10 | Second account enters your world | Sees your edits. The world stays yours | |
+
+After C, audit the log. It must say `reconciled`:
+
+```sh
+cargo run --locked -- dev ledger-inspect --in "$KELP_QA_ROOT/ledger.wal"
+```
+
+## D. Login
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| D1 | Quit the client, start it again, use the remembered login | World menu without typing the password | |
+
+D1 needs the separate combined build with native resume. Its scripted test does not
+match the current QA client, so this path has no automated coverage.
+
+## E. Not in the running build
+
+These exist only as library code in `feature/toolkit-next`. There is nothing to
+check on a client until the listener uses them. Listed so that they are not
+forgotten:
+
+| # | Feature | What a client must confirm |
+|---|---|---|
+| E1 | Dungeons, sky islands, strata | Real item IDs for walls and layers, ledges climbable with the client's own jump height |
+| E2 | Items on the ground | Packets for drops and pickup, position within a tile |
+| E3 | Shops and auctions | Dialogs readable, prices shown before buying |
+| E4 | Chat channels | Prefixes and colors, private messages |
+| E5 | Health | Whether the client can show it at all |
+| E6 | Toggles, choices, multiple choices | Native dialog commands, see `native_issues` |
+
+## F. Build of `feature/toolkit-next` with all flags
+
+Not the running build. Needs a separate start with a copy of the data, see
+[flags](../reports/INTEGRATION_STATUS.md#flags). Everything here is UNVERIFIED on a
+stock client. The scripted client has confirmed what the server does, not what it
+looks like.
+
+| # | Do | Expect | Result |
+|---|---|---|---|
+| F1 | As a visitor dig and place in someone's world | A line says you may not. The block does not vanish or appear, also after re-entering | |
+| F2 | Owner: `/world role NAME builder`, then `/world remove NAME` | The other player can build, then cannot, without re-entering | |
+| F3 | `/help`, `/help world`, `/world info`, `/world log` | Panels readable, lines not cut off | |
+| F4 | Speak, `/all`, `/msg` | Lines readable and in the right place. Is a speech bubble missing? | |
+| F5 | Auction, offer and trade with two accounts | Bag and credits change at once for both, also for the one who did nothing | |
+| F6 | `/fill dirt` as operator | All blocks appear at once for everyone | |
+| F7 | New world with `KELP_QA_TERRAIN=features` | You arrive at the door. Islands and dungeons can be climbed | |
+| F8 | Fill the bag, then win an auction | The rest arrives after `/claim` | |
+
+## Checks without a stock client
+
+`tools/qa_client.py` runs a scripted client against explicit local addresses. See
+[LISTENER.md](../LISTENER.md#isolated-client). It does not replace A to D.

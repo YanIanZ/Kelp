@@ -77,7 +77,8 @@ def check_logout(root, client, port, password):
 
 
 @contextmanager
-def listener(binary, root, host, env=None):
+def listener(binary, root, host, env=None, crash=False):
+    """Stops with SIGINT, or with SIGKILL and no chance to save if `crash`."""
     with subprocess.Popen([binary, "loopback", root, host],
                           stdout=subprocess.PIPE, env=env) as process:
         try:
@@ -87,12 +88,15 @@ def listener(binary, root, host, env=None):
             yield str(status["port"])
         finally:
             if process.poll() is None:
-                process.send_signal(signal.SIGINT)
+                process.send_signal(signal.SIGKILL if crash else signal.SIGINT)
             try:
-                require(process.wait(timeout=6) == 0, "unclean server shutdown")
+                expected = -signal.SIGKILL if crash else 0
+                require(process.wait(timeout=6) == expected, "unclean server shutdown")
             except subprocess.TimeoutExpired:
                 process.kill()
                 raise
+    if crash:
+        (root / "control.sock").unlink()
     require(not (root / "control.sock").exists(), "stale socket")
 
 
@@ -169,10 +173,32 @@ def impaired_world(client, port, token, env):
             require(fragments >= 4 and held is None and duplicates, "faults not exercised")
 
 
+def audit(binary, root):
+    return subprocess.check_output(
+        [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
+
+
+def refuses_downgrade(old, root, host, env):
+    """An older server must neither open nor change a log in the newer format."""
+    log = root / "ledger.wal"
+    before = log.read_bytes()
+    result = subprocess.run([old, "loopback", root, host], env=env, timeout=15,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(result.returncode != 0, "older server opened the upgraded log")
+    # Any other startup failure would prove nothing about the format.
+    require(b"KvVersionFloor" in result.stderr or b"unknown variant" in result.stderr,
+            f"unexpected refusal: {result.stderr[-300:]!r}")
+    require(log.read_bytes() == before, "older server changed the upgraded log")
+    (root / "control.sock").unlink(missing_ok=True)
+
+
 def run(transport):
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
-    binary = Path(target) / "debug/kelp-server"
+    newest = Path(target) / "debug/kelp-server"
+    # Optionally let an older server write the data that this one takes over.
+    older = os.environ.get("KELP_QA_UPGRADE_FROM")
+    binary = Path(older).resolve() if older else newest
     host = transport / "enet_host"
     client = transport / "enet_client"
     password = secrets.token_urlsafe(24).encode()
@@ -203,16 +229,31 @@ def run(transport):
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(128 * 1024))
         env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="LocalTester")
-        with listener(binary, root, host, env) as port:
+        storage = os.environ.get("KELP_QA_STORAGE") == "toolkit"
+        local = "KELP_PG_SOCKET" not in os.environ
+        with listener(binary, root, host, env, crash=storage) as port:
             # Disconnect at the first menu, before requesting items or joining a world.
             ticket, refresh = control_v1(root, 3, password, b"LocalTester")
             subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
             token, _ = control_v1(root, 4, refresh)
             impaired_world(client, port, token, dict(env, KELP_QA_CREATE_WORLD="1"))
-        with listener(binary, root, host, env) as port:
+        if storage and local:
+            # The session's changes exist only in the journal at this point.
+            report = audit(binary, root)
+            require("reconciled" in report and "85 credits" in report, "ledger after SIGKILL")
+        with listener(newest, root, host, env) as port:
             token = request(root, 2, password)
             subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
+        if storage and local:
+            require("reconciled" in audit(newest, root), "final ledger")
+            if older:
+                refuses_downgrade(binary, root, host, env)
+                with listener(newest, root, host, env):
+                    pass
+                require("reconciled" in audit(newest, root), "ledger after refusal")
+                print("Upgrade from an older server passed, downgrade refused without changes.")
+            print("Purchases and dug block recovered after SIGKILL.")
     print("Store tabs, receipts, dialog preview, save and theme restore passed.")
     print("Store purchase, replay rejection, balance and grant after restart passed.")
     print("Wrench inspection, harvest, inventory restore, placement and checkpoint respawn passed.")

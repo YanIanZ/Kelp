@@ -11,6 +11,18 @@ fn storage_error() -> ComfortError {
     ComfortError::validation("inventory unavailable")
 }
 
+pub(super) fn tile_frame(x: u32, y: u32, cell: TileCell) -> [u8; TILE_SIZE] {
+    let mut update = [0u8; TILE_SIZE];
+    update[0] = 4;
+    update[4] = 5;
+    update[16] = 8;
+    update[48..52].copy_from_slice(&x.to_le_bytes());
+    update[52..56].copy_from_slice(&y.to_le_bytes());
+    update[60..62].copy_from_slice(&(cell.fg_raw as u16).to_le_bytes());
+    update[62..64].copy_from_slice(&cell.bg_raw.to_le_bytes());
+    update
+}
+
 pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
     let mut bag = Vec::new();
     for stack in inv.slots().iter().flatten() {
@@ -38,18 +50,30 @@ impl Connections {
             let (account, payload) = self.gate.receive(peer, 0, wire)?;
             if let Payload::Text(_, text) = &payload {
                 if self.native_spawned[i] && self.writers[i] == Some(account) {
-                    if let Some(reply) = self.dialogs[i]
-                        .handle(
-                            store,
-                            account,
-                            text,
-                            tick,
-                            u64::from(state.config.engine.tick_rate_hz.max(1)),
-                        )
-                        .await?
-                    {
+                    let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                    let editor = &mut self.dialogs[i];
+                    let reply = if self.toolkit_dialogs {
+                        let now = tick.saturating_mul(1000) / hz;
+                        editor
+                            .handle_toolkit(store, account, peer.session()?, text, now)
+                            .await?
+                    } else {
+                        editor.handle(store, account, text, tick, hz).await?
+                    };
+                    if let Some(reply) = reply {
                         return Ok(reply);
                     }
+                }
+                // Checkpoints are handled with movement, because they need its rules.
+                if let Some(line) = dialogs::command(text).filter(|l| {
+                    self.hub.features.any()
+                        && self.native_spawned[i]
+                        && self.writers[i] == Some(account)
+                        && !matches!(*l, "/checkpoint" | "/receipts")
+                }) {
+                    // Mutes outlive the process, so this is the time of day.
+                    let now = ledger::now_ms();
+                    return self.typed(store, state, i, account, line, now).await;
                 }
                 if self.native_spawned[i]
                     && self.writers[i] == Some(account)
@@ -61,7 +85,15 @@ impl Connections {
                         return Ok(self.dialogs[i].style.panel("Recent purchases", &body, 32));
                     }
                     return self.shops[i]
-                        .request(store, state, account, player, text, tick)
+                        .request(
+                            store,
+                            self.ledger.as_ref(),
+                            state,
+                            account,
+                            player,
+                            text,
+                            tick,
+                        )
                         .await;
                 }
             }
@@ -74,8 +106,26 @@ impl Connections {
                     if self.writers.contains(&Some(account)) {
                         return Ok(logon::failed_entry().into());
                     }
-                    (self.entering, self.shops[i].credits, self.shops[i].history) =
-                        store.bag(account).await.map_err(|_| storage_error())?;
+                    (self.entering, self.shops[i].credits, self.shops[i].history) = match &self
+                        .ledger
+                    {
+                        Some(ledger) => {
+                            let id = destination(text);
+                            if let Some(id) = id.filter(|id| self.directory.allowed(id, account)) {
+                                if self.hub.features.permissions
+                                    && self.is_full(ledger, state, &id, account).await
+                                {
+                                    self.hub.counts.refused_entries += 1;
+                                    return Ok(logon::failed_entry().into());
+                                }
+                                let owner = (!Directory::public(&id)).then_some(account);
+                                ledger.enter(state, &id, owner).await?;
+                                self.directory.entered(id, account);
+                            }
+                            ledger.bag(account).await?
+                        }
+                        None => store.bag(account).await.map_err(|_| storage_error())?,
+                    };
                     self.dialogs[i].style =
                         store.style(account).await.map_err(|_| storage_error())?;
                     let result = self.event(state, action, i, wire, tick);
@@ -99,18 +149,54 @@ impl Connections {
                             .max(1),
                     );
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
-                    return use_tool(store, state, account, id, header, &self.dialogs[i].style)
-                        .await;
+                    let result = use_tool(
+                        store,
+                        self.ledger.as_ref(),
+                        state,
+                        account,
+                        id,
+                        header,
+                        &self.dialogs[i].style,
+                    )
+                    .await;
+                    // Only the ledger refuses with this kind, before any change.
+                    return match result {
+                        Err(e) if e.kind() == ErrorKind::Forbidden => {
+                            self.hub.counts.denied_edits += 1;
+                            Ok(notice("You may not do this in this world."))
+                        }
+                        other => other,
+                    };
                 }
                 _ => {}
             }
         }
         self.event(state, action, i, wire, tick)
     }
+
+    /// Whether a world has its owner's limit of players, or bans this one. The
+    /// owner can always enter.
+    async fn is_full(
+        &self,
+        ledger: &ledger::Ledger,
+        state: &EngineState,
+        id: &WorldId,
+        account: AccountId,
+    ) -> bool {
+        let Some(land) = ledger.land(id).await else {
+            return false;
+        };
+        let inside = state.players.values().filter(|p| p.world_id == *id).count();
+        land.access.owner().is_some()
+            && land.access.owner() != Some(account)
+            && (inside >= usize::from(land.settings.max_players)
+                || land.access.level(account) == crate::permissions::Access::None)
+    }
 }
 
 async fn use_tool(
     store: &Store,
+    ledger: Option<&ledger::Ledger>,
     state: &mut EngineState,
     account: AccountId,
     id: PlayerId,
@@ -183,19 +269,21 @@ async fn use_tool(
         return Ok(notice("Protected tile."));
     }
     replacement.bg_raw = tile.bg_raw;
-    let mut update = [0u8; TILE_SIZE];
-    update[0] = 4;
-    update[4] = 5;
-    update[16] = 8;
-    update[48..52].copy_from_slice(&x.to_le_bytes());
-    update[52..56].copy_from_slice(&y.to_le_bytes());
-    update[60..62].copy_from_slice(&(replacement.fg_raw as u16).to_le_bytes());
-    update[62..64].copy_from_slice(&replacement.bg_raw.to_le_bytes());
+    let update = tile_frame(x, y, replacement);
     let reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
-    store
-        .save_bag(account, snapshot(&next)?, None)
-        .await
-        .map_err(|_| storage_error())?;
+    let mut bag = snapshot(&next)?;
+    match ledger {
+        Some(ledger) => {
+            bag.sort_unstable();
+            ledger
+                .edit(account, &actor.world_id, (x, y), replacement, &bag)
+                .await?;
+        }
+        None => store
+            .save_bag(account, bag, None)
+            .await
+            .map_err(|_| storage_error())?,
+    }
     state
         .worlds
         .get_mut(&actor.world_id)
@@ -251,6 +339,7 @@ mod tests {
         ] {
             let answer = use_tool(
                 &unavailable,
+                None,
                 state,
                 account,
                 id,
@@ -263,6 +352,7 @@ mod tests {
         for h in [request(18, x + 1, y), request(2, x + 1, y - 1)] {
             assert!(use_tool(
                 &unavailable,
+                None,
                 state,
                 account,
                 id,

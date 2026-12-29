@@ -14,6 +14,29 @@ python3 -B tools/listener_qa.py
 
 The test creates a temporary account store, starts the actual binary, registers a new account, tests name collisions and wrong passwords and exchanges a one-use ticket for a connection. An independent native client verifies that motion carries the server's player ID. It tests replay rejection, SIGINT cleanup, restart, invalidation of a pending ticket and login using the saved account. Two independent C clients also authenticate concurrently and verify separate server-issued player IDs and movement responses. Only synthetic credentials are used. No legacy database or asset is needed.
 
+## Isolated client
+
+`tools/qa_client.py` needs no DNS, `/etc/hosts` entry or trusted certificate. All
+addresses, the server name and the certificate come from one file, `client.json`,
+and only `127.0.0.1` is accepted.
+
+```sh
+cargo build --locked && bash tools/build_transport.sh "$LEGACY" "$TARGET/transport"
+python3 -B tools/qa_client.py up --nemo ../Nemo/target/debug/nemo --toolkit
+python3 -B tools/qa_client.py login PATH/client.json
+```
+
+`TARGET` is the Cargo target directory. `up` starts a private Kelp and Nemo on free
+ports with their own accounts and prints the path of `client.json`. State is deleted
+at the end unless `--root` names a directory. Add `--check` to log in once and stop.
+`probe` only reads discovery and is safe on any local server. `login` creates an
+account, so it refuses servers that `up` did not start.
+
+A stock client cannot use this file. It has the host names `www.growtopia1.com` and
+`www.growtopia2.com` built in, and no setting for another address is known, so it
+needs local name resolution as described in the
+[checklist](qa/MANUAL_CLIENT_CHECKLIST.md).
+
 ## Manual service
 
 Choose an unused short physical path in a private operator-controlled directory outside Git. Its parent must exist. Use the same path on restart and skip initialization.
@@ -194,3 +217,33 @@ Type `/dialogs` in a world. Enter a title (28 ASCII characters), message
 For example 102030FF is opaque navy and 00FFCCFF is mint. Preview before
 saving. Preview defaults resets the draft only. Type `/panel` to display
 the saved card. The Wrench inspector uses these same colors.
+
+## Toolkit paths
+
+All are off by default and can be combined. The listener names the active paths on
+stderr at startup.
+
+- `KELP_QA_DIALOGS=toolkit` runs `/dialogs` and `/panel` on `kelp_server::dialogs`.
+  The screens match the old editor. A rejected form keeps the entered text, a
+  failed or rate-limited save keeps the preview open.
+- `KELP_QA_TERRAIN=toolkit` builds worlds with `kelp_server::worlds::generation`.
+  The same name gives different terrain than the default generator. Saved
+  checkpoints that no longer fit fall back to the entrance.
+- `KELP_QA_STORAGE=toolkit` keeps credits, bags and worlds in one journal and saves
+  terrain and ownership across restarts. It requires the terrain switch. It has its
+  own store, `ledger.wal` or Comfort's tables in `kelp_qa`, and starts every account
+  with 100 credits. See [persistence](engineering/PERSISTENCE_STATUS.md).
+
+`tools/listener_qa.py` and `tools/postgres_qa.sh` accept the same variables. The
+[manual checklist](qa/MANUAL_CLIENT_CHECKLIST.md) covers what they cannot see.
+
+## Rights, chat and market
+
+Flags and their dependencies are listed in the
+[integration status](reports/INTEGRATION_STATUS.md#flags). Players type `/help`.
+Rebuild the transport tools first, because the helper changed.
+
+```sh
+python3 -B tools/world_qa.py "$TARGET/transport"
+python3 -B tools/nemo_contract_qa.py "$NEMO_BINARIES" "$TARGET/transport"
+```

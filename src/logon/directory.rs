@@ -1,7 +1,10 @@
 //! Runtime-only world listings. Comfort owns player membership and world instances.
 use super::{variant, Argument};
 use comfort::prelude::*;
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 const GREEN: u32 = 1185555199;
 const PURPLE: u32 = 3529161471;
@@ -12,6 +15,8 @@ const PER_ACCOUNT: usize = 4;
 #[derive(Default)]
 pub(crate) struct Directory {
     owners: BTreeMap<WorldId, AccountId>,
+    /// Worlds only their owner sees in the menu. Anyone can still enter by name.
+    unlisted: BTreeSet<WorldId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,6 +79,27 @@ impl Directory {
                 && self.owners.values().filter(|&&a| a == account).count() < PER_ACCOUNT)
     }
 
+    /// Shared worlds that nobody can own.
+    pub(crate) fn public(id: &WorldId) -> bool {
+        PUBLIC.contains(&id.as_str())
+    }
+
+    pub(crate) fn may_own_more(&self, account: AccountId) -> bool {
+        self.owners.values().filter(|&&a| a == account).count() < PER_ACCOUNT
+    }
+    pub(crate) fn set_owner(&mut self, id: &WorldId, account: AccountId) {
+        if !Self::public(id) {
+            self.owners.insert(id.clone(), account);
+        }
+    }
+    pub(crate) fn set_listed(&mut self, id: &WorldId, listed: bool) {
+        if listed {
+            self.unlisted.remove(id);
+        } else {
+            self.unlisted.insert(id.clone());
+        }
+    }
+
     pub(crate) fn entered(&mut self, id: WorldId, account: AccountId) {
         if !PUBLIC.contains(&id.as_str()) {
             self.owners.entry(id).or_insert(account);
@@ -91,6 +117,7 @@ impl Directory {
             .chain(
                 self.owners
                     .iter()
+                    .filter(|(id, owner)| **owner == account || !self.unlisted.contains(*id))
                     .map(|(id, &owner)| (id.as_str(), owner == account)),
             )
             .map(|(name, mine)| (name, mine, counts.get(name).copied().unwrap_or(0)))

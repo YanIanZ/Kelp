@@ -1,0 +1,513 @@
+"""Several players on a private loopback server: rights, chat and the market.
+
+Uses synthetic accounts in a temporary directory, or the disposable database that
+tools/postgres_qa.sh provides. Shows that the listener behaves as described. It
+does not show how a stock client displays any of it.
+"""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from listener_qa import listener, request, require
+
+ON = {"KELP_QA_TERRAIN": "toolkit", "KELP_QA_STORAGE": "toolkit",
+      "KELP_QA_PERMISSIONS": "toolkit", "KELP_QA_SOCIAL": "toolkit",
+      "KELP_QA_MARKET": "toolkit"}
+FIST, DIRT, ROCK = 18, 2, 10
+
+
+class Player:
+    """One connection. Every packet is built and read here, not in the server."""
+
+    def __init__(self, pipe, port, name, token):
+        self.name, self.bag, self.credits = name, {}, None
+        self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
+        self.map, self.closed, self.buffer = None, False, b""
+        self.process = subprocess.Popen([pipe, port], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, bufsize=0)
+        self.wait(lambda: self.hello, "hello")
+        self.send(b"\x02\0\0\0protocol|228\nltoken|" + token)
+
+    hello = False
+
+    def send(self, data):
+        self.process.stdin.write(data.hex().encode() + b"\n")
+
+    def text(self, body):
+        self.send(b"\x02\0\0\0" + body.encode())
+
+    def read(self, seconds):
+        if self.closed or not select.select([self.process.stdout], [], [], seconds)[0]:
+            return False
+        data = os.read(self.process.stdout.fileno(), 1 << 20)
+        self.closed |= not data
+        self.buffer += data
+        *lines, self.buffer = self.buffer.split(b"\n")
+        for line in lines:
+            if line == b"closed":
+                self.closed = True
+            else:
+                self.packet(bytes.fromhex(line.decode()))
+        return True
+
+    def packet(self, b):
+        if b[0] == 1:
+            self.hello = True
+        elif b[0] == 4 and b[4] == 1:
+            values, at = [], 61
+            for _ in range(b[60]):
+                kind, at = b[at + 1], at + 2
+                size = {1: 4, 3: 8, 4: 12, 5: 4, 9: 4, 10: 8}
+                if kind == 2:
+                    n = struct.unpack_from("<I", b, at)[0]
+                    values.append(b[at + 4:at + 4 + n].decode())
+                    at += 4 + n
+                else:
+                    values.append(b[at:at + size[kind]])
+                    at += size[kind]
+            name = values[0]
+            if name == "OnConsoleMessage":
+                self.lines.append(values[1])
+            elif name == "OnDialogRequest":
+                self.panels.append(values[1])
+            elif name == "OnFailedToEnterWorld":
+                self.failed += 1
+            elif name == "OnSetBux":
+                self.credits = struct.unpack("<q", values[1])[0]
+        elif b[0] == 4 and b[4] == 9:
+            count = struct.unpack_from("<H", b, 65)[0]
+            rows = [struct.unpack_from("<HB", b, 67 + 4 * i) for i in range(count)]
+            self.bag = {item: n for item, n in rows if item}
+        elif b[0] == 4 and b[4] == 5:
+            self.tiles.append((*struct.unpack_from("<II", b, 48), struct.unpack_from("<H", b, 60)[0]))
+        elif b[0] == 4 and b[4] == 4:
+            self.read_map(b[60:])
+
+    def read_map(self, b):
+        n = struct.unpack_from("<H", b, 6)[0]
+        at = 8 + n
+        width, height, count = struct.unpack_from("<III", b, at)
+        at += 17
+        self.map, self.width = [], width
+        for _ in range(count):
+            fg, _, extra = struct.unpack_from("<HHI", b, at)
+            at += 8
+            if extra:
+                at += 8
+            self.map.append(fg)
+        require(len(self.map) == width * height, "map size")
+
+    def wait(self, done, what, seconds=6):
+        deadline = time.monotonic() + seconds
+        while not done():
+            left = deadline - time.monotonic()
+            if left <= 0 or (self.closed and not done()):
+                raise RuntimeError(f"{self.name}: no {what}; last lines {self.lines[-3:]}")
+            self.read(min(left, 0.2))
+
+    def join(self, world, expect=True):
+        self.map, before, at = None, self.failed, len(self.lines)
+        self.text(f"action|join_request\nname|{world}")
+        self.wait(lambda: self.map or self.failed > before, f"answer to entering {world}")
+        require(bool(self.map) == expect, f"{self.name} entering {world}: {bool(self.map)}")
+        if expect:
+            self.hears("Welcome to", at)
+
+    def leave(self):
+        self.text("action|quit_to_exit")
+        time.sleep(0.15)
+
+    def type(self, line):
+        # The server allows bursts of five commands, then two per second.
+        time.sleep(0.25)
+        self.text(f"action|input\n|text|{line}")
+
+    def ask(self, line, answer, panel=False):
+        """Types a line and waits for an answer that matches."""
+        source = self.panels if panel else self.lines
+        self.drain()
+        at = len(source)
+        self.type(line)
+        self.wait(lambda: any(re.search(answer, s) for s in source[at:]), f"{answer!r} after {line!r}")
+        return next(s for s in source[at:] if re.search(answer, s))
+
+    def hears(self, pattern, at=0):
+        self.wait(lambda: any(re.search(pattern, s) for s in self.lines[at:]), f"line {pattern!r}")
+
+    def use(self, item, x, y, extra=None):
+        header = bytearray(60)
+        header[0], header[4] = 4, 3
+        header[24:28] = struct.pack("<I", item)
+        header[48:56] = struct.pack("<II", x, y)
+        for offset, value in (extra or {}).items():
+            header[offset:offset + 4] = struct.pack("<I", value)
+        # One edit per five simulation steps.
+        time.sleep(0.32)
+        self.send(bytes(header))
+
+    def drain(self):
+        while self.read(0.1):
+            pass
+
+    def edits(self, item, x, y, allowed, **kw):
+        """Uses an item on a tile. Only the new tile or a refusal counts as an answer."""
+        self.drain()
+        tiles, lines = len(self.tiles), len(self.lines)
+        self.use(item, x, y, **kw)
+        new = (x, y, 0 if item == FIST else item)
+        if allowed:
+            self.wait(lambda: new in self.tiles[tiles:], f"tile {new}")
+        else:
+            self.hears("You may not do this in this world", lines)
+            require(len(self.tiles) == tiles, "refused edit changed a tile")
+
+    def buy(self, pack):
+        pages = []
+        original = self.packet
+
+        def watch(b):
+            pages.append(b)
+            original(b)
+        self.packet = watch
+        self.text("action|store")
+        found = []
+
+        def offered():
+            found[:] = re.findall(rb"kelp_%s_[0-9a-f]{16}" % pack.encode(), b"".join(pages))
+            return found
+        self.wait(offered, "store page")
+        before = dict(self.bag)
+        self.text(f"action|buy\nitem|{found[0].decode()}")
+        self.wait(lambda: self.bag != before, "purchase")
+        self.packet = original
+
+    def quit(self):
+        self.process.stdin.close()
+        self.process.wait(timeout=5)
+
+
+def ground(player):
+    """A diggable block beside the entrance and the free tile above it."""
+    door = player.map.index(6)
+    x, y = door % player.width, door // player.width
+    for dx in (2, -2, 1, -1, 3):
+        below = player.map[(y + 1) * player.width + x + dx]
+        above = player.map[y * player.width + x + dx]
+        if below == DIRT and above == 0:
+            return x + dx, y + 1
+    raise RuntimeError("no ground")
+
+
+def rights(a, b, c):
+    a.join("HARBOR")
+    x, y = ground(a)
+    a.edits(FIST, x, y, True)
+    a.edits(DIRT, x, y, True)
+    b.join("HARBOR")
+    c.join("HARBOR")
+    b.edits(FIST, x, y, False)
+    # Claims inside the packet do not matter, only the connection does.
+    b.edits(FIST, x, y, False, extra={8: 1, 12: 0, 16: 0xFFFF_FFF0})
+    b.ask("/world role Bravo builder", "insufficient access")
+    b.ask("/world open", "insufficient access")
+    b.ask("/world transfer Bravo", "only the owner")
+    b.ask("/world accept", "nobody offers")
+    b.ask("/world log", "only managers")
+    a.ask("/world role Nobody builder", "no player with this name")
+    a.ask("/world role bravo builder", "Bravo is now builder")
+    b.hears("You are now builder in HARBOR")
+    b.edits(FIST, x, y, True)
+    b.edits(DIRT, x, y, True)
+    b.ask("/world role Charlie builder", "insufficient access")
+    a.ask("/world deny Bravo break", "break is denied to Bravo")
+    b.edits(FIST, x, y, False)
+    a.ask("/world role Bravo administrator", "administrator")
+    b.ask("/world role Charlie administrator", "equal or higher")
+    b.ask("/world role Charlie builder", "Charlie is now builder")
+    c.edits(FIST, x, y, True)
+    c.edits(DIRT, x, y, True)
+    b.ask("/world hide", "insufficient access")
+    # Taken away while both are inside. The next action already fails.
+    a.ask("/world remove Bravo", "taken off")
+    b.edits(FIST, x, y, False)
+    b.ask("/world role Charlie visitor", "insufficient access")
+    a.ask("/world remove Charlie", "taken off")
+    c.edits(FIST, x, y, False)
+    a.ask("/world open", "Everyone may build")
+    c.edits(FIST, x, y, True)
+    c.edits(DIRT, x, y, True)
+    # A listed visitor cannot leave the list to build in an open world.
+    a.ask("/world role Bravo visitor", "Bravo is now visitor")
+    b.edits(FIST, x, y, False)
+    b.ask("/world remove Bravo", "rights you do not have")
+    b.edits(FIST, x, y, False)
+    a.ask("/world remove Bravo", "taken off")
+    b.edits(FIST, x, y, True)
+    b.edits(DIRT, x, y, True)
+    a.ask("/world lock", "Only listed")
+    c.edits(FIST, x, y, False)
+    log = a.ask("/world log", "Alpha", panel=True)
+    require("Bravo became administrator" in log, log)
+    a.ask("/world limit 1", "saved")
+    c.leave()
+    c.join("HARBOR", expect=False)
+    a.ask("/world limit 40", "saved")
+    c.join("HARBOR")
+    a.ask("/world info", "belongs to Alpha", panel=True)
+    # The shared world stays open for everyone.
+    c.leave()
+    c.join("REEF")
+    p = ground(c)
+    c.edits(FIST, *p, True)
+    c.edits(DIRT, *p, True)
+    c.ask("/world info", "Nobody owns")
+    c.ask("/world open", "no rights|insufficient")
+    c.leave()
+    c.join("HARBOR")
+    return x, y
+
+
+def chat(a, b, c):
+    marks = [len(p.lines) for p in (a, b, c)]
+    # A field separator makes the packet ambiguous, so it is ignored. Other markup
+    # arrives as plain characters.
+    b.type("sneaky|add_button")
+    b.type("hello `4there <CR>")
+    for p, at in zip((a, b, c), marks):
+        p.hears(r"^Bravo: hello '4there \(CR\)$", at)
+        require(not any("sneaky" in s for s in p.lines), "ambiguous line was delivered")
+    c.ask("/ignore Bravo", "no longer read")
+    at = len(c.lines)
+    b.type("second line")
+    a.hears("Bravo: second line")
+    a.ask("/msg Charlie are you there", r"\[private\] Alpha: are you there")
+    c.hears(r"\[private\] Alpha: are you there", at)
+    require(not any("second line" in s for s in c.lines[at:]), "ignored player was heard")
+    require(not any("are you there" in s for s in b.lines), "private line leaked")
+    a.ask("/all good evening", r"\[all\] Alpha")
+    b.hears(r"\[all\] Alpha: good evening")
+    a.ask("/all again", "slow mode")
+    a.ask("/friend Bravo", "was asked")
+    b.ask("/friend Alpha", "your friend now")
+    a.ask("/friends", "Bravo", panel=True)
+    a.ask("/who", "Charlie", panel=True)
+    a.ask("/help", "/auction", panel=True)
+    a.ask("/nonsense", "unknown command")
+
+
+def operators(a, b, c):
+    b.ask("/report Charlie sells the same thing twice", "sent to the operators")
+    b.ask("/reports", "unknown command")
+    b.ask("/sanction mute Alpha 1h because", "unknown command")
+    b.ask("/fill dirt 1,1 2,2", "unknown command")
+    a.ask("/reports", "Bravo about Charlie: sells the same", panel=True)
+    a.ask("/sanction mute Charlie 1h repeated spam", "Charlie is restricted")
+    c.hears("restricted you for")
+    c.ask("/all let me speak", "you are muted")
+    # Leaving and entering again changes nothing.
+    c.leave()
+    c.join("HARBOR")
+    c.type("still here")
+    c.hears("you are muted")
+    a.ask("/sanction trade Bravo 1h unfair trade", "Bravo is restricted")
+    b.ask("/auction list", "may not trade")
+    a.ask("/pardon trade Bravo talked about it", "no longer restricted")
+    b.ask("/auction list", "Dirt|No auctions", panel=True)
+
+
+def bulk(a, b):
+    """Operators fill rectangles, but only from their bag and with rights."""
+    a.drain()
+    held, seen = a.bag.get(DIRT, 0), len(b.tiles)
+    a.ask("/fill dirt 2,1 3,1", "2 tiles changed")
+    b.wait(lambda: {(x, 1, DIRT) for x in (2, 3)} <= set(b.tiles[seen:]), "filled tiles")
+    a.wait(lambda: a.bag.get(DIRT, 0) == held - 2, "used blocks")
+    a.ask("/fill dirt 0,2 40,2", "insufficient|not enough|too many")
+    a.ask("/fill air 2,1 3,1", "2 tiles changed")
+    a.wait(lambda: a.bag.get(DIRT, 0) == held, "returned blocks")
+
+
+def market(a, b, c):
+    a.buy("dirt")
+    require(a.bag.get(DIRT, 0) >= 10, f"bought dirt {a.bag}")
+    start = a.bag[DIRT]
+    number = re.search(r"Auction (\d+) started", a.ask("/auction sell dirt 5 10 1h", "started")).group(1)
+    a.wait(lambda: a.bag.get(DIRT) == start - 5, "goods set aside")
+    a.ask(f"/auction bid {number} 10", "own auction")
+    b.ask(f"/auction bid {number} 9", "at least 10")
+    b.ask(f"/auction bid {number} 1000", "not enough money")
+    b.ask(f"/auction bid {number} 10", "You lead")
+    b.wait(lambda: b.credits == 90, "credits in escrow")
+    c.ask(f"/auction bid {number} 20", "You lead")
+    b.hears("You were outbid")
+    b.wait(lambda: b.credits == 100, "refund")
+    a.ask(f"/auction cancel {number}", "already bid")
+    b.ask(f"/auction cancel {number}", "not your auction")
+    b.ask("/auction list", f"{number}: 5 Dirt", panel=True)
+
+    offer = re.search(r"Offer (\d+) is listed", a.ask("/offer sell dirt 2 6 1", "listed")).group(1)
+    b.drain()
+    held = b.bag.get(DIRT, 0)
+    b.ask(f"/offer buy {offer} 7 1", "offer has changed")
+    b.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    b.wait(lambda: b.bag.get(DIRT, 0) == held + 2 and b.credits == 94, "bought goods")
+    a.hears("were sold")
+    a.ask(f"/offer close {offer}", "closed")
+
+    a.ask("/trade with Bravo", "invited")
+    b.hears("Alpha wants to trade")
+    b.ask("/trade with Alpha", "Trading with Alpha")
+    a.ask("/trade give 1 0 0", "accept 1")
+    b.ask("/trade give 0 0 4", "accept 2")
+    a.ask("/trade accept 1", "offer has changed")
+    a.ask("/trade accept 2", "Waiting")
+    b.drain()
+    held = b.bag.get(DIRT, 0)
+    b.ask("/trade accept 2", "Trade complete")
+    b.wait(lambda: b.credits == 90 and b.bag.get(DIRT, 0) == held + 1, "traded goods")
+    a.hears("Trade complete")
+    # Ends by itself while everyone is online.
+    short = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 3 10s", "started")).group(1)
+    a.drain()
+    held = a.bag[DIRT]
+    a.wait(lambda: any("Nobody bid" in s for s in a.lines), f"end of auction {short}", 16)
+    a.wait(lambda: a.bag.get(DIRT) == held + 1, "goods returned")
+    return number
+
+
+def run(transport, binary):
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    names = ["Alpha", "Bravo", "Charlie"]
+    local = "KELP_PG_SOCKET" not in os.environ
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(secrets.token_bytes(4096))
+        terrain = os.environ.get("KELP_QA_TERRAIN", "toolkit")
+        env = dict(os.environ, **{**ON, "KELP_QA_TERRAIN": terrain}, KELP_QA_ITEMS=str(catalog))
+        env.pop("KELP_QA_DIALOGS", None)
+
+        def connect(port, who):
+            return Player(pipe, port, who, request(root, 2, password, who.encode()))
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b, c = players = [connect(port, n) for n in names]
+            spot = rights(a, b, c)
+            print("Rights: roles, denials, revocation, limits, log and shared worlds passed.")
+            chat(a, b, c)
+            print("Chat: world, private, global, ignore, friends and help passed.")
+            auction = market(a, b, c)
+            print("Market: auctions, refunds, offers, trades and expiry passed.")
+            a.ask("/world role Bravo co-owner", "co-owner")
+            a.ask("/world hide", "saved")
+            balances = [p.credits for p in players]
+            for p in players:
+                p.quit()
+        # Killed without saving. Everything confirmed must still be there.
+        staff = dict(env, KELP_QA_OPERATORS="Alpha")
+        with listener(binary, root, host, staff, crash=True) as port:
+            a, b, c = players = [connect(port, n) for n in names]
+            for p in players:
+                p.join("HARBOR")
+            bulk(a, b)
+            operators(a, b, c)
+            print("Operators: reports, sanctions, pardons and bulk edits passed.")
+            b.edits(FIST, *spot, True)
+            b.edits(DIRT, *spot, True)
+            c.edits(FIST, *spot, False)
+            c.ask("/auction list", rf"{auction}: 5 Dirt.*you lead", panel=True)
+            c.ask("/friends", "Nobody yet", panel=True)
+            a.ask("/friends", "Bravo", panel=True)
+            at = len(c.lines)
+            b.type("after the restart")
+            a.hears("Bravo: after the restart")
+            c.read(0.3)
+            require(not any("after the restart" in s for s in c.lines[at:]), "ignore list was lost")
+            number = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 5 1h", "started")).group(1)
+            b.ask(f"/auction bid {number} 5", "You lead")
+            paid = b.credits
+            a.ask(f"/void-auction {number}", "everything was returned")
+            b.hears("An operator ended")
+            b.wait(lambda: b.credits != paid, "returned bid")
+            # Ownership changes only with the consent of the new owner.
+            a.ask("/world transfer Charlie", "a minute to accept")
+            c.edits(FIST, *spot, False)
+            c.ask("/world accept", "You own HARBOR now")
+            c.edits(FIST, *spot, True)
+            c.edits(DIRT, *spot, True)
+            a.edits(FIST, *spot, False)
+            a.ask("/world role Alpha builder", "insufficient access|higher")
+            for p in players:
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            a, c = connect(port, "Alpha"), connect(port, "Charlie")
+            a.join("HARBOR")
+            c.join("HARBOR")
+            a.edits(FIST, *spot, False)
+            c.ask("/world info", "belongs to Charlie", panel=True)
+            c.type("after the second restart")
+            c.hears("you are muted")
+            a.ask("/reports", "unknown command")
+            c.ask("/offer list", "Nothing", panel=True)
+            c.wait(lambda: True, "nothing")
+            a.quit()
+            c.quit()
+        if local:
+            report = subprocess.check_output(
+                [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
+            require("reconciled" in report and "Transfer" in report, report)
+            require(f"auction {auction}" in report, "running auction in the ledger")
+        # The same data without the new flags: worlds are open again as before, and
+        # typed lines are not interpreted.
+        plain = {k: v for k, v in env.items()
+                 if k not in ("KELP_QA_PERMISSIONS", "KELP_QA_SOCIAL", "KELP_QA_MARKET")}
+        with listener(binary, root, host, plain) as port:
+            a = connect(port, "Alpha")
+            a.join("HARBOR")
+            a.edits(FIST, *spot, True)
+            lines = len(a.lines)
+            a.type("/world info")
+            a.type("hello")
+            a.read(0.5)
+            require(len(a.lines) == lines and not a.panels, "commands without a flag")
+            a.quit()
+        older = os.environ.get("KELP_QA_OLDER")
+        if older and local:
+            # A build without permissions must not silently ignore them.
+            before = (root / "ledger.wal").read_bytes()
+            old = subprocess.run([older, "loopback", root, host], env=plain, timeout=10,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            require(old.returncode != 0 and b"invalid kelp-" in old.stderr, f"{old.stderr[-300:]}")
+            require((root / "ledger.wal").read_bytes() == before, "older build changed the ledger")
+            (root / "control.sock").unlink(missing_ok=True)
+            print("Older build refuses stored permissions without changing them.")
+        # Settings that cannot work together stop the start.
+        broken = {k: v for k, v in env.items() if k != "KELP_QA_STORAGE"}
+        refused = subprocess.run([binary, "loopback", root, host], env=broken, timeout=10,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        require(refused.returncode != 0 and b"require" in refused.stderr, "bad flags accepted")
+        unknown = subprocess.run([binary, "loopback", root, host], timeout=10,
+                                 env=dict(env, KELP_QA_OPERATORS="Nobody"),
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        require(unknown.returncode != 0, "operator without an account accepted")
+        print(f"Restarts: rights, log, auction, friends and balances {balances} kept.")
+        print("Flags: the same data works without them.")
+
+
+if __name__ == "__main__":
+    target = json.loads(subprocess.check_output(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
+    run(Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
+        Path(target) / "debug/kelp-server")

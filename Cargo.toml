@@ -10,8 +10,14 @@ publish = false
 
 [dependencies]
 tokio-postgres = { version = "0.7", optional = true }
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "418e75ed4737acd5c3f8c304ab103724640cbf5a", default-features = false, features = ["minimal"] }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "566315eca53d4bde613d9a80e61244609e2c4ca6", default-features = false, features = ["minimal"] }
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tokio = { version = "1", features = ["macros","rt-multi-thread","signal", "sync", "process", "net", "time", "io-util"] }
+
+[dev-dependencies]
+bytes = "1"
 
 # Exercise real password parameters within local IPC deadlines in debug QA.
 [profile.dev.package.argon2]
