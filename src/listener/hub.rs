@@ -4,6 +4,7 @@
 //!
 //! Replies use packets the listener already sent before: console lines, panels,
 //! the inventory and the credit balance.
+use super::records::{Document, Follow};
 use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
@@ -116,10 +117,8 @@ pub(super) struct Hub {
     pub counts: Counts,
     commands: Commands<Vec<Ask>>,
     chat: Chat,
-    relations: Relations,
-    version: Version,
-    moderation: Moderation,
-    moderation_version: Version,
+    relations: Document<Relations>,
+    moderation: Document<Moderation>,
     next_purge: u64,
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
@@ -601,10 +600,8 @@ impl Hub {
             counts: Counts::default(),
             commands,
             chat,
-            relations: Relations::default(),
-            version: Version::NEW,
-            moderation: Moderation::default(),
-            moderation_version: Version::NEW,
+            relations: Document::default(),
+            moderation: Document::default(),
             next_purge: 0,
             groups: Groups::default(),
             permissions,
@@ -615,8 +612,10 @@ impl Hub {
         })
     }
     pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
-        (self.relations, self.version) = ledger.relations().await?;
-        (self.moderation, self.moderation_version) = ledger.moderation().await?;
+        let (relations, version) = ledger.relations().await?;
+        self.relations = Document::new(relations, version);
+        let (moderation, version) = ledger.moderation().await?;
+        self.moderation = Document::new(moderation, version);
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
@@ -635,7 +634,7 @@ impl Hub {
     }
     /// Bans of a store that is otherwise not in use.
     pub fn keep_bans(&mut self, moderation: Moderation) {
-        self.moderation = moderation;
+        self.moderation = Document::new(moderation, Version::NEW);
     }
     pub fn push(&mut self, slots: u64, packet: Vec<u8>) {
         // Longer packets would stop the helper. All of ours are far shorter.
@@ -648,13 +647,23 @@ impl Hub {
         }
         self.queue.push_back((slots, packet));
     }
+    /// An answer that comes later than the reply to the request. May have any size.
+    pub fn answer(&mut self, slot: usize, packet: Arc<[u8]>) {
+        if packet.len() <= 512 {
+            return self.push(1 << slot, packet.to_vec());
+        }
+        self.queue.push_back((1 << slot, packet.to_vec()));
+    }
     /// Moves waiting pushes into the frames of the current event.
     pub fn drain(&mut self, frames: &mut observers::Frames) {
         while usize::from(frames.count) < MAX_FRAMES {
             let Some((slots, packet)) = self.queue.pop_front() else {
                 return;
             };
-            frames.push(slots, &packet);
+            match packet.len() > 512 {
+                true => frames.push_large(slots.trailing_zeros() as usize, &packet),
+                false => frames.push(slots, &packet),
+            }
         }
     }
     /// Pushes for a slot must not reach the next player using it.
@@ -697,33 +706,22 @@ impl Connections {
             return;
         }
         self.gate.revoke_account(account);
-        self.names.retain(|(id, _, _)| *id != account);
+        self.names.retain(|k| k.id != account);
         self.hub.transfers.remove(&account);
     }
     /// Deletes moderation records past their retention, at start and then hourly.
-    pub(super) async fn purge_step(&mut self, now: u64) {
+    pub(super) fn purge_step(&mut self, now: u64) {
         let hub = &mut self.hub;
-        let Some(ledger) = self.ledger.as_ref().filter(|_| now >= hub.next_purge) else {
-            return;
-        };
-        hub.next_purge = now.saturating_add(PURGE_EVERY_MS);
-        let mut next = hub.moderation.clone();
-        let count = next.purge(now, KEEP_REPORTS_MS, KEEP_SANCTIONS_MS);
-        if count == 0 {
+        if self.ledger.is_none() || now < hub.next_purge {
             return;
         }
-        match ledger.save_moderation(&next, hub.moderation_version).await {
-            Ok(version) => {
-                (hub.moderation, hub.moderation_version) = (next, version);
-                eprintln!("qa moderation purged={count}");
-            }
-            Err(_) => {
-                eprintln!("qa moderation purge failed");
-                // What is stored counts, whether or not this was part of it.
-                if hub.load(ledger).await.is_err() {
-                    eprintln!("qa moderation reload failed");
-                }
-            }
+        hub.next_purge = now.saturating_add(PURGE_EVERY_MS);
+        let mut next = hub.moderation.newest().clone();
+        // If this cannot be stored, the next round does it.
+        if next.purge(now, KEEP_REPORTS_MS, KEEP_SANCTIONS_MS) > 0
+            && hub.moderation.change(next, Follow::default()).is_err()
+        {
+            eprintln!("qa moderation purge failed");
         }
     }
     pub(super) fn tell(&mut self, account: AccountId, text: &str) {
@@ -1252,7 +1250,7 @@ impl Connections {
             }
         }
         // Changes are made on a copy and count once they are stored.
-        let mut next = self.hub.moderation.clone();
+        let mut next = self.hub.moderation.newest().clone();
         let mut target_of_ban = None;
         let mut notice = None;
         let reply = match intent {
@@ -1299,6 +1297,7 @@ impl Connections {
                     now,
                 )?;
                 let time = ms.map_or("good".into(), format::duration);
+                eprintln!("qa sanction target={} by={}", target.get(), account.get());
                 notice = Some((
                     target,
                     format!(
@@ -1314,34 +1313,56 @@ impl Connections {
             Ask::Pardon(kind, name, reason) => {
                 let (target, name) = self.account(store, &name).await?;
                 next.pardon(&self.hub.permissions, account, target, kind, &reason, now)?;
+                eprintln!("qa pardon target={} by={}", target.get(), account.get());
                 notice = Some((target, "An operator lifted a restriction.".into()));
                 format!("{name} is no longer restricted.")
             }
             _ => return say(""),
         };
-        if let Some(ledger) = &self.ledger {
-            let hub = &mut self.hub;
-            match ledger.save_moderation(&next, hub.moderation_version).await {
-                Ok(version) => hub.moderation_version = version,
-                Err(error) => {
-                    // What is stored counts, whether or not this was part of it.
-                    hub.load(ledger).await?;
-                    if let Some(target) = target_of_ban {
-                        self.enforce_ban(target, now);
-                    }
-                    return Err(error);
-                }
+        let then = Follow {
+            account: Some(account),
+            answer: reply,
+            notice,
+            ban: target_of_ban,
+            now,
+        };
+        self.hub.moderation.change(next, then)?;
+        say("")
+    }
+
+    /// Stores reports, sanctions and friendships beside the simulation, and tells
+    /// players about what is stored by now. On shutdown it waits for all of it.
+    pub(super) async fn save_records(&mut self, wait: bool) {
+        loop {
+            let (hub, ledger) = (&mut self.hub, self.ledger.as_ref());
+            let mut done = hub.moderation.step(ledger, wait).await;
+            done.extend(hub.relations.step(ledger, wait).await);
+            for (then, kept) in done {
+                self.follow(then, kept);
+            }
+            if !wait || self.hub.moderation.idle() && self.hub.relations.idle() {
+                return;
             }
         }
-        self.hub.moderation = next;
-        if let Some(target) = target_of_ban {
-            self.enforce_ban(target, now);
+    }
+    fn follow(&mut self, then: Follow, kept: bool) {
+        // What is stored counts, whatever became of this change.
+        if let Some(target) = then.ban {
+            self.enforce_ban(target, then.now);
         }
-        if let Some((target, text)) = notice {
-            eprintln!("qa sanction target={} by={}", target.get(), account.get());
-            self.tell(target, &text);
+        let Some(account) = then.account else {
+            let how = if kept { "done" } else { "failed" };
+            eprintln!("qa moderation purge {how}");
+            return;
+        };
+        if !kept {
+            self.tell(account, "That could not be saved. Try later.");
+            return;
         }
-        say(reply)
+        if let Some((other, text)) = then.notice {
+            self.tell(other, &text);
+        }
+        self.tell(account, &then.answer);
     }
 
     async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {
@@ -1453,7 +1474,7 @@ impl Connections {
             return say("");
         };
         let (other, name) = self.account(store, name).await?;
-        let mut next = self.hub.relations.clone();
+        let mut next = self.hub.relations.newest().clone();
         let mut notice = None;
         let reply = match intent {
             Ask::Ignore(_, true) => {
@@ -1484,25 +1505,18 @@ impl Connections {
                 format!("{name} is not your friend.")
             }
         };
-        if next != self.hub.relations {
-            if let Some(ledger) = &self.ledger {
-                match ledger.save_relations(&next, self.hub.version).await {
-                    Ok(version) => self.hub.version = version,
-                    Err(error) => {
-                        // The write may have happened. Continue from what is stored.
-                        self.hub.load(ledger).await?;
-                        if self.hub.relations != next {
-                            return Err(error);
-                        }
-                    }
-                }
-            }
-            self.hub.relations = next;
+        let then = Follow {
+            account: Some(account),
+            answer: reply,
+            notice: notice.map(|text| (other, text)),
+            ..Follow::default()
+        };
+        if next == *self.hub.relations.newest() && self.hub.relations.idle() {
+            self.follow(then, true);
+        } else {
+            self.hub.relations.change(next, then)?;
         }
-        if let Some(text) = notice {
-            self.tell(other, &text);
-        }
-        say(reply)
+        say("")
     }
 
     async fn deal(
@@ -1719,10 +1733,24 @@ mod tests {
         (slots, Store::Files(root), ids)
     }
     fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
-        slots.admit(Verified(id, "Player".into()), None, now)
+        slots.admit(Verified(id, "Player".into()), Default::default(), now)
     }
     fn ban(ms: Option<u64>) -> Ask {
         Ask::Sanction(BAN, "Player".into(), ms, "cheating".into())
+    }
+    impl Connections {
+        /// Makes a change and waits until it is stored.
+        async fn act(
+            &mut self,
+            store: &Store,
+            account: AccountId,
+            intent: Ask,
+            now: u64,
+        ) -> ComfortResult<()> {
+            self.moderate(store, account, intent, now).await?;
+            self.save_records(true).await;
+            Ok(())
+        }
     }
     fn unban() -> Ask {
         Ask::Pardon(BAN, "Player".into(), "appeal accepted".into())
@@ -1740,9 +1768,9 @@ mod tests {
         slots.event(state, 1, 0, &[], 0)?;
         slots.event(state, 3, 0, &wire, 0)?;
         assert_eq!(state.players.len(), 1);
-        assert!(slots.moderate(&store, player, ban(None), 1).await.is_err());
-        assert!(slots.moderate(&store, other, unban(), 1).await.is_err());
-        slots.moderate(&store, staff, ban(None), 1).await?;
+        assert!(slots.act(&store, player, ban(None), 1).await.is_err());
+        assert!(slots.act(&store, other, unban(), 1).await.is_err());
+        slots.act(&store, staff, ban(None), 1).await?;
         // The very next packet is refused and the timer closes the connection.
         assert!(slots.event(state, 3, 0, &[4; 61], 1).is_err());
         assert_eq!(slots.gate.expire(state).len(), 1);
@@ -1751,10 +1779,10 @@ mod tests {
         assert!(login(&mut slots, other, 2).is_some());
 
         // A second ban does not hide behind the first one when both are lifted.
-        slots.moderate(&store, staff, ban(Some(500)), 3).await?;
-        slots.moderate(&store, staff, unban(), 4).await?;
+        slots.act(&store, staff, ban(Some(500)), 3).await?;
+        slots.act(&store, staff, unban(), 4).await?;
         assert!(login(&mut slots, player, 5).is_some());
-        assert!(slots.moderate(&store, staff, unban(), 6).await.is_err());
+        assert!(slots.act(&store, staff, unban(), 6).await.is_err());
         Ok(())
     }
 
@@ -1818,16 +1846,166 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn answers_follow_the_account_and_come_once() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [owner, other, _]) = setup(&dir).await;
+        let options = ledger::Options {
+            enforce: true,
+            ..ledger::Options::default()
+        };
+        slots.ledger = Some(ledger::Ledger::unreliable(options).await?);
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("MINE")?;
+        let ledger = slots.ledger.as_ref().unwrap();
+        ledger.enter(state, &world, Some(owner)).await?;
+        let point = Checkpoint {
+            world: world.clone(),
+            x: 5,
+            floor: 6,
+        };
+        // Leaves before it is stored, and somebody else gets the slot. Then the same
+        // with a player who is back in another slot.
+        for back in [false, true] {
+            (slots.writers[0], slots.accounts[0]) = (Some(owner), Some(owner));
+            let change = Policy::Access(AccessChange::SetPublic {
+                level: if back { Access::Visit } else { Access::Build },
+            });
+            let then = Rights {
+                world: world.clone(),
+                listed: None,
+                owner: None,
+                tell: None,
+                answer: "done with that".into(),
+            };
+            slots.policy(owner, owner, change, then).await?;
+            slots.save_personal(&store, owner, personal::Personal::Point(point.clone()));
+            slots.forget(state, 0);
+            (slots.writers[0], slots.accounts[0]) = (Some(other), Some(other));
+            if back {
+                (slots.writers[2], slots.accounts[2]) = (Some(owner), Some(owner));
+            }
+            slots.ledger.as_ref().unwrap().work(0).await?;
+            while !slots.unconfirmed.is_empty() {
+                tokio::task::yield_now().await;
+                slots.confirm_edits(state).await;
+            }
+            slots.confirm_personal(0, true).await;
+            slots.confirm_edits(state).await;
+            slots.confirm_personal(0, true).await;
+            assert!(heard(&mut slots, 0).is_empty(), "for somebody else");
+            let told = heard(&mut slots, 2);
+            assert_eq!(told.matches("done with that").count(), usize::from(back));
+            assert_eq!(told.matches("Checkpoint saved").count(), usize::from(back));
+            assert_eq!(slots.points[2].is_some(), back);
+            assert!(slots.points[0].is_none());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_new_world_is_bounded_and_ends_with_the_connection() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, _, [a, b, c]) = setup(&dir).await;
+        slots.ledger = Some(ledger::Ledger::unreliable(ledger::Options::default()).await?);
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let id = WorldId::parse("NEW")?;
+        let fault = |slots: &Connections, n| slots.ledger.as_ref().unwrap().fault(n);
+        fault(&slots, 205);
+        for (slot, who) in [(0, a), (0, a), (1, b), (2, c)] {
+            let answer = slots
+                .await_world(state, slot, id.clone(), Some(who), b"join")
+                .await;
+            assert!(answer.is_empty());
+        }
+        assert_eq!(slots.arrivals.len(), 3, "one for each connection");
+        assert_eq!(
+            slots.directory.owner(&id),
+            Some(a),
+            "reserved for the first"
+        );
+        // One leaves. Whoever gets the slot must not receive the map.
+        slots.forget(state, 0);
+        slots.arrivals_step(state).await;
+        assert!(slots.next_arrival().await.is_none());
+        fault(&slots, 0);
+        let mut served = Vec::new();
+        while served.len() < 2 {
+            tokio::task::yield_now().await;
+            slots.arrivals_step(state).await;
+            served.extend(slots.next_arrival().await.map(|(slot, _)| slot));
+        }
+        assert_eq!(served, [1, 2]);
+        assert!(slots.next_arrival().await.is_none() && slots.hub.queue.is_empty());
+
+        // The store refuses. Everyone is told, and the name is free again.
+        let id = WorldId::parse("BAD")?;
+        fault(&slots, 201);
+        slots
+            .await_world(state, 1, id.clone(), Some(b), b"join")
+            .await;
+        while !slots.arrivals.is_empty() {
+            tokio::task::yield_now().await;
+            slots.arrivals_step(state).await;
+        }
+        assert!(heard(&mut slots, 1).contains("OnFailedToEnterWorld"));
+        assert_eq!(slots.directory.owner(&id), None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn records_count_once_stored_and_unknown_results_are_looked_up() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [staff, player, other]) = setup(&dir).await;
+        slots.ledger = Some(ledger::Ledger::unreliable(ledger::Options::default()).await?);
+        (slots.writers[0], slots.writers[1]) = (Some(staff), Some(player));
+        let fault = |slots: &Connections, n| slots.ledger.as_ref().unwrap().fault(n);
+        // Refused, and stored without an answer.
+        for (kind, kept) in [(101, false), (112, true)] {
+            fault(&slots, kind);
+            slots.moderate(&store, staff, ban(None), 1).await?;
+            assert!(!slots.hub.banned(player, 2), "not stored yet");
+            // Made on top of the ban, and shares its fate.
+            let report = Ask::Report("Other".into(), "rude in chat".into());
+            slots.moderate(&store, player, report, 1).await?;
+            slots.save_records(true).await;
+            fault(&slots, 0);
+            assert_eq!(slots.hub.banned(player, 2), kept);
+            let (told, asked) = (heard(&mut slots, 0), heard(&mut slots, 1));
+            assert_eq!(told.contains("is banned for good"), kept);
+            assert_eq!(told.contains("could not be saved"), !kept);
+            assert_eq!(asked.contains("was sent"), kept);
+            let ledger = slots.ledger.as_ref().unwrap();
+            let stored = ledger.moderation().await?.0;
+            assert_eq!(stored.active(player, BAN, 2).is_some(), kept);
+        }
+        // The store is gone, and what was known before still counts.
+        fault(&slots, 103);
+        slots.moderate(&store, staff, unban(), 3).await?;
+        slots.save_records(true).await;
+        assert!(slots.hub.banned(player, 4));
+        assert!(slots.moderate(&store, staff, unban(), 5).await.is_err());
+        // It comes back and is read again.
+        fault(&slots, 0);
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        slots.save_records(false).await;
+        slots.save_records(true).await;
+        slots.act(&store, staff, unban(), 6).await?;
+        assert!(!slots.hub.banned(player, 7));
+        assert!(!slots.hub.banned(other, 7));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn old_records_are_deleted_from_the_store() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [staff, player, _]) = setup(&dir).await;
         let report = Ask::Report("Staff".into(), "rude in chat".into());
-        slots.moderate(&store, player, report, 1).await?;
-        slots
-            .moderate(&store, staff, Ask::CloseReport(1), 2)
-            .await?;
-        slots.moderate(&store, staff, ban(Some(100)), 3).await?;
-        slots.moderate(&store, staff, ban(None), 4).await?;
+        slots.act(&store, player, report, 1).await?;
+        slots.act(&store, staff, Ask::CloseReport(1), 2).await?;
+        slots.act(&store, staff, ban(Some(100)), 3).await?;
+        slots.act(&store, staff, ban(None), 4).await?;
         let mut left = Vec::new();
         for now in [
             2 + KEEP_REPORTS_MS - 1,
@@ -1836,7 +2014,8 @@ mod tests {
             2 + KEEP_REPORTS_MS + PURGE_EVERY_MS,
             103 + KEEP_SANCTIONS_MS,
         ] {
-            slots.purge_step(now).await;
+            slots.purge_step(now);
+            slots.save_records(true).await;
             let ledger = slots.ledger.as_ref().unwrap();
             let mut stored = ledger.moderation().await?.0;
             left.push(stored.purge(u64::MAX, 0, 0));
@@ -1845,7 +2024,7 @@ mod tests {
         assert_eq!(left, [2, 2, 1, 0]);
         assert!(slots.hub.banned(player, u64::MAX));
         // Changes are still accepted after a purge.
-        slots.moderate(&store, staff, unban(), 5).await?;
+        slots.act(&store, staff, unban(), 5).await?;
         Ok(())
     }
 
@@ -1856,7 +2035,7 @@ mod tests {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
         wire.extend(login(&mut slots, player, 0).unwrap().expose_bytes());
-        slots.moderate(&store, staff, ban(Some(100)), 1).await?;
+        slots.act(&store, staff, ban(Some(100)), 1).await?;
         slots.event(engine.state_mut(), 1, 0, &[], 0)?;
         assert!(slots.event(engine.state_mut(), 3, 0, &wire, 0).is_err());
         Ok(())
@@ -1866,7 +2045,7 @@ mod tests {
     async fn bans_survive_restarts_and_end_on_time() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [staff, player, _]) = setup(&dir).await;
-        slots.moderate(&store, staff, ban(Some(100)), 1).await?;
+        slots.act(&store, staff, ban(Some(100)), 1).await?;
         drop(slots);
         // Without the storage flag the stored bans are still read.
         let kept = Moderation::clone(&{
@@ -1884,7 +2063,7 @@ mod tests {
         assert!(login(&mut slots, player, 101).is_some());
         // Operators cannot ban each other or themselves.
         let own = Ask::Sanction(BAN, "Staff".into(), None, "cheating".into());
-        assert!(slots.moderate(&store, staff, own, 102).await.is_err());
+        assert!(slots.act(&store, staff, own, 102).await.is_err());
         Ok(())
     }
 }

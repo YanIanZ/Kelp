@@ -96,6 +96,10 @@ impl Directory {
             self.owners.insert(id.clone(), account);
         }
     }
+    /// The world was not created after all.
+    pub(crate) fn release(&mut self, id: &WorldId) {
+        self.owners.remove(id);
+    }
     pub(crate) fn set_listed(&mut self, id: &WorldId, listed: bool) {
         if listed {
             self.unlisted.remove(id);

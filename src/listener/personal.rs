@@ -1,0 +1,91 @@
+//! Checkpoints and dialog styles. Each is a small record of one account, written
+//! beside the simulation. It counts, and the player is told, once it is stored.
+use super::*;
+use crate::logon::console;
+
+pub(super) enum Personal {
+    Point(Checkpoint),
+    Style(Box<dialogs::Unsaved>),
+}
+impl Personal {
+    fn is_point(&self) -> bool {
+        matches!(self, Self::Point(_))
+    }
+}
+
+pub(super) struct Saving {
+    account: AccountId,
+    what: Personal,
+    task: tokio::task::JoinHandle<bool>,
+}
+
+impl Connections {
+    pub(super) fn saves_point(&self, account: AccountId) -> bool {
+        self.saving
+            .iter()
+            .any(|s| s.account == account && s.what.is_point())
+    }
+
+    /// Begins to store a record. An account has at most one of each kind on the way,
+    /// so an older write cannot overtake a newer one.
+    pub(super) fn save_personal(&mut self, store: &Store, account: AccountId, what: Personal) {
+        let same = |s: &Saving| s.account == account && s.what.is_point() == what.is_point();
+        if self.saving.iter().any(same) {
+            return self.saved_personal(account, what, false, 0);
+        }
+        let task = match &what {
+            Personal::Point(point) => store.save_checkpoint(account, point),
+            Personal::Style(unsaved) => store.save_style(account, unsaved.style.0.join("|")),
+        };
+        self.saving.push(Saving {
+            account,
+            what,
+            task,
+        });
+    }
+
+    /// Notes what is stored by now. On shutdown it waits for all of it.
+    pub(super) async fn confirm_personal(&mut self, now: u64, wait: bool) {
+        for mut saving in std::mem::take(&mut self.saving) {
+            if !wait && !saving.task.is_finished() {
+                self.saving.push(saving);
+                continue;
+            }
+            let stored = (&mut saving.task).await.unwrap_or(false);
+            self.saved_personal(saving.account, saving.what, stored, now);
+        }
+    }
+
+    fn saved_personal(&mut self, account: AccountId, what: Personal, stored: bool, now: u64) {
+        // The next login reads the store, but a ticket may already be waiting.
+        if stored {
+            for known in self.names.iter_mut().filter(|k| k.id == account) {
+                match &what {
+                    Personal::Point(point) => known.point = Some(point.clone()),
+                    Personal::Style(unsaved) => known.style = unsaved.style.clone(),
+                }
+            }
+        }
+        // Players without a world have a slot as well, but none of an earlier
+        // connection counts, because slots are cleared when it ends.
+        let Some(i) = self.accounts.iter().position(|a| *a == Some(account)) else {
+            return;
+        };
+        let reply: Arc<[u8]> = match what {
+            Personal::Point(point) if stored => {
+                self.points[i] = Some(point);
+                console("Checkpoint saved.").into()
+            }
+            Personal::Point(_) => console("Could not save checkpoint.").into(),
+            Personal::Style(unsaved) => {
+                if stored {
+                    self.styles[i] = unsaved.style.clone();
+                }
+                self.dialogs[i].saved(*unsaved, stored, now)
+            }
+        };
+        if self.writers[i] == Some(account) {
+            self.hub.answer(i, reply);
+        }
+    }
+}

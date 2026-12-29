@@ -299,7 +299,10 @@ impl Shop {
                 cost: o.cost.into(),
                 day: daily,
             };
-            let (purchase, ticket) = ledger.purchase_later(account, order).await?;
+            let (purchase, ticket) = match ledger.purchase_later(account, order).await {
+                Err(e) if e.kind() == ErrorKind::RateLimited => return Ok(result(e.message())),
+                other => other?,
+            };
             match purchase {
                 ledger::Purchase::Done {
                     credits,

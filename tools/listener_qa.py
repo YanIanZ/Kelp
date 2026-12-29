@@ -247,7 +247,12 @@ def run(transport):
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
         if storage and local:
             require("reconciled" in audit(newest, root), "final ledger")
-            if older:
+            if older and os.environ.get("KELP_QA_DOWNGRADE") == "opens":
+                with listener(binary, root, host, env):
+                    pass
+                require("reconciled" in audit(newest, root), "ledger after downgrade")
+                print("Upgrade and downgrade after a clean stop passed.")
+            elif older:
                 refuses_downgrade(binary, root, host, env)
                 with listener(newest, root, host, env):
                     pass

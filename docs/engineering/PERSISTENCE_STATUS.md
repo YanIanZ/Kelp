@@ -19,9 +19,22 @@ order is always validate, store, publish.
    and items checked, and everything folded. A mismatch stops the start.
 5. SIGINT folds everything. SIGKILL loses nothing that was confirmed.
 
-If a write fails without a clear answer, the store is read again to find out
-whether the change was kept. If that is impossible, further changes are refused
-until a restart.
+### Changes before they are stored
+
+Changes apply in memory, are written together by another thread, and players hear of
+them afterwards. Writing begins after 10 ms or with the next step.
+
+- Later changes build on earlier ones. They are in the same or a later entry, so a
+  failed entry takes them along. A right that was not stored cannot leave a block behind.
+- Auctions and trades wait until everything before them is stored.
+- Bans, pardons, reports and friendships count once stored. Rights count at once.
+- After an error the store is read again. Finding nothing proves nothing, because a
+  write that ran out of time may still arrive. Kelp then writes an empty entry with the
+  same number. If that works, the lost entry can never arrive and is taken back. If not,
+  the entry is there and is kept.
+- If neither can be found out, nothing is taken back, players are told that the result
+  is unknown, and all changes are refused until a restart.
+- At most 256 changes wait. Further ones are refused with "Storage is busy".
 
 Files: `ledger.wal` in the account directory. PostgreSQL: Comfort's own tables in
 `kelp_qa`, created on first use. Old records are never read or changed, so moving to
@@ -48,10 +61,8 @@ this store needed no reset and no migration. Every account starts with 100 credi
   after the next save, at most five seconds later.
 - The economy is one snapshot for all accounts, and every receipt is kept. Measure
   and archive before large populations.
-- Edits, upkeep, purchases, changes of rights and `/fill` are written beside the
-  simulation, and entering a stored world does not wait. The first visit to a new
-  world, the market, reports, sanctions, friends, checkpoints and dialog styles still
-  wait. See the [measurements](../reports/REVIEW_0_1.md#writing-beside-the-simulation).
+- Auctions, offers, trades and looking up account names wait within a step, see the
+  [audit](../reports/FOUNDATION_AUDIT.md).
 - One journal entry can hold several receipts. Builds before this one refuse to start
   on such an entry. A clean shutdown folds the journal and leaves none.
 - `ledger.wal` is compacted above 16 MiB while running.
@@ -60,3 +71,30 @@ this store needed no reset and no migration. Every account starts with 100 credi
 - `Repository::archive_receipts` keeps receipts that stored auctions rely on. The
   listener never archives, because purchase lists and daily deals read old receipts.
 - `ledger-inspect` reads files only, not PostgreSQL.
+
+## Versions and rollback
+
+Every document names its kind and version. The journal is still version 1. An entry with
+several receipts has the additional field `later`. Builds up to 277a91b do not know it.
+Raising the version instead would have made every entry unreadable for them, also after
+a clean stop.
+
+| Case | Result |
+|---|---|
+| Older ledger, also after a crash, newer build | Opens |
+| Newer ledger after a clean stop, 277a91b | Opens, the journal is folded and empty |
+| Newer ledger after a crash, 277a91b | Refuses to start with `unknown field later`. The file is unchanged |
+| The same ledger, newer build | Recovers everything |
+| Copy of the file from after the crash | Restores the same state |
+
+Checked with `tools/journal_compat.py` against a real build of 277a91b, with the file
+log. PostgreSQL uses the same entries, but this was not run there. Ledgers from before
+Comfort 1.6 and worlds with roles have older limits, see the
+[integration status](../reports/INTEGRATION_STATUS.md#migration).
+
+To go back to an older build:
+
+1. Stop with SIGINT and wait for the end. After a crash, start and stop the newer build
+   once.
+2. Copy `ledger.wal`, or run `pg_dump`. Do not copy the file while Kelp runs.
+3. Start the older build. If it refuses, nothing was changed. Continue with the newer.

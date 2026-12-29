@@ -1,10 +1,11 @@
 //! Explicit opt-in. An unavailable configured database never falls back to files.
 use super::*;
+use tokio::task::JoinHandle;
 
 pub(super) enum Store {
     Files(std::path::PathBuf),
     #[cfg(feature = "postgres")]
-    Postgres(tokio_postgres::Client),
+    Postgres(Arc<tokio_postgres::Client>),
 }
 
 impl Store {
@@ -40,7 +41,7 @@ impl Store {
                 client.query_one("SELECT version FROM kelp.migration WHERE version=6", &[]),
             )
             .await??;
-            Ok(Self::Postgres(client))
+            Ok(Self::Postgres(Arc::new(client)))
         }
     }
 
@@ -215,23 +216,33 @@ impl Store {
         }))
     }
 
-    pub(super) async fn save_checkpoint(&self, id: AccountId, point: &Checkpoint) -> Result<()> {
+    /// Begins to store a checkpoint. The task tells whether it was.
+    pub(super) fn save_checkpoint(&self, id: AccountId, point: &Checkpoint) -> JoinHandle<bool> {
         match self {
             Self::Files(root) => {
                 let root = root.clone();
                 let body = format!("{}:{}:{}", point.world.as_str(), point.x, point.floor);
-                tokio::task::spawn_blocking(move || accounts::write_checkpoint(&root, id, &body))
-                    .await??;
+                tokio::task::spawn_blocking(move || {
+                    accounts::write_checkpoint(&root, id, &body).is_ok()
+                })
             }
             #[cfg(feature = "postgres")]
             Self::Postgres(db) => {
-                let id = i64::try_from(id.get())?;
-                db.execute("INSERT INTO kelp.checkpoint(player_id,world,tile_x,floor_y) VALUES($1,$2,$3,$4)
-                    ON CONFLICT(player_id) DO UPDATE SET world=EXCLUDED.world,tile_x=EXCLUDED.tile_x,floor_y=EXCLUDED.floor_y",
-                    &[&id,&point.world.as_str(),&i32::try_from(point.x)?,&i32::try_from(point.floor)?]).await?;
+                let (db, point) = (db.clone(), point.clone());
+                tokio::spawn(async move {
+                    let (Ok(id), Ok(x), Ok(floor)) = (
+                        i64::try_from(id.get()),
+                        i32::try_from(point.x),
+                        i32::try_from(point.floor),
+                    ) else {
+                        return false;
+                    };
+                    db.execute("INSERT INTO kelp.checkpoint(player_id,world,tile_x,floor_y) VALUES($1,$2,$3,$4)
+                        ON CONFLICT(player_id) DO UPDATE SET world=EXCLUDED.world,tile_x=EXCLUDED.tile_x,floor_y=EXCLUDED.floor_y",
+                        &[&id,&point.world.as_str(),&x,&floor]).await.is_ok()
+                })
             }
         }
-        Ok(())
     }
 }
 
@@ -394,30 +405,27 @@ impl Store {
             .and_then(dialogs::Style::decode)
             .unwrap_or_default())
     }
-    pub(super) async fn save_style(&self, id: AccountId, body: String) -> Result<()> {
+    /// Begins to store a style. The task tells whether it was.
+    pub(super) fn save_style(&self, id: AccountId, body: String) -> JoinHandle<bool> {
         match self {
             Self::Files(root) => {
                 let root = root.clone();
                 tokio::task::spawn_blocking(move || {
-                    accounts::replace_private(&root, id, "dialogs", body.as_bytes())
+                    accounts::replace_private(&root, id, "dialogs", body.as_bytes()).is_ok()
                 })
-                .await??;
             }
             #[cfg(feature = "postgres")]
             Self::Postgres(db) => {
-                if db
-                    .execute(
-                        "UPDATE kelp.player SET dialog_style=$2 WHERE id=$1",
-                        &[&i64::try_from(id.get())?, &body],
-                    )
-                    .await?
-                    != 1
-                {
-                    return Err("missing player".into());
-                }
+                let db = db.clone();
+                tokio::spawn(async move {
+                    let Ok(id) = i64::try_from(id.get()) else {
+                        return false;
+                    };
+                    let sql = "UPDATE kelp.player SET dialog_style=$2 WHERE id=$1";
+                    matches!(db.execute(sql, &[&id, &body]).await, Ok(1))
+                })
             }
         }
-        Ok(())
     }
 }
 

@@ -57,13 +57,60 @@ static void reset_motion(unsigned slot) {
         motion_started[i] &= ~(UINT64_C(1) << slot);
 }
 
+// A packet of any size for one client that asked earlier, such as the map of a world
+// that had to be created first. The server clears its slot when a client leaves, so
+// this cannot reach a later client. If it left just now, the packet is discarded.
+static ENetPeer *deliver_late(ENetHost *host, const unsigned char *mask) {
+    unsigned slot = PEER_LIMIT;
+    for (unsigned i = 0; i < PEER_LIMIT; i++) {
+        if (!(mask[i/8] & (1u << (i%8)))) continue;
+        if (slot != PEER_LIMIT) return NULL;
+        slot = i;
+    }
+    unsigned char size[4];
+    if (slot == PEER_LIMIT || fread(size, 1, sizeof size, stdin) != sizeof size) return NULL;
+    uint32_t length = (uint32_t)size[0] | (uint32_t)size[1] << 8 |
+                      (uint32_t)size[2] << 16 | (uint32_t)size[3] << 24;
+    if (length < 60 || length > RESPONSE_LIMIT) return NULL;
+    ENetPacket *packet = enet_packet_create(NULL, length, ENET_PACKET_FLAG_RELIABLE);
+    if (!packet) return NULL;
+    if (fread(packet->data, 1, length, stdin) != length) {
+        enet_packet_destroy(packet);
+        return NULL;
+    }
+    ENetPeer *peer = &host->peers[slot];
+    if (peer->state != ENET_PEER_STATE_CONNECTED) {
+        enet_packet_destroy(packet);
+        return peer;
+    }
+    int failed;
+    host->maximumPacketSize = RESPONSE_LIMIT;
+    if (packet->data[0] == 'K') {
+        reset_motion(slot);
+        failed = send_ordered_packets(peer, packet);
+        enet_packet_destroy(packet);
+    } else {
+        failed = packet->data[0] != 4 || enet_peer_send(peer, 0, packet);
+        if (failed) enet_packet_destroy(packet);
+    }
+    host->maximumPacketSize = PACKET_LIMIT;
+    if (failed) enet_peer_disconnect(peer, 0);
+    return peer;
+}
+
 // Direct replies precede observer frames, so a joining client sees its map first.
+// The count is one byte, which bounds the work of one reply.
 static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *source) {
-    if (count > 2 * PEER_LIMIT) return -1;
     for (unsigned n = 0; n < count; n++) {
         unsigned char header[10], body[512];
         if (fread(header, 1, sizeof header, stdin) != sizeof header) return -1;
         unsigned length = header[8] | (unsigned)header[9] << 8;
+        if (length == 0xffff) {
+            const ENetPeer *target = deliver_late(host, header);
+            if (!target) return -1;
+            source = target;
+            continue;
+        }
         if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
             body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5 && body[4] != 9)) return -1;
         for (unsigned i = 0; i < PEER_LIMIT; i++) {

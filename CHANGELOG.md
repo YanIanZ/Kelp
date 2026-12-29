@@ -138,3 +138,10 @@ Purchases, changes of rights, `/fill` and entering a stored world no longer hold
 simulation, with `KELP_QA_STORAGE`. Players hear of a change once it is stored. Journal
 entries can now hold several receipts, which older builds refuse to read until a clean
 shutdown has folded the journal.
+
+Creating worlds, reports, sanctions, friends, checkpoints and dialog styles no longer hold
+up the simulation. Changes are written after 10 ms instead of with the next step, which
+halves the time until players see them. A write that times out can no longer arrive after
+it was taken back, and a storage failure no longer stops the simulation. When too much is
+pending, changes are refused with a message. The network helper has a new kind of reply
+and must be rebuilt with the server. Added `tools/journal_compat.py`.

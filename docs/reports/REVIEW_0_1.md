@@ -29,6 +29,9 @@ open and belongs to 0.9.1.
 | 11 | Medium | Every game session ended 15 minutes after login, even during play | Extended while connected, as the owner decided. Logout, bans and new logins still end it | `connected_players_stay_until_revoked` |
 | 12 | Low | Closed reports and ended sanctions were never deleted | Kept for 90 and 365 days, as the owner decided. Checked at start and hourly, with `KELP_QA_STORAGE` | `old_records_are_deleted_from_the_store` |
 | 13 | Low | Purchases, changes of rights, `/fill` and entering a stored world waited for the disk within a step | They join the batch of edits. The player is told once it is stored, and all of it is taken back if it is not | `nothing_waits_for_a_stuck_disk_and_all_of_it_counts_or_none`, `answers_and_their_effects_wait_for_the_store` |
+| 14 | High | A write that timed out could arrive after Kelp had looked for it, not found it and taken the change back | An empty entry with the same number settles it | `a_write_that_arrives_late_is_kept_or_can_never_arrive` |
+| 15 | Medium | After a storage error the simulation read the whole store again, and waited when 256 changes were pending | Both beside the simulation, further changes are refused | `a_stuck_disk_fills_a_bounded_queue_and_refuses_the_rest`, `storage_stall` |
+| 16 | Low | New worlds, reports, sanctions, friends, checkpoints and dialog styles waited for the disk within a step | Written by other threads. Who enters a new world gets the map once it is stored | `waiting_for_a_new_world_is_bounded_and_ends_with_the_connection`, `records_count_once_stored_and_unknown_results_are_looked_up` |
 
 Bans are separate from world bans, which are entries in the list of one world. They
 use the time of day and survive restarts, SIGKILL and a start without
@@ -41,7 +44,7 @@ failed login, since the control protocol has no reason codes.
 | Severity | Finding | Planned |
 |---|---|---|
 | Low | Browser refresh tokens still end 15 minutes after login. A browser logout after that no longer reaches a session that is still playing. Disconnecting or a new login does | 0.4.0, with Nemo |
-| Low | The first visit to a new world, the market, reports, sanctions, friends, checkpoints and dialog styles still wait for the disk within a step | 0.8.0 |
+| Low | Auctions, offers, trades and account names still wait within a step, see the [audit](FOUNDATION_AUDIT.md) | 0.9.0, the market is frozen |
 | Unknown | `tools/listener_qa.py` failed once at the Store page while PostgreSQL QA was compiling. It then passed 45 times, also under load. The cause is not proven, finding 10 is a candidate | Watch |
 
 No defect was found in `permissions::access`, the account files, the packet decoder,
@@ -118,9 +121,35 @@ Requests other than edits, one builder active, file log, two runs each of 30 req
 | Change of rights | 2.9 / 4.0 and 3.2 / 5.2 | 0.01 / 0.02 and 0.01 / 0.13 |
 | Entering a stored world | 3.3 / 6.0 and 3.0 / 5.7 | 0.15 / 0.48 and 0.16 / 0.57 |
 
-The answer follows once the change is stored. Writing begins with the next step, so by
-calculation up to 50 ms pass before the write itself. Repeat with
+These runs are the baseline before changes were written early, see the next table.
+Repeat with
 `cargo test --release --lib storage_requests -- --ignored --nocapture`.
+
+#### Mixed load and confirmation
+
+64 players build six times a second, and in every step one more buys, changes rights or
+enters. Two runs of 200 steps and about 3,950 changes each. Milliseconds, ranges of both.
+
+| Store | Writing begins | Step blocked, p50 / p99 / highest | Until confirmed, p50 / p95 / p99 / highest | Commits/s | Processor | Memory |
+|---|---|--:|--:|--:|--:|--:|
+| File | Next step, as before | 0.6 / 1.6 / 2.8 | 47 / 70 / 72 / 73 | 17 | 3.4% | 12 MiB |
+| File | After 10 ms, **now** | 0.7 / 1.8 / 2.1 | 23 / 35 / 36 / 36 | 43 | 5.7% | 12 MiB |
+| File | At once | 0.7 / 2.5 / 4.5 | 12 / 24 / 26 / 29 | 52 | 5.9% | 12 MiB |
+| PostgreSQL | Next step, as before | 0.6 / 1.2 / 2.6 | 46 / 69 / 70 / 77 | 17 | 5.6% | 14 MiB |
+| PostgreSQL | After 10 ms, **now** | 0.6 / 1.7 / 2.2 | 22 / 34 / 35 / 39 | 44 | 8.8% | 14 MiB |
+| PostgreSQL | At once | 0.6 / 1.5 / 4.3 | 12 / 23 / 24 / 35 | 53 | 9.9% | 15 MiB |
+
+Values are the higher of both runs. Processor is the share of one core, for PostgreSQL
+without the database itself. Most of the time until confirmation was the wait for the
+next step: p50 35 ms before, 11 ms now. Batches had up to 23 changes before and 11 now,
+and up to 29 and 17 were unconfirmed. No step took longer than 50 ms.
+
+When the disk stops for two seconds with 32 players building, the slowest step takes
+0.3 to 1.3 ms. 256 changes wait, 144 of 1,000 are refused, and 15 ms after the disk is
+back everything is stored (file log, three runs).
+
+Repeat with `storage_mixed` and `storage_stall` as above, and for PostgreSQL with
+`KELP_LOAD_TEST=storage_mixed tools/postgres_load.sh`.
 
 ### PostgreSQL
 

@@ -690,7 +690,11 @@ mod tests {
         for kind in [1u8, 2, 101, 102] {
             // The write that fails, counted within one step.
             for skip in 0..5u8 {
-                let store = Faulty(WalStorage::in_memory(), AtomicU8::new(0));
+                let store = Faulty(
+                    WalStorage::in_memory(),
+                    AtomicU8::new(0),
+                    Default::default(),
+                );
                 let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
                 supply(&ledger).await;
                 let [a, b, c] = [1, 2, 3].map(who);
@@ -753,7 +757,11 @@ mod tests {
         let mut stopped = 0;
         for (skip, class) in (0..4u8).flat_map(|n| [(n, 0u8), (n, 100)]) {
             for step in 0..3 {
-                let store = Faulty(WalStorage::in_memory(), AtomicU8::new(0));
+                let store = Faulty(
+                    WalStorage::in_memory(),
+                    AtomicU8::new(0),
+                    Default::default(),
+                );
                 let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
                 supply(&ledger).await;
                 let [a, b, c] = [1, 2, 3].map(who);

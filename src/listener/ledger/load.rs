@@ -165,6 +165,189 @@ async fn storage_load() -> ComfortResult<()> {
     Ok(())
 }
 
+/// Resident memory in MiB and processor seconds of this process.
+fn usage() -> (f64, f64) {
+    let pid = std::process::id().to_string();
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=,time=", "-p", &pid])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    let mut parts = text.split_whitespace();
+    let rss: f64 = parts.next().unwrap().parse().unwrap();
+    let time = parts.next().unwrap().replace('-', ":");
+    let seconds = time
+        .split(':')
+        .fold(0.0, |sum, part| sum * 60.0 + part.parse::<f64>().unwrap());
+    (rss / 1024.0, seconds)
+}
+
+/// Mixed work of 64 players the way the listener does it: each builds six times a
+/// second, and in every step somebody buys, changes rights or enters.
+/// `KELP_LOAD_STEPS` is the length of a run, 200 by default.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measurement"]
+async fn storage_mixed() -> ComfortResult<()> {
+    use crate::permissions::{Access, AccessChange};
+    use crate::worlds::Policy;
+    let steps = std::env::var("KELP_LOAD_STEPS").map_or(200, |n| n.parse().unwrap());
+    let root = std::env::var_os("KELP_LOAD_DIR").map_or_else(std::env::temp_dir, Into::into);
+    let dir = root.join(format!(
+        "kelp-mixed-{}",
+        crate::accounts::random_id()?.get()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let never = Duration::from_secs(9);
+    for (run, collect) in [
+        never,
+        COLLECT,
+        Duration::ZERO,
+        never,
+        COLLECT,
+        Duration::ZERO,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (mut ledger, mut players) = prepare(durable(&dir, run as u32 + 1).await?, 64).await?;
+        ledger.collect = collect;
+        let mine = WorldId::parse("MINE")?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        ledger.options.enforce = true;
+        ledger
+            .enter(engine.state_mut(), &mine, Some(who(1)))
+            .await?;
+        ledger.bag(who(100)).await?;
+        assert!(ledger.store_edits().await.is_empty());
+        let (mut blocked, mut waited, mut told) = (Vec::new(), Vec::new(), Vec::new());
+        let mut made: Vec<(u64, Instant, bool)> = Vec::new();
+        let (mut depth, mut pending) = (0, 0);
+        let (mut due, mut next) = (0f64, 0usize);
+        let (_, cpu) = usage();
+        let (begin, first) = (Instant::now(), ledger.state.lock().await.economy.revision());
+        for tick in 0..steps {
+            let t = Instant::now();
+            ledger.work(tick * 50).await?;
+            let mut busy = t.elapsed();
+            // Requests come in at any time within a step.
+            for part in 0..5u64 {
+                let t = Instant::now();
+                due += 64.0 * 6.0 / 100.0;
+                let mut tickets = Vec::new();
+                while due >= 1.0 {
+                    let n = next % players.len();
+                    players[n].step(&ledger).await?;
+                    tickets.push(ledger.state.lock().await.ticket);
+                    next += 1;
+                    due -= 1.0;
+                }
+                if part == tick % 5 {
+                    let request = match tick % 3 {
+                        0 => {
+                            let order = order(1_000 + tick, 0, 1, 1);
+                            ledger.purchase_later(who(100 + tick), order).await?.1
+                        }
+                        1 => {
+                            let level = [Access::Build, Access::Visit][tick as usize % 2];
+                            let target = who(2);
+                            let change = Policy::Access(AccessChange::SetLevel { target, level });
+                            Some(ledger.manage_later(who(1), &mine, change).await?.1)
+                        }
+                        _ => {
+                            let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+                            ledger.enter(engine.state_mut(), &mine, None).await?;
+                            None
+                        }
+                    };
+                    tickets.extend(request);
+                }
+                made.extend(tickets.into_iter().map(|n| (n, Instant::now(), false)));
+                ledger.hurry(tick * 50).await?;
+                let (decided, lost) = ledger.progress().await;
+                assert!(lost.is_empty());
+                {
+                    let state = ledger.state.lock().await;
+                    depth = depth.max(state.batched);
+                    for m in made.iter_mut().filter(|m| !m.2 && m.0 < state.ticket) {
+                        m.2 = true;
+                        waited.push(m.1.elapsed());
+                    }
+                }
+                pending = pending.max(made.len());
+                made.retain(|(ticket, at, _)| {
+                    let stored = *ticket < decided;
+                    told.extend(stored.then(|| at.elapsed()));
+                    !stored
+                });
+                busy += t.elapsed();
+                // The listener looks every 10 ms at the latest.
+                tokio::time::sleep(Duration::from_millis(10).saturating_sub(t.elapsed())).await;
+            }
+            blocked.push(busy);
+        }
+        let took = begin.elapsed().as_secs_f64();
+        let commits = ledger.state.lock().await.economy.revision() - first;
+        let (rss, after) = usage();
+        println!("collects {collect:?}, run {run}");
+        let late = blocked.iter().filter(|t| **t > STEP).count();
+        row("  step blocked", blocked);
+        row("  waiting to be written", waited);
+        row("  until confirmed", told);
+        println!(
+            "  {:.0} commits/s, {:.1}% of one core, {rss:.0} MiB, batch up to {depth}, pending up to {pending}, {late} steps over 50 ms",
+            commits as f64 / took,
+            (after - cpu) / took * 100.0
+        );
+        assert!(ledger.store_edits().await.is_empty());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+    Ok(())
+}
+
+/// The disk stops for two seconds while 32 players build.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measurement"]
+async fn storage_stall() -> ComfortResult<()> {
+    let dir = super::tests::Dir::new();
+    for run in 0..3 {
+        let log = WalStorage::open_wal(dir.0.join(format!("{run}.wal")))?;
+        let store = super::tests::Faulty(log, Default::default(), Default::default());
+        let (ledger, mut players) = prepare(Backend::Faulty(Box::new(store)), 32).await?;
+        let (mut steps, mut refused, mut depth) = (Vec::new(), 0, 0);
+        let (mut resumed, mut recovered) = (None, None);
+        for tick in 0..100u64 {
+            let t = Instant::now();
+            match tick {
+                20 => ledger.fault(5),
+                60 => {
+                    ledger.fault(0);
+                    resumed = Some((Instant::now(), ledger.state.lock().await.ticket));
+                }
+                _ => {}
+            }
+            for n in 0..10 {
+                let n = (tick as usize * 10 + n) % players.len();
+                refused += usize::from(players[n].step(&ledger).await.is_err());
+            }
+            ledger.work(tick * 50).await?;
+            depth = depth.max(ledger.state.lock().await.batched);
+            steps.push(t.elapsed());
+            while t.elapsed() < STEP {
+                let (decided, lost) = ledger.progress().await;
+                assert!(lost.is_empty());
+                if let (Some((at, ticket)), None) = (resumed, recovered) {
+                    recovered = (decided > ticket).then(|| at.elapsed());
+                }
+                ledger.hurry(tick * 50).await?;
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        row("step during a stall of 2 s", steps);
+        println!("  batch up to {depth}, {refused} refused, caught up after {recovered:?}");
+    }
+    Ok(())
+}
+
 /// What a purchase, a change of rights and entering a stored world cost the step they
 /// happen in, while others build.
 #[tokio::test]

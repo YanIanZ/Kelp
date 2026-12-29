@@ -94,11 +94,19 @@ impl Style {
     }
 }
 
+/// A style on its way to the store, with the toolkit's form if that was used.
+pub(super) struct Unsaved {
+    pub style: Style,
+    pub form: Option<studio::Form>,
+}
+
 #[derive(Default)]
 pub(super) struct Editor {
     pub style: Style,
     pending: Option<(String, u64, Style, bool)>,
     next_save: u64,
+    /// Accepted, but not handed to the store yet.
+    pub(super) unsaved: Option<Unsaved>,
     pub(super) studio: studio::Studio,
 }
 
@@ -137,14 +145,20 @@ impl Editor {
         Ok(reply)
     }
 
-    pub async fn handle(
-        &mut self,
-        store: &Store,
-        account: AccountId,
-        text: &str,
-        tick: u64,
-        hz: u64,
-    ) -> ComfortResult<Option<Arc<[u8]>>> {
+    /// The answer to a style that was handed to the store.
+    pub fn saved(&mut self, unsaved: Unsaved, stored: bool, now: u64) -> Arc<[u8]> {
+        if stored {
+            self.style = unsaved.style;
+        }
+        match unsaved.form {
+            // The form is gone if the player has left the world in between.
+            Some(form) => self.studio.saved(&form, stored, now).unwrap_or_default(),
+            None if stored => logon::console("Style saved. Type /panel to view it.").into(),
+            None => logon::console("Style could not be saved.").into(),
+        }
+    }
+
+    pub fn handle(&mut self, text: &str, tick: u64, hz: u64) -> ComfortResult<Option<Arc<[u8]>>> {
         let until = tick.saturating_add(120 * hz);
         match field(text, "action") {
             Some("input") => match field(text, "text") {
@@ -200,12 +214,11 @@ impl Editor {
                     ));
                 }
                 self.next_save = tick.saturating_add(3 * hz);
-                if store.save_style(account, draft.0.join("|")).await.is_ok() {
-                    self.style = draft;
-                    logon::console("Style saved. Type /panel to view it.").into()
-                } else {
-                    logon::console("Style could not be saved.").into()
-                }
+                self.unsaved = Some(Unsaved {
+                    style: draft,
+                    form: None,
+                });
+                Arc::from([])
             }
             _ => Arc::from([]),
         };

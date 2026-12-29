@@ -38,6 +38,26 @@ impl Frames {
     }
 }
 
+impl Frames {
+    /// A packet of any size for a single client, such as a map that was asked for
+    /// earlier. Later frames of the same reply about movement belong to that client.
+    pub(super) fn push_large(&mut self, slot: usize, packet: &[u8]) {
+        if packet.is_empty() {
+            return;
+        }
+        self.count += 1;
+        self.bytes.extend_from_slice(&(1u64 << slot).to_le_bytes());
+        self.bytes.extend_from_slice(&u16::MAX.to_le_bytes());
+        self.bytes
+            .extend_from_slice(&(packet.len() as u32).to_le_bytes());
+        self.bytes.extend_from_slice(packet);
+    }
+    pub(super) fn append(&mut self, other: Self) {
+        self.count += other.count;
+        self.bytes.extend(other.bytes);
+    }
+}
+
 impl View {
     pub(super) fn update(
         &mut self,

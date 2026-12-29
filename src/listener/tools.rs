@@ -89,12 +89,17 @@ impl Connections {
                     let editor = &mut self.dialogs[i];
                     let reply = if self.toolkit_dialogs {
                         let now = tick.saturating_mul(1000) / hz;
-                        editor
-                            .handle_toolkit(store, account, peer.session()?, text, now)
-                            .await?
+                        editor.handle_toolkit(peer.session()?, text, now)?
                     } else {
-                        editor.handle(store, account, text, tick, hz).await?
+                        editor.handle(text, tick, hz)?
                     };
+                    if let Some(unsaved) = editor.unsaved.take() {
+                        self.save_personal(
+                            store,
+                            account,
+                            personal::Personal::Style(Box::new(unsaved)),
+                        );
+                    }
                     if let Some(reply) = reply {
                         return Ok(reply);
                     }
@@ -154,15 +159,20 @@ impl Connections {
                                     return Ok(logon::failed_entry().into());
                                 }
                                 let owner = (!Directory::public(&id)).then_some(account);
+                                if !ledger.knows(&id).await {
+                                    return Ok(self.await_world(state, i, id, owner, wire).await);
+                                }
                                 ledger.enter(state, &id, owner).await?;
                                 self.directory.entered(id, account);
                             }
-                            ledger.bag(account).await?
+                            match ledger.bag(account).await {
+                                Ok(found) => found,
+                                Err(_) => return Ok(logon::failed_entry().into()),
+                            }
                         }
                         None => store.bag(account).await.map_err(|_| storage_error())?,
                     };
-                    self.dialogs[i].style =
-                        store.style(account).await.map_err(|_| storage_error())?;
+                    self.dialogs[i].style = self.styles[i].clone();
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
                     if result.is_ok() && self.native_spawned[i] {
@@ -196,6 +206,7 @@ impl Connections {
                     .await;
                     // Only the ledger refuses with this kind, before any change.
                     return match result {
+                        Err(e) if e.kind() == ErrorKind::RateLimited => Ok(notice(e.message())),
                         Err(e) if e.kind() == ErrorKind::Forbidden => {
                             self.hub.counts.denied_edits += 1;
                             Ok(notice("You may not do this in this world."))
@@ -221,6 +232,7 @@ impl Connections {
             return;
         };
         let (decided, lost) = ledger.progress().await;
+        let uncertain = !lost.is_empty() && ledger.is_uncertain().await;
         let (edits, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unconfirmed)
             .into_iter()
             .partition(|e| e.ticket < decided);
@@ -313,11 +325,19 @@ impl Connections {
                 Change::Answer(text) => self.tell(account, &text),
             }
         }
+        if failed.is_empty() {
+            return;
+        }
+        // Without an answer from the store, claiming a failure would be a guess.
+        let text = match uncertain {
+            true => "The server cannot tell whether this was saved. Please come back later.",
+            false => "That could not be saved. Try later.",
+        };
         for account in failed {
             if self.refresh(state, account).await.is_err() {
                 eprintln!("qa inventory refresh failed");
             }
-            self.tell(account, "That could not be saved. Try later.");
+            self.tell(account, text);
         }
     }
 

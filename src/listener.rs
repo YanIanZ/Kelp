@@ -1,10 +1,13 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
+mod arrivals;
 mod dialogs;
 mod generated;
 mod hub;
 pub(crate) mod ledger;
 mod observers;
+mod personal;
 mod player;
+mod records;
 mod shop;
 mod tools;
 use player::Checkpoint;
@@ -43,6 +46,8 @@ const DEADLINE: Duration = Duration::from_secs(4);
 /// Clients of the control socket whose request is being read at the same time.
 const READERS: usize = 16;
 const READ_DEADLINE: Duration = Duration::from_secs(2);
+/// Leaves room in one reply for a large packet and everyone's avatars.
+const MAX_BEFORE_ARRIVAL: u8 = 64;
 const PAUSE: Duration = Duration::from_millis(100);
 
 pub(crate) struct Verified(AccountId, String);
@@ -51,12 +56,16 @@ impl Verified {
         self.0
     }
 }
+/// What an account keeps outside of worlds, read with its login.
+type Kept = (Option<Checkpoint>, dialogs::Style);
+struct Known {
+    id: AccountId,
+    name: String,
+    point: Option<Checkpoint>,
+    style: dialogs::Style,
+}
 enum Control {
-    Login(
-        Verified,
-        Option<Checkpoint>,
-        oneshot::Sender<Option<SecretValue>>,
-    ),
+    Login(Verified, Box<Kept>, oneshot::Sender<Option<SecretValue>>),
     Logout(AccountId, oneshot::Sender<()>),
 }
 
@@ -73,8 +82,9 @@ async fn game_ticket(
     verified: Verified,
 ) -> Result<SecretValue> {
     let (send, recv) = oneshot::channel();
-    let point = store.checkpoint(verified.id()).await?;
-    tx.send(Control::Login(verified, point, send))
+    let id = verified.id();
+    let kept = (store.checkpoint(id).await?, store.style(id).await?);
+    tx.send(Control::Login(verified, Box::new(kept), send))
         .await
         .map_err(|_| "listener stopped")?;
     Ok(recv.await?.ok_or("login rejected")?)
@@ -244,10 +254,16 @@ struct Connections {
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
     native_spawned: [bool; LIMIT],
-    names: VecDeque<(AccountId, String, Option<Checkpoint>)>,
+    names: VecDeque<Known>,
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
+    /// Checkpoints and dialog styles on their way to the store.
+    saving: Vec<personal::Saving>,
+    arrivals: Vec<arrivals::Arrival>,
+    /// Who has logged in, in a world or not.
+    accounts: [Option<AccountId>; LIMIT],
+    styles: [dialogs::Style; LIMIT],
     entering: store::Bag,
     dialogs: [dialogs::Editor; LIMIT],
     toolkit_dialogs: bool,
@@ -267,12 +283,7 @@ struct Connections {
 impl Connections {
     /// The only place that issues game tickets, for passwords and remembered
     /// logins alike. Banned accounts get none.
-    fn admit(
-        &mut self,
-        verified: Verified,
-        point: Option<Checkpoint>,
-        now: u64,
-    ) -> Option<SecretValue> {
+    fn admit(&mut self, verified: Verified, kept: Kept, now: u64) -> Option<SecretValue> {
         let id = verified.id();
         if self.hub.banned(id, now) {
             eprintln!("qa login refused account={} reason=ban", id.get());
@@ -280,11 +291,16 @@ impl Connections {
         }
         let name = verified.1.clone();
         let ticket = self.gate.local_ticket(verified).ok()?;
-        self.names.retain(|(key, _, _)| *key != id);
+        self.names.retain(|k| k.id != id);
         if self.names.len() == LIMIT {
             self.names.pop_front();
         }
-        self.names.push_back((id, name, point));
+        self.names.push_back(Known {
+            id,
+            name,
+            point: kept.0,
+            style: kept.1,
+        });
         Some(ticket)
     }
 
@@ -297,6 +313,9 @@ impl Connections {
         self.respawn_after[i] = 0;
         self.save_after[i] = 0;
         self.points[i] = None;
+        self.accounts[i] = None;
+        self.styles[i] = dialogs::Style::default();
+        self.arrivals.retain(|a| a.slot() != i);
         self.catalog_sent[i] = false;
         self.native_spawned[i] = false;
         self.hub.disconnect(i, self.writers[i].take());
@@ -532,7 +551,7 @@ impl Connections {
                                     matches!(l, "|text|/checkpoint" | "text|/checkpoint")
                                 }) =>
                             {
-                                if tick < self.save_after[i] {
+                                if tick < self.save_after[i] || self.saves_point(account) {
                                     return Ok(crate::logon::console(
                                         "Wait before saving another checkpoint.",
                                     )
@@ -596,17 +615,19 @@ impl Connections {
             };
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
-                let (name, point) = self
+                let (name, point, style) = self
                     .names
                     .iter()
-                    .find(|(id, _, _)| *id == account)
-                    .map(|(_, name, point)| (name.clone(), point.clone()))
+                    .find(|k| k.id == account)
+                    .map(|k| (k.name.clone(), k.point.clone(), k.style.clone()))
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 if let Some(port) = self.redirect_port.filter(|_| !redirected) {
                     let pair = self.gate.redirect(peer)?;
                     return Ok(crate::logon::handoff(port, pair, &name).into());
                 }
                 self.points[i] = point;
+                self.styles[i] = style;
+                self.accounts[i] = Some(account);
                 self.native_names[i] = Some(name);
                 return self.native_menu(state, i, Some(response));
             }
@@ -675,13 +696,13 @@ async fn pump(
         match rx.try_recv() {
             Ok(Control::Logout(id, reply)) => {
                 connections.gate.revoke_account(id);
-                connections.names.retain(|(key, _, _)| *key != id);
+                connections.names.retain(|k| k.id != id);
                 changed = true;
                 logged_out = Some(reply);
             }
-            Ok(Control::Login(verified, point, reply)) if !reply.is_closed() => {
+            Ok(Control::Login(verified, kept, reply)) if !reply.is_closed() => {
                 changed = true;
-                let _ = reply.send(connections.admit(verified, point, ledger::now_ms()));
+                let _ = reply.send(connections.admit(verified, *kept, ledger::now_ms()));
             }
             _ => {}
         }
@@ -711,11 +732,19 @@ async fn pump(
                 }
             }
             connections.market_step(engine.state_mut()).await;
-            connections.purge_step(ledger::now_ms()).await;
+            connections.purge_step(ledger::now_ms());
             tick = due;
         }
-        // Between steps as well, so that edits are shown as soon as they are stored.
+        // Between steps as well, so that changes are written and shown soon.
+        if let Some(ledger) = &connections.ledger {
+            if ledger.hurry(now).await.is_err() {
+                eprintln!("qa autosave failed");
+            }
+        }
         connections.confirm_edits(engine.state_mut()).await;
+        connections.save_records(false).await;
+        connections.confirm_personal(tick * step, false).await;
+        connections.arrivals_step(engine.state()).await;
         let awaiting_login = action == 3 && !connections.active[i];
         let native_stage =
             if action == 3 && connections.active[i] && connections.native_logon.is_some() {
@@ -740,7 +769,7 @@ async fn pump(
             } else {
                 None
             };
-        let mut result = match connections.screen(engine.shield(), action, i, now) {
+        let result = match connections.screen(engine.shield(), action, i, now) {
             Ok(()) => {
                 connections
                     .dispatch(store, engine.state_mut(), action, i, &data[..n], tick)
@@ -749,12 +778,7 @@ async fn pump(
             Err(err) => Err(err),
         };
         if let Some((account, point)) = connections.pending.take() {
-            result = if store.save_checkpoint(account, &point).await.is_ok() {
-                connections.points[i] = Some(point);
-                Ok(crate::logon::console("Checkpoint saved.").into())
-            } else {
-                Ok(crate::logon::console("Could not save checkpoint.").into())
-            };
+            connections.save_personal(store, account, personal::Personal::Point(point));
         }
         if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
             trace_budget -= 1;
@@ -797,6 +821,25 @@ async fn pump(
         } else {
             observers::Frames::default()
         };
+        // A world that is stored by now, for a client that asked earlier.
+        if frames.count <= MAX_BEFORE_ARRIVAL && response.is_empty() {
+            if let Some((slot, wire)) = connections.next_arrival().await {
+                let state = engine.state_mut();
+                match connections
+                    .dispatch(store, state, 3, slot, &wire, tick)
+                    .await
+                {
+                    Ok(map) => {
+                        frames.push_large(slot, &map);
+                        frames.append(view.update(connections, engine.state(), slot, &map));
+                    }
+                    Err(_) => {
+                        connections.forget(state, slot);
+                        closed |= 1u64 << slot;
+                    }
+                }
+            }
+        }
         connections.hub.drain(&mut frames);
         let mut reply = [0u8; 12];
         reply[..8].copy_from_slice(&closed.to_le_bytes());
@@ -895,6 +938,10 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
+        saving: Vec::new(),
+        arrivals: Vec::new(),
+        accounts: [None; LIMIT],
+        styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
         toolkit_dialogs: std::env::var("KELP_QA_DIALOGS").as_deref() == Ok("toolkit"),
@@ -1011,6 +1058,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
         }
+        connections.confirm_personal(0, true).await;
+        connections.save_records(true).await;
         if let Some(ledger) = &connections.ledger {
             ledger.close().await?;
         }
@@ -1074,6 +1123,10 @@ mod tests {
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
+            saving: Vec::new(),
+            arrivals: Vec::new(),
+            accounts: [None; LIMIT],
+            styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
             toolkit_dialogs: false,
@@ -1122,7 +1175,12 @@ mod tests {
             let id = AccountId::new(i as u64 + 1).unwrap();
             let name = format!("test{i}");
             let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
-            slots.names.push_back((id, name, None));
+            slots.names.push_back(Known {
+                id,
+                name,
+                point: None,
+                style: dialogs::Style::default(),
+            });
             slots.event(state, 1, i, &[], 0)?;
             let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
             wire.extend(token.expose_bytes());

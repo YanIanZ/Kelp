@@ -1,6 +1,7 @@
 //! Dialog studio built on the shared dialog toolkit. Selected with
 //! `KELP_QA_DIALOGS=toolkit` until a stock client confirms it matches
 //! [`dialogs::Editor::handle`].
+use super::dialogs::Unsaved;
 use super::dialogs::{field, Editor, Style, FIELDS};
 use super::*;
 use crate::base::SessionId;
@@ -188,9 +189,9 @@ impl Studio {
         self.current(session).map(Step::Reply)
     }
 
-    fn saved(
+    pub(super) fn saved(
         &mut self,
-        submission: &Submission<Style>,
+        submission: &Form,
         stored: bool,
         now: u64,
     ) -> ComfortResult<Arc<[u8]>> {
@@ -204,12 +205,13 @@ impl Studio {
     }
 }
 
+/// A submitted form that waits for the store.
+pub(super) type Form = Submission<Style>;
+
 impl Editor {
     /// Same contract as [`Editor::handle`], with `now` in milliseconds.
-    pub(super) async fn handle_toolkit(
+    pub(super) fn handle_toolkit(
         &mut self,
-        store: &Store,
-        account: AccountId,
         session: SessionId,
         text: &str,
         now: u64,
@@ -219,11 +221,11 @@ impl Editor {
             Step::Reply(reply) => Some(reply),
             Step::Save(submission) => {
                 let style = (*submission.state).clone();
-                let stored = store.save_style(account, style.0.join("|")).await.is_ok();
-                if stored {
-                    self.style = style;
-                }
-                Some(self.studio.saved(&submission, stored, now)?)
+                self.unsaved = Some(Unsaved {
+                    style,
+                    form: Some(submission),
+                });
+                Some(Arc::from([]))
             }
         })
     }

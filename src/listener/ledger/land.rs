@@ -55,7 +55,7 @@ impl Ledger {
         }
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
-        self.room(state).await?;
+        Self::room(state)?;
         let live = state
             .worlds
             .get(id)
@@ -91,7 +91,7 @@ impl Ledger {
         }
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
-        self.room(state).await?;
+        Self::room(state)?;
         let bag = self.open_bag(state, account)?;
         let live = state.worlds.get(id);
         let world = &live
@@ -340,7 +340,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_lost_reply_keeps_rights_and_log_in_step() -> ComfortResult<()> {
-        let store = Faulty(WalStorage::in_memory(), AtomicU8::new(0));
+        let store = Faulty(
+            WalStorage::in_memory(),
+            AtomicU8::new(0),
+            Default::default(),
+        );
         let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
         let fault = |n| match &*ledger.backend {
             Backend::Faulty(f) => f.1.store(n, Relaxed),

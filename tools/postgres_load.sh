@@ -2,6 +2,7 @@
 # Storage load measurement on a disposable PostgreSQL cluster without a TCP listener.
 # Arguments: wal_sync_method values to compare, one cluster each. On macOS only
 # fsync_writethrough reaches the disk itself, as Kelp's own log does.
+# KELP_LOAD_TEST selects the measurement, for example storage_mixed.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
@@ -25,7 +26,7 @@ for method in "$@"; do
     pg_ctl -D "$tmp/db" -l "$tmp/log" -o "-k $tmp -c listen_addresses='' -c unix_socket_permissions=0700 -c wal_sync_method=$method" -w start > /dev/null
     for run in 0 1 2 3 4 5 6; do createdb "load_$run"; done
     echo "== PostgreSQL, $(psql -XAtq -d load_0 -c 'SHOW server_version'), wal_sync_method=$(psql -XAtq -d load_0 -c 'SHOW wal_sync_method')"
-    KELP_LOAD_PG="$tmp" cargo test -q --release --locked --features postgres --lib storage_load -- --ignored --nocapture
+    KELP_LOAD_PG="$tmp" cargo test -q --release --locked --features postgres --lib "${KELP_LOAD_TEST:-storage_load}" -- --ignored --nocapture
     pg_ctl -D "$tmp/db" -m fast -w stop > /dev/null
     rm -rf "$tmp/db"
 done
