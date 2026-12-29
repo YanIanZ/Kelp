@@ -156,4 +156,7 @@ impl TileGrid {
     pub fn clear_dirty(&mut self) {
         self.dirty.fill(false);
     }
+    pub(super) fn set_dirty(&mut self) {
+        self.dirty.fill(true);
+    }
 }

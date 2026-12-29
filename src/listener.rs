@@ -33,12 +33,17 @@ use tokio::{
     net::{UnixListener, UnixStream},
     process::{ChildStdin, ChildStdout, Command},
     sync::{mpsc, oneshot, Semaphore},
+    task::JoinSet,
     time::timeout,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 64;
 const DEADLINE: Duration = Duration::from_secs(4);
+/// Clients of the control socket whose request is being read at the same time.
+const READERS: usize = 16;
+const READ_DEADLINE: Duration = Duration::from_secs(2);
+const PAUSE: Duration = Duration::from_millis(100);
 
 pub(crate) struct Verified(AccountId, String);
 impl Verified {
@@ -75,15 +80,20 @@ async fn game_ticket(
     Ok(recv.await?.ok_or("login rejected")?)
 }
 
-// The private socket has one bounded request per connection. Browser refresh
-// credentials and game tickets belong to separate vaults.
-async fn request(
-    socket: &mut UnixStream,
-    store: &Store,
-    tx: &mpsc::Sender<Control>,
-    worker: &Arc<Semaphore>,
-    refresh: &mut Sessions,
-) -> Result<()> {
+enum Request {
+    Password {
+        register: bool,
+        remember: bool,
+        name: String,
+        password: SecretValue,
+    },
+    Refresh(SecretValue),
+    Logout(SecretValue),
+}
+
+// The private socket has one bounded request per connection. Reading it needs no
+// shared state, so a slow client only delays itself.
+async fn read_request(socket: &mut UnixStream) -> Result<Request> {
     let mut header = [0; 3];
     socket.read_exact(&mut header).await?;
     let versioned = header[0] == 0xff;
@@ -98,22 +108,12 @@ async fn request(
     if (op == 4 || (versioned && op == 5)) && n == 0 && (1..=128).contains(&p) {
         let mut bytes = vec![0; p as usize];
         socket.read_exact(&mut bytes).await?;
-        let old = SecretValue::new(bytes);
-        let id = refresh.authorize(&old, Permission::GameplayConnect)?;
-        if op == 5 {
-            let (reply, done) = oneshot::channel();
-            let permit = tx.reserve().await.map_err(|_| "listener stopped")?;
-            refresh.revoke_account(id);
-            permit.send(Control::Logout(id, reply));
-            done.await?;
-            socket.write_u8(1).await?;
-            return Ok(());
-        }
-        let rotated = refresh.reconnect(&old)?;
-        let name = store.name(id).await?;
-        let ticket = game_ticket(store, tx, Verified(id, name)).await?;
-        write_ticket(socket, &ticket).await?;
-        return write_ticket(socket, &rotated).await;
+        let token = SecretValue::new(bytes);
+        return Ok(if op == 5 {
+            Request::Logout(token)
+        } else {
+            Request::Refresh(token)
+        });
     }
     if !matches!(op, 1..=3) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
         return Err("bad request".into());
@@ -122,13 +122,54 @@ async fn request(
     let mut password = vec![0; p as usize];
     socket.read_exact(&mut name).await?;
     socket.read_exact(&mut password).await?;
-    let password = SecretValue::new(password);
-    let name = String::from_utf8(name)?;
-    let account = store.authenticate(op == 1, name, password, worker).await?;
+    Ok(Request::Password {
+        register: op == 1,
+        remember: op == 3,
+        password: SecretValue::new(password),
+        name: String::from_utf8(name)?,
+    })
+}
+
+// Browser refresh credentials and game tickets belong to separate vaults.
+async fn answer(
+    socket: &mut UnixStream,
+    request: Request,
+    store: &Store,
+    tx: &mpsc::Sender<Control>,
+    worker: &Arc<Semaphore>,
+    refresh: &mut Sessions,
+) -> Result<()> {
+    let (register, remember, name, password) = match request {
+        Request::Password {
+            register,
+            remember,
+            name,
+            password,
+        } => (register, remember, name, password),
+        Request::Logout(token) => {
+            let id = refresh.authorize(&token, Permission::GameplayConnect)?;
+            let (reply, done) = oneshot::channel();
+            let permit = tx.reserve().await.map_err(|_| "listener stopped")?;
+            refresh.revoke_account(id);
+            permit.send(Control::Logout(id, reply));
+            done.await?;
+            socket.write_u8(1).await?;
+            return Ok(());
+        }
+        Request::Refresh(old) => {
+            let id = refresh.authorize(&old, Permission::GameplayConnect)?;
+            let rotated = refresh.reconnect(&old)?;
+            let name = store.name(id).await?;
+            let ticket = game_ticket(store, tx, Verified(id, name)).await?;
+            write_ticket(socket, &ticket).await?;
+            return write_ticket(socket, &rotated).await;
+        }
+    };
+    let account = store.authenticate(register, name, password, worker).await?;
     if let Some(verified) = account {
         let id = verified.id();
         let ticket = game_ticket(store, tx, verified).await?;
-        let browser_token = if op == 3 {
+        let browser_token = if remember {
             Some(refresh.issue_verified(id)?)
         } else {
             refresh.revoke_account(id);
@@ -144,22 +185,52 @@ async fn request(
     Ok(())
 }
 
+/// Reads one request, or refuses the client. The pause keeps a client that sends
+/// nothing useful from occupying the server.
+async fn receive(mut socket: UnixStream) -> Option<(UnixStream, Request)> {
+    if let Ok(Ok(request)) = timeout(READ_DEADLINE, read_request(&mut socket)).await {
+        return Some((socket, request));
+    }
+    let _ = socket.try_write(&[0]);
+    drop(socket);
+    tokio::time::sleep(PAUSE).await;
+    None
+}
+
 async fn control(listener: UnixListener, store: &Store, tx: mpsc::Sender<Control>) -> Result<()> {
     let worker = Arc::new(Semaphore::new(1));
     let mut refresh = Sessions::new(LIMIT)?;
+    let mut readers = JoinSet::new();
     loop {
-        let (mut socket, _) = listener.accept().await?;
+        // Requests are read side by side but answered one after another.
+        let (mut socket, request) = tokio::select! {
+            Some(read) = readers.join_next() => match read {
+                Ok(Some(read)) => read,
+                _ => continue,
+            },
+            accepted = listener.accept(), if readers.len() < READERS => {
+                if let Ok((socket, _)) = accepted {
+                    readers.spawn(receive(socket));
+                } else {
+                    // For example too many open files. Players who are connected
+                    // keep playing.
+                    eprintln!("qa control socket could not accept");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+                continue;
+            }
+        };
         if !matches!(
             timeout(
                 Duration::from_secs(10),
-                request(&mut socket, store, &tx, &worker, &mut refresh)
+                answer(&mut socket, request, store, &tx, &worker, &mut refresh)
             )
             .await,
             Ok(Ok(()))
         ) {
             let _ = socket.try_write(&[0]);
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(PAUSE).await;
     }
 }
 
@@ -184,6 +255,7 @@ struct Connections {
     toolkit_features: bool,
     hub: hub::Hub,
     ledger: Option<ledger::Ledger>,
+    unconfirmed: Vec<tools::Unconfirmed>,
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
@@ -193,6 +265,29 @@ struct Connections {
 }
 
 impl Connections {
+    /// The only place that issues game tickets, for passwords and remembered
+    /// logins alike. Banned accounts get none.
+    fn admit(
+        &mut self,
+        verified: Verified,
+        point: Option<Checkpoint>,
+        now: u64,
+    ) -> Option<SecretValue> {
+        let id = verified.id();
+        if self.hub.banned(id, now) {
+            eprintln!("qa login refused account={} reason=ban", id.get());
+            return None;
+        }
+        let name = verified.1.clone();
+        let ticket = self.gate.local_ticket(verified).ok()?;
+        self.names.retain(|(key, _, _)| *key != id);
+        if self.names.len() == LIMIT {
+            self.names.pop_front();
+        }
+        self.names.push_back((id, name, point));
+        Some(ticket)
+    }
+
     fn forget(&mut self, state: &mut EngineState, i: usize) {
         if let Some(peer) = self.peers[i].take() {
             let _ = self.gate.disconnect(state, peer);
@@ -557,7 +652,6 @@ async fn pump(
     println!("{{\"event\":\"ready\",\"port\":{port}}}");
     let start = Instant::now();
     let step = 1000 / u64::from(engine.state().config.engine.tick_rate_hz.max(1));
-    let mut next = 0;
     let mut tick = 0;
     let mut view = observers::View::default();
     let mut data = [0u8; 8196];
@@ -587,23 +681,16 @@ async fn pump(
             }
             Ok(Control::Login(verified, point, reply)) if !reply.is_closed() => {
                 changed = true;
-                let id = verified.id();
-                let name = verified.1.clone();
-                let ticket = connections.gate.local_ticket(verified).ok();
-                if ticket.is_some() {
-                    connections.names.retain(|(key, _, _)| *key != id);
-                    if connections.names.len() == LIMIT {
-                        connections.names.pop_front();
-                    }
-                    connections.names.push_back((id, name, point));
-                }
-                let _ = reply.send(ticket);
+                let _ = reply.send(connections.admit(verified, point, ledger::now_ms()));
             }
             _ => {}
         }
         let now = start.elapsed().as_millis() as u64;
+        // Counted from the clock, so that waits measured in steps keep their length
+        // when a step begins late.
+        let due = now / step.max(1) + 1;
         let mut closed = 0u64;
-        if changed || now >= next {
+        if changed || due > tick {
             for expired in connections.gate.expire(engine.state_mut()) {
                 if let Some(index) = connections.peers.iter().position(|p| *p == Some(expired)) {
                     connections.forget(engine.state_mut(), index);
@@ -614,19 +701,20 @@ async fn pump(
         if let Some(reply) = logged_out {
             let _ = reply.send(());
         }
-        if now >= next {
+        if due > tick {
             engine.step_tick(now)?;
             engine.state_mut().events.clear();
             if let Some(ledger) = &connections.ledger {
                 // The journal still has everything, so a failed save only delays.
-                if ledger.maintain(now).await.is_err() {
+                if ledger.work(now).await.is_err() {
                     eprintln!("qa autosave failed");
                 }
             }
             connections.market_step(engine.state_mut()).await;
-            next = now + step.max(1);
-            tick += 1;
+            tick = due;
         }
+        // Between steps as well, so that edits are shown as soon as they are stored.
+        connections.confirm_edits(engine.state_mut()).await;
         let awaiting_login = action == 3 && !connections.active[i];
         let native_stage =
             if action == 3 && connections.active[i] && connections.native_logon.is_some() {
@@ -813,6 +901,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         toolkit_features: terrain.as_deref() == Ok("features"),
         hub: hub::Hub::new(features)?,
         ledger: None,
+        unconfirmed: Vec::new(),
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
@@ -845,6 +934,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     } else if features.permissions || features.market {
         return Err("permissions and market require KELP_QA_STORAGE=toolkit".into());
     }
+    let dormant = connections.ledger.is_none();
     if features.any() {
         eprintln!("qa {features:?}");
     }
@@ -857,6 +947,11 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         );
     }
     let store = Store::open(root).await?;
+    // Switching the storage flag off must not let anyone back in.
+    if dormant && store.has_ledger(root).await? {
+        let kept = ledger::Ledger::stored_moderation(root).await?;
+        connections.hub.keep_bans(kept);
+    }
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
         let names = names.into_string().map_err(|_| "invalid operator name")?;
         for name in names.split(',') {
@@ -952,7 +1047,18 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
 mod tests {
     use super::*;
 
-    fn connections() -> Result<Connections> {
+    async fn request(
+        socket: &mut UnixStream,
+        store: &Store,
+        tx: &mpsc::Sender<Control>,
+        worker: &Arc<Semaphore>,
+        refresh: &mut Sessions,
+    ) -> Result<()> {
+        let request = read_request(socket).await?;
+        answer(socket, request, store, tx, worker, refresh).await
+    }
+
+    pub(super) fn connections() -> Result<Connections> {
         Ok(Connections {
             gate: Admission::new(LIMIT, 228)?,
             peers: [None; LIMIT],
@@ -974,6 +1080,7 @@ mod tests {
             toolkit_features: false,
             hub: hub::Hub::new(hub::Features::default())?,
             ledger: None,
+            unconfirmed: Vec::new(),
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],
@@ -1132,6 +1239,49 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn silent_control_clients_do_not_delay_a_login() -> Result<()> {
+        // The usual directory is too long for the name of a socket on macOS.
+        let root = Path::new("/tmp").canonicalize()?.join(format!(
+            "kelp-slow-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        accounts::initialize(&root)?;
+        let store = Store::Files(root.clone());
+        let path = root.join("control.sock");
+        let listener = UnixListener::bind(&path)?;
+        let (tx, _rx) = mpsc::channel(1);
+        let clients = async {
+            // One says nothing, one stops within the password.
+            let mut silent = UnixStream::connect(&path).await?;
+            let mut partial = UnixStream::connect(&path).await?;
+            partial.write_all(b"\x01\x04\x0cTesttest").await?;
+            let mut login = UnixStream::connect(&path).await?;
+            login.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
+            assert_eq!(login.read_u8().await?, 1);
+            // They are still open, so the answer did not wait for them to give up.
+            let mut byte = [0];
+            assert!(silent.try_read(&mut byte).is_err());
+            assert!(partial.try_read(&mut byte).is_err());
+            // Both are refused in the end.
+            assert_eq!(silent.read_u8().await?, 0);
+            assert_eq!(partial.read_u8().await?, 0);
+            Result::Ok(())
+        };
+        let outcome = timeout(Duration::from_secs(40), async {
+            tokio::select! {
+                result = control(listener, &store, tx) => result,
+                result = clients => result,
+            }
+        })
+        .await?;
+        std::fs::remove_dir_all(root)?;
+        outcome
     }
 
     #[tokio::test]

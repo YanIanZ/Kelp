@@ -15,7 +15,8 @@ Pin: 566315e. Nothing in Comfort was changed.
 
 1. Writing several keys at once. `put_cas` covers one key, so an auction stores its
    intent before the payment instead.
-2. `list_keys` does not say when its result was cut off. Kelp refuses at 10,000.
+2. `list_keys` does not say when its result was cut off. Kelp refuses at
+   10,000, except for the journal, which it reads by number.
 3. Ownership lists with roles, single rights and an audit log.
 4. Counters for game events. Kelp prints its own at shutdown. An exporter is missing.
 5. The ENet adapter does not speak the client's variant, so Kelp keeps its helper

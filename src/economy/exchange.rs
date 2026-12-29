@@ -654,6 +654,53 @@ impl Economy {
         self.apply(prepared.journal())
     }
 
+    /// Publishes a terrain change and adds it to a batch that is stored as one
+    /// journal entry. Until that entry is stored, nobody may be told about the
+    /// change and nothing else may be committed.
+    pub fn absorb(
+        &mut self,
+        batch: &mut Option<JournalEntry>,
+        prepared: Prepared,
+    ) -> ComfortResult<()> {
+        let mut entry = prepared.journal();
+        if prepared.replayed
+            || prepared.created.is_some()
+            || entry.receipt.is_some()
+            || !entry.balances.is_empty()
+            || !entry.issued.is_empty()
+        {
+            return Err(ComfortError::validation("only terrain can be batched"));
+        }
+        if prepared.revision != self.revision {
+            return Err(ComfortError::conflict("economy changed, prepare again"));
+        }
+        let Some(batch) = batch else {
+            self.apply(entry.clone())?;
+            *batch = Some(entry);
+            return Ok(());
+        };
+        if batch.sequence != self.revision {
+            return Err(ComfortError::conflict("the batch is not the latest change"));
+        }
+        // Entries hold resulting values, so the latest one of each kind counts.
+        entry.sequence = batch.sequence;
+        self.revision -= 1;
+        self.apply(entry.clone())?;
+        for container in entry.containers {
+            match batch
+                .containers
+                .iter_mut()
+                .find(|c| c.id() == container.id())
+            {
+                Some(old) => *old = container,
+                None => batch.containers.push(container),
+            }
+        }
+        batch.issued_items.extend(entry.issued_items);
+        batch.worlds.extend(entry.worlds);
+        Ok(())
+    }
+
     /// Applies a stored entry during recovery. Entries must follow each other
     /// without gaps.
     pub fn replay(&mut self, entry: JournalEntry) -> ComfortResult<()> {

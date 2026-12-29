@@ -1,6 +1,6 @@
 # Manual client checklist
 
-Status of every item: **PENDING_MANUAL_QA**. Automated tests cover the same flows
+Status of every item: **PENDING_MANUAL_QA**, scheduled for 0.9.1. Automated tests cover the same flows
 with a scripted client, which cannot judge what a stock client draws. Write the
 result, date and client version next to each item. A toolkit path becomes the
 default only after its section passes.

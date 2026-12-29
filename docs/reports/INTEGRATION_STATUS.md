@@ -20,10 +20,10 @@ off by default. "Manual QA" is UNVERIFIED for every row, so it has no column.
 | 4 | Store, auctions, offers, trades | Yes | Yes, `STORAGE`, `MARKET` | Yes | Rust with faults, UDP, PostgreSQL | Decision on test credits |
 | 5 | World editing: bulk fill for operators | Yes | Yes, `PERMISSIONS` | Yes | Rust, UDP | Look |
 | 5 | Other tools: scatter, smooth, stamps, undo | Yes | No | None | Rust | They create or destroy blocks. Need a rule for who pays |
-| 6 | Persistence and recovery | Yes | Yes, `STORAGE` | Yes | Failure at every write, SIGKILL, PostgreSQL | Load not measured |
+| 6 | Persistence and recovery | Yes | Yes, `STORAGE` | Yes | Failure at every write, SIGKILL, PostgreSQL | Load measured on one Mac only |
 | 7 | World rights and ownership | Yes | Yes, `PERMISSIONS` | Yes, with audit | Rust, UDP | Look |
 | 7 | Items on the ground, health, entities | Yes | No | No | Rust | Packets unknown |
-| 8 | Commands, operator role, sanctions, reports | Yes | Yes | Sanctions, reports | Rust, UDP | Bans are not enforced at login |
+| 8 | Commands, operator role, sanctions, reports | Yes | Yes | Sanctions, reports | Rust, UDP | None |
 | 9 | Developer tools, `nemo-verify` | Yes | Not applicable | None | `tests/devtools.rs` | None |
 | 10 | Nemo releases | Yes | Yes, checked at start | Local copy | Real HTTPS service | New items need client IDs |
 
@@ -57,10 +57,9 @@ Open points:
 
 - Direct payments between players and through auctions are possible while `MARKET` is on,
   although test credits were meant to stay with their owner.
-- A ban does not stop a login.
 - Refused edits are only counted. An owner cannot see who tries.
-- Every commit waits for the disk inside the simulation loop. Many quick commits from
-  several players slow everyone down. Command and edit limits bound it per account.
+- Purchases, entering a world and changes of rights wait for the disk within a step,
+  edits do not. See the [review](REVIEW_0_1.md).
 - Chat has an empty word filter.
 - The operator list is as trustworthy as the server's environment.
 

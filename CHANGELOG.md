@@ -122,3 +122,10 @@ for signed Nemo releases, `dev nemo-verify`, receipt archiving that respects run
 auctions, auction cancellation, and the multiplayer checks `tools/world_qa.py` and
 `tools/nemo_contract_qa.py`. The network helper also accepts inventory packets for
 other players. See docs/reports/INTEGRATION_STATUS.md.
+
+Bans now take effect: `/ban`, `/tempban` and `/unban` end sessions, refuse logins and
+survive restarts. `/pardon` ends every overlapping sanction. Edits of one simulation step
+share one journal entry, and clients see them once they are stored. Fixed a journal that
+grew faster than it was trimmed and could prevent a start after a crash. Edits and
+upkeep no longer hold up the simulation, silent clients of the control socket no longer
+hold up logins, and simulation steps follow the clock. No format changed. See docs/reports/REVIEW_0_1.md.

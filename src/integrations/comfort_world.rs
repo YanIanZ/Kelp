@@ -7,7 +7,7 @@ use crate::base::{ComfortError, ComfortResult, TilePos};
 use crate::worlds::{Tile, World, WorldChange};
 use comfort::prelude::{EngineState, TileCell, WorldInstance};
 
-fn cell(tile: Tile) -> TileCell {
+pub fn cell(tile: Tile) -> TileCell {
     TileCell {
         fg_raw: u32::from(tile.fg.0),
         bg_raw: tile.bg.0,

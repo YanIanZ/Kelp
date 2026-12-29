@@ -247,3 +247,18 @@ Rebuild the transport tools first, because the helper changed.
 python3 -B tools/world_qa.py "$TARGET/transport"
 python3 -B tools/nemo_contract_qa.py "$NEMO_BINARIES" "$TARGET/transport"
 ```
+
+## Banning accounts
+
+Accounts named in `KELP_QA_OPERATORS` can type these commands in any world. They need
+`KELP_QA_STORAGE=toolkit`, but no other flag.
+
+| Command | Effect |
+|---|---|
+| `/ban NAME REASON` | Keeps the account out until it is lifted |
+| `/tempban NAME 1d12h REASON` | Same for a time, at most 365 days |
+| `/unban NAME REASON` | Ends all bans of the account |
+
+A ban closes the connection with the next simulation step and refuses every later login,
+including remembered ones. Stored bans also apply when Kelp starts without the storage
+flag.

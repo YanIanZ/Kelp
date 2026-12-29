@@ -321,6 +321,21 @@ def operators(a, b, c):
     b.ask("/auction list", "may not trade")
     a.ask("/pardon trade Bravo talked about it", "no longer restricted")
     b.ask("/auction list", "Dirt|No auctions", panel=True)
+    b.ask("/ban Alpha because", "unknown command")
+    a.ask("/ban Alpha because", "cannot sanction")
+
+
+def bans(a, c, connect, login):
+    """A ban ends the session at once and refuses every later login."""
+    a.ask("/tempban Charlie 1h cheating", "Charlie is banned for 1h")
+    c.wait(lambda: c.closed, "closed connection")
+    c.process.wait(timeout=5)
+    require(login("Charlie") == 0, "banned account got a ticket")
+    a.ask("/ban Charlie cheating again", "banned for good")
+    a.ask("/unban Charlie appeal accepted", "no longer restricted")
+    c = connect("Charlie")
+    c.join("HARBOR")
+    return c
 
 
 def bulk(a, b):
@@ -424,6 +439,9 @@ def run(transport, binary):
             bulk(a, b)
             operators(a, b, c)
             print("Operators: reports, sanctions, pardons and bulk edits passed.")
+            c = players[2] = bans(a, c, lambda n: connect(port, n),
+                                  lambda n: request(root, 2, password, n.encode()))
+            print("Bans: closed session, refused login and unban passed.")
             b.edits(FIST, *spot, True)
             b.edits(DIRT, *spot, True)
             c.edits(FIST, *spot, False)
@@ -449,9 +467,13 @@ def run(transport, binary):
             c.edits(DIRT, *spot, True)
             a.edits(FIST, *spot, False)
             a.ask("/world role Alpha builder", "insufficient access|higher")
-            for p in players:
+            # Killed right after the answer, so the ban must already be stored.
+            a.ask("/ban Bravo selling accounts", "banned for good")
+            b.wait(lambda: b.closed, "closed connection")
+            for p in (a, c):
                 p.quit()
         with listener(binary, root, host, env) as port:
+            require(request(root, 2, password, b"Bravo") == 0, "ban lost in a restart")
             a, c = connect(port, "Alpha"), connect(port, "Charlie")
             a.join("HARBOR")
             c.join("HARBOR")
@@ -474,6 +496,7 @@ def run(transport, binary):
         plain = {k: v for k, v in env.items()
                  if k not in ("KELP_QA_PERMISSIONS", "KELP_QA_SOCIAL", "KELP_QA_MARKET")}
         with listener(binary, root, host, plain) as port:
+            require(request(root, 2, password, b"Bravo") == 0, "ban lost without flags")
             a = connect(port, "Alpha")
             a.join("HARBOR")
             a.edits(FIST, *spot, True)

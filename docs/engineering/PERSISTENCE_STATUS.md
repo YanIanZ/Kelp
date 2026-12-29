@@ -9,8 +9,9 @@ State on 2026-12-29. "Live" means used by the listener with
 One journal entry holds everything a commit changes: balances, bags and tiles. The
 order is always validate, store, publish.
 
-1. A purchase or dug block writes one entry to `journal`.
-2. Every five seconds changed worlds are saved, as a delta or, when more than a
+1. A purchase writes one entry to `journal`. Blocks edited within one simulation step
+   share one entry, and clients see them only after it is stored.
+2. Every five seconds changed worlds are saved one after another, as a delta or, when more than a
    third changed, as a full snapshot. Every 64 commits the economy is saved.
 3. Entries are deleted once both snapshots contain them. Deleting an entry whose
    world is not saved yet is refused.
@@ -47,7 +48,10 @@ this store needed no reset and no migration. Every account starts with 100 credi
   after the next save, at most five seconds later.
 - The economy is one snapshot for all accounts, and every receipt is kept. Measure
   and archive before large populations.
-- Each commit waits for the disk in the simulation loop. Not measured under load.
+- Edits and upkeep are written beside the simulation. Purchases, entering a world and
+  changes of rights still wait for the disk. See the
+  [measurements](../reports/REVIEW_0_1.md#writing-beside-the-simulation).
+- `ledger.wal` is compacted above 16 MiB while running.
 - Two servers cannot share a store. The second one's writes are rejected.
 - Ownership is enforced only with `KELP_QA_PERMISSIONS`, see [rights](PERMISSIONS.md).
 - `Repository::archive_receipts` keeps receipts that stored auctions rely on. The

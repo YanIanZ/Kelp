@@ -88,7 +88,8 @@ enum Ask {
     Report(String, String),
     Reports,
     CloseReport(u64),
-    Sanction(SanctionKind, String, u64, String),
+    /// Without a duration it is permanent.
+    Sanction(SanctionKind, String, Option<u64>, String),
     Pardon(SanctionKind, String, String),
     Void(String),
     Fill(Option<u16>, TilePos, TilePos),
@@ -121,6 +122,7 @@ pub(super) struct Hub {
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
+    has_operators: bool,
     /// Recipient of a world, then world, owner and end of the offer.
     transfers: BTreeMap<AccountId, (WorldId, AccountId, u64)>,
     /// By the account that started the trade.
@@ -406,6 +408,7 @@ fn market_commands() -> Vec<Definitions> {
 const OPERATOR: &str = "operator";
 const VOID: &str = "market.void";
 const FILL: &str = "world.fill";
+const BAN: &str = "moderation.ban";
 
 fn staff_commands(features: Features) -> Vec<Definitions> {
     let needs = |c: Definitions, permission: &str| {
@@ -419,7 +422,54 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
             _ => SanctionKind::TradeRestriction,
         })
     };
-    let mut out = Vec::new();
+    // Bans do not depend on a feature, because every build must be able to keep
+    // someone out.
+    let ban = |name: &str, about: &str, arguments: Vec<Argument>, timed: bool| {
+        let c = command(name, about, arguments, move |c| {
+            Ok(Ask::Sanction(
+                SanctionKind::Ban,
+                c.text("player")?.into(),
+                match timed {
+                    true => Some(c.duration("time")?),
+                    false => None,
+                },
+                c.text("reason")?.into(),
+            ))
+        });
+        needs(c, BAN)
+    };
+    let reason = || Argument::text("reason");
+    let unban = command(
+        "unban",
+        "Let an account in again",
+        [player(), reason()],
+        |c| {
+            Ok(Ask::Pardon(
+                SanctionKind::Ban,
+                c.text("player")?.into(),
+                c.text("reason")?.into(),
+            ))
+        },
+    );
+    let mut out = vec![
+        ban(
+            "ban",
+            "Keep an account out for good",
+            vec![player(), reason()],
+            false,
+        ),
+        ban(
+            "tempban",
+            "Keep an account out for a time",
+            vec![
+                player(),
+                Argument::duration("time", 365 * 86_400_000),
+                reason(),
+            ],
+            true,
+        ),
+        needs(unban, BAN),
+    ];
     if features.social {
         out.push(command(
             "report",
@@ -454,7 +504,7 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
                 Ok(Ask::Sanction(
                     parse(c)?,
                     c.text("player")?.into(),
-                    c.duration("time")?,
+                    Some(c.duration("time")?),
                     c.text("reason")?.into(),
                 ))
             },
@@ -550,6 +600,7 @@ impl Hub {
             moderation_version: Version::NEW,
             groups: Groups::default(),
             permissions,
+            has_operators: false,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -562,9 +613,23 @@ impl Hub {
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
         let role = crate::base::DefId::parse(OPERATOR)?;
+        self.has_operators = true;
         self.permissions.assign_role(None, account, &role, None, 0)
     }
-    fn push(&mut self, slots: u64, packet: Vec<u8>) {
+    /// Whether typed lines are read at all.
+    pub fn listens(&self) -> bool {
+        self.features.any() || self.has_operators
+    }
+    /// Uses the time of day, because bans outlive the process.
+    pub fn banned(&self, account: AccountId, now: u64) -> bool {
+        let ban = SanctionKind::Ban;
+        self.moderation.active(account, ban, now).is_some()
+    }
+    /// Bans of a store that is otherwise not in use.
+    pub fn keep_bans(&mut self, moderation: Moderation) {
+        self.moderation = moderation;
+    }
+    pub fn push(&mut self, slots: u64, packet: Vec<u8>) {
         // Longer packets would stop the helper. All of ours are far shorter.
         if slots == 0 || !(60..=512).contains(&packet.len()) {
             return;
@@ -614,15 +679,25 @@ fn console(text: &str) -> Vec<u8> {
 }
 
 impl Connections {
-    fn slot_of(&self, account: AccountId) -> Option<usize> {
+    pub(super) fn slot_of(&self, account: AccountId) -> Option<usize> {
         self.writers.iter().position(|w| *w == Some(account))
     }
-    fn tell(&mut self, account: AccountId, text: &str) {
+    /// Ends every session, unused ticket and pending handoff of a banned account.
+    /// The connection is closed with the next simulation step.
+    pub(super) fn enforce_ban(&mut self, account: AccountId, now: u64) {
+        if !self.hub.banned(account, now) {
+            return;
+        }
+        self.gate.revoke_account(account);
+        self.names.retain(|(id, _, _)| *id != account);
+        self.hub.transfers.remove(&account);
+    }
+    pub(super) fn tell(&mut self, account: AccountId, text: &str) {
         if let Some(i) = self.slot_of(account) {
             self.hub.push(1 << i, console(text));
         }
     }
-    fn here(&self, state: &EngineState, slot: usize) -> Option<(PlayerId, WorldId)> {
+    pub(super) fn here(&self, state: &EngineState, slot: usize) -> Option<(PlayerId, WorldId)> {
         let id = self.gate.player_id(self.peers[slot]?)?;
         Some((id, state.players.get(&id)?.world_id.clone()))
     }
@@ -647,12 +722,25 @@ impl Connections {
         };
         (0..LIMIT).filter_map(find).collect()
     }
+    /// Sends a packet to every player in a world.
+    pub(super) fn show(&mut self, state: &EngineState, world: &WorldId, packet: &[u8]) {
+        let mask = self
+            .online(state)
+            .iter()
+            .filter(|(_, r)| r.location.as_ref().is_some_and(|l| l.world == *world))
+            .fold(0u64, |mask, (i, _)| mask | 1 << i);
+        self.hub.push(mask, packet.to_vec());
+    }
     fn name_of(&self, slot: usize) -> String {
         person(self.native_names[slot].as_deref().unwrap_or("Someone"))
     }
 
     /// Makes the engine's copy and the client agree with the ledger.
-    async fn refresh(&mut self, state: &mut EngineState, account: AccountId) -> ComfortResult<()> {
+    pub(super) async fn refresh(
+        &mut self,
+        state: &mut EngineState,
+        account: AccountId,
+    ) -> ComfortResult<()> {
         let (Some(ledger), Some(i)) = (&self.ledger, self.slot_of(account)) else {
             return Ok(());
         };
@@ -1045,15 +1133,11 @@ impl Connections {
                     .any(|p| p.world_id == *world && crate::building::overlaps(p.body, x, y))
         };
         let changed = ledger.fill(account, world, rect, block, keep).await?;
-        let mask = self
-            .online(state)
-            .iter()
-            .filter(|(_, r)| r.location.as_ref().is_some_and(|l| l.world == *world))
-            .fold(0u64, |mask, (i, _)| mask | 1 << i);
-        let live = state.worlds.get_mut(world).expect("found above");
         for &(x, y, cell) in &changed {
-            live.set_tile(x, y, cell)?;
-            self.hub.push(mask, tools::tile_frame(x, y, cell).to_vec());
+            let live = state.worlds.get_mut(world);
+            live.ok_or_else(|| ComfortError::not_found("live world"))?
+                .set_tile(x, y, cell)?;
+            self.show(state, world, &tools::tile_frame(x, y, cell));
         }
         self.refresh(state, account).await?;
         say(format!("{} tiles changed.", changed.len()))
@@ -1066,6 +1150,16 @@ impl Connections {
         intent: Ask,
         now: u64,
     ) -> ComfortResult<Reply> {
+        if let Ask::Sanction(SanctionKind::Ban, ..) | Ask::Pardon(SanctionKind::Ban, ..) = intent {
+            if self.ledger.is_none() {
+                return Err(ComfortError::conflict(
+                    "bans need KELP_QA_STORAGE to survive a restart",
+                ));
+            }
+        }
+        // Changes are made on a copy and count once they are stored.
+        let mut next = self.hub.moderation.clone();
+        let mut target_of_ban = None;
         let mut notice = None;
         let reply = match intent {
             Ask::Reports => {
@@ -1087,21 +1181,21 @@ impl Connections {
             }
             Ask::Report(name, text) => {
                 let (about, _) = self.account(store, &name).await?;
-                let id = self.hub.moderation.report(account, about, &text, now)?;
+                let id = next.report(account, about, &text, now)?;
                 format!("Report {id} was sent to the operators.")
             }
             Ask::CloseReport(id) => {
-                let hub = &mut self.hub;
-                hub.moderation
-                    .close_report(&hub.permissions, account, id, now)?;
+                next.close_report(&self.hub.permissions, account, id, now)?;
                 format!("Report {id} closed.")
             }
             Ask::Sanction(kind, name, ms, reason) => {
                 let (target, name) = self.account(store, &name).await?;
-                let hub = &mut self.hub;
-                let until = Some(now.saturating_add(ms));
-                hub.moderation.sanction(
-                    &hub.permissions,
+                if kind == SanctionKind::Ban {
+                    target_of_ban = Some(target);
+                }
+                let until = ms.map(|ms| now.saturating_add(ms));
+                next.sanction(
+                    &self.hub.permissions,
                     Some(account),
                     target,
                     kind,
@@ -1110,7 +1204,7 @@ impl Connections {
                     Vec::new(),
                     now,
                 )?;
-                let time = format::duration(ms);
+                let time = ms.map_or("good".into(), format::duration);
                 notice = Some((
                     target,
                     format!(
@@ -1118,15 +1212,14 @@ impl Connections {
                         escape_native(&reason)
                     ),
                 ));
-                format!("{name} is restricted for {time}.")
+                match kind {
+                    SanctionKind::Ban => format!("{name} is banned for {time}."),
+                    _ => format!("{name} is restricted for {time}."),
+                }
             }
             Ask::Pardon(kind, name, reason) => {
                 let (target, name) = self.account(store, &name).await?;
-                let hub = &mut self.hub;
-                let active = hub.moderation.active(target, kind, now).map(|s| s.id);
-                let id = active.ok_or_else(|| ComfortError::not_found("no such restriction"))?;
-                hub.moderation
-                    .revoke(&hub.permissions, account, id, &reason, now)?;
+                next.pardon(&self.hub.permissions, account, target, kind, &reason, now)?;
                 notice = Some((target, "An operator lifted a restriction.".into()));
                 format!("{name} is no longer restricted.")
             }
@@ -1134,17 +1227,21 @@ impl Connections {
         };
         if let Some(ledger) = &self.ledger {
             let hub = &mut self.hub;
-            match ledger
-                .save_moderation(&hub.moderation, hub.moderation_version)
-                .await
-            {
+            match ledger.save_moderation(&next, hub.moderation_version).await {
                 Ok(version) => hub.moderation_version = version,
                 Err(error) => {
                     // What is stored counts, whether or not this was part of it.
                     hub.load(ledger).await?;
+                    if let Some(target) = target_of_ban {
+                        self.enforce_ban(target, now);
+                    }
                     return Err(error);
                 }
             }
+        }
+        self.hub.moderation = next;
+        if let Some(target) = target_of_ban {
+            self.enforce_ban(target, now);
         }
         if let Some((target, text)) = notice {
             eprintln!("qa sanction target={} by={}", target.get(), account.get());
@@ -1498,5 +1595,111 @@ impl Connections {
             }
             _ => say(""),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ledger::tests::Dir;
+    use super::super::tests::connections;
+    use super::*;
+
+    const BAN: SanctionKind = SanctionKind::Ban;
+    const NAMES: [&str; 3] = ["Staff", "Player", "Other"];
+
+    async fn setup(dir: &Dir) -> (Connections, Store, [AccountId; 3]) {
+        let root = dir.0.canonicalize().unwrap().join("accounts");
+        if !root.exists() {
+            accounts::initialize(&root).unwrap();
+            for name in NAMES {
+                let password = SecretValue::new(b"synthetic passphrase".to_vec());
+                accounts::register(&root, name, &password).unwrap();
+            }
+        }
+        let ids = NAMES.map(|n| accounts::lookup_record(&root, &n.to_lowercase()).unwrap().0);
+        let mut slots = connections().unwrap();
+        let ledger = dir.open_with(ledger::Options::default()).await;
+        slots.hub.load(&ledger).await.unwrap();
+        slots.hub.add_operator(ids[0]).unwrap();
+        slots.ledger = Some(ledger);
+        (slots, Store::Files(root), ids)
+    }
+    fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
+        slots.admit(Verified(id, "Player".into()), None, now)
+    }
+    fn ban(ms: Option<u64>) -> Ask {
+        Ask::Sanction(BAN, "Player".into(), ms, "cheating".into())
+    }
+    fn unban() -> Ask {
+        Ask::Pardon(BAN, "Player".into(), "appeal accepted".into())
+    }
+
+    #[tokio::test]
+    async fn a_ban_ends_sessions_and_refuses_logins_until_lifted() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [staff, player, other]) = setup(&dir).await;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        // One session in a world, one ticket that was not used yet.
+        let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        wire.extend(login(&mut slots, player, 0).unwrap().expose_bytes());
+        slots.event(state, 1, 0, &[], 0)?;
+        slots.event(state, 3, 0, &wire, 0)?;
+        assert_eq!(state.players.len(), 1);
+        assert!(slots.moderate(&store, player, ban(None), 1).await.is_err());
+        assert!(slots.moderate(&store, other, unban(), 1).await.is_err());
+        slots.moderate(&store, staff, ban(None), 1).await?;
+        // The very next packet is refused and the timer closes the connection.
+        assert!(slots.event(state, 3, 0, &[4; 61], 1).is_err());
+        assert_eq!(slots.gate.expire(state).len(), 1);
+        assert!(state.players.is_empty());
+        assert!(login(&mut slots, player, 2).is_none());
+        assert!(login(&mut slots, other, 2).is_some());
+
+        // A second ban does not hide behind the first one when both are lifted.
+        slots.moderate(&store, staff, ban(Some(500)), 3).await?;
+        slots.moderate(&store, staff, unban(), 4).await?;
+        assert!(login(&mut slots, player, 5).is_some());
+        assert!(slots.moderate(&store, staff, unban(), 6).await.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_unused_ticket_of_a_banned_account_is_worthless() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [staff, player, _]) = setup(&dir).await;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        wire.extend(login(&mut slots, player, 0).unwrap().expose_bytes());
+        slots.moderate(&store, staff, ban(Some(100)), 1).await?;
+        slots.event(engine.state_mut(), 1, 0, &[], 0)?;
+        assert!(slots.event(engine.state_mut(), 3, 0, &wire, 0).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bans_survive_restarts_and_end_on_time() -> Result<()> {
+        let dir = Dir::new();
+        let (mut slots, store, [staff, player, _]) = setup(&dir).await;
+        slots.moderate(&store, staff, ban(Some(100)), 1).await?;
+        drop(slots);
+        // Without the storage flag the stored bans are still read.
+        let kept = Moderation::clone(&{
+            let ledger = dir.open_with(ledger::Options::default()).await;
+            ledger.moderation().await?.0
+        });
+        let mut plain = connections()?;
+        plain.hub.keep_bans(kept);
+        assert!(login(&mut plain, player, 50).is_none());
+        plain.hub.add_operator(staff)?;
+        assert!(plain.moderate(&store, staff, unban(), 50).await.is_err());
+
+        let (mut slots, store, _) = setup(&dir).await;
+        assert!(login(&mut slots, player, 100).is_none());
+        assert!(login(&mut slots, player, 101).is_some());
+        // Operators cannot ban each other or themselves.
+        let own = Ask::Sanction(BAN, "Staff".into(), None, "cheating".into());
+        assert!(slots.moderate(&store, staff, own, 102).await.is_err());
+        Ok(())
     }
 }

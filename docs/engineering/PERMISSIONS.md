@@ -49,4 +49,5 @@ keeps the last 256 records. Numbers show if older ones were dropped. Read them w
 - Hierarchy is owner, area, world. Areas cannot be nested.
 - `interact` has no effect yet, since the listener has no protected objects.
 - `modify` covers background-only changes, which no supported item makes.
-- Bans exist in the list and refuse entry, but no command sets them.
+- World bans exist in the list and refuse entry, but no command sets them. Account bans
+  are something else, see `/ban` in [LISTENER.md](../LISTENER.md).

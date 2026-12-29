@@ -17,6 +17,7 @@ pub(in crate::listener) struct Land {
 
 impl Ledger {
     pub async fn land(&self, id: &WorldId) -> Option<Land> {
+        // Edits of tiles change nothing here, so they need not be stored first.
         let state = self.state.lock().await;
         let world = &state.worlds.get(id)?.world;
         Some(Land {
@@ -37,7 +38,7 @@ impl Ledger {
         if !self.options.enforce {
             return Err(ComfortError::conflict("world permissions are off"));
         }
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         let live = state
             .worlds
@@ -70,7 +71,7 @@ impl Ledger {
         if rect.area() > MAX_FILL as u64 {
             return Err(ComfortError::limit_exceeded("at most 64 tiles at once"));
         }
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         let bag = self.bag_of(state, account).await?;
         let live = state.worlds.get(id);
@@ -308,7 +309,7 @@ mod tests {
     async fn a_lost_reply_keeps_rights_and_log_in_step() -> ComfortResult<()> {
         let store = Faulty(WalStorage::in_memory(), AtomicU8::new(0));
         let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
-        let fault = |n| match &ledger.backend {
+        let fault = |n| match &*ledger.backend {
             Backend::Faulty(f) => f.1.store(n, Relaxed),
             _ => unreachable!(),
         };

@@ -41,5 +41,5 @@ Its Comfort revision is 1792ba9, the others use 418e75e.
 3. Port the matching Kelp change and test both together.
 4. Only then move the live service.
 
-Uncommitted work of all three dirty worktrees was copied to
-`/Volumes/Ext/DevCache/kelp-next/nemo-backup` as patches and archives.
+Uncommitted work of all three dirty worktrees was backed up locally as patches and
+archives.

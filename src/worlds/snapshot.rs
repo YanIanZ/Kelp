@@ -162,6 +162,10 @@ impl World {
     pub fn mark_saved(&mut self) {
         self.grid.clear_dirty();
     }
+    /// Takes [`Self::mark_saved`] back after all, for a snapshot that failed.
+    pub fn mark_unsaved(&mut self) {
+        self.grid.set_dirty();
+    }
 
     /// Independent copy under a new name, without owner or regions.
     pub fn duplicate(&self, id: WorldId) -> Self {

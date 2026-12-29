@@ -79,13 +79,16 @@ listener was not changed describes the second round only.
 
 ## Next steps, in order
 
-1. Client checks A to D on the running build, then F on this one.
-2. Decide whether test credits may change hands. `KELP_QA_MARKET` allows it.
-3. Independent review of `permissions::access`, `listener::ledger` and `listener::hub`.
-4. Measure commits under load. If needed, group them per tick.
-5. Merge `Nemo-resume` into `Nemo-delivery`, see the
+The [roadmap](../../ROADMAP.md) schedules client checks and the independent review for
+0.9.1. Until then:
+
+1. Publish the Comfort revision so that CI can run, see the
+   [review](../reports/REVIEW_0_1.md#ci). Only its maintainer can do this.
+2. 0.3.0: the owner decides on the fixed session deadline.
+3. 0.4.0: the owner decides how long closed reports and ended sanctions are kept.
+   0.5.0: PostgreSQL under load is [measured](../reports/REVIEW_0_1.md#postgresql).
+4. Merge `Nemo-resume` into `Nemo-delivery`, see the
    [plan](../reports/NEMO_DIVERGENCE.md).
-6. After item IDs are verified: ores, plants and lock items with areas.
 
 ## How to verify
 

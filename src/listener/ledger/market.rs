@@ -224,7 +224,7 @@ impl Ledger {
     ) -> ComfortResult<String> {
         self.market()?;
         let kind = sellable(kind)?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let running = || state.auctions.values().filter(|a| !a.is_settled());
@@ -277,7 +277,7 @@ impl Ledger {
         amount: u64,
     ) -> ComfortResult<Option<AccountId>> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let bag = self.bag_of(state, by).await?;
@@ -291,7 +291,7 @@ impl Ledger {
 
     pub async fn auction_cancel(&self, seller: AccountId, id: &str) -> ComfortResult<()> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         // Checked before a container is created for a stranger.
@@ -312,7 +312,7 @@ impl Ledger {
     /// this. Returns the accounts that got something back.
     pub async fn auction_void(&self, id: &str) -> ComfortResult<Vec<AccountId>> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let auction = state.auctions.get(id).ok_or_else(gone)?;
@@ -329,7 +329,7 @@ impl Ledger {
 
     /// Lines for the auction list, the next to end first.
     pub async fn auctions(&self, viewer: AccountId) -> Vec<String> {
-        let state = self.state.lock().await;
+        let state = self.settled().await;
         let now = now_ms();
         let mut all: Vec<_> = state
             .auctions
@@ -365,7 +365,7 @@ impl Ledger {
     ) -> ComfortResult<String> {
         self.market()?;
         let kind = sellable(kind)?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let own = state.offers.values().filter(|o| o.seller == seller).count();
@@ -420,7 +420,7 @@ impl Ledger {
         bundles: u32,
     ) -> ComfortResult<AccountId> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let bag = self.bag_of(state, buyer).await?;
@@ -432,7 +432,7 @@ impl Ledger {
     }
     pub async fn offer_reprice(&self, actor: AccountId, id: &str, price: u64) -> ComfortResult<()> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         let mut offer = state.offers.get(id).ok_or_else(gone)?.clone();
@@ -444,7 +444,7 @@ impl Ledger {
     }
     pub async fn offer_close(&self, actor: AccountId, id: &str) -> ComfortResult<()> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
         if state.offers.get(id).ok_or_else(gone)?.seller != actor {
@@ -457,7 +457,7 @@ impl Ledger {
         self.collect(state, actor).await
     }
     pub async fn offers(&self, viewer: AccountId) -> Vec<String> {
-        let state = self.state.lock().await;
+        let state = self.settled().await;
         let line = |(id, o): (&String, &Offer)| {
             format!(
                 "{id} v{}: {} {} for {} credits, {} in stock{}",
@@ -473,7 +473,7 @@ impl Ledger {
     }
 
     pub async fn bag_id(&self, account: AccountId) -> ComfortResult<ContainerId> {
-        let mut state = self.state.lock().await;
+        let mut state = self.settled().await;
         self.bag_of(&mut state, account).await
     }
     /// What a side of a trade gives.
@@ -491,7 +491,7 @@ impl Ledger {
     }
     pub async fn settle_trade(&self, trade: &Trade) -> ComfortResult<()> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         ready(&guard)?;
         self.transact(&mut guard, trade.settle()?).await
     }
@@ -500,11 +500,18 @@ impl Ledger {
     pub async fn market_tick(&self) -> Vec<Notice> {
         let mut out = Vec::new();
         let now = now_ms();
-        let mut guard = self.state.lock().await;
+        {
+            // Most steps have nothing to do and must not wait for the disk.
+            let state = self.state.lock().await;
+            // A clock that was set back must not stop the market for long.
+            let due = now >= state.next_market || state.next_market - now > TICK_MS;
+            if !self.options.market || state.failed || !due {
+                return out;
+            }
+        }
+        let mut guard = self.settled().await;
         let state = &mut *guard;
-        // A clock that was set back must not stop the market for long.
-        let due = now >= state.next_market || state.next_market - now > TICK_MS;
-        if !self.options.market || state.failed || !due {
+        if state.failed {
             return out;
         }
         state.next_market = now + TICK_MS;
@@ -569,7 +576,7 @@ impl Ledger {
     /// Fetches goods that waited for room.
     pub async fn claim(&self, account: AccountId) -> ComfortResult<()> {
         self.market()?;
-        let mut guard = self.state.lock().await;
+        let mut guard = self.settled().await;
         ready(&guard)?;
         self.collect(&mut guard, account).await
     }
@@ -687,12 +694,12 @@ mod tests {
                 let ledger = Ledger::start(Backend::Faulty(Box::new(store)), ON).await?;
                 supply(&ledger).await;
                 let [a, b, c] = [1, 2, 3].map(who);
-                let fault = || match &ledger.backend {
+                let fault = || match &*ledger.backend {
                     // Values from 10 count down to a fault, see `Faulty`.
                     Backend::Faulty(f) => f.1.store(10 * skip + kind, Relaxed),
                     _ => unreachable!(),
                 };
-                let clear = || match &ledger.backend {
+                let clear = || match &*ledger.backend {
                     Backend::Faulty(f) => {
                         fired.set(fired.get() + u32::from(f.1.load(Relaxed) == 0));
                         f.1.store(0, Relaxed)
@@ -752,7 +759,7 @@ mod tests {
                 let [a, b, c] = [1, 2, 3].map(who);
                 let id = ledger.auction_open(a, (2, 20), 10, LONG).await?;
                 ledger.auction_bid(b, &id, 10).await?;
-                let set = |ledger: &Ledger, n| match &ledger.backend {
+                let set = |ledger: &Ledger, n| match &*ledger.backend {
                     Backend::Faulty(f) => f.1.store(n, Relaxed),
                     _ => unreachable!(),
                 };
@@ -777,7 +784,7 @@ mod tests {
                 }
                 // What was stored decides, and it is complete either way.
                 let Ledger { backend, .. } = ledger;
-                let ledger = Ledger::start(backend, ON).await?;
+                let ledger = Ledger::start(Arc::try_unwrap(backend).ok().unwrap(), ON).await?;
                 audit(&ledger).await;
                 let dirt: u16 = totals(&ledger).await.1.iter().sum();
                 let state = ledger.state.lock().await;

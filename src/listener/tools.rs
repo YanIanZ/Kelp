@@ -1,6 +1,7 @@
 //! Gameplay packets are interpreted only after admission and Shield checks.
 use super::*;
 use crate::{building, logon, protocol::Payload};
+use std::collections::BTreeSet;
 
 pub(super) const TILE_SIZE: usize = 117;
 
@@ -21,6 +22,16 @@ pub(super) fn tile_frame(x: u32, y: u32, cell: TileCell) -> [u8; TILE_SIZE] {
     update[60..62].copy_from_slice(&(cell.fg_raw as u16).to_le_bytes());
     update[62..64].copy_from_slice(&cell.bg_raw.to_le_bytes());
     update
+}
+
+/// An edit that is in memory but not stored yet. Clients see it only afterwards.
+pub(super) struct Unconfirmed {
+    /// Number of the batch it is stored with.
+    ticket: u64,
+    account: AccountId,
+    world: WorldId,
+    place: (u32, u32),
+    frame: [u8; TILE_SIZE],
 }
 
 pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
@@ -66,7 +77,7 @@ impl Connections {
                 }
                 // Checkpoints are handled with movement, because they need its rules.
                 if let Some(line) = dialogs::command(text).filter(|l| {
-                    self.hub.features.any()
+                    self.hub.listens()
                         && self.native_spawned[i]
                         && self.writers[i] == Some(account)
                         && !matches!(*l, "/checkpoint" | "/receipts")
@@ -151,7 +162,7 @@ impl Connections {
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
                     let result = use_tool(
                         store,
-                        self.ledger.as_ref(),
+                        self.ledger.as_ref().map(|l| (l, &mut self.unconfirmed)),
                         state,
                         account,
                         id,
@@ -172,6 +183,66 @@ impl Connections {
             }
         }
         self.event(state, action, i, wire, tick)
+    }
+
+    /// Shows edits to everyone in the world once they are stored. Edits that could
+    /// not be stored are taken back. The others wait for the next call.
+    pub(super) async fn confirm_edits(&mut self, state: &mut EngineState) {
+        let Some(ledger) = self
+            .ledger
+            .as_ref()
+            .filter(|_| !self.unconfirmed.is_empty())
+        else {
+            return;
+        };
+        let (decided, lost) = ledger.progress().await;
+        let (edits, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unconfirmed)
+            .into_iter()
+            .partition(|e| e.ticket < decided);
+        let pending: BTreeSet<_> = waiting.iter().map(|e| e.account).collect();
+        self.unconfirmed = waiting;
+        let mut shown = Vec::new();
+        let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
+        for mut edit in edits {
+            if lost.contains(&edit.ticket) {
+                let (x, y) = edit.place;
+                let cell = ledger.tile(&edit.world, edit.place).await;
+                let world = state.worlds.get_mut(&edit.world);
+                if let (Some(cell), Some(world)) = (cell, world) {
+                    let _ = world.set_tile(x, y, cell);
+                    // Someone may have entered in between and seen it.
+                    edit.frame = tile_frame(x, y, cell);
+                }
+                failed.insert(edit.account);
+            } else {
+                stored.insert(edit.account);
+            }
+            shown.push(edit);
+        }
+        for edit in &shown {
+            self.show(state, &edit.world, &edit.frame);
+        }
+        for account in stored.difference(&failed) {
+            // The bag already includes edits that are not stored yet. It is shown
+            // together with the last of them.
+            if pending.contains(account) {
+                continue;
+            }
+            let slot = self.slot_of(*account);
+            let bag = slot
+                .and_then(|i| self.here(state, i))
+                .and_then(|(player, _)| state.players.get(&player))
+                .and_then(|p| logon::inventory_frame(&p.inventory).ok());
+            if let (Some(i), Some(frame)) = (slot, bag) {
+                self.hub.push(1 << i, frame);
+            }
+        }
+        for account in failed {
+            if self.refresh(state, account).await.is_err() {
+                eprintln!("qa inventory refresh failed");
+            }
+            self.tell(account, "That could not be saved. Try later.");
+        }
     }
 
     /// Whether a world has its owner's limit of players, or bans this one. The
@@ -196,7 +267,7 @@ impl Connections {
 
 async fn use_tool(
     store: &Store,
-    ledger: Option<&ledger::Ledger>,
+    ledger: Option<(&ledger::Ledger, &mut Vec<Unconfirmed>)>,
     state: &mut EngineState,
     account: AccountId,
     id: PlayerId,
@@ -270,14 +341,22 @@ async fn use_tool(
     }
     replacement.bg_raw = tile.bg_raw;
     let update = tile_frame(x, y, replacement);
-    let reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
+    let mut reply = logon::ordered_packets(&[&update, &logon::inventory_frame(&next)?]);
     let mut bag = snapshot(&next)?;
     match ledger {
-        Some(ledger) => {
+        Some((ledger, unconfirmed)) => {
             bag.sort_unstable();
-            ledger
-                .edit(account, &actor.world_id, (x, y), replacement, &bag)
+            let ticket = ledger
+                .edit_later(account, &actor.world_id, (x, y), replacement, &bag)
                 .await?;
+            unconfirmed.push(Unconfirmed {
+                ticket,
+                account,
+                world: actor.world_id.clone(),
+                place: (x, y),
+                frame: update,
+            });
+            reply.clear();
         }
         None => store
             .save_bag(account, bag, None)

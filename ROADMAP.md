@@ -1,3 +1,45 @@
+# Roadmap
+
+Current version: **0.1.0-dev**. Owner's schedule of 2026-12-29. Versions up to 0.9.0
+build the foundation. Checks that need a person or a stock client are collected in
+0.9.1 and do not hold up the versions before it. No version is published or tagged
+without the owner.
+
+| Version | Content | Gates below | Engineering | Qualification |
+|---|---|---|---|---|
+| 0.1.0-dev | Audit and known defects | M0 | In progress, see the [review](docs/reports/REVIEW_0_1.md) | 0.9.1 |
+| 0.2.0-alpha | Core architecture, reliable builds | M0 | CI blocked by the Comfort pin | 0.9.1 |
+| 0.3.0-alpha | Networking, connection lifecycle | M1 | Partly done | 0.9.1 |
+| 0.4.0-alpha | Authentication, authorization, security | M2, M8, M9 | Partly done | 0.9.1 |
+| 0.5.0-alpha | Storage, persistence, recovery | M3, M6 | Partly done | 0.9.1 |
+| 0.6.0-alpha | Worlds and generation | M4 | Partly done | 0.9.1 |
+| 0.7.0-alpha | Core gameplay, state synchronization | M5, M7 | Partly done | 0.9.1 |
+| 0.8.0-alpha | Performance, efficiency, reliability | M10 | Not started | 0.9.1 |
+| 0.9.0-beta | Foundation complete, integration freeze | All of the above | Not started | 0.9.1 |
+| 0.9.1-beta | Testing and qualification | See below | Not started | |
+| 0.9.x | Fixes and stabilization | | | |
+| 1.0.0 | First stable release | M11 | | |
+
+"Engineering" means built and covered by automated tests. It never means that a stock
+client or an independent reviewer has confirmed anything.
+
+## Collected for 0.9.1
+
+- The [manual client checklist](docs/qa/MANUAL_CLIENT_CHECKLIST.md), all sections, and
+  every "stock client" item further down in this file.
+- Look of terrain and dialogs, full play-through.
+- Kelp, Comfort and Nemo together.
+- Independent security review. All reviews so far were made by the author.
+- Storage recovery on the target system, long runs, realistic multiplayer load.
+- Steps toward 5,000 active sessions. Idle connections do not count as active. 20,000
+  remains a research goal.
+
+## Frozen until the foundation is complete
+
+Market, auctions, trades, groups, mail, quests, events, monetization, further
+currencies and other optional content. Existing code and its tests stay.
+`KELP_QA_MARKET` stays off by default.
+
 # Release gates
 
 PR #1 established offline migration discovery. PR #2 extends it with private UDP and fresh local account QA. Review PR #2 before starting another milestone PR. All production gates below remain open.

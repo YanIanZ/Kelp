@@ -44,6 +44,18 @@ impl Store {
         }
     }
 
+    /// Whether a ledger was created earlier, in use now or not.
+    pub(super) async fn has_ledger(&self, root: &Path) -> Result<bool> {
+        match self {
+            Self::Files(_) => Ok(root.join("ledger.wal").try_exists()?),
+            #[cfg(feature = "postgres")]
+            Self::Postgres(db) => Ok(db
+                .query_one("SELECT to_regclass('comfort_kv') IS NOT NULL", &[])
+                .await?
+                .try_get(0)?),
+        }
+    }
+
     pub(super) async fn name(&self, id: AccountId) -> Result<String> {
         match self {
             Self::Files(root) => {

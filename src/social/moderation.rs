@@ -56,7 +56,7 @@ pub struct Report {
     pub closed: Option<(AccountId, u64)>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Moderation {
     sanctions: BTreeMap<u64, Sanction>,
     reports: BTreeMap<u64, Report>,
@@ -176,6 +176,31 @@ impl Moderation {
         allowed(permissions, actor, s.kind.permission(), now)?;
         s.revoked = Some((actor, now, reason.into()));
         Ok(())
+    }
+    /// Ends every active sanction of a kind. Sanctions can overlap, so ending one
+    /// of them would leave the account restricted.
+    pub fn pardon(
+        &mut self,
+        permissions: &Permissions,
+        actor: AccountId,
+        target: AccountId,
+        kind: SanctionKind,
+        reason: &str,
+        now: u64,
+    ) -> ComfortResult<usize> {
+        let active: Vec<u64> = self
+            .sanctions
+            .values()
+            .filter(|s| s.target == target && s.kind == kind && s.is_active(now))
+            .map(|s| s.id)
+            .collect();
+        if active.is_empty() {
+            return Err(ComfortError::not_found("no such restriction"));
+        }
+        for id in &active {
+            self.revoke(permissions, actor, *id, reason, now)?;
+        }
+        Ok(active.len())
     }
 
     pub fn report(

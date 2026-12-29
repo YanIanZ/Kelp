@@ -304,19 +304,20 @@ impl<'a> Repository<'a> {
             if entry.sequence != economy.revision() + 1 {
                 return Err(ComfortError::conflict("economy changed, prepare again"));
             }
-            let bytes = JOURNAL.encode(&entry)?.into();
-            let key = journal_key(entry.sequence);
-            self.store
-                .put_cas(
-                    StorageActor::System,
-                    "journal",
-                    &key,
-                    bytes,
-                    Some(VersionToken::INITIAL),
-                )
-                .await?;
+            self.append(&entry).await?;
         }
         economy.commit(prepared)
+    }
+    /// Stores an entry built with [`Economy::absorb`]. If this fails, the changes
+    /// in memory must be replaced with what is stored.
+    pub async fn append(&self, entry: &JournalEntry) -> ComfortResult<()> {
+        let bytes = JOURNAL.encode(entry)?.into();
+        let key = journal_key(entry.sequence);
+        let new = Some(VersionToken::INITIAL);
+        self.store
+            .put_cas(StorageActor::System, "journal", &key, bytes, new)
+            .await
+            .map(drop)
     }
     /// Folds the journal into a snapshot. Safe to interrupt at any point.
     pub async fn checkpoint(&self, economy: &Economy) -> ComfortResult<()> {
@@ -342,10 +343,15 @@ impl<'a> Repository<'a> {
     /// and returns how many. Fails before deleting an entry whose tile edits are
     /// not yet in a stored world, because it is then the only record of them.
     pub async fn trim_journal(&self, limit: usize) -> ComfortResult<usize> {
+        self.trim_journal_to(limit, u64::MAX).await
+    }
+    /// [`Self::trim_journal`] for entries up to a sequence number.
+    pub async fn trim_journal_to(&self, limit: usize, last: u64) -> ComfortResult<usize> {
         let folded = self
             .head("economy", "state")
             .await?
-            .map_or(0, |(h, _)| h.revision);
+            .map_or(0, |(h, _)| h.revision)
+            .min(last);
         let mut stored: BTreeMap<WorldId, u64> = BTreeMap::new();
         let mut deleted = 0;
         for key in self.store.list_keys("journal", "", limit).await? {
@@ -424,10 +430,11 @@ impl<'a> Repository<'a> {
         let mut edits: BTreeMap<WorldId, Vec<WorldEdit>> = BTreeMap::new();
         let mut last = None;
         // Entries before the snapshot can still hold edits of an older world.
-        for key in self.keys("journal").await? {
-            if key.parse::<u64>().map_or(true, |n| n > economy.revision()) {
-                break;
-            }
+        // They are read by number, because a list of keys has a maximum length.
+        let first = self.store.list_keys("journal", "", 1).await?;
+        let first = first.first().and_then(|key| key.parse::<u64>().ok());
+        for sequence in first.unwrap_or(u64::MAX)..=economy.revision() {
+            let key = journal_key(sequence);
             if let Some((bytes, _)) = self.store.get("journal", &key).await? {
                 for edit in JOURNAL.decode::<JournalEntry>(&bytes)?.worlds {
                     edits.entry(edit.world.clone()).or_default().push(edit);
