@@ -201,7 +201,8 @@ per account. It has no cash value and cannot be transferred or topped up.
 | Cliff cabin, 20 Dirt and 8 Rock | 35 |
 | Harbor works, 45 Dirt and 15 Rock | 65 |
 
-Featured rotates a daily deal at midnight WIB, once per account per day.
+The page follows the store of Wureta: tabs, the deal of the day first on Home, then for each
+pack what you get and what it is for. Home rotates a daily deal at midnight WIB, once per account per day.
 Blocks includes bulk discounts. Bundles grants both materials together.
 History shows up to five recent purchases. Type `/receipts` to see the
 same quantities, prices and remaining balances in your personal theme.

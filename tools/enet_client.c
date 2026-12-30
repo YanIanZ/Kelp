@@ -353,7 +353,8 @@ int main(int argc, char **argv) {
         } else if (step == SHOP) {
             CHECK(contains_text(b,len,"OnStoreRequest") && contains_text(b,len,"enable_tabs|1|"));
             if (!tab) {
-                CHECK(contains_text(b,len,"Daily - ") && contains_text(b,len,"|History|"));
+                CHECK(contains_text(b,len,"|Home|") && contains_text(b,len,"|Today: "));
+                CHECK(contains_text(b,len,"You get:") && contains_text(b,len,"|History|"));
                 static const unsigned char packs[]="\002\0\0\0action|buy\nitem|itempack";
                 static const unsigned char history[]="\002\0\0\0action|buy\nitem|token_menu";
                 usleep(700000);

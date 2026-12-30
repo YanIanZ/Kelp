@@ -8,9 +8,9 @@ A stage counts only what is finished. A concept is not an implementation.
 
 | Phase | Family | Screens | Designed | Implemented | Seen in a client | Stage |
 |---|---|--:|--:|--:|--:|---|
-| A | Player profile | 19 | 0 | 0 | 0 | PROTOTYPED, three concepts, choice open |
-| B | Trade | 9 | 0 | 0 | 0 | PROTOTYPED, three concepts, choice open |
-| C | Shop | 74 | 0 | 0 | 0 | PROTOTYPED, three concepts, choice open |
+| A | Player profile | 19 | 0 | 0 | 0 | PROTOTYPED, five concepts, choice open |
+| B | Trade | 9 | 0 | 0 | 0 | PROTOTYPED, five concepts, choice open |
+| C | Shop | 74 | 1 | 1 | 0 | The store page follows Wureta: AUTOMATED_TESTED. The other 73 are DISCOVERED |
 | D | Inventory and items | 52 | 0 | 0 | 0 | DISCOVERED |
 | E | Economy and marketplace | 45 | 0 | 0 | 0 | DISCOVERED |
 | F | World and ownership | 66 | 0 | 0 | 0 | DISCOVERED |

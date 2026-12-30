@@ -81,11 +81,20 @@ enum Tab {
     History,
 }
 const TABS: [(Tab, &str, &str); 4] = [
-    (Tab::Featured, "main", "Featured"),
+    (Tab::Featured, "main", "Home"),
     (Tab::Blocks, "locks", "Blocks"),
     (Tab::Bundles, "itempack", "Bundles"),
     (Tab::History, "token", "History"),
 ];
+
+/// Second half of the text a client shows before a purchase.
+fn purpose(o: &Offer) -> &'static str {
+    match (o.dirt, o.rock) {
+        (_, 0) => "Soil for floors, hills and farms.",
+        (0, _) => "Hard to miss and good for walls.",
+        _ => "Both materials for one small building. All of it has to fit into your bag.",
+    }
+}
 
 fn day_wib(seconds: u64) -> u32 {
     ((seconds + 7 * 3600) / 86400) as u32
@@ -152,11 +161,11 @@ impl Shop {
         self.page = Some((nonce, tick.saturating_add(60 * hz)));
         let info = match tab {
             Tab::Featured if self.history.last_daily >= self.day => {
-                "Daily deal claimed. Next reset at 00:00 WIB.".into()
+                "You already have today's deal. The next one starts at 00:00 WIB.".into()
             }
-            Tab::Featured => "Daily deal resets at 00:00 WIB. One per account.".into(),
-            Tab::Blocks => "Bulk packs include a quantity discount.".into(),
-            Tab::Bundles => "Building kits include Dirt and Rock. Both must fit.".into(),
+            Tab::Featured => "Pick something to see more about it. The first pack is the deal of the day, once per account until 00:00 WIB.".into(),
+            Tab::Blocks => "Single materials. Bigger packs cost less for each block.".into(),
+            Tab::Bundles => "Everything for one building.".into(),
             Tab::History => self.history.summary(),
         };
         let mut page = format!(
@@ -169,11 +178,11 @@ impl Shop {
         }
         for (index, o) in self.offers().iter().enumerate() {
             let daily = DAILY.iter().any(|d| d.key == o.key);
-            let tag = if daily { "Daily - " } else { "" };
+            let tag = if daily { "Today: " } else { "" };
             let save = o.dirt + 3 * o.rock - o.cost;
             let desc = contents(o.dirt, o.rock);
             let note = if save > 0 {
-                format!(" Save {save} credits.")
+                format!("<CR><CR>Costs {save} credits less than the same blocks one by one.")
             } else {
                 String::new()
             };
@@ -182,7 +191,7 @@ impl Shop {
             } else {
                 o.label.into()
             };
-            write!(page,"\nadd_button|kelp_{}_{nonce:016x}|{tag}{title}|interface/large/store_buttons/store_buttons2.rttex|{desc} for {} test credits.{note}|{index}|0|{}|0|||-1|-1||-1|-1||1||||||0|0|",o.key,o.cost,o.cost).unwrap();
+            write!(page,"\nadd_button|kelp_{}_{nonce:016x}|{tag}{title}|interface/large/store_buttons/store_buttons2.rttex|`2You get:`` {desc}.<CR><CR>`5Description:`` {}{note}|{index}|0|{}|0|||-1|-1||-1|-1||1||||||0|0|",o.key,purpose(o),o.cost).unwrap();
         }
         Ok(
             logon::ordered_packets(&[&logon::credits(self.credits), &logon::store_page(&page)])

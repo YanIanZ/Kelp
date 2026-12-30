@@ -230,3 +230,6 @@ the reason.
 
 Measured the features of Wureta and proposed an order in
 [the feature matrix](docs/migration/WURETA_FEATURE_MATRIX.md).
+
+Kelp Supply follows the layout of the Wureta store: Home with the deal of the day, tabs, and
+for each pack what you get and what it is for. Packs and prices are unchanged.

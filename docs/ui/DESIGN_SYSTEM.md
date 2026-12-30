@@ -1,7 +1,9 @@
 # Kelp UI
 
-State: **proposal**. Nine concepts wait for the owner's choice, nothing is implemented. Open
-[the board](../../design/prototypes/first-nine.html) in a browser. It needs no network.
+State: **proposal**, except for the shop. The owner decided on 2026-12-30 that it follows the
+store of Wureta. Profile and trade got two more concepts each and wait for a choice. Open
+[the second board](../../design/prototypes/second-round.html) in a browser. It needs no
+network. [The first one](../../design/prototypes/first-nine.html) stays as a record.
 
 Claude Design could not be used: no tool for it is available in this environment, only an
 import into Vercel. The board is a local page instead.
