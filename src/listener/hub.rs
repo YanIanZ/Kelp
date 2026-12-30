@@ -29,7 +29,7 @@ const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
 /// Kinds of game packets that the network helper passes on. It has the same list.
-const SHARED_KINDS: [u8; 7] = [0, 1, 5, 8, 9, 14, 20];
+const SHARED_KINDS: [u8; 8] = [0, 1, 5, 8, 9, 14, 15, 20];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 

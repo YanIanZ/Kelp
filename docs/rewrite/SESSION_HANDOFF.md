@@ -39,8 +39,10 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 Some have settings. Their pages use the item picker of the client, `Input::item`.
 
-**Next:** locks for areas. Then sewing, which
-uses wool, and chemistry. The rest is in the
+[Locks](LOCKS.md) protect a part of a world. Rebuild the transport after pulling them, because the
+helper has to know packet kind 15: `bash tools/build_transport.sh target/enet target/transport`.
+
+**Next:** sewing, which uses wool, and chemistry. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

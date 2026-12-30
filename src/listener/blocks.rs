@@ -6,6 +6,7 @@ use super::cases::Form;
 use super::farm;
 use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
+use super::locks::LOCKS;
 use super::providers::{self, PROVIDERS};
 use super::sky;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
@@ -62,6 +63,8 @@ pub(super) enum Kind {
     Weather(u8),
     /// The same with settings.
     Sky(sky::Form),
+    /// Stops players, and decides who may build around it.
+    Lock,
 }
 use Kind::*;
 
@@ -69,7 +72,7 @@ impl Kind {
     /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
     pub fn flags(self, on: bool) -> TileFlags {
         match self {
-            Solid | Hurts | SolidSwitch | SolidMailbox | Dice | Locker => TileFlags::SOLID,
+            Solid | Hurts | SolidSwitch | SolidMailbox | Dice | Locker | Lock => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
             Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
             Case(Form::Mannequin) => TileFlags::NONE,
@@ -269,7 +272,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) => 1,
+            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock => 1,
             _ => PACK,
         }
     }
@@ -709,7 +712,8 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     }
     let machines = MACHINES.map(|(id, price)| (id, price, Vending, (62, 0)));
     let boxes = BOXES.map(|(id, price, _, action)| (id, price, Locker, (action, 1)));
-    for (id, price, kind, acts) in machines.into_iter().chain(boxes) {
+    let locks = LOCKS.map(|(id, price, _)| (id, price, Lock, (3, 1)));
+    for (id, price, kind, acts) in machines.into_iter().chain(boxes).chain(locks) {
         let item = all
             .get(&id.into())
             .filter(|i| (i.action, i.collision) == acts);
@@ -927,7 +931,12 @@ mod tests {
                 return;
             }
             if MORE_BYTES.contains(&action) || matches!(action, 141 | 142) {
-                let words = Words::of(kind, raw).unwrap_or_else(|| panic!("{action} {kind:?}"));
+                let nobody = AccountId::new(1).unwrap();
+                let words = match kind {
+                    Lock => Some(Words::Lock(super::super::locks::blank(raw, nobody, "A"))),
+                    _ => Words::of(kind, raw),
+                };
+                let words = words.unwrap_or_else(|| panic!("{action} {kind:?}"));
                 let (flag, bytes) = attachment(raw, &words);
                 assert!(
                     flag & 0x0001_0000 != 0 && !bytes.is_empty(),
@@ -962,6 +971,9 @@ mod tests {
         }
         for (id, _, _, action) in BOXES {
             check(action, Locker, id.into());
+        }
+        for (id, ..) in LOCKS {
+            check(3, Lock, id.into());
         }
         for (id, _) in MACHINES {
             check(62, Vending, id.into());

@@ -20,6 +20,7 @@ mod hub;
 mod kitchen;
 pub(crate) mod ledger;
 mod lockers;
+mod locks;
 mod menus;
 mod observers;
 mod passage;

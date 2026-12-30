@@ -1,3 +1,4 @@
+use super::Area;
 use crate::base::{AccountId, ContainerId, ItemId, TileId};
 pub use comfort::prelude::TileFlags;
 use serde::{Deserialize, Serialize};
@@ -139,4 +140,7 @@ pub struct TileDetail {
     pub label: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, String>,
+    /// Of a lock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<Box<Area>>,
 }

@@ -39,6 +39,8 @@ pub(in crate::listener) struct Moved {
     /// All gems of a player who took some.
     pub purse: Option<i32>,
     pub ticket: u64,
+    /// Of a lock that was placed.
+    pub area: Option<crate::worlds::Area>,
 }
 
 impl Ledger {
@@ -142,6 +144,7 @@ impl Ledger {
             seen: step.seen,
             count: step.count,
             purse,
+            area: None,
             ticket,
         })
     }

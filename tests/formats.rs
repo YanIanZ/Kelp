@@ -25,6 +25,10 @@ fn made(preset: TerrainPreset, size: (u16, u16)) -> World {
     let detail = TileDetail {
         label: Some("Dock".into()),
         planted: Some((testing::item(1103), 5)),
+        area: Some(Box::new(Area {
+            tiles: vec![5, 9],
+            ..Area::new(testing::account(2), "Bravo")
+        })),
         ..Default::default()
     };
     tx.set_detail(&world, TilePos::new(3, 3), Some(detail))

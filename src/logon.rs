@@ -521,12 +521,28 @@ fn wrench_style(player: u32) -> String {
     )
 }
 
+/// The number by which clients know the owner of a lock and compare it with their own player. It
+/// is the same after every login. Names count without colors and capitals.
+pub(crate) fn user(name: &str) -> u32 {
+    let mut skip = false;
+    let plain = name.bytes().filter(|b| {
+        let code = std::mem::take(&mut skip);
+        skip = *b == b'`' && !code;
+        !skip && !code
+    });
+    let hash = plain.fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b.to_ascii_lowercase())).wrapping_mul(0x0100_0193)
+    });
+    // Positive, because clients read it with a sign.
+    (hash & 0x7fff_ffff).max(1)
+}
+
 pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: bool) -> Vec<u8> {
     variant(&[
         Argument::Text("OnSpawn"),
         Argument::Text(&format!(
-            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ntitleIcon|{}\ncountry|us\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
-            (x * 32.0) as i32, (y * 32.0).round() as i32, wrench_style(player), if local { "\ntype|local" } else { "" },
+            "spawn|avatar\nnetID|{player}\nuserID|{}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ntitleIcon|{}\ncountry|us\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
+            user(account_name), (x * 32.0) as i32, (y * 32.0).round() as i32, wrench_style(player), if local { "\ntype|local" } else { "" },
         )),
     ])
 }

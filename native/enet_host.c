@@ -111,7 +111,7 @@ static ENetPeer *deliver_late(ENetHost *host, const unsigned char *mask) {
 
 // Kinds of game packets for several clients. src/listener/hub.rs has the same list.
 static int is_shared_kind(unsigned char kind) {
-    static const unsigned char kinds[] = {0, 1, 5, 8, 9, 14, 20};
+    static const unsigned char kinds[] = {0, 1, 5, 8, 9, 14, 15, 20};
     return memchr(kinds, kind, sizeof kinds) != NULL;
 }
 

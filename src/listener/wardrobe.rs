@@ -67,6 +67,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
             blocks::Kind::Gate => "Gate",
+            blocks::Kind::Lock => "Lock",
             blocks::Kind::Weather(_) | blocks::Kind::Sky(_) => "Weather",
         },
         count: b.pack(),

@@ -56,6 +56,8 @@ pub(super) enum View {
     /// The page of an oven or a recipe, and the question how hot.
     Oven(signs::Sign),
     Heat(signs::Sign, u16),
+    /// A lock as it was shown, and the players who could be added.
+    Lock(signs::Sign, crate::worlds::Area, Vec<(AccountId, String)>),
     /// A door that asks for its password, and a gateway with the ways that were shown.
     Password(signs::Sign),
     Gateway(signs::Sign, Vec<(String, String)>),
@@ -769,6 +771,12 @@ impl Connections {
                 let heat = sent.action.strip_prefix("heat.");
                 let act = kitchen::Act::Add(*raw, heat.and_then(|h| h.parse().ok()));
                 Some(self.cook(state, slot, account, place.clone(), act).await)
+            }
+            View::Lock(place, area, present) => {
+                let shown = (place.clone(), area.clone(), present.clone());
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_lock(state, slot, account, shown, pressed);
+                Some(done.await)
             }
             View::Dice(place) => {
                 let pressed = (sent.action.as_str(), &sent.values);

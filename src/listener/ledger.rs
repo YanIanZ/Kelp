@@ -13,6 +13,7 @@ mod land;
 #[cfg(test)]
 mod load;
 mod lockers;
+pub(super) mod locks;
 pub(super) mod market;
 pub(super) mod vending;
 pub(crate) use database::{export, import, inspect, migrate};
@@ -994,6 +995,7 @@ impl Ledger {
             .tile(p)
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         let new = comfort_world::tile(replacement)?;
+        let new_raw = replacement.fg_raw;
         // Foreground and background change separately. What stays costs nothing.
         let layers = [(old.fg, new.fg), (old.bg, new.bg)];
         let layers = layers.iter().filter(|(old, new)| old != new);
@@ -1030,7 +1032,14 @@ impl Ledger {
             let detail = plant.detail(new.fg.0.into());
             tx.set_detail(world, p, Some(detail))?;
         }
-        if let Some(words) = extra.words {
+        let mut area = None;
+        if let Some(mut words) = extra.words {
+            if let Words::Lock(new) = &mut words {
+                Self::lockable(world, account, p)?;
+                let most = super::locks::size(new_raw);
+                new.tiles = world.reach(p, most, new.skips_air)?;
+                area = Some(new.clone());
+            }
             tx.set_detail(world, p, Some(words.detail()))?;
         }
         // The caller has checked reach, protection and occupancy.
@@ -1052,6 +1061,7 @@ impl Ledger {
             seen,
             count: 0,
             purse: None,
+            area,
             ticket,
         })
     }
@@ -1093,9 +1103,11 @@ impl Ledger {
                 Words::Sky(_) => "The machine is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
-                Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_) => {
-                    "It is gone."
-                }
+                Words::Case(_)
+                | Words::Vend(_)
+                | Words::Locker(_)
+                | Words::Oven(_)
+                | Words::Lock(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1107,7 +1119,7 @@ impl Ledger {
         // Goods only move together with their list.
         if matches!(
             words,
-            Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_)
+            Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_) | Words::Lock(_)
         ) {
             return Err(gone());
         }

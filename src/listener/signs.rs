@@ -6,6 +6,7 @@ use super::cases::{Case, Form};
 use super::dice::{self, Dice};
 use super::kitchen::Oven;
 use super::lockers::Locker;
+use super::locks;
 use super::passage::{self, Passage};
 use super::sky::{self, Sky};
 use super::vending::Vend;
@@ -13,7 +14,7 @@ use super::*;
 use crate::building;
 use crate::dialogs::{Button, ButtonKind, Dialog, Input, Tone};
 use crate::text::TextRules;
-use crate::worlds::TileDetail;
+use crate::worlds::{Area, TileDetail};
 
 /// Bytes behind a tile that clients need to draw it, after the flag that announces them.
 pub(crate) type Attachment = (u32, Vec<u8>);
@@ -43,6 +44,7 @@ pub(super) enum Words {
     Locker(Locker),
     Oven(Oven),
     Sky(Sky),
+    Lock(Area),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -79,7 +81,8 @@ impl Words {
             | Self::Vend(_)
             | Self::Locker(_)
             | Self::Oven(_)
-            | Self::Sky(_) => Ok(()),
+            | Self::Sky(_)
+            | Self::Lock(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -133,6 +136,12 @@ impl Words {
                     ..TileDetail::default()
                 };
             }
+            Self::Lock(area) => {
+                return TileDetail {
+                    area: Some(Box::new(area.clone())),
+                    ..TileDetail::default()
+                };
+            }
             Self::Sky(sky) => {
                 let all = serde_json::to_string(sky).unwrap_or_default();
                 return TileDetail {
@@ -167,6 +176,9 @@ impl Words {
         }
     }
     pub fn read(detail: &TileDetail) -> Option<Self> {
+        if let Some(area) = &detail.area {
+            return Some(Self::Lock((**area).clone()));
+        }
         if let Some(state) = detail.data.get("switch") {
             return Some(Self::Switch(state == "on"));
         }
@@ -315,6 +327,7 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             out.resize(1 + 4 + 4 + 4 + 8, 0);
             (WRITTEN, out)
         }
+        Words::Lock(area) => locks::attachment(raw, area),
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         // Clients hear of the weather in a packet of its own.
         Words::Switch(_) if sky::carries_bytes(raw) => (WRITTEN, vec![40, 0, 0, 0, 0]),
@@ -417,6 +430,7 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .toggle("open", "Everyone may use it", !door.closed),
         // A punch is enough for a switch, and the others have pages of their own.
         Words::Switch(_)
+        | Words::Lock(_)
         | Words::Board(_)
         | Words::Dice(_)
         | Words::Case(_)

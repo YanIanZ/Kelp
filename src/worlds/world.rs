@@ -305,6 +305,9 @@ impl World {
         if matches!(world, Access::None | Access::Owner) {
             return world;
         }
+        if let Some(may) = self.area_permits(account, WorldAction::ModifyObjects, p) {
+            return may.map_or(Access::Visit, |()| Access::Build);
+        }
         self.region_at(p)
             .map_or(world, |(_, r)| r.access.level(account))
     }
@@ -330,6 +333,9 @@ impl World {
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         if tile.has(TileFlags::PROTECTED) && action != WorldAction::InteractProtected {
             return Err(ComfortError::forbidden("tile is protected"));
+        }
+        if let Some(may) = self.area_permits(account, action, p) {
+            return may;
         }
         // Same precedence as [`Self::access_at`].
         let list = match self.region_at(p) {
@@ -357,6 +363,13 @@ impl World {
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         if tile.has(TileFlags::PROTECTED) {
             return Err(ComfortError::forbidden("tile is protected"));
+        }
+        for action in [WorldAction::Place, WorldAction::Break] {
+            match self.area_permits(account, action, p) {
+                Some(Ok(())) if action == WorldAction::Break => return Ok(()),
+                Some(Err(e)) => return Err(e),
+                _ => {}
+            }
         }
         let owns_tile = self
             .detail(p)

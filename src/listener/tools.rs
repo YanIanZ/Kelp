@@ -48,6 +48,11 @@ pub(super) struct Unconfirmed {
 }
 
 pub(super) enum Change {
+    /// A packet for everyone in a world.
+    Frame {
+        world: WorldId,
+        frame: Vec<u8>,
+    },
     Tile {
         world: WorldId,
         place: (u32, u32),
@@ -236,6 +241,12 @@ impl Connections {
                         let raw = tile.map_or(0, |t| t.fg_raw);
                         (at, signs::attachment(raw, &words))
                     }));
+                    for (_, lock, tiles) in self.ledger.fences(&id).await {
+                        for at in tiles {
+                            let there = attachments.remove(&at).unwrap_or_default();
+                            attachments.insert(at, locks::cover(there, lock));
+                        }
+                    }
                     self.directory.entered(id.clone(), account);
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
@@ -344,7 +355,10 @@ impl Connections {
                         }
                         Err(e) if e.kind() == ErrorKind::Forbidden => {
                             self.hub.counts.denied_edits += 1;
-                            Ok(notice("You may not do this in this world."))
+                            // An area says whose it is.
+                            let area = e.message().starts_with("That area");
+                            let world = "You may not do this in this world.";
+                            Ok(notice(if area { e.message() } else { world }))
                         }
                         Ok(Used::Damaged(world, frame, told)) => {
                             self.show(state, &world, &frame);
@@ -398,6 +412,10 @@ impl Connections {
                             match words {
                                 signs::Words::Board(board) => {
                                     self.show_board(i, account, sign, board, manages)
+                                }
+                                signs::Words::Lock(area) => {
+                                    let shown = (area, manages);
+                                    self.show_lock(state, i, account, sign, shown)
                                 }
                                 signs::Words::Oven(oven) => self.show_oven(i, sign, &oven),
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
@@ -502,6 +520,9 @@ impl Connections {
                             frame = tile_frame(place.0, place.1, cell, there.as_ref());
                         }
                     }
+                    if let Some(lock) = ledger.fence(&world, place).await {
+                        locks::cover_frame(&mut frame, lock);
+                    }
                     touched.insert(world.clone());
                     shown.push((world, frame));
                     shown.extend(left);
@@ -522,6 +543,11 @@ impl Connections {
                         stored.insert(account);
                         answers.extend(text.map(|t| (account, Change::Answer(t))));
                         answers.extend(purse.map(|n| (account, Change::Purse(n))));
+                    }
+                }
+                Change::Frame { world, frame } => {
+                    if kept {
+                        shown.push((world, frame));
                     }
                 }
                 Change::News { world, text } => {
@@ -578,6 +604,7 @@ impl Connections {
         for (account, change) in answers {
             match change {
                 Change::Tile { .. }
+                | Change::Frame { .. }
                 | Change::Ground { .. }
                 | Change::News { .. }
                 | Change::Bag(_) => {}
@@ -651,7 +678,7 @@ impl Connections {
 }
 
 /// What clients have to know about a tree or a sign that is stored in a tile.
-async fn attached(
+pub(super) async fn attached(
     ledger: &ledger::Ledger,
     farm: &farm::Farm,
     world: &WorldId,
@@ -754,7 +781,32 @@ async fn use_tool(
             _ => Used::Stores(there, tool),
         });
     }
+    let locked = blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Lock);
+    let mut lock = None;
+    if locked && matches!(tool, 18 | 32) {
+        if let Some(signs::Words::Lock(area)) = ledger.words(&actor.world_id, place).await {
+            let action = WorldAction::Break;
+            let may = ledger.may(account, &actor.world_id, action, place).await;
+            let member = tool == 32 && area.members.contains_key(&account);
+            if may.is_err() && !member {
+                let text = match tool {
+                    32 => "I'm unable to pick the lock.".into(),
+                    _ => locks::told(front, &area, account),
+                };
+                return Ok(Used::Answered(logon::overlay(&text).into()));
+            }
+            lock = Some((area, may.is_ok()));
+        }
+    }
     if tool == 32 {
+        if let Some((area, manages)) = lock {
+            let sign = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Reads(sign, signs::Words::Lock(area), manages));
+        }
         let words = ledger.words(&actor.world_id, place).await;
         let state = match (&words, blocks::find(front).map(|b| b.kind)) {
             (Some(signs::Words::Switch(on)), Some(blocks::Kind::Gate)) => {
@@ -992,7 +1044,8 @@ async fn use_tool(
         if ripe && fed(kitchen::Boost::Harvest) && hand.farm.below(4) == 0 {
             goods[0].1 += 1;
         }
-        extra.leaves = Some(hand.farm.scatter(goods, place));
+        // A lock goes back into the bag, or strangers could take it.
+        extra.leaves = (!locked).then(|| hand.farm.scatter(goods, place));
         extra.plant = ready.then(|| farm::Farm::tended(hand.clock));
         match ready {
             true => tile,
@@ -1057,11 +1110,31 @@ async fn use_tool(
     };
     if replacement.fg_raw != front {
         extra.words = signs::Words::blank(replacement.fg_raw);
+        let places = blocks::find(replacement.fg_raw).map(|b| b.kind);
+        if places == Some(blocks::Kind::Lock) {
+            let may = ledger.may_lock(account, &actor.world_id, place).await;
+            if let Err(e) = may {
+                return Ok(Used::Answered(logon::overlay(e.message()).into()));
+            }
+            let area = locks::blank(replacement.fg_raw, account, hand.name);
+            extra.words = Some(signs::Words::Lock(area));
+        }
     }
     let mut next = actor.inventory.clone();
     if !breaks {
         next.try_remove(item, 1)?;
+    } else if locked {
+        let back = ItemId::new(front.into()).ok_or_else(storage_error)?;
+        if next.try_add(&state.items, back, 1).is_err() {
+            let text = "I better not break that, I have no room to pick it up!";
+            return Ok(Used::Answered(logon::overlay(text).into()));
+        }
     }
+    let freed = match (breaks, &lock) {
+        (true, Some(_)) => ledger.fences(&actor.world_id).await,
+        _ => Vec::new(),
+    };
+    let freed = freed.into_iter().find(|f| f.0 == place).map(|f| f.2);
     let there = match (&extra.plant, &extra.words) {
         (Some(plant), _) => Some(hand.farm.sprout(replacement.fg_raw, *plant, hand.clock)),
         (_, Some(words)) => Some(signs::attachment(replacement.fg_raw, words)),
@@ -1078,6 +1151,21 @@ async fn use_tool(
         .change_later(account, &actor.world_id, place, replacement, &bag, extra)
         .await?;
     hand.cracks.forget(&actor.world_id, (x, y));
+    let mut told = Vec::new();
+    if let Some(area) = &moved.area {
+        let world = actor.world_id.clone();
+        let frame = locks::frame(place, replacement.fg_raw, area);
+        told.push(Change::Frame { world, frame });
+        told.push(Change::Answer("Area locked.".into()));
+    }
+    if let Some(tiles) = freed {
+        told = locks::released(ledger, hand.farm, &actor.world_id, tiles).await;
+    }
+    unconfirmed.extend(told.into_iter().map(|change| Unconfirmed {
+        ticket: moved.ticket,
+        account,
+        change,
+    }));
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {
         ticket: moved.ticket,

@@ -148,7 +148,13 @@ class Player:
             count = struct.unpack_from("<H", b, 65)[0]
             rows = [struct.unpack_from("<HB", b, 67 + 4 * i) for i in range(count)]
             self.bag = {item: n for item, n in rows if item}
+        elif b[0] == 4 and b[4] == 15:
+            place, n = struct.unpack_from("<II", b, 48), struct.unpack_from("<H", b, 12)[0]
+            require(len(b) == 60 + 2 * n == 60 + struct.unpack_from("<I", b, 56)[0], "length of a lock")
+            for tile in struct.unpack_from(f"<{n}H", b, 60):
+                self.parents[tile % self.width, tile // self.width] = place
         elif b[0] == 4 and b[4] == 5:
+            b = self.under(struct.unpack_from("<II", b, 48), b, 64)
             place, layers = struct.unpack_from("<II", b, 48), struct.unpack_from("<HH", b, 60)
             self.tiles.append((*place, layers[0]))
             self.layers[place] = layers
@@ -158,6 +164,15 @@ class Player:
             self.turn(place, b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
+
+    def under(self, place, b, at):
+        """Notes the lock that a tile is under, and takes its number out of the bytes."""
+        if not b[at + 2] & 2:
+            self.parents.pop(place, None)
+            return b
+        lock = struct.unpack_from("<H", b, at + 4)[0]
+        self.parents[place] = lock % self.width, lock // self.width
+        return b[:at + 2] + bytes([b[at + 2] & ~2]) + b[at + 3:at + 4] + b[at + 6:]
 
     def turn(self, place, b, at):
         """Notes whether the switch in a tile is on."""
@@ -203,6 +218,10 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags & ~0x800000 == 0x10000 and kind == 3:
+            settings, owner, n = struct.unpack_from("<BII", b, at + 5)
+            require(struct.unpack_from("<II", b, at + 14 + 4 * n) == (1, 0), "end of a lock")
+            return "lock", bool(flags & 0x800000), n - 1, settings
         if flags & ~0x400000 == 0x10000 and kind in (40, 49, 77):
             return "sky", kind, b[at + 5:at + 4 + {40: 5, 49: 10, 77: 9}[kind]]
         places = {23: 1, 43: 4}.get(kind)
@@ -235,11 +254,12 @@ class Player:
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.on, self.dice, self.cases = set(), {}, {}
+        self.on, self.dice, self.cases, self.parents, self.width = set(), {}, {}, {}, width
         # A new map brings back the ordinary weather.
         self.sky = 0
         self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
+            b = self.under((len(self.map) % width, len(self.map) // width), b, at + 4)
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
             self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
             tree = self.trees[len(self.map) % width, len(self.map) // width] = self.tree(b, at + 4)
@@ -256,6 +276,7 @@ class Player:
                    else 29 if case == ("oven",)
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + len(case[2]) if case and case[0] == "sky"
+                   else 30 + 4 * case[2] if case and case[0] == "lock"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
@@ -995,6 +1016,7 @@ def item_file():
               5414: ("Gingerbread Man", 20, 1, 0, 0x80), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
               932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
               936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
+              202: ("Small Lock", 3, 1, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1938,6 +1960,100 @@ def raining(a, *others):
     print("Weather with settings: picker, refusals, changes while it is on, turns and later visitors passed.")
 
 
+def fencing(a, b, c):
+    """Alpha owns the world and locks a part of it. Bravo gets access, Charlie does not."""
+    lock, wrench = 202, 32
+    for _ in range(2):
+        a.ask("/find small lock", "Small Lock", panel=True)
+        held = a.bag.get(lock, 0)
+        a.press(f"buy.{lock}")
+        a.wait(lambda: a.bag.get(lock) == held + 1, "a lock")
+    for p in (b, c):
+        p.buy("dirt")
+    middle = a.map.index(6)
+    x, y = middle % a.width - 2, middle // a.width
+    spot = x, y
+    require(a.layers[spot] == (0, 0), "no free tile")
+
+    def under(p):
+        return {at for at, lock in p.parents.items() if lock == spot}
+    a.use(lock, *spot)
+    a.wait(lambda: any("Area locked" in s for s in a.lines + a.over), "an answer")
+    for p in (a, b, c):
+        p.wait(lambda: len(under(p)) == 10 and p.layers[spot][0] == lock, f"ten tiles, not {under(p)}")
+        require(p.cases[spot] == ("lock", False, 0, 0), f"look of the lock: {p.cases[spot]}")
+        require(p.layers[min(under(p))] is not None and (middle % a.width, y) not in under(p), "the entrance under a lock")
+    free = [at for at in sorted(under(a), key=lambda at: abs(at[0] - x) + abs(at[1] - y)) if a.layers[at] == (0, 0) and x - 1 <= at[0] <= x and at[1] < y]
+    # Above the players, who stand beside the lock.
+    require(len(free) >= 2, f"tiles {sorted(under(a))} around {spot}")
+    first, second = free[:2]
+    outside = next(at for at in ((x - 1, y - 2), (x, y - 3), (x + 1, y - 3), (x, y - 4)) if at not in under(a) and a.layers[at] == (0, 0))
+
+    def put(p, at, allowed, why=""):
+        lines = len(p.lines)
+        p.use(DIRT, *at)
+        if not allowed:
+            return p.hears(why, lines)
+        for q in (a, b, c):
+            q.wait(lambda: q.layers[at][0] == DIRT, f"{p.name}'s dirt at {at}")
+            require(q.parents.get(at) == (spot if at in under(a) else None), "mark of a covered tile")
+
+    def refused(p, tool, why):
+        at = len(p.over)
+        p.use(tool, *spot)
+        p.wait(lambda: any(re.search(why, s) for s in p.over[at:]), f"{why!r}, not {p.over[at:]}")
+
+    def page(p, *patterns):
+        p.sees_new(lambda: p.use(wrench, *spot))
+        p.sees(*patterns)
+    put(b, first, False, "area is owned by Alpha")
+    refused(b, FIST, r"Alpha's Small Lock\. \(No access\)")
+    refused(b, wrench, "unable to pick")
+    # Not inside another area.
+    at = len(a.over)
+    a.use(lock, *first)
+    a.wait(lambda: any("locked already" in s for s in a.over[at:]), "refusal of a lock in an area")
+    require(a.bag[lock] == 1, f"locks {a.bag}")
+    page(a, "10 of up to 10", "only one with access", "Add Bravo", "Add Charlie")
+    a.press("add.0")
+    b.hears("gave you access")
+    a.wait(lambda: a.cases[spot][2] == 1, "a member on the lock")
+    put(b, first, True)
+    put(b, outside, False, "may not do this in this world")
+    put(c, second, False, "area is owned by Alpha")
+    refused(b, FIST, "Access granted")
+    page(b, "owned by Alpha", "Remove My Access")
+    b.press("leave")
+    b.wait(lambda: b.cases[spot][2] == 0, "a lock without members")
+    put(b, second, False, "area is owned by Alpha")
+    # Open for everyone, also for somebody who comes later.
+    page(a, "Allow anyone to Build and Break")
+    a.press("save", open=1, skips_air=0)
+    c.wait(lambda: c.cases[spot][1], "an open lock")
+    refused(c, FIST, "Open to public")
+    put(c, second, True)
+    c.leave()
+    c.join("HARBOR")
+    require(c.cases[spot] == ("lock", True, 0, 0) and under(c) == under(a), "a lock on the map")
+    # Only what is there. The others are free again.
+    before = under(a)
+    page(a, "Ignore empty air")
+    a.press("again", open=0, skips_air=1)
+    for p in (a, b, c):
+        p.wait(lambda: len(under(p)) == 10 and under(p) != before and first in under(p) and all(p.layers[at] != (0, 0) for at in under(p)),
+               "ground instead of the air")
+    gone = next(at for at in before - under(a) if at[1] < y)
+    put(b, gone, False, "may not do this in this world")
+    # The lock goes back into the bag, and nothing stays locked.
+    for _ in range(3):
+        a.use(FIST, *spot)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[spot][0] == 0 and not under(p), f"no lock, not {under(p)}")
+    a.wait(lambda: a.bag.get(lock) == 2, "the lock in the bag")
+    put(b, spot, False, "may not do this in this world")
+    print("Locks: tiles, refusals, members, public, later visitors, empty air and breaking passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -2602,6 +2718,11 @@ def rains(transport, binary):
         raining(*players)
 
 
+def fences(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        fencing(*players)
+
+
 def gates(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         asking(*players)
@@ -2859,8 +2980,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

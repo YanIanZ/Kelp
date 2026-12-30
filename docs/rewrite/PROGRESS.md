@@ -15,14 +15,14 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R5 | Worlds and gameplay | Worlds, movement, blocks, signs, [boards and mailboxes](BOARDS.md), doors and portals, [hazards, checkpoints, switches, gates](ACTING_BLOCKS.md), [dice](DICE.md), [blocks that hold goods](CASES.md), [storage boxes](STORAGE.md), [weather](WEATHER.md) |
 | R6 | Items | Bag, store, [the ground](GROUND.md), trash, [cooking and meals](KITCHEN.md). No potions |
 | R7 | Farming | Seeds, trees, mixing, harvests, gems in trees and blocks, [providers](PROVIDERS.md) |
-| R8 | Ownership | Whole worlds. No locks, no areas |
+| R8 | Ownership | Whole worlds, and [areas](LOCKS.md) under four locks |
 | R9 | Economy | Gems, 1:1 from test credits |
 | R10 | Trade, store, vending | Trades and offers for all goods, behind a switch. [Vending machines](VENDING.md) |
 | R11 | Auctions | For all goods, behind a switch, with recovery |
-| R12 | Commands and blocks | 21 of 279 commands, 19 of 78 kinds of blocks |
+| R12 | Commands and blocks | 21 of 279 commands, 19 of 78 kinds of blocks, 18 more in part |
 | R13 | Social | Friends and ignoring behind a switch. No guilds |
 | R14 to R16 | Quests, events, moderation | Bans, sanctions and reports only |
-| R17 | Dialogs | 32 of 566 |
+| R17 | Dialogs | 35 of 566 |
 | R18 to R20 | Security, performance, recovery | Not started for this phase |
 
 ## Where the inventory is
