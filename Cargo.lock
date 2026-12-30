@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "kelp-server"
-version = "0.9.0-dev"
+version = "0.9.0-beta"
 dependencies = [
  "bytes",
  "comfort",

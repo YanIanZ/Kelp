@@ -1,6 +1,6 @@
 # Architecture
 
-How the running server works, on 0.9.0-dev. The gameplay modules have
+How the running server works, on 0.9.0-beta. The gameplay modules have
 [their own document](docs/engineering/ARCHITECTURE.md).
 
 ## Processes

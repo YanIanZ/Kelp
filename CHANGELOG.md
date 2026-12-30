@@ -2,7 +2,7 @@
 
 Kelp follows [semantic versioning](https://semver.org). Nothing has been released yet.
 
-## 0.9.0-dev (unreleased)
+## 0.9.0-beta (2026-12-30, not published)
 
 The foundation of versions 0.1 to 0.8, which were not released separately. The
 [development log](#development-log) below has every step.
@@ -26,7 +26,7 @@ The foundation of versions 0.1 to 0.8, which were not released separately. The
 - Comfort is pinned at 1c00bbb.
 - CI also covers PostgreSQL, macOS, the oldest supported compiler, dependencies, secrets and
   documents.
-- The version is 0.9.0-dev instead of 0.1.0-dev. Behavior and stored data are unchanged.
+- The version is 0.9.0-beta instead of 0.1.0-dev. Behavior and stored data are unchanged.
 - Reorganized the README, roadmap, changelog, architecture and testing guide.
 
 ### Upgrading

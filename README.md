@@ -7,12 +7,12 @@
 A multiplayer game server in Rust, built on the [Comfort Framework](https://github.com/YanIanZ/Comfort).
 
 [![Validation](https://github.com/YanIanZ/Kelp/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/YanIanZ/Kelp/actions/workflows/check.yml)
-[![Version](https://img.shields.io/badge/version-0.9.0--dev-2563eb)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.9.0--beta-2563eb)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/Rust-1.95%2B-orange)](Cargo.toml)
 [![License: A2NC 1.0](https://img.shields.io/badge/license-A2NC--1.0-red)](LICENSE)
 
 - **Repository**: `https://github.com/YanIanZ/Kelp`
-- **Version**: `0.9.0-dev`, in development. See the [roadmap](ROADMAP.md).
+- **Version**: `0.9.0-beta`, not published as a release. See the [roadmap](ROADMAP.md).
 - **License**: [A2NC 1.0](LICENSE) (source-available)
 
 [Quickstart](#quickstart) · [Architecture](#architecture) · [Performance](#performance) · [Roadmap](#roadmap) · [Documentation](#documentation)
@@ -120,8 +120,8 @@ events took over 50 ms on a busy machine, which is
 | Version | Milestone | State |
 | --- | --- | --- |
 | 0.1 to 0.8 | Foundation: networking, logins, storage, worlds, gameplay | Built, covered by automated tests |
-| **0.9.0-beta** | **Foundation complete, integration freeze** | **In development, waits for [the owner's decision](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
-| 0.9.1-beta | Stock clients, independent review, load and recovery tests | Not started |
+| **0.9.0-beta** | **Foundation complete, integration freeze** | **Declared by the owner on 2026-12-30** |
+| 0.9.1-beta | Stock clients, independent review, load and recovery tests | In progress |
 | 1.0.0 | First stable release | Planned |
 
 [Full roadmap and release gates](ROADMAP.md)

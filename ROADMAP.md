@@ -1,6 +1,6 @@
 # Roadmap
 
-Current version: **0.9.0-dev**, in development toward 0.9.0-beta.
+Current version: **0.9.0-beta**, declared on 2026-12-30. Work continues toward 0.9.1-beta.
 
 Versions up to 0.9.0 build the foundation. Checks that need a person or a stock client are
 collected in 0.9.1 and do not hold up the versions before it. No version is published or
@@ -18,8 +18,8 @@ tagged without the owner.
 | 0.6 | Worlds and generation | M4 | Done |
 | 0.7 | Core gameplay, state synchronization | M5, M7 | Done |
 | 0.8 | Performance, efficiency, reliability | M10 | Done |
-| **0.9.0-beta** | **Foundation complete, integration freeze** | All of the above | **In development, waits for [the owner's decision](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
-| 0.9.1-beta | Testing and qualification | All of the above | Not started |
+| **0.9.0-beta** | **Foundation complete, integration freeze** | All of the above | **Declared by the owner on 2026-12-30** |
+| 0.9.1-beta | Testing and qualification | All of the above | In progress |
 | 0.9.x | Fixes and stabilization | | |
 | 1.0.0 | First stable release | M11 | |
 

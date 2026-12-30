@@ -1,7 +1,7 @@
 # Handoff
 
-2026-12-30. Version 0.9.0-dev, branch `v0.9`, pushed up to 4a5c5f2.
-No condition for 0.9.0-beta is known to be open. It is not declared, the owner decides. Read this first, then `git status` and the
+2026-12-30. Version 0.9.0-beta, branch `v0.9`, pushed up to 4a5c5f2.
+The owner declared 0.9.0-beta. It is not tagged and not published. Read this first, then `git status` and the
 [audit](../reports/FOUNDATION_AUDIT.md#before-090).
 
 ## State
@@ -13,7 +13,7 @@ No condition for 0.9.0-beta is known to be open. It is not declared, the owner d
 | New terrain | IMPLEMENTED | 200 worlds checked for steps, caves and distance of rocks. The owner rejected two earlier versions and has not judged this one |
 | Stock client 5.63, macOS | PARTIAL | The owner logged in, entered KELP and moved. Results for each row of the checklist are not recorded |
 | Nemo, logout | VERIFIED | N1 to N5 with 071e2e8, four of four runs |
-| Nemo, WebView login | VERIFIED with WebKit | [Fixed in 071e2e8](../reports/NEMO_REQUESTS.md#logins-from-the-webview-were-refused), a local commit |
+| Nemo, WebView login | VERIFIED with WebKit | [Fixed in 071e2e8](../reports/NEMO_REQUESTS.md#logins-from-the-webview-were-refused), not in `main` yet |
 | Retro telemetry | VERIFIED | `tools/retro_qa.py`, loaded by the program of Retro |
 | Retro on a VPS | UNTESTED | Server and agent exist in Retro. No access to a VPS |
 | Wureta | Inventory done | [42 features](../migration/WURETA_FEATURE_MATRIX.md), none migrated in this version |
@@ -34,7 +34,7 @@ once after a handoff, for the connection that was left. That is harmless.
 
 ## Next
 
-1. If the owner declares 0.9.0-beta: version in Cargo.toml and the documents, then 0.9.1.
+1. 0.9.1: the [qualification package](../qa/QUALIFICATION_0_9_1.md) and Kelp UI.
 2. W04, a registry of items filled from a verified Nemo release. Most of Wureta waits for
    it. The start is `items` and `integrations::registry`, both not connected yet.
 3. Kelp's exporter: tiles that change.
@@ -44,8 +44,7 @@ once after a handoff, for the connection that was left. That is harmless.
 
 | What | Why |
 |---|---|
-| Declare 0.9.0-beta | No condition is known to be open |
-| Publish Nemo 071e2e8 | It exists on this machine only |
+| Merge Nemo 071e2e8 into its `main` | It is on the branch `engineering/roadmap-0.9`. `main` still refuses logins from a WebView |
 | Look at the new terrain, and [observations](../qa/OWNER_OBSERVATIONS.md) | Only a person can |
 | [Decisions about Wureta](../migration/WURETA_FEATURE_MATRIX.md#decisions-for-the-owner) | Origin of the code, currencies, casino, payments |
 | Access to a VPS | Deployment of Retro |

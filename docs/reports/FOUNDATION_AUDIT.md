@@ -5,8 +5,8 @@ This is a **self-review**. The independent review is part of 0.9.1.
 
 ## Verdict
 
-**The engineering in Kelp is complete as far as it is known. 0.9.0 is not declared yet**,
-because the owner has not decided yet, see [below](#before-090). Nobody but the author has
+**The engineering in Kelp is complete as far as it is known. The owner declared
+0.9.0-beta on 2026-12-30**, see [below](#before-090). Nobody but the author has
 reviewed any of this. The automatic reviews of the pull requests never ran.
 
 ## One implementation for each responsibility
@@ -89,10 +89,10 @@ processes, SIGTERM, recovery, and two machines with WireGuard between them.
 
 ## Before 0.9.0
 
-No engineering condition is known to be open. With Nemo 071e2e8, a local commit that is not
-published yet, logins from a WebView and all [five cases](NEMO_REQUESTS.md#acceptance) of
+No engineering condition is known to be open. With Nemo 071e2e8, logins from a WebView and all [five cases](NEMO_REQUESTS.md#acceptance) of
 the logout passed, four runs of 16 minutes out of four. CI passed for Kelp 4a5c5f2 on
-Linux x86-64 and ARM64, macOS and PostgreSQL. The owner decides whether to declare 0.9.0-beta.
+Linux x86-64 and ARM64, macOS and PostgreSQL. The owner declared 0.9.0-beta
+after that. It is neither tagged nor published as a release.
 
 Done since the last version of this audit: connections from other machines, the complete
 server on x86-64, the long run ([one open question](REVIEW_0_1.md#long-run)), and the
