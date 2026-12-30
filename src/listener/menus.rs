@@ -3,6 +3,7 @@
 use super::cards::{act, card, View, DOOR, FIST, WRENCH};
 use super::hub::Ask;
 use super::ledger::market::{Auctioned, Offered};
+use super::ledger::vending::Found;
 use super::persona::Wish;
 use super::questions::Names;
 use super::*;
@@ -56,6 +57,8 @@ pub(super) enum Place {
     Offer(String),
     NewOffer(usize),
     OfferOf(u32),
+    /// DigiVends that sell something with these words, and a page.
+    Shops(String, usize),
     Reports(usize),
     Case(u64),
 }
@@ -534,11 +537,42 @@ fn market(credits: i32) -> ComfortResult<Sheet> {
         .space()
         .go("offers", "Fixed prices", Place::Offers(0))
         .go("auctions", "Auctions", Place::Auctions(0))
+        .go("shops", "DigiVends", Place::Shops(String::new(), 0))
         .space()
         .go("newoffer", "Sell at a fixed price", Place::NewOffer(0))
         .go("newauction", "Start an auction", Place::NewAuction(0))
         .types("claim", "Fetch waiting goods", Tone::Plain, "/claim")
         .back(Place::Home))
+}
+
+fn shops(all: &[Found], here: &WorldId, find: &str, page: usize) -> ComfortResult<Sheet> {
+    let pages = all.len().div_ceil(ROWS).max(1);
+    let page = page.min(pages - 1);
+    let mut s = Sheet::new("shops", "DigiVends", super::vending::DIGIVEND)?.text(match all.len() {
+        0 => "No DigiVend sells that now.".to_owned(),
+        n => format!("{n} offers, the cheapest of each item first. Press one to go there."),
+    });
+    for (n, one) in all.iter().skip(page * ROWS).take(ROWS).enumerate() {
+        let line = format!("{}, {} left, {}", one.offer.line(), one.stock, one.world);
+        s = match one.world == *here {
+            true => s.text(format!("{line}, you are here")),
+            false => {
+                let go = Step::Type(format!("/warp {}", one.world));
+                s.button(&format!("row.{n}"), &line, Tone::Plain, go)
+            }
+        };
+    }
+    let to = |page| Place::Shops(find.to_owned(), page);
+    Ok(s.space()
+        .when(page + 1 < pages, |s| {
+            s.go("next", "Next page", to(page + 1))
+        })
+        .when(page > 0, |s| {
+            s.go("previous", "Previous page", to(page - 1))
+        })
+        .write("find", "Name of an item", 1, 30)
+        .submit("search", "Search", Tone::Primary, "/shops {find}")
+        .back(Place::Market))
 }
 
 fn auctions(all: &[Auctioned], page: usize) -> ComfortResult<Sheet> {
@@ -903,12 +937,16 @@ impl Connections {
             | Place::Offers(_)
             | Place::Offer(_)
             | Place::NewOffer(_)
-            | Place::OfferOf(_) => {
+            | Place::OfferOf(_)
+            | Place::Shops(..) => {
                 if !sight.market {
                     return Err(ComfortError::not_found("this is switched off"));
                 }
                 self.hub.may_trade(account, now)?;
                 match place {
+                    Place::Shops(find, page) => {
+                        shops(&ledger.machines(account, find).await, &here, find, *page)
+                    }
                     Place::Market => market(credits),
                     Place::NewAuction(page) => goods(&bag(), *page, true),
                     Place::AuctionOf(raw) => new_auction(*raw, held(*raw)),

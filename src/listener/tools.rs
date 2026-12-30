@@ -355,8 +355,15 @@ impl Connections {
                                 }
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
                                 signs::Words::Case(case) => self.show_case(i, sign, case, manages),
+                                signs::Words::Vend(vend) => {
+                                    self.show_vend(state, i, sign, vend, manages)
+                                }
                                 words => self.ask_to_write(i, sign, &words),
                             }
+                            Ok(Arc::from([]))
+                        }
+                        Ok(Used::Fills(place, raw)) => {
+                            self.ask_to_fill(state, i, place, raw);
                             Ok(Arc::from([]))
                         }
                         Ok(used @ (Used::Puts(..) | Used::Undresses(..))) => {
@@ -627,6 +634,8 @@ enum Used {
     Reads(signs::Sign, signs::Words, bool),
     /// An item on a block that holds goods.
     Puts((signs::Sign, cases::Form), u32),
+    /// An item on a vending machine by somebody who may fill it.
+    Fills(signs::Sign, u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -686,7 +695,7 @@ async fn use_tool(
             let action = WorldAction::ModifyObjects;
             let may = match words {
                 // Builders may not take what others put there.
-                signs::Words::Case(_) => {
+                signs::Words::Case(_) | signs::Words::Vend(_) => {
                     let action = WorldAction::ManageSettings;
                     ledger.may(account, &actor.world_id, action, place).await
                 }
@@ -694,7 +703,10 @@ async fn use_tool(
             };
             let public = matches!(
                 words,
-                signs::Words::Board(_) | signs::Words::Dice(_) | signs::Words::Case(_)
+                signs::Words::Board(_)
+                    | signs::Words::Dice(_)
+                    | signs::Words::Case(_)
+                    | signs::Words::Vend(_)
             );
             if may.is_ok() || public {
                 let sign = signs::Sign {
@@ -747,6 +759,28 @@ async fn use_tool(
                 let text = format!("Empty the {name} before breaking it!");
                 return Ok(Used::Answered(logon::overlay(&text).into()));
             }
+        }
+    }
+    if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Vending) {
+        if tool != 18 {
+            let action = WorldAction::ManageSettings;
+            let may = ledger.may(account, &actor.world_id, action, place).await;
+            if may.is_err() {
+                let text = "Only the owner can place items in it.";
+                return Ok(Used::Answered(logon::overlay(text).into()));
+            }
+            let there = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Fills(there, tool));
+        }
+        let words = ledger.words(&actor.world_id, place).await;
+        if matches!(words, Some(signs::Words::Vend(v)) if v.stock > 0) {
+            let name = blocks::name(front).unwrap_or("machine".into());
+            let text = format!("Empty the {name} before breaking it!");
+            return Ok(Used::Answered(logon::overlay(&text).into()));
         }
     }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());

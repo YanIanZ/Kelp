@@ -42,6 +42,12 @@ pub(super) enum View {
     Case(signs::Sign, cases::Case),
     /// How much of an item to give.
     Gift(signs::Sign, u32),
+    /// A machine, as it was shown.
+    Vend(signs::Sign, vending::Vend),
+    /// How much of an item to put into a machine.
+    Filling(signs::Sign, u32),
+    /// Whether to buy so many packs.
+    Paying(signs::Sign, vending::Offer, u32),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -683,6 +689,23 @@ impl Connections {
             View::Gift(place, raw) => {
                 let gift = (place.clone(), *raw);
                 let done = self.answer_gift(state, slot, account, gift, &sent.values);
+                Some(done.await)
+            }
+            View::Vend(place, vend) => {
+                let shown = (place.clone(), vend.clone());
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_vend(state, slot, account, shown, pressed);
+                Some(done.await)
+            }
+            View::Filling(place, raw) => {
+                let count = sent.values.number("count").unwrap_or(0);
+                let act = vending::Act::Stock(*raw, u32::try_from(count).unwrap_or(0));
+                let done = self.change_vend(state, slot, account, place.clone(), act);
+                Some(done.await)
+            }
+            View::Paying(place, offer, packs) => {
+                let act = vending::Act::Buy(*offer, *packs, self.name_of(slot), now);
+                let done = self.change_vend(state, slot, account, place.clone(), act);
                 Some(done.await)
             }
             View::Dice(place) => {

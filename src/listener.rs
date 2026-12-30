@@ -31,6 +31,7 @@ mod shop;
 mod signs;
 mod tools;
 mod trading;
+mod vending;
 mod wardrobe;
 use player::Checkpoint;
 mod store;

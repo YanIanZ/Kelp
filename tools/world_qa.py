@@ -187,6 +187,10 @@ class Player:
             text, end = b[at + 7:at + 7 + length].decode(), at + 7 + length
             require(b[end:end + 5] == b"\0" + b"\xff" * 4, "look of a mannequin")
             return text, *struct.unpack_from("<9H", b, end + 5)
+        if flags & ~0x400000 == 0x10000 and kind == 24:
+            item, price = struct.unpack_from("<Ii", b, at + 5)
+            require(bool(flags & 0x400000) == bool(item), "flag of a machine")
+            return "machine", item, price
         places = {23: 1, 43: 4}.get(kind)
         return struct.unpack_from(f"<{places}I", b, at + 5) if flags == 0x10000 and places else None
 
@@ -231,6 +235,7 @@ class Player:
             at += (14 if tree else 15 + len(sign.encode()) if sign is not None
                    else 12 + len(door[0].encode()) if door else 10 if die is not None
                    else 34 + len(case[0].encode()) if case and len(case) == 10
+                   else 17 if case and case[0] == "machine"
                    else 9 + 4 * len(case) if case else 8)
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
@@ -957,7 +962,8 @@ def item_file():
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
               456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0),
               1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0),
-              1420: ("Mannequin", 49, 0, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
+              1420: ("Mannequin", 49, 0, 0, 0), 2978: ("Vending Machine", 62, 0, 0, 0), 9268: ("DigiVend Machine", 62, 0, 0, 0),
+              598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
     items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
@@ -1838,6 +1844,124 @@ def dressing(a, b, c):
     print("Mannequins: dressing, sign, swapping, punches, rights, visitors and breaking passed.")
 
 
+def vending(a, b, c):
+    """Alpha sells dirt in a machine. Bravo buys, and Charlie finds it from another world."""
+    machine, digivend, wrench = 2978, 9268, 32
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    # Enough gems for a machine and the upgrade.
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 60 2", "is listed"))[1]
+    for p in (b, c):
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    a.ask("/find vending machine", "1 items", panel=True)
+    a.press(f"buy.{machine}")
+    a.wait(lambda: a.bag.get(machine) == 1, "a machine")
+    have = a.bag[DIRT]
+
+    def use(p, item):
+        time.sleep(0.4)
+        p.use(item, x, y)
+
+    def shows(*players, item=0, price=0):
+        for p in players:
+            p.wait(lambda: p.cases[x, y] == ("machine", item, price), f"{item} for {price}, not {p.cases[x, y]}")
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+    use(a, machine)
+    shows(a, b, c)
+    require("out of order" in look(b), b.panels[-1])
+    b.over.clear()
+    use(b, DIRT)
+    b.wait(lambda: any("Only the owner can place" in s for s in b.over), "a refusal")
+    time.sleep(0.4)
+    a.sees_new(lambda: a.use(DIRT, x, y))
+    a.sees("Sell Dirt")
+    a.press("stock", count=6)
+    shows(a, b, c, item=DIRT)
+    a.wait(lambda: a.bag.get(DIRT) == have - 6, "dirt that left the bag")
+    look(a)
+    require("out of order" in look(b), b.panels[-1])
+    look(a)
+    a.press("save", pack=2, price=20)
+    shows(a, b, c, item=DIRT, price=10)
+    b.ask("/shops dirt", "No DigiVend", panel=True)
+
+    def buys(p, packs, left):
+        gems, dirt, owner = p.credits, p.bag.get(DIRT, 0), a.credits
+        require(f"{left} left" in look(p), p.panels[-1])
+        at = len(a.lines)
+        p.sees_new(lambda: p.press("buy", packs=packs))
+        require(f"You give {20 * packs} gems" in p.panels[-1], p.panels[-1])
+        sure = p.panels[-1]
+        p.press("pay")
+        p.wait(lambda: (p.credits, p.bag.get(DIRT, 0)) == (gems - 20 * packs, dirt + 2 * packs), "bought dirt")
+        a.wait(lambda: a.credits == owner + 20 * packs, "gems of a sale")
+        a.hears(f"{p.name} bought {2 * packs} Dirt for {20 * packs} gems in HARBOR", at)
+        # The same answer again buys nothing.
+        p.press("pay", sure)
+        p.drain()
+        require(p.credits == gems - 20 * packs, "paid twice")
+    # An offer that changed meanwhile is not sold.
+    look(b)
+    page = b.panels[-1]
+    look(a)
+    a.press("save", pack=1, price=30)
+    shows(b, item=DIRT, price=30)
+    b.sees_new(lambda: b.press("buy", page, packs=1))
+    b.over.clear()
+    b.press("pay")
+    b.wait(lambda: any("offer changed" in s for s in b.over), "a refusal")
+    look(a)
+    a.press("save", pack=2, price=20)
+    shows(a, b, c, item=DIRT, price=10)
+    buys(b, 1, 6)
+    buys(c, 1, 4)
+    a.over.clear()
+    use(a, FIST)
+    a.wait(lambda: any("Empty the Vending Machine" in s for s in a.over), "a refusal")
+    require("Bravo: 2 for 20 gems" in look(a) and "4 sold for 40 gems" in a.panels[-1], a.panels[-1])
+    a.press("upgrade")
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == digivend, "a DigiVend")
+    shows(a, b, c, item=DIRT, price=10)
+    a.wait(lambda: a.credits == 0, "gems of the upgrade")
+    # Charlie finds it from another world and goes there.
+    c.leave()
+    c.join("REEF")
+    c.ask("/shops rock", "No DigiVend", panel=True)
+    c.ask("/shops dirt", "2 Dirt for 20 gems, 2 left, HARBOR", panel=True)
+    c.map = None
+    c.press("row.0")
+    c.wait(lambda: c.map and c.cases.get((x, y)) == ("machine", DIRT, 10), "the way to the machine")
+    b.ask("/shops", "you are here", panel=True)
+    buys(b, 1, 2)
+    shows(a, b, c)
+    require("Sold out" in look(b), b.panels[-1])
+    b.ask("/shops dirt", "No DigiVend", panel=True)
+    # It still knows what it sold.
+    time.sleep(0.4)
+    a.sees_new(lambda: a.use(DIRT, x, y))
+    a.press("stock", count=2)
+    shows(a, b, c, item=DIRT, price=10)
+    look(a)
+    a.press("empty")
+    shows(a, b, c)
+    a.wait(lambda: a.bag.get(DIRT) == have - 6, "dirt that came back")
+    time.sleep(0.4)
+    for _ in range(2):
+        a.crack(x, y)
+    use(a, FIST)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == 0 and p.cases[x, y] is None, "nothing there")
+    a.gather(x, y)
+    a.wait(lambda: a.bag.get(digivend) == 1, "a machine that came back")
+    print("Vending: stock, prices, sales, old offers, upgrade, search, travel, selling out and breaking passed.")
+
+
 @contextmanager
 def played(transport, binary, *names):
     """Players in a world of the first of them, on a server of their own."""
@@ -1892,6 +2016,11 @@ def cases(transport, binary):
 def stands(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         dressing(*players)
+
+
+def shops(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        vending(*players)
 
 
 def games(transport, binary):
@@ -2146,8 +2275,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

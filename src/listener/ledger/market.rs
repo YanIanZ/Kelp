@@ -75,7 +75,7 @@ impl Offered {
     }
 }
 /// Everything that may change hands otherwise can also be sold.
-fn sellable(catalog: &ItemCatalog, raw: u64) -> ComfortResult<ItemId> {
+pub(super) fn sellable(catalog: &ItemCatalog, raw: u64) -> ComfortResult<ItemId> {
     let kind = ItemId::new(raw).and_then(|id| catalog.get(id));
     match kind.filter(|k| k.tradable) {
         Some(kind) => Ok(kind.id),
@@ -90,7 +90,7 @@ fn ready(state: &State) -> ComfortResult<()> {
 }
 
 impl Ledger {
-    fn market(&self) -> ComfortResult<()> {
+    pub(super) fn market(&self) -> ComfortResult<()> {
         match self.options.market {
             true => Ok(()),
             false => Err(ComfortError::conflict("the market is off")),

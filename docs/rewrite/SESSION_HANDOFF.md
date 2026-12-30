@@ -28,7 +28,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Display blocks, shelves, mannequins and donation boxes](CASES.md) hold goods in containers of the ledger.
 
-**Next:** the rest of R5 and R6, starting with vending machines, which can use the containers of `ledger::cases`, by the
+[Vending machines](VENDING.md) sell for gems, and `/shops` finds DigiVends.
+
+**Next:** the rest of R5 and R6, starting with storage boxes, which can use the containers of `ledger::cases`, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
@@ -57,6 +59,9 @@ changes nothing.
   `Ledger::shut` before opening the same file again.
 - Comfort hides the reason of storage errors. A lock looks like damage.
 - `tools/run_tests.sh` builds once and runs the test binaries side by side.
+
+- Within a batch the revision of the economy stays the same. Make keys of transactions from
+  `Economy::receipts`.
 
 **Limits:** local commits without trailers. No push, merge, tag or release without approval.
 Never push or change Comfort.

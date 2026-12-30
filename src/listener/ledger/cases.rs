@@ -5,45 +5,64 @@ use super::*;
 use crate::base::ContainerId;
 use crate::inventory::InventoryTransaction;
 
-type At = ((u32, u32), u32);
+pub(super) type At = ((u32, u32), u32);
 
-/// What is known about a block with goods before it changes.
+/// A block that keeps goods, before it changes.
+pub(super) struct Spot {
+    pub p: TilePos,
+    pub tile: Tile,
+    pub words: Words,
+    pub container: Option<ContainerId>,
+    pub owner: AccountId,
+    /// The owner of the world and admins. Builders may not take what others put there.
+    pub manages: bool,
+}
 struct Found {
     p: TilePos,
     tile: Tile,
     case: Case,
     container: Option<ContainerId>,
-    /// The owner of the world and admins. Builders may not take what others put there.
     manages: bool,
 }
 
-fn gone() -> ComfortError {
+pub(super) fn gone() -> ComfortError {
     ComfortError::conflict("It is gone.")
 }
 
-fn find(state: &State, account: AccountId, id: &WorldId, at: At) -> ComfortResult<Found> {
+/// Finds such a block for somebody who may be here.
+pub(super) fn spot(state: &State, account: AccountId, id: &WorldId, at: At) -> ComfortResult<Spot> {
     let ((x, y), raw) = at;
     let world = &state.worlds.get(id).ok_or_else(gone)?.world;
     let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
     let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
     let tile = tile.ok_or_else(gone)?;
     let detail = world.detail(p).ok_or_else(gone)?;
-    let Some(Words::Case(case)) = Words::read(detail) else {
-        return Err(gone());
-    };
-    if world.access().owner().is_none() {
-        return Err(ComfortError::conflict(
-            "This world needs an owner before it can keep items safe.",
-        ));
-    }
+    let words = Words::read(detail).ok_or_else(gone)?;
+    let owner = world.access().owner().ok_or_else(|| {
+        ComfortError::conflict("This world needs an owner before it can keep items safe.")
+    })?;
     world.access().require(account, Access::Visit)?;
     let manages = world.check_action(account, WorldAction::ManageSettings, None);
-    Ok(Found {
+    Ok(Spot {
         p,
         tile,
-        case,
+        words,
         container: detail.container,
+        owner,
         manages: manages.is_ok(),
+    })
+}
+fn find(state: &State, account: AccountId, id: &WorldId, at: At) -> ComfortResult<Found> {
+    let spot = spot(state, account, id, at)?;
+    let Words::Case(case) = spot.words else {
+        return Err(gone());
+    };
+    Ok(Found {
+        p: spot.p,
+        tile: spot.tile,
+        case,
+        container: spot.container,
+        manages: spot.manages,
     })
 }
 
@@ -255,7 +274,7 @@ impl Ledger {
         Ok((comfort_world::cell(found.tile), ticket))
     }
 
-    fn empty_case(&self, state: &mut State) -> ComfortResult<ContainerId> {
+    pub(super) fn empty_case(&self, state: &mut State) -> ComfortResult<ContainerId> {
         let empty =
             |c: &&Container| c.kind() == ContainerKind::Chest && c.stacks().next().is_none();
         let free = state.economy.containers().iter().find(empty);

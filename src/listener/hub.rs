@@ -384,6 +384,15 @@ fn market_commands() -> Vec<Definitions> {
     let id = || Argument::word("id");
     let price = |name: &str| Argument::integer(name, 1, 1_000_000);
     let [kind, count] = goods();
+    let shops = command(
+        "shops",
+        "Find goods in DigiVends of all worlds",
+        [Argument::text("name").optional()],
+        |c| {
+            let name = c.try_text("name").unwrap_or("").to_owned();
+            Ok(Ask::Show(Place::Shops(name, 0)))
+        },
+    );
     let auction = group(
         "auction",
         "Sell to the highest bidder",
@@ -506,7 +515,7 @@ fn market_commands() -> Vec<Definitions> {
     let market = command("market", "Buy and sell", [], |_| {
         Ok(Ask::Show(Place::Market))
     });
-    vec![market, auction, offer, trade, claim]
+    vec![market, auction, offer, shops, trade, claim]
 }
 
 const OPERATOR: &str = "operator";

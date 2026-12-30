@@ -60,5 +60,5 @@ compares. The tile names it as long as something is in it. Bag, container and th
 | A question before clothes go on a mannequin | None | One punch takes them off again |
 | The items of a shelf are chosen in a list | Used on it | Kelp's dialogs have no such list yet |
 
-Not built: storage boxes, colors of mannequins, vending machines. An item that only moves on screen, as in
+[Vending machines](VENDING.md) have a page of their own. Not built: storage boxes, colors of mannequins. An item that only moves on screen, as in
 Wureta, is not sent.

@@ -36,6 +36,8 @@ pub(super) enum Kind {
     Dice,
     /// Holds goods. Players stand on a shelf, walk past a mannequin, and the others stop them.
     Case(Form),
+    /// Sells goods for gems. Players walk past it.
+    Vending,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -77,6 +79,9 @@ pub(super) struct Block {
     pub price: u16,
 }
 pub(super) const PACK: u8 = 10;
+/// Machines and their price. The item file calls them too rare for the store, and they always
+/// come back when they are broken.
+const MACHINES: [(u16, u16); 2] = [(2978, 150), (9268, 250)];
 
 const fn b(id: u16, key: &'static str, name: &'static str, kind: Kind, price: u16) -> Block {
     Block {
@@ -218,6 +223,13 @@ pub(super) fn name(raw: u32) -> Option<Cow<'static, str>> {
 }
 
 impl Block {
+    /// How many the store sells at once.
+    pub fn pack(&self) -> u8 {
+        match self.kind {
+            Vending => 1,
+            _ => PACK,
+        }
+    }
     pub fn definition(&self) -> ComfortResult<ItemDefinition> {
         let new = ItemBuilder::new(self.id.into(), self.key, self.name);
         let new = match self.kind {
@@ -610,6 +622,17 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                 );
                 blocks.insert(id, block);
             }
+        }
+    }
+    for (id, price) in MACHINES {
+        let item = all
+            .get(&id.into())
+            .filter(|i| (i.action, i.collision) == (62, 0));
+        if let Some((item, tough)) = item.and_then(|i| Some((i, i.toughness()?))) {
+            // Without a kind in the farm nothing of it is a matter of chance.
+            facts.tough.insert(id.into(), tough);
+            let (key, name) = (forever(&format!("block{id}")), forever(&item.name));
+            blocks.insert(id, b(id, key, name, Vending, price));
         }
     }
     facts.table = Table {

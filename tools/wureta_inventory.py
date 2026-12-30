@@ -27,7 +27,7 @@ FEATURES = [
     ("W09", "Drop and pickup", r"dropedit|leftovers", "REWRITE", "`entities`, not connected", "W04", "0.9.4"),
     ("W10", "Doors, signs, portals", r"block_doors_ports|block_small", "ADAPT", "EXIT door only", "W04, W07", "0.9.3"),
     ("W11", "Locks, access, VIP", r"blocks/(locks|vip)", "ADAPT", "Rights for a whole world", "W04. Areas inside a world", "0.9.5"),
-    ("W12", "Vending", r"block_vending", "REWRITE", "`economy::shops`, not connected", "W04, W11", "0.9.5"),
+    ("W12", "Vending", r"block_vending", "REWRITE", "Vending machines for gems, `/shops`, behind `KELP_QA_MARKET`", "W04, W11", "0.9.5"),
     ("W13", "Machines and recipes", r"block_machines|block_recipes|lua_recipes|world_machines|chemsynth", "DEFER", "`gameplay` recipes, not connected", "W04, W07", "After 1.0"),
     ("W14", "Trades", r"economy/trade", "ALREADY_PRESENT", "The client's own window, behind `KELP_QA_MARKET`. No world keys, no price check", "", "0.9.5"),
     ("W15", "Auctions and marketplace", r"auction|dlg_marketplace", "ALREADY_PRESENT", "`/auction`, `/offer`, behind a flag", "", "0.9.5"),

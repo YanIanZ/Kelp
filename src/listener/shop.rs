@@ -119,6 +119,7 @@ fn purpose(o: &Offer) -> &'static str {
                 "Dress it with clothes from your backpack, or swap outfits with it."
             }
             Kind::Case(_) => "Use an item on it to show it to everyone. You can take it back.",
+            Kind::Vending => "Sells your goods for gems, also while you are away.",
             Kind::Hurts => "Sends players back who touch it.",
             Kind::Checkpoint => "Players who touch it come back to it.",
             Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",
@@ -207,7 +208,7 @@ impl Shop {
         let offer = |b: &blocks::Block| Offer {
             key: b.key,
             label: b.name,
-            goods: [(b.id, blocks::PACK), (0, 0)],
+            goods: [(b.id, b.pack()), (0, 0)],
             cost: b.price,
         };
         all.map(offer).collect()

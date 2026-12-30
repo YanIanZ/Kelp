@@ -9,6 +9,17 @@ use crate::text::{RichText, TextColor};
 
 const ROWS: usize = 6;
 
+const SOIL: [(u16, &str, u16); 2] = [(2, "Dirt", 10), (10, "Rock", 30)];
+
+/// How many of an item the store sells at once, and for how many gems.
+pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
+    if let Some(soil) = SOIL.iter().find(|s| u32::from(s.0) == raw) {
+        return Some((blocks::PACK, soil.2));
+    }
+    let block = blocks::find(raw).map(|b| (b.pack(), b.price));
+    block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)))
+}
+
 /// One line of the list of items.
 struct Good {
     id: u16,
@@ -21,7 +32,7 @@ struct Good {
 /// Everything for sale whose name has all the words, in the order of the item file.
 fn goods(find: &str) -> Vec<Good> {
     let words: Vec<_> = find.split_whitespace().map(str::to_lowercase).collect();
-    let soil = [(2, "Dirt", 10), (10, "Rock", 30)].map(|(id, name, price)| Good {
+    let soil = SOIL.map(|(id, name, price)| Good {
         id,
         name,
         what: "Block",
@@ -45,12 +56,13 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Case(cases::Form::Gifts) => "Donation",
             blocks::Kind::Case(cases::Form::Mannequin) => "Mannequin",
             blocks::Kind::Case(_) => "Display",
+            blocks::Kind::Vending => "Machine",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
             blocks::Kind::Gate => "Gate",
         },
-        count: blocks::PACK,
+        count: b.pack(),
         price: b.price,
     });
     let clothes = blocks::clothes().iter().map(|c| Good {

@@ -29,14 +29,14 @@ no test client types a command that is listed as verified.
 
 | System | Players can | Missing |
 |---|---|---|
-| W07 Break and place | Break 718 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches, gates and dice | Tools that help, steam, machines |
-| W04 Items | Look for and buy 718 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
+| W07 Break and place | Break 720 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches, gates and dice | Tools that help, steam, machines |
+| W04 Items | Look for and buy 720 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
 | W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |
 | W10 Signs and doors | Signs, bulletin boards and mailboxes. Doors, portals and path markers with destinations and locks | Password doors, the gateway, paid entry |
 | W25 Profile | Set a status, wear titles from level 125 and 250, keep notes | 16 titles, billboard, looks of the wrench |
-| W08 Seeds and trees | Find, plant, mix and harvest seeds of 718 blocks, with gems | Farmable blocks, a tree that others see ripen without entering again |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 720 blocks, with gems | Farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 

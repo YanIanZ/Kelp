@@ -381,6 +381,10 @@ impl Economy {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// How many transactions there ever were. Unlike the revision it grows within a batch.
+    pub fn receipts(&self) -> usize {
+        self.keys.len()
+    }
     pub fn balance(&self, account: AccountId, currency: &CurrencyId) -> u64 {
         self.wallets.balance(Holder::Account(account), currency)
     }

@@ -12,6 +12,7 @@ mod land;
 #[cfg(test)]
 mod load;
 pub(super) mod market;
+pub(super) mod vending;
 pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
 pub(super) use land::Land;
@@ -210,6 +211,8 @@ struct State {
     auctions: BTreeMap<String, StoredAuction>,
     offers: BTreeMap<String, Offer>,
     offers_version: Version,
+    /// DigiVends by world, as of a revision of it. Only [`Ledger::machines`] uses it.
+    machines: BTreeMap<WorldId, (Option<u64>, Vec<TilePos>)>,
     snapshot: u64,
     next_save: u64,
     next_market: u64,
@@ -470,6 +473,7 @@ impl Ledger {
                 auctions: BTreeMap::new(),
                 offers: BTreeMap::new(),
                 offers_version: Version::NEW,
+                machines: BTreeMap::new(),
                 snapshot: 0,
                 next_save: 0,
                 next_market: 0,
@@ -654,6 +658,8 @@ impl Ledger {
                 match result {
                     Ok((economy, worlds)) => {
                         state.economy = economy;
+                        // Revisions that were taken back will be used again.
+                        state.machines.retain(|id, _| !worlds.contains_key(id));
                         state.worlds.extend(worlds);
                         state.lost.extend(lost);
                         Err(ComfortError::storage("changes were taken back"))
@@ -1083,7 +1089,7 @@ impl Ledger {
                 Words::Switch(_) => "The switch is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
-                Words::Case(_) => "It is gone.",
+                Words::Case(_) | Words::Vend(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1093,7 +1099,7 @@ impl Ledger {
         let mut tile = tile.ok_or_else(gone)?;
         let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
         // Goods only move together with their list.
-        if matches!(words, Words::Case(_)) {
+        if matches!(words, Words::Case(_) | Words::Vend(_)) {
             return Err(gone());
         }
         if std::mem::discriminant(&old) != std::mem::discriminant(words) {

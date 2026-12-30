@@ -5,6 +5,7 @@ use super::cards::{card, View};
 use super::cases::{Case, Form};
 use super::dice::{self, Dice};
 use super::passage::{self, Passage};
+use super::vending::Vend;
 use super::*;
 use crate::building;
 use crate::dialogs::{Button, ButtonKind, Dialog, Input, Tone};
@@ -33,6 +34,8 @@ pub(super) enum Words {
     Dice(Dice),
     /// Something with goods in it. Their container is named beside it.
     Case(Case),
+    /// The same for a vending machine.
+    Vend(Vend),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -46,6 +49,7 @@ impl Words {
             }
             blocks::Kind::Dice => Some(Self::Dice(Dice::new(raw == dice::ROSHAMBO))),
             blocks::Kind::Case(form) => Some(Self::Case(Case::new(form))),
+            blocks::Kind::Vending => Some(Self::Vend(Vend::default())),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -55,7 +59,9 @@ impl Words {
             Self::Sign(text) => RULES.check(text),
             Self::Passage(door) => door.check(),
             // Each change of a board or a dice was checked when it was made.
-            Self::Switch(_) | Self::Board(_) | Self::Dice(_) | Self::Case(_) => Ok(()),
+            Self::Switch(_) | Self::Board(_) | Self::Dice(_) | Self::Case(_) | Self::Vend(_) => {
+                Ok(())
+            }
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -85,6 +91,13 @@ impl Words {
                 let all = serde_json::to_string(case).unwrap_or_default();
                 return TileDetail {
                     data: [("case".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Vend(vend) => {
+                let all = serde_json::to_string(vend).unwrap_or_default();
+                return TileDetail {
+                    data: [("vend".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -120,6 +133,13 @@ impl Words {
                 case.things.clear();
             }
             return Some(Self::Case(case));
+        }
+        if let Some(all) = detail.data.get("vend") {
+            let mut vend: Vend = serde_json::from_str(all).ok()?;
+            if detail.container.is_none() {
+                vend.stock = 0;
+            }
+            return Some(Self::Vend(vend));
         }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
@@ -186,6 +206,13 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             out.extend(case.shown().flat_map(u32::to_le_bytes));
             (WRITTEN, out)
         }
+        Words::Vend(vend) => {
+            let (raw, price) = vend.shown();
+            let mut out = vec![24];
+            out.extend(raw.to_le_bytes());
+            out.extend(price.to_le_bytes());
+            (WRITTEN | if raw != 0 { ON } else { 0 }, out)
+        }
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
@@ -235,7 +262,7 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .field(id("ID of this door", door))
             .toggle("open", "Everyone may use it", !door.closed),
         // A punch is enough for a switch, and the others have pages of their own.
-        Words::Switch(_) | Words::Board(_) | Words::Dice(_) | Words::Case(_) => {
+        Words::Switch(_) | Words::Board(_) | Words::Dice(_) | Words::Case(_) | Words::Vend(_) => {
             return Err(ComfortError::validation("nothing to write here"))
         }
     };

@@ -25,6 +25,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Display blocks and shelves show items of the owner. Everyone can leave gifts with a note in
   donation boxes. Blocks with something in them cannot be broken.
 - Mannequins wear clothes and have a sign. One button swaps clothes with them.
+- Vending machines sell goods for gems while their owner is away. `/shops` finds DigiVends in all
+  worlds.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
