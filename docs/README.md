@@ -47,6 +47,7 @@ Start with the [README](../README.md) for an overview and a first run.
 | [Utilities](engineering/UTILITY_MATRIX.md) | State of each module |
 | [Progress](engineering/FOUNDATION_PROGRESS.md) | Work on the foundation |
 | [Features of Wureta](migration/WURETA_FEATURE_MATRIX.md) | What comes from the previous server, and in which order |
+| [Kelp UI](ui/DESIGN_SYSTEM.md), [client](ui/CLIENT_CAPABILITY_MATRIX.md), [tracker](ui/DIALOG_REDESIGN_TRACKER.md) | Redesign of the dialogs |
 | [Handoff](engineering/SESSION_HANDOFF.md) | Where work stopped and what is next |
 
 ## Release state

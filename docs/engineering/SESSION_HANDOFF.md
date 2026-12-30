@@ -44,6 +44,8 @@ once after a handoff, for the connection that was left. That is harmless.
 
 | What | Why |
 |---|---|
+| Choose one concept each for profile, trade and shop | [Board](../../design/prototypes/first-nine.html). Kelp UI is built after that |
+| May the list of dialogs be published? | It describes the private repository of Wureta |
 | Merge Nemo 071e2e8 into its `main` | It is on the branch `engineering/roadmap-0.9`. `main` still refuses logins from a WebView |
 | Look at the new terrain, and [observations](../qa/OWNER_OBSERVATIONS.md) | Only a person can |
 | [Decisions about Wureta](../migration/WURETA_FEATURE_MATRIX.md#decisions-for-the-owner) | Origin of the code, currencies, casino, payments |

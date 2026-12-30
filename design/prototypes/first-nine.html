@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelp UI: sembilan konsep pertama</title>
+<style>
+:root{
+  --bg:#0B1728;--surface:#132940;--raised:#1C3B54;--hover:#254D68;
+  --primary:#35D6A0;--primary-dark:#209B78;--cyan:#55D9FF;--gold:#FFD166;
+  --warn:#FFBE55;--danger:#FF6577;--text:#F1F7FF;--soft:#B3C8DD;--muted:#829BB3;
+  --line:#3A6583;--px:3px;
+  --font:ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold","Trebuchet MS",sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#081120;color:var(--text);font:15px/1.45 system-ui,sans-serif}
+.dlg,h1,.concept>h2,caption{font-family:var(--font)}
+h1,h2,h3,p{margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+.top{padding:20px 24px 14px;display:flex;flex-wrap:wrap;gap:8px 28px;align-items:end}
+.top h1{font-size:26px;line-height:1.15}
+.top p{color:var(--soft);max-width:62ch}
+.bar{position:sticky;top:0;z-index:5;background:var(--bg);border-block:2px solid var(--raised);
+  padding:10px 24px;display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+.seg{display:flex}
+.seg button{border:2px solid var(--line);background:none;padding:8px 14px;min-height:44px;cursor:pointer;margin-left:-2px}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:700}
+.bar label{display:flex;gap:8px;align-items:center;color:var(--soft)}
+.bar select{background:var(--surface);border:2px solid var(--line);min-height:44px;padding:0 10px}
+.bar input{width:20px;height:20px;accent-color:var(--primary)}
+.sim{padding:14px 24px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:var(--soft);min-height:62px}
+.sim button{background:none;border:2px dashed var(--line);min-height:44px;padding:0 14px;cursor:pointer;color:var(--text)}
+.board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;padding:18px 24px 36px;align-items:start}
+.concept>h2{font-size:19px}.concept>p{color:var(--soft);margin:2px 0 14px;min-height:4.4em}
+.stage{display:flex;justify-content:center}
+.facts{margin-top:14px;color:var(--soft);font-size:14px}
+.facts b{color:var(--text)}
+details{margin-top:8px}summary{cursor:pointer;min-height:32px}
+pre{background:var(--bg);padding:12px;overflow:auto;max-height:240px;font-size:12px;color:var(--soft)}
+table{border-collapse:collapse;margin:0 24px 48px;width:calc(100% - 48px);max-width:1100px}
+th,td{text-align:left;padding:9px 14px 9px 0;border-bottom:1px solid var(--raised);vertical-align:top}
+thead th{color:var(--soft);font-weight:600}
+caption{text-align:left;font-size:19px;font-weight:700;padding-bottom:6px}
+
+/* Dialog. Stepped corners and the waterline are the mark of Kelp. */
+.dlg{width:min(100%,430px);background:var(--surface);position:relative;
+  --n:9px;clip-path:polygon(0 var(--n),var(--px) var(--n),var(--px) var(--px),var(--n) var(--px),var(--n) 0,
+   calc(100% - var(--n)) 0,calc(100% - var(--n)) var(--px),calc(100% - var(--px)) var(--px),calc(100% - var(--px)) var(--n),100% var(--n),
+   100% calc(100% - var(--n)),calc(100% - var(--px)) calc(100% - var(--n)),calc(100% - var(--px)) calc(100% - var(--px)),calc(100% - var(--n)) calc(100% - var(--px)),calc(100% - var(--n)) 100%,
+   var(--n) 100%,var(--n) calc(100% - var(--px)),var(--px) calc(100% - var(--px)),var(--px) calc(100% - var(--n)),0 calc(100% - var(--n)));
+  border:var(--px) solid var(--line);padding:0 16px 16px}
+.phone .dlg{width:min(100%,330px)}
+.head{margin:0 -16px 14px;padding:12px 16px 20px;background:var(--raised);position:relative;display:flex;gap:10px;align-items:center}
+.head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9px;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23132940' d='M0 6h6V3h6V0h12v3h6v3h18v3H0z'/%3E%3C/svg%3E") 0 100%/48px 9px repeat-x}
+.head h3{font-size:20px;line-height:1.2;overflow-wrap:anywhere;flex:1}
+.head .money{white-space:nowrap}
+.t{overflow-wrap:anywhere;margin:0 0 6px}.s{font-size:13.5px;color:var(--soft)}
+.sec{font-weight:700;margin:12px 0 6px}
+.gap{height:10px}
+.g{color:#7BE8BF}.r{color:#FF93A0}.y{color:var(--gold)}.m{color:var(--soft)}.c{color:var(--cyan)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.b{flex:1 1 auto;min-height:44px;padding:8px 14px;border:0;cursor:pointer;background:var(--raised);font-weight:700;
+  box-shadow:inset 0 0 0 2px var(--line),inset 0 -5px 0 #0003;transition:transform 80ms,background 120ms}
+.b:hover{background:var(--hover)}.b:active{transform:scale(.97)}
+.b.pri{background:var(--primary);color:#06231A;box-shadow:inset 0 -5px 0 var(--primary-dark)}
+.b.pri:hover{background:#57E2B4}
+.b.bad{background:none;color:#FF93A0;box-shadow:inset 0 0 0 2px var(--danger)}
+.b[disabled]{background:none;color:var(--muted);box-shadow:inset 0 0 0 2px var(--raised);cursor:not-allowed;font-weight:400}
+.tabs{display:flex;gap:4px;margin:0 0 12px}
+.tabs .b{flex:1;padding:8px 6px;box-shadow:none;background:none;color:var(--soft);border-bottom:3px solid var(--raised)}
+.tabs .b.on{color:var(--text);border-color:var(--primary)}
+.slots{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px}
+.slot{width:60px;border:0;background:none;padding:0;text-align:center;font-size:12.5px;line-height:1.2;color:var(--soft)}
+.slot i{display:grid;place-items:center;height:56px;background:var(--bg);box-shadow:inset 0 0 0 2px var(--line);position:relative;margin-bottom:3px;transition:box-shadow 120ms}
+button.slot{cursor:pointer}button.slot:hover i{box-shadow:inset 0 0 0 2px var(--text)}
+.slot em{position:absolute;right:4px;bottom:2px;font:700 15px var(--font);color:var(--text);text-shadow:0 2px #000,1px 0 #000,-1px 0 #000,0 -1px #000}
+.slot.none i{box-shadow:inset 0 0 0 2px var(--raised)}
+.slot.hot i{box-shadow:inset 0 0 0 3px var(--warn)}
+.slot.big{width:calc(33.3% - 6px)}.slot.big i{height:84px}
+.slot.big>span{display:block;color:var(--text);font-size:14px}
+.row{display:flex;gap:10px;align-items:center;width:100%;min-height:52px;text-align:left;border:0;background:none;padding:6px 0;border-bottom:2px solid var(--raised)}
+button.row{cursor:pointer}button.row:hover{background:var(--raised)}
+.row span{flex:1;overflow-wrap:anywhere}.row small{display:block;color:var(--soft);font-size:13.5px}.row strong{white-space:nowrap}
+.pb{margin:8px 0 10px}.pb div{height:16px;background:var(--bg);box-shadow:inset 0 0 0 2px var(--line);padding:4px}
+.pb div i{display:block;height:100%;background:var(--primary)}
+.pb p{display:flex;justify-content:space-between;font-size:14px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.sec{overflow-wrap:anywhere}
+.cols .slot{width:calc(50% - 4px)}
+.note{padding:10px 12px;margin:8px 0;background:var(--bg);box-shadow:inset 0 0 0 2px var(--line)}
+.note.warn{box-shadow:inset 0 0 0 2px var(--warn)}.note.bad{box-shadow:inset 0 0 0 2px var(--danger)}.note.good{box-shadow:inset 0 0 0 2px var(--primary)}
+.f label{display:block;margin-bottom:4px}.f input{width:100%;min-height:44px;background:var(--bg);border:2px solid var(--line);padding:0 10px}
+.hero{display:flex;gap:14px;align-items:center;margin-bottom:10px}
+svg{shape-rendering:crispEdges;display:block}
+
+@media (prefers-reduced-motion:no-preference){
+ .move .open{animation:open 180ms ease-out}
+ .move .slide{animation:slide 180ms ease-out}
+ .move .fill i{animation:fill 350ms ease-out}
+ .move .ok{animation:ok 250ms ease-out}
+ .move .hot i{animation:hot 200ms ease-out}
+ .move .shake{animation:shake 180ms linear}
+ .move .check path{stroke-dasharray:40;animation:draw 300ms ease-out}
+}
+@keyframes open{from{opacity:0;transform:scale(.97)}}
+@keyframes slide{from{opacity:0;transform:translateX(14px)}}
+@keyframes fill{from{width:0}}
+@keyframes ok{40%{background:#1f6a56}}
+@keyframes hot{from{background:var(--warn)}}
+@keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+@keyframes draw{from{stroke-dashoffset:40}to{stroke-dashoffset:0}}
+
+/* What the client draws: one column, its own frame, no waterline, no motion. */
+.client .dlg{clip-path:none;border-radius:4px;border:2px solid var(--line);background:#132940f0}
+.client .head{background:none;padding:12px 16px 6px;margin-bottom:6px}.client .head::after{display:none}
+.client .cols{display:block}.client .cols .slot{width:60px}
+.client .slot.big{width:92px}
+.client .b{flex:0 1 auto;box-shadow:inset 0 0 0 2px var(--line)}
+.client .b.pri{box-shadow:inset 0 0 0 2px var(--primary-dark)}.client .b.bad{background:#4a2430}
+.client .tabs{flex-wrap:wrap}.client .tabs .b{flex:0 1 auto;background:var(--raised);border:0}
+.client .tabs .b.on{background:var(--primary);color:#06231A}
+.client .note{box-shadow:none;background:none;padding:4px 0}
+.client .row{border:0;min-height:44px}.client .row span{flex:0 1 auto}
+.client .hero .face{display:none}
+.client *{animation:none!important;transition:none!important}
+@media (max-width:1050px){.board{grid-template-columns:1fr;max-width:560px}.concept>p{min-height:0}.bar{position:static}}
+</style>
+</head>
+<body>
+<header class="top"><div><h1>Kelp UI: sembilan konsep pertama</h1>
+<p>Tiga arah untuk profil, trade, dan toko. Semua tombol di dalam dialog bekerja. Nama, level, dan isi tas adalah data contoh. Paket toko dan harganya milik Kelp Supply yang asli.</p></div></header>
+<nav class="bar" aria-label="Pengaturan papan">
+  <div class="seg" id="fam"></div>
+  <div class="seg" id="mode"></div>
+  <label>Keadaan <select id="state"></select></label>
+  <label><input type="checkbox" id="phone"> Lebar ponsel</label>
+  <label><input type="checkbox" id="long"> Teks panjang</label>
+  <label><input type="checkbox" id="move" checked> Animasi</label>
+</nav>
+<div class="sim" id="sim" aria-live="polite"></div>
+<main class="board" id="board"></main>
+<div id="compare"></div>
+<script>
+"use strict";
+// ---------- Original pixel art, drawn for this board ----------
+const INK={k:"#0B1728",b:"#7A4B2E",B:"#5C3622",g:"#35D6A0",G:"#209B78",s:"#D9DDE0",S:"#9AA6B2",d:"#6C7A88",y:"#FFD166",o:"#FF9D52",r:"#FF6577",p:"#B68CFF",P:"#7F5BC4",w:"#F1F7FF",c:"#55D9FF",f:"#F2C49B",F:"#D99F73",n:"#2C5C7D"};
+const ART={
+dirt:["..gggggg..",".gggGgggg.","gGbgbGbgGg","bbbbbBbbbb","bBbbbbbbBb","bbbbBbbbbb","bbBbbbbbbb","bbbbbbBbbb","BbbbBbbbbB",".BBBBBBBB."],
+rock:["....sss...","...swsss..","..ssssssS.",".sswsssSS.",".ssssssSSd","sssssSSSSd","sssSssSSdd","SsssSSSSdd",".SSSSSddd.","..dddddd.."],
+seed:["....gg....","...gGgg...","....G.....","...bbbb...","..bbyybb..",".bbyybbbB.",".bbybbbBB.",".bbbbbBBB.","..bbbBBB..","...BBBB..."],
+plus:["..........","....gg....","....gg....","....gg....",".gggggggg.",".gggggggg.","....gg....","....gg....","....gg....",".........."],
+lamp:["...dddd...","..d....d..","..SSSSSS..",".SyyyyyyS.",".SywwyyyS.",".SywyyoyS.",".SyyyyoyS.",".SyyooyyS.","..SSSSSS..",".dddddddd."],
+hat:["..........","...pppp...","..pPpppp..","..pPpppp..","..pPpppp..","..yyyyyy..","..pppppp..","PPPPPPPPPP",".PPPPPPPP.",".........."],
+shirt:["..n....n..",".nnn..nnn.","nnnnccnnnn","nnnnccnnnn",".nnnnnnnn.","..nnnnnn..","..nnnnnn..","..nncnnn..","..nnnnnn..","..nnnnnn.."],
+boots:["..........",".bbb.bbb..",".bbb.bbb..",".bBb.bBb..",".bbb.bbb..",".bbbbbbbb.",".bbbbbbbbb","BBBBBBBBBB","..........",".........."],
+bag:["...yyyy...","..y....y..",".bbbbbbbb.","bbbbbbbbbb","bBBByyBBBb","bbbbyybbbb","bbbbbbbbbb","bBbbbbbbBb","bbbbbbbbbb",".BBBBBBBB."],
+coin:["..yyyyyy..",".yywwyyyo.","yywyyyyyoo","yywygGyyoo","yyyygGyyoo","yyyygGyyoo","yyyyGgyyoo","yyyyyyyooo",".yyyyyooo.","..oooooo.."],
+door:[".wwwwwwww.",".wSSwwSSw.",".wSSwwSSw.",".wwwwwwww.",".wSSwwSSw.",".wSSwwSSw.",".wwwwwwyw.",".wSSwwSSw.",".wSSwwSSw.",".wwwwwwww."],
+shield:["gggggggggg","gGGGggGGGg","gGGwggwGGg","gGgwwwwgGg","gGggwwggGg","gGggwwggGg",".gGwggwGg.","..gGggGg..","...gGGg...","....gg...."],
+face:["...bbbbbb...","..bbbbbbbb..","..bBbbbbBb..",".bbffffffbb.",".bffffffffb.",".ffkffffkff.",".ffkffffkff.",".ffffFFffff.","..fffkkfff..","...ffffff...","..nnnccnnn..",".nnnnccnnnn.",".fnnnnnnnnf.","..nnnnnnnn..","..kkk..kkk..","..kkk..kkk.."]};
+const art=(k,size)=>{const a=ART[k],w=a[0].length;let r="";a.forEach((l,y)=>[...l].forEach((c,x)=>{if(c!==".")r+=`<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${INK[c]}"/>`}));return `<svg width="${size}" height="${Math.round(size*a.length/w)}" viewBox="0 0 ${w} ${a.length}" aria-hidden="true">${r}</svg>`};
+const ID={dirt:2,rock:10,seed:3,lamp:0,hat:0,shirt:0,boots:0,bag:32,coin:0,door:6,shield:0,face:18};
+
+// ---------- One description, two results: the picture and the client's markup ----------
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const rich=s=>esc(s).replace(/\[(\w)\](.*?)\[\/\]/g,'<span class="$1">$2</span>');
+const CODE={g:"2",r:"4",y:"9",m:"s",c:"3"};
+const nat=s=>String(s).replace(/[`|\n]/g," ").replace(/\[(\w)\](.*?)\[\/\]/g,(_,c,t)=>"`"+CODE[c]+t+"``");
+const rgba=h=>(parseInt(h.slice(1),16)*256+255)|0;
+const TONE={pri:["#35D6A0","#209B78"],bad:["#4A2430","#FF6577"],"":["#1C3B54","#3A6583"]};
+const N={
+ head:n=>[`<div class="head">${n.icon?art(n.icon,34):""}<h3>${rich(n.text)}</h3>${n.money!=null?`<span class="money y">${n.money} credits</span>`:""}</div>`,
+   `add_label_with_icon|big|\`w${nat(n.text)}\`\`|left|${ID[n.icon]||32}|\n`+(n.money!=null?`add_smalltext|\`9${n.money} credits\`\`|left|\n`:"")+"add_spacer|small|\n"],
+ text:n=>[`<p class="t">${rich(n.text)}</p>`,`add_textbox|${nat(n.text)}|left|\n`],
+ small:n=>[`<p class="t s">${rich(n.text)}</p>`,`add_smalltext|${nat(n.text)}|left|\n`],
+ sec:n=>[`<p class="sec">${rich(n.text)}</p>`,`add_textbox|\`w${nat(n.text)}\`\`|left|\n`],
+ gap:()=>[`<div class="gap"></div>`,"add_spacer|small|\n"],
+ note:n=>[`<div class="note ${n.tone} ${n.tone==="bad"?"shake":""}">${n.tone==="good"?'<svg class="check" width="22" height="18" viewBox="0 0 22 18" style="float:left;margin:2px 9px 0 0;shape-rendering:auto"><path d="M2 9l6 6L20 2" fill="none" stroke="#35D6A0" stroke-width="4"/></svg>':""}${rich(n.text)}</div>`,
+   `add_textbox|\`${{warn:"9",bad:"4",good:"2"}[n.tone]||"w"}${nat(n.text)}\`\`|left|\n`],
+ bar:n=>[`<div class="pb fill"><p><span>${rich(n.label)}</span><span class="m">${n.value} / ${n.max}</span></p><div role="progressbar" aria-label="${esc(n.label)}" aria-valuenow="${n.value}" aria-valuemax="${n.max}"><i style="width:${100*n.value/n.max}%"></i></div></div>`,
+   `add_progress_bar||small|${nat(n.label)}|${n.value}|${n.max}|${n.value}/${n.max}|${rgba("#35D6A0")}|\n`],
+ btns:n=>[`<div class="btns">${n.list.map(b=>`<button class="b ${b.tone||""}" ${b.off?"disabled":`data-a="${b.a}"`}>${rich(b.text)}</button>`).join("")}</div>`,
+   n.list.map(b=>b.off?`add_custom_button|off|textLabel:\`s${nat(b.text)}\`\`;state:disabled;|\n`:`add_custom_button|${b.a}|textLabel:\`w${nat(b.text)}\`\`;middle_colour:${rgba(TONE[b.tone||""][0])};border_colour:${rgba(TONE[b.tone||""][1])};|\n`).join("")+"add_custom_break|\n"],
+ tabs:n=>[`<div class="tabs" role="group" aria-label="Bagian">${n.list.map(b=>`<button class="b ${b.a===n.on?"on":""}" aria-pressed="${b.a===n.on}" data-a="${b.a}">${esc(b.text)}</button>`).join("")}</div>`,
+   n.list.map(b=>`add_custom_button|${b.a}|textLabel:\`w${b.text}\`\`;middle_colour:${rgba(b.a===n.on?"#35D6A0":"#1C3B54")};border_colour:${rgba("#3A6583")};|\n`).join("")+"add_custom_break|\nadd_spacer|small|\n"],
+ slots:n=>[`<div class="slots">${n.list.map(i=>{const g=i.a?"button":"span";return `<${g} class="slot ${n.big?"big":""} ${i.hot?"hot":""} ${i.icon?"":"none"}" ${i.a?`data-a="${i.a}"`:""} ${i.say?`aria-label="${esc(i.say)}"`:""} style="${g==="span"?"display:block":""}"><i>${i.icon?art(i.icon,n.big?46:32):""}${i.n?`<em>${i.n}</em>`:""}</i>${i.text?`<span>${rich(i.text)}</span>`:""}</${g}>`}).join("")}</div>`,
+   n.list.map(i=>`add_button_with_icon|${i.a||""}|${nat(i.text||"")}|${i.hot?"staticYellowFrame":"staticBlueFrame"}|${ID[i.icon]||0}|${i.n||""}|\n`).join("")+"add_button_with_icon||END_LIST|noflags|0||\n"],
+ row:n=>[`<${n.a?"button":"div"} class="row" ${n.a?`data-a="${n.a}"`:""}>${n.icon?art(n.icon,34):""}<span>${rich(n.text)}${n.sub?`<small>${rich(n.sub)}</small>`:""}</span>${n.end?`<strong>${rich(n.end)}</strong>`:""}</${n.a?"button":"div"}>`,
+   `add_label_with_icon${n.a?"_button":""}|small|${nat(n.text)}${n.end?" "+nat(n.end):""}${n.sub?" - "+nat(n.sub):""}|left|${ID[n.icon]||0}|${n.a?n.a+"|":""}\n`],
+ cols:n=>{const p=n.list.map(all);return [`<div class="cols">${p.map(x=>`<div>${x[0]}</div>`).join("")}</div>`,p.map(x=>x[1]).join("add_spacer|small|\n")]},
+ hero:n=>{const p=all(n.list);return [`<div class="hero"><div class="face">${art("face",n.size||72)}</div><div style="flex:1;min-width:0">${p[0]}</div></div>`,p[1]]},
+ field:n=>[`<div class="f"><label for="${n.id}">${esc(n.label)}</label><input id="${n.id}" data-f="${n.name}" inputmode="numeric" maxlength="3" value="${esc(n.value)}"></div>`,`add_text_input|${n.name}|${nat(n.label)}|${nat(n.value)}|3|\n`],
+};
+const all=list=>list.filter(Boolean).reduce((o,n)=>{const [h,m]=N[n.t](n);return [o[0]+h,o[1]+m]},["",""]);
+const native=(id,m)=>`set_default_color|\`o\nset_bg_color|19,41,64,240|\nset_border_color|58,101,131,255|\n${m}end_dialog|${id}|||\nadd_quick_exit|\n`;
+const T=(t,text,o)=>({t,text,...o}),B=(a,text,tone,off)=>({a,text,tone,off}),gap={t:"gap"};
+
+// ---------- State ----------
+const S={fam:"profile",mode:"concept",state:"other",phone:false,long:false,move:true,tab:"about",view:null,credits:100,done:null,step:1,changed:null,qty:"1"};
+const LONG="Seorang_Pemain_Dengan_Nama_Yang_Sangat_Panjang";
+const who=()=>S.long?LONG:"OtherPlayer";
+const PACKS=[["dirt","10 Dirt",10,"Blocks"],["rock","5 Rock",15,"Blocks"],["dirt","Garden plot",25,"Blocks","30 Dirt"],["rock","Quarry",30,"Blocks","12 Rock"],["bag","Campsite",16,"Bundles","10 Dirt and 3 Rock"],["bag","Cliff cabin",35,"Bundles","20 Dirt and 8 Rock"],["bag","Harbor works",65,"Bundles","45 Dirt and 15 Rock"]]
+ .map(([icon,name,cost,cat,has],i)=>({i,icon,name,cost,cat,has:has||name}));
+let trade;
+const fresh=()=>{trade={mine:[["dirt",40],["lamp",1]],theirs:[["rock",12],["hat",1]],me:false,them:false,phase:"editing",rev:1,hot:null}};
+fresh();
+
+// ---------- Profile ----------
+const STATES={profile:{own:"Profil sendiri",other:"Pemain lain",friend:"Teman",offline:"Sedang offline",restricted:"Dibatasi",staff:"Dilihat staf"},
+ trade:{editing:"Menyusun tawaran",request:"Permintaan masuk",waiting:"Menunggu dia",review:"Pemeriksaan akhir",completed:"Selesai",cancelled:"Dibatalkan",expired:"Kedaluwarsa",disconnected:"Dia terputus",failed:"Gagal"},
+ shop:{home:"Toko",poor:"Kredit kurang",sold:"Deal sudah dibeli",empty:"Tidak ada barang",denied:"Tidak diizinkan"}};
+const status=()=>({own:"[g]Online[/]",other:"[g]Online[/] in HARBOR",friend:"[g]Online[/] in HARBOR, your friend",offline:"[m]Last seen yesterday[/]",staff:"[g]Online[/] in HARBOR"}[S.state]);
+const acts=()=>({own:[B("edit","Edit profile","pri"),B("set","Settings")],other:[B("friend","Add friend","pri"),B("trade","Trade"),B("msg","Message")],
+ friend:[B("trade","Trade","pri"),B("msg","Message"),B("unf","Remove friend","bad")],offline:[B("friend","Add friend","pri"),B("trade","Trade: offline","",true)],
+ staff:[B("rep","Open reports","pri"),B("mute","Mute","bad"),B("ban","Ban","bad")]}[S.state]);
+const name=()=>S.state==="own"?(S.long?LONG:"YourName"):who();
+const wear=()=>({t:"slots",list:[{icon:"hat",text:"Hat"},{icon:"shirt",text:"Shirt"},{icon:"boots",text:"Shoes"},{icon:"",text:"Hand"}]});
+const xp=()=>({t:"bar",label:"Level 14",value:620,max:1000});
+const staff=()=>S.state==="staff"?[T("sec","Only staff can see this"),T("small","2 open reports. No active sanctions. Actions are recorded with a reason.")]:[];
+const barred=()=>[T("head",who(),{icon:"shield"}),T("text","This player keeps their profile private."),T("small","You can still ignore or report them."),{t:"btns",list:[B("ign","Ignore"),B("rep","Report","bad")]}];
+const profile={
+ A:()=>S.state==="restricted"?barred():[T("head",name(),{icon:"shield"}),{t:"hero",list:[T("text","Harbor keeper"),T("small",status()),xp()]},wear(),...staff(),{t:"btns",list:acts()}],
+ B:()=>S.state==="restricted"?barred():[T("head",name(),{icon:"shield"}),{t:"cols",list:[[{t:"hero",size:112,list:[]},T("small",status())],[T("text","Harbor keeper"),wear()]]},xp(),
+   {t:"row",icon:"door",text:"Worlds owned",end:"3"},{t:"row",icon:"dirt",text:"Blocks placed",end:"1,240"},{t:"row",icon:"seed",text:"Joined",end:"42 days ago"},...staff(),{t:"btns",list:acts()}],
+ C:()=>S.state==="restricted"?barred():[T("head",name(),{icon:"shield"}),{t:"tabs",on:"tab."+S.tab,list:[B("tab.about","About"),B("tab.outfit","Outfit"),B("tab.goals","Goals")]},
+   ...{about:[{t:"hero",size:56,list:[T("text","Harbor keeper"),T("small",status())]},xp(),T("small","Owns 3 worlds. Joined 42 days ago."),...staff()],
+     outfit:[wear(),T("small",S.state==="own"?"Tap a slot to change it.":"Items this player is wearing.")],
+     goals:[{t:"bar",label:"First hundred blocks",value:100,max:100},{t:"bar",label:"Open a second world",value:1,max:2},{t:"bar",label:"Trade with ten players",value:4,max:10}]}[S.tab],{t:"btns",list:acts()}]};
+
+// ---------- Trade ----------
+const nm={dirt:"Dirt",rock:"Rock",lamp:"Lantern",hat:"Violet hat",seed:"Seed"};
+const offer=(side,edit)=>({t:"slots",list:[...trade[side].map(([k,n],i)=>({icon:k,n,text:nm[k],hot:trade.hot===side+i,a:edit?"less."+i:"",say:edit?`${nm[k]}, ${n}. Take one back`:""})),...(edit&&trade[side].length<4?[{icon:"plus",text:"Add",a:"more",say:"Add an item"}]:[])]});
+const list=side=>trade[side].map(([k,n])=>`${n} ${nm[k]}`).join(", ")||"nothing";
+const endings={completed:["good","Trade complete. The items are in your bag."],cancelled:["warn","Trade cancelled. Nothing changed hands."],expired:["warn","This offer is too old. Start again to trade."],disconnected:["warn","The other player left. Nothing changed hands."],failed:["bad","The trade could not be stored. Nothing changed hands."]};
+const over=()=>endings[trade.phase]&&[T("head","Trade with "+who(),{icon:"bag"}),{t:"note",tone:endings[trade.phase][0],text:endings[trade.phase][1]},
+  ...(trade.phase==="completed"?[T("text","You got [g]"+list("theirs")+"[/]."),T("text","You gave "+list("mine")+".")]:[]),{t:"btns",list:trade.phase==="completed"?[B("reset","Done","pri")]:[B("reset","Trade again","pri")]}];
+const ask=()=>trade.phase==="request"&&[T("head","Trade request",{icon:"bag"}),T("text",who()+" wants to trade with you."),T("small","You both see and accept every item before anything moves."),{t:"btns",list:[B("begin","Open trade","pri"),B("cancel","Decline")]}];
+const warned=()=>trade.hot&&{t:"note",tone:"warn",text:"The offer changed. Check it and accept again."};
+const both=()=>({me:trade.me?"[g]Accepted[/]":"[m]Not accepted[/]",them:trade.them?"[g]Accepted[/]":"[m]Deciding[/]"});
+const final=()=>trade.phase==="review"&&[T("head","Last check",{icon:"bag"}),T("sec","You give"),offer("mine"),T("sec","You get from "+who()),offer("theirs"),{t:"note",tone:"warn",text:"This cannot be undone."},{t:"btns",list:[B("confirm","Confirm trade","pri"),B("back","Go back")]}];
+const go=()=>({t:"btns",list:[trade.me?B("undo","Withdraw acceptance"):B("accept","Accept offer","pri",!trade.mine.length&&!trade.theirs.length),B("cancel","Cancel trade","bad")]});
+const tradeUi={
+ A:()=>over()||ask()||final()||[T("head","Trade",{icon:"bag"}),warned(),{t:"cols",list:[[T("sec","You give"),T("small",both().me),offer("mine",true)],[T("sec",who()+" gives"),T("small",both().them),offer("theirs")]]},go()],
+ B:()=>over()||ask()||final()||[T("head","Trade with "+who(),{icon:"bag"}),warned(),T("sec","You get"),...trade.theirs.map(([k,n],i)=>({t:"row",icon:k,text:nm[k],sub:trade.hot==="theirs"+i?"[y]just changed[/]":"",end:"[g]+"+n+"[/]"})),
+   T("sec","You give"),...trade.mine.map(([k,n],i)=>({t:"row",icon:k,text:nm[k],sub:"Tap to take one back",end:"[r]-"+n+"[/]",a:"less."+i})),{t:"btns",list:[B("more","Add an item")]},T("small",`You: ${both().me}. ${who()}: ${both().them}.`),go()],
+ C:()=>over()||ask()||[T("head",trade.phase==="review"?"Last check":["","Your offer","Their offer"][S.step],{icon:"bag"}),T("small",`Step ${trade.phase==="review"?3:S.step} of 3`),warned(),
+   ...(trade.phase==="review"?final().slice(1):S.step===1?[T("text","What do you give to "+who()+"?"),offer("mine",true),{t:"btns",list:[B("step.2","See their offer","pri"),B("cancel","Cancel trade","bad")]}]
+   :[T("text","You get this for "+list("mine")+"."),offer("theirs"),T("small",`You: ${both().me}. ${who()}: ${both().them}.`),{t:"btns",list:[trade.me?B("undo","Withdraw acceptance"):B("accept","Accept offer","pri"),B("step.1","Change my offer")]}])]};
+
+// ---------- Shop ----------
+const credits=()=>S.state==="poor"?12:S.credits;
+const block=()=>S.state==="denied"?[T("head","Kelp Supply",{icon:"coin",money:credits()}),{t:"note",tone:"bad",text:"The store is closed for your account."},T("small","Ask a staff member if you think this is wrong.")]
+ :S.state==="empty"?[T("head","Kelp Supply",{icon:"coin",money:credits()}),T("text","No packs are on sale right now."),T("small","New packs appear here as soon as the server offers them.")]:null;
+const detail=()=>{const p=PACKS[S.view];if(!p)return null;const left=credits()-p.cost;
+ if(S.done===p.i)return [T("head","Bought",{icon:"coin",money:credits()}),{t:"note",tone:"good",text:`${p.has} added to your bag.`},T("small","Receipt saved. Type /receipts to see it."),{t:"btns",list:[B("home","Back to the store","pri")]}];
+ return [T("head",p.name,{icon:p.icon,money:credits()}),{t:"slots",list:[{icon:p.icon,text:"",n:""}]},T("text","Contains [g]"+p.has+"[/]."),{t:"row",text:"Price",end:`[y]${p.cost}[/]`},{t:"row",text:"Left after buying",end:left<0?`[r]${left}[/]`:`${left}`},
+  left<0&&{t:"note",tone:"bad",text:`You need ${-left} more credits for this pack.`},{t:"btns",list:[B("buy",`Buy for ${p.cost}`,"pri",left<0),B("home","Back")]}]};
+const deal=()=>S.state==="sold"?{t:"note",tone:"",text:"You already have today's deal. The next one starts at 00:00 WIB."}:null;
+const line=p=>({t:"row",icon:p.icon,text:p.name,sub:p.has===p.name?"":p.has,end:`[y]${p.cost}[/]`,a:"see."+p.i});
+const card=p=>({icon:p.icon,text:`${p.name}\u00a0[y]${p.cost}[/]`,a:"see."+p.i,say:`${p.name}, ${p.cost} credits`});
+const shop={
+ A:()=>block()||detail()||[T("head","Kelp Supply",{icon:"coin",money:credits()}),T("sec","Blocks"),...PACKS.filter(p=>p.cat==="Blocks").map(line),T("sec","Bundles"),...PACKS.filter(p=>p.cat==="Bundles").map(line)],
+ B:()=>block()||detail()||[T("head","Kelp Supply",{icon:"coin",money:credits()}),{t:"slots",big:true,list:PACKS.map(card)},T("small","Tap a pack to see what is inside and what you have left.")],
+ C:()=>block()||detail()||[T("head","Kelp Supply",{icon:"coin",money:credits()}),{t:"tabs",on:"cat."+(S.cat||"Today"),list:["Today","Blocks","Bundles"].map(c=>B("cat."+c,c))},
+   ...((S.cat||"Today")==="Today"?[T("sec","Deal of the day"),!deal()&&T("text","[y]"+PACKS[4].name+"[/], "+PACKS[4].has+"."),!deal()&&T("small","Once per player, until 00:00 WIB."),deal(),!deal()&&{t:"slots",list:[{icon:"dirt",n:10,text:"Dirt"},{icon:"rock",n:3,text:"Rock"}]},!deal()&&{t:"btns",list:[B("see.4",`Look closer, ${PACKS[4].cost} credits`,"pri")]}]:PACKS.filter(p=>p.cat===S.cat).map(line))]};
+
+const FAM={profile:["Profil",profile,[["Kartu ringkas","Semua yang perlu diketahui sekali lihat. Cocok saat bertemu pemain di world."],["Lembar karakter","Avatar besar, perlengkapan, dan catatan. Terasa paling RPG, tapi paling tinggi."],["Tab","Satu topik per tab, jadi tetap pendek walau nanti isinya bertambah."]]],
+ trade:["Trade",tradeUi,[["Dua sisi","Tawaranmu dan tawarannya berdampingan. Di client keduanya tersusun ke bawah."],["Neraca","Tambah dan kurang per barang, seperti nota. Paling sulit disalahartikan."],["Bertahap","Satu pertanyaan per layar. Paling aman untuk ponsel, tapi butuh langkah lebih."]]],
+ shop:["Toko",shop,[["Daftar kategori","Baris padat dengan harga rata kanan. Paling cepat dibandingkan."],["Rak barang","Barang sebagai gambar besar. Enak dilihat, isi paket baru jelas setelah dibuka."],["Etalase","Deal hari ini di depan, sisanya di tab kategori."]]]};
+const ORDER=["A","B","C"];
+// Judgements of the author, not measurements.
+const JUDGE={profile:[["Keterbacaan","Tinggi","Sedang, banyak baris","Tinggi"],["Ketukan sampai aksi","1","1, sering perlu gulir","1"],["Di ponsel","Baik","Perlu gulir","Baik"],["Yang hilang di client","Avatar","Avatar dan dua kolom","Avatar"]],
+ trade:[["Keterbacaan","Tinggi di layar lebar","Tinggi di semua lebar","Tinggi, tapi tidak sekaligus"],["Langkah sampai selesai","2","2","4"],["Di ponsel","Sempit","Baik","Baik"],["Yang hilang di client","Dua kolom","Tidak ada","Tidak ada"]],
+ shop:[["Keterbacaan harga","Tinggi","Sedang","Tinggi"],["Ketukan sampai beli","2","2","2, atau 3 di luar deal"],["Di ponsel","Baik","Baik","Baik"],["Yang hilang di client","Harga rata kanan","Kartu lebih kecil","Harga rata kanan"]]};
+
+// ---------- Drawing ----------
+const $=id=>document.getElementById(id);let entering=true;
+function draw(kind){
+ const [,ui,text]=FAM[S.fam];document.body.className=[S.mode,S.phone?"phone":"",S.move?"move":""].join(" ");
+ const keep=document.activeElement&&document.activeElement.closest?.(".concept"),act=document.activeElement?.dataset?.a,col=keep?.dataset.k;
+ const size={};
+ $("board").innerHTML=ORDER.map((k,i)=>{const [h,m]=all(ui[k]());const id=`kelp_${S.fam}`,mk=native(id,m);size[k]=[new Blob([mk]).size,mk.trim().split("\n").length];
+  return `<article class="concept" data-k="${k}"><h2>${k}. ${text[i][0]}</h2><p>${text[i][1]}</p><div class="stage"><section class="dlg ${kind==="open"?"open":""}" aria-label="${text[i][0]}"><div class="${kind==="slide"?"slide":""}">${h}</div></section></div>
+  <div class="facts"><b>${size[k][0]} byte</b> untuk client, ${size[k][1]} baris.${/\|0\|/.test(mk.replace(/add_custom|END_LIST.*/g,""))?" Ikon 0 butuh item Kelp yang belum ada.":""}<details><summary>Lihat markup client</summary><pre tabindex="0">${esc(mk)}</pre></details></div></article>`}).join("");
+ $("compare").innerHTML=`<table><caption>Perbandingan ${FAM[S.fam][0].toLowerCase()}</caption><thead><tr><th scope="col">Kriteria</th>${ORDER.map((k,i)=>`<th scope="col">${k}. ${text[i][0]}</th>`).join("")}</tr></thead><tbody>
+  <tr><th scope="row">Ukuran keadaan ini</th>${ORDER.map(k=>`<td>${size[k][0]} byte</td>`).join("")}</tr>${JUDGE[S.fam].map(([c,...v])=>`<tr><th scope="row">${c}</th>${v.map(x=>`<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+ $("fam").innerHTML=Object.entries(FAM).map(([k,v])=>`<button data-fam="${k}" aria-pressed="${k===S.fam}">${v[0]}</button>`).join("");
+ $("mode").innerHTML=[["concept","Konsep"],["client","Di client (perkiraan)"]].map(([k,v])=>`<button data-mode="${k}" aria-pressed="${k===S.mode}">${v}</button>`).join("");
+ $("state").innerHTML=Object.entries(STATES[S.fam]).map(([k,v])=>`<option value="${k}" ${k===(S.fam==="trade"?shown():S.state)?"selected":""}>${v}</option>`).join("");
+ $("sim").innerHTML=S.fam==="trade"&&trade.phase==="editing"?`Lawan main: <button data-s="change">Ubah tawarannya</button><button data-s="them">${trade.them?"Batalkan persetujuannya":"Terima tawaran"}</button>`:S.fam==="shop"?`Kredit contoh: ${credits()}. <button data-s="refill">Isi ulang jadi 100</button>`:S.said||"";
+ if(act&&col)document.querySelector(`[data-k="${col}"] [data-a="${CSS.escape(act)}"]`)?.focus();
+}
+const shown=()=>trade.phase==="editing"&&trade.me&&!trade.them?"waiting":trade.phase;
+// Every change of an offer takes back both acceptances. The server has to do the same.
+const change=hot=>{trade.me=trade.them=false;trade.hot=hot;trade.rev++;};
+const settle=()=>{if(trade.me&&trade.them){trade.phase="review";trade.hot=null}};
+function act(a,e){let kind="";
+ if(S.fam==="trade"){
+  if(a.startsWith("less.")){const i=+a.slice(5);if(--trade.mine[i][1]<1)trade.mine.splice(i,1);change(null)}
+  else if(a==="more"){const k=["seed","rock","hat"].find(k=>!trade.mine.some(m=>m[0]===k))||"seed";trade.mine.push([k,5]);change(null)}
+  else if(a==="accept"){trade.me=true;trade.hot=null;settle()}
+  else if(a==="undo")trade.me=false;
+  else if(a==="back"){trade.phase="editing";trade.me=trade.them=false}
+  else if(a==="confirm"){if(trade.phase==="review")trade.phase="completed"}
+  else if(a==="cancel")trade.phase="cancelled";
+  else if(a==="begin")trade.phase="editing";
+  else if(a==="reset"){fresh();S.step=1}
+  else if(a.startsWith("step.")){S.step=+a.slice(5);kind="slide"}
+ }else if(S.fam==="shop"){
+  if(a.startsWith("see.")){S.view=+a.slice(4);S.done=null;kind="slide"}
+  else if(a==="home"){S.view=null;S.done=null;kind="slide"}
+  else if(a.startsWith("cat.")){S.cat=a.slice(4);kind="slide"}
+  // The view leaves the button at once, so a second click cannot buy again.
+  else if(a==="buy"){const p=PACKS[S.view];if(S.done===null&&credits()>=p.cost){S.credits-=p.cost;S.done=p.i}}
+ }else if(a.startsWith("tab.")){S.tab=a.slice(4);kind="slide"}
+ else S.said=`"${e||a}" membuka dialog lain yang belum didesain.`;
+ draw(kind)}
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+ if(d.fam){S.fam=d.fam;S.state={profile:"other",trade:"editing",shop:"home"}[d.fam];S.view=S.done=null;S.said="";fresh();S.step=1;draw("open")}
+ else if(d.mode){S.mode=d.mode;draw("open")}
+ else if(d.s==="change"){const t=trade.theirs[0];t[1]=t[1]===12?6:12;change("theirs0");draw()}
+ else if(d.s==="them"){trade.them=!trade.them;settle();draw()}
+ else if(d.s==="refill"){S.credits=100;draw()}
+ else if(d.a)act(d.a,b.textContent)});
+$("state").addEventListener("change",e=>{const v=e.target.value;if(S.fam==="trade"){fresh();S.step=1;if(v==="waiting")trade.me=true;else trade.phase=v}else{S.state=v;S.view=S.done=null}draw("open")});
+for(const k of ["phone","long","move"])$(k).addEventListener("change",e=>{S[k]=e.target.checked;draw()});
+const q=new URLSearchParams(location.search);for(const k of ["fam","mode","state","tab","cat"])if(q.get(k))S[k]=q.get(k);if(S.fam!=="profile"&&!q.get("state"))S.state=S.fam==="shop"?"home":"editing";
+if(S.fam==="trade"&&q.get("state")){if(S.state==="waiting")trade.me=true;else trade.phase=S.state}for(const k of ["phone","long"])if(q.has(k)){S[k]=true;$(k).checked=true}if(q.get("view"))S.view=+q.get("view");
+draw("open");
+</script>
+</body>
+</html>
