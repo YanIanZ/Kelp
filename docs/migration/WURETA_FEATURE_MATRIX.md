@@ -48,7 +48,7 @@ has the decision REUSE.
 | W22 | Chat, friends, messages, blocking | 3 | 2,830 | 11 | 3 | ALREADY_PRESENT | `KELP_QA_SOCIAL` | - | 0.9.6 |
 | W23 | Guilds | 6 | 15,902 | 33 | 6 | DEFER | `social` groups, not connected | W22 | After 1.0 |
 | W24 | Mail, mentoring, marriage | 5 | 4,089 | 38 | 5 | DEFER | `social` mail, not connected | W22 | After 1.0 |
-| W25 | Profile, presence, self wrench | 6 | 4,752 | 43 | 6 | ADAPT | Name and wrench on tiles | - | 0.9.6 |
+| W25 | Profile, presence, self wrench | 6 | 4,752 | 43 | 6 | ADAPT | Name and wrench on tiles, status, two titles, notebook | - | 0.9.6 |
 | W26 | Moderation | 3 | 3,517 | 14 | 3 | ALREADY_PRESENT | Bans, sanctions, reports | - | 0.9.6 |
 | W27 | Staff commands, console, panel | 11 | 19,792 | 82 | 10 | REWRITE | `/fill`, `/void-auction` | Each command reviewed alone | 0.9.6 |
 | W28 | Anticheat, flood limits | 11 | 10,445 | 77 | 11 | REPLACE | Limits in `motion`, `listener::door` | Comfort | 0.9.7 |

@@ -12,6 +12,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   first and leaves the old files as they were.
 - Items on the ground: drop, trash and pick up. They survive a crash.
 - Auctions and offers for everything that can change hands. The menu lists the backpack.
+- Online status, two titles for high levels and a notebook, from the player menu or with
+  `/status`, `/title` and `/notes`.
 - Signs. The wrench asks what to write, for those who may change objects.
 - Doors and portals lead to another world, or to a door or path marker with an ID. They can be
   locked for visitors. Dialogs of the client can have checkboxes.

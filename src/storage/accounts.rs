@@ -3,6 +3,7 @@
 //! Each is a single value that is replaced in one step. The parts and heads of larger
 //! values would let two registrations of the same name overwrite each other's parts.
 use super::*;
+use crate::players::Persona;
 
 const fn small(kind: &'static str) -> Schema {
     Schema {
@@ -16,6 +17,11 @@ const ACCOUNT: Schema = small("account");
 const NAME: Schema = small("account-name");
 const POINT: Schema = small("checkpoint");
 const STYLE: Schema = small("dialog-style");
+/// Five pages of 256 characters, which may need four bytes each.
+const PERSONA: Schema = Schema {
+    max_bytes: 16 * 1024,
+    ..small("persona")
+};
 const LOGINS: Schema = Schema {
     max_bytes: 1 << 20,
     ..small("logins")
@@ -126,6 +132,14 @@ impl Repository<'_> {
     }
     pub async fn load_style(&self, id: AccountId) -> ComfortResult<Option<String>> {
         self.find(&STYLE, &id.get().to_string()).await
+    }
+    pub async fn save_persona(&self, id: AccountId, persona: &Persona) -> ComfortResult<()> {
+        self.set(&PERSONA, &id.get().to_string(), persona, None)
+            .await
+    }
+    pub async fn load_persona(&self, id: AccountId) -> ComfortResult<Persona> {
+        let found = self.find(&PERSONA, &id.get().to_string()).await?;
+        Ok(found.unwrap_or_default())
     }
     /// Logins that browsers may use after a restart, digests only.
     pub async fn save_logins(&self, logins: &str) -> ComfortResult<()> {

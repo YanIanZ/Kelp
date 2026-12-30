@@ -320,7 +320,7 @@ pub(crate) fn bag_frame(slots: &[(u16, u8)]) -> Option<Vec<u8>> {
 pub(crate) fn world_entry(
     world: &comfort::prelude::WorldInstance,
     player: u32,
-    account_name: &str,
+    (account_name, badge): (&str, bool),
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
@@ -378,7 +378,7 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
-    let look = look(player, outfit);
+    let look = look(player, outfit, badge);
     let flags = features();
     let bag = inventory_frame(inventory)?;
     // The bag comes before the map. After it, the stock client showed empty slots.
@@ -414,8 +414,31 @@ pub(crate) fn clothes(player: u32, outfit: &crate::inventory::Outfit) -> Vec<u8>
     clothes
 }
 
+/// Flag and badges beside a name.
+pub(crate) fn country(player: u32, badge: bool) -> Vec<u8> {
+    let state = match badge {
+        true => "us|showGuild|maxLevel",
+        false => "us|showGuild",
+    };
+    let mut packet = variant(&[Argument::Text("OnCountryState"), Argument::Text(state)]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
+
+/// Another name above an avatar that is already there.
+pub(crate) fn renamed(player: u32, name: &str) -> Vec<u8> {
+    let style = wrench_style(player);
+    let mut packet = variant(&[
+        Argument::Text("OnNameChanged"),
+        Argument::Text(name),
+        Argument::Text(&style),
+    ]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
+
 /// Country, badges, skin and abilities of an avatar. Without them clients draw it gray.
-pub(crate) fn look(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8>; 5] {
+pub(crate) fn look(player: u32, outfit: &crate::inventory::Outfit, badge: bool) -> [Vec<u8>; 5] {
     let clothes = clothes(player, outfit);
     let mut state = vec![0; 61];
     // Reach for building and for punching, without a bonus.
@@ -439,10 +462,7 @@ pub(crate) fn look(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8>; 
     // Six means that no badge of a job is worn.
     [
         named(&[Argument::Text("OnFlagMay2019"), Argument::Signed(0)]),
-        named(&[
-            Argument::Text("OnCountryState"),
-            Argument::Text("us|showGuild"),
-        ]),
+        country(player, badge),
         named(&[
             Argument::Text("OnSetRoleSkinsAndIcons"),
             Argument::Signed(6),

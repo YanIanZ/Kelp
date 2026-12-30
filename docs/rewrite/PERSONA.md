@@ -1,0 +1,29 @@
+# Status, titles and notebook
+
+Part of W25 and of the player menu. Kept for each account as one record, see
+[persistence](../engineering/PERSISTENCE_STATUS.md). It is read with the login.
+
+| Part | Command | Player menu | Who sees it |
+|---|---|---|---|
+| Status: online, busy or away | `/status busy` | Set Online Status | Friends in their list, and whoever opens the profile |
+| Titles | `/title`, `/title badge`, `/title black` | Title | Everyone in the world |
+| Notebook, 5 pages of 256 characters | `/notes` | Notebook | Nobody else |
+
+- **Titles** need a level: 125 for the badge, 250 for the black name, as in Wureta. The level is
+  checked when a title is put on and each time it is shown.
+- **A change** counts once it is stored. Then the player gets an answer, and others in the
+  world get a new name and badge. A second change before that is refused.
+- **A new line** in a note is written as `(CR)`. The `<CR>` of Wureta works as well. The sign
+  `|` is refused, because clients separate fields with it.
+
+## Different from Wureta
+
+| Wureta | Kelp | Reason |
+|---|---|---|
+| Three boxes to tick for the status | One button for each other status | Only one can be true |
+| Titles that are missing are left out | Shown with the level they need | Players know what to play for |
+| 18 titles | 2 | The others need quests, events, roles or purchases that Kelp does not have |
+
+Not here yet: the billboard, which needs vending, and other looks of the wrench.
+
+A status says nothing to the server. A busy player still gets messages and requests.

@@ -5,6 +5,7 @@
 //! Replies use packets the listener already sent before: console lines, panels,
 //! the inventory and the credit balance.
 use super::menus::{Place, Sheet, Sight};
+use super::persona::Wish;
 use super::questions::Names;
 use super::records::{Document, Follow};
 use super::tools::{Change, Rights, Unconfirmed};
@@ -15,7 +16,7 @@ use crate::gameplay::Progress;
 use crate::logon;
 use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
-use crate::players::Location;
+use crate::players::{Location, Presence, Title};
 use crate::social::{
     Channel, Chat, ChatContext, Groups, Moderation, Relations, SanctionKind, WordFilter,
 };
@@ -80,6 +81,8 @@ pub(super) enum Ask {
     Respawn,
     Time,
     Stats,
+    /// Something about oneself.
+    Persona(Wish),
     Global(String),
     Whisper(String, String),
     Answer(String),
@@ -289,6 +292,33 @@ fn essential_commands() -> Vec<Definitions> {
         plain("sethome", "Make this spot your home", Ask::SetHome).alias("checkpoint"),
         plain("respawn", "Back to safe ground", Ask::Respawn),
         plain("time", "Time of the server", Ask::Time),
+        command(
+            "status",
+            "Tell friends whether you have time",
+            [Argument::one_of(
+                "status",
+                &Presence::ALL.map(Presence::name),
+            )],
+            |c| {
+                let status = Presence::parse(c.text("status")?);
+                let status = status.ok_or_else(|| ComfortError::validation("unknown status"))?;
+                Ok(Ask::Persona(Wish::Presence(status)))
+            },
+        ),
+        command(
+            "title",
+            "Titles beside your name",
+            [Argument::one_of("title", &Title::ALL.map(Title::name)).optional()],
+            |c| match c.text("title") {
+                Ok(name) => {
+                    let title = Title::parse(name);
+                    let title = title.ok_or_else(|| ComfortError::validation("unknown title"))?;
+                    Ok(Ask::Persona(Wish::Title(title)))
+                }
+                Err(_) => Ok(Ask::Show(Place::Titles)),
+            },
+        ),
+        plain("notes", "Your notebook", Ask::Show(Place::Notebook(0))),
         plain("stats", "Players, worlds and uptime", Ask::Stats),
         player("kick", "Send a player to the entrance", Ask::Kick),
         player("pull", "Bring a player to you", Ask::Pull),
@@ -1226,6 +1256,7 @@ impl Connections {
             Warp(_) | GoHome | SetHome | Respawn | Time | Stats | Kick(_) | Pull(_) => {
                 self.essential(state, slot, account, intent, now).await
             }
+            Persona(wish) => self.wish(slot, account, wish),
             Exclude(name) => {
                 let (target, name) = names.account(&name)?;
                 let change = AccessChange::SetLevel {
@@ -1914,9 +1945,9 @@ mod tests {
                 tokio::task::yield_now().await;
                 slots.confirm_edits(state).await;
             }
-            slots.confirm_personal(0, true).await;
+            slots.confirm_personal(state, 0, true).await;
             slots.confirm_edits(state).await;
-            slots.confirm_personal(0, true).await;
+            slots.confirm_personal(state, 0, true).await;
             assert!(heard(&mut slots, 0).is_empty(), "for somebody else");
             let told = heard(&mut slots, 2);
             assert_eq!(told.matches("done with that").count(), usize::from(back));

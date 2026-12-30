@@ -136,13 +136,13 @@ impl Roster {
                     joining
                 };
                 let body = &state.players[id].body;
-                if let Some(name) = peers.native_names[i].as_deref() {
+                if let Some((name, badge)) = peers.tag(i) {
                     out.push(
                         recipients,
-                        &crate::logon::avatar(id.get() as u32, name, body.x, body.y, false),
+                        &crate::logon::avatar(id.get() as u32, &name, body.x, body.y, false),
                     );
                     // One byte counts the frames of a reply, so a crowd gets the least.
-                    let look = crate::logon::look(id.get() as u32, &peers.worn[i]);
+                    let look = crate::logon::look(id.get() as u32, &peers.worn[i], badge);
                     let skip = if members.count_ones() > 32 { 3 } else { 0 };
                     for packet in look.into_iter().skip(skip) {
                         out.push(recipients, &packet);

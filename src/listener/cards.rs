@@ -10,6 +10,7 @@ use crate::dialogs::{
     Outcome, Rejection, Tone,
 };
 use crate::permissions::WorldAction;
+use crate::players::Presence;
 use crate::text::{RichText, TextColor};
 
 /// A trade may take a while. The token of a card is replaced with every change.
@@ -69,6 +70,7 @@ pub(super) struct Person {
     pub own: Option<Own>,
     /// None without chat and friends.
     pub friend: Option<bool>,
+    pub presence: Presence,
     pub trades: bool,
     /// The viewer may move this player in the world.
     pub manages: bool,
@@ -200,6 +202,13 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
     let (x, y) = own.at;
     let tiles = |d: DialogBuilder| {
         TILES.iter().fold(d, |d, (action, label, image)| {
+            let image = match (*action, p.presence) {
+                ("status", Presence::Busy) => "interface/large/gui_wrench_online_status_3red.rttex",
+                ("status", Presence::Away) => {
+                    "interface/large/gui_wrench_online_status_2yellow.rttex"
+                }
+                _ => image,
+            };
             d.push_button(act(action, label, Tone::Unset).picture(image))
         })
     };
@@ -277,6 +286,9 @@ fn other_menu(p: &Person) -> ComfortResult<Dialog> {
     };
     card("card.profile", &p.name, FIST)?
         .text(row(relation, p.role, TextColor::Green))
+        .when(p.presence != Presence::Online, |d| {
+            d.text(row("Status", p.presence.name(), TextColor::Yellow))
+        })
         .entry(item(LOCK)?, row("Worlds owned", p.worlds, TextColor::White))
         .spacer()
         .when(p.trades, |d| {
@@ -473,6 +485,7 @@ impl Connections {
                 .features
                 .social
                 .then(|| self.hub.are_friends(me, them)),
+            presence: self.personas[target].presence,
             trades: self.hub.features.market,
             manages,
         };
@@ -610,6 +623,9 @@ impl Connections {
                 "menu" => Some(Place::Home),
                 "friends" => Some(Place::Friends(0)),
                 "worlds" => Some(Place::Worlds(0)),
+                "status" => Some(Place::Status),
+                "titles" => Some(Place::Titles),
+                "notebook" => Some(Place::Notebook(0)),
                 "wardrobe" if self.ledger.sells_blocks() => Some(Place::Wardrobe(0, None)),
                 "market" if self.hub.features.market => Some(Place::Market),
                 _ => None,
@@ -700,6 +716,7 @@ mod tests {
                 standing: Default::default(),
             }),
             friend,
+            presence: Presence::Online,
             trades: true,
             manages: false,
         }

@@ -981,6 +981,48 @@ def blocks(a, b, c):
     print("Blocks: store, both layers, cracks, healing, refusals, rights, later visitors and return passed.")
 
 
+NOTE = "Meet at `4the pier<CR>" + "y" * 200
+
+
+def about(a, b):
+    """Status, titles and the notebook, before a crash."""
+    me = int(b.ids["Alpha"])
+    a.ask("/status away", "You are away now")
+    b.ask("/friends", r"Alpha \(away\)", panel=True)
+    b.drain()
+    b.sees_new(lambda: b.text(f"action|wrench\n|netid|{me}"))
+    b.sees("Status", "away")
+    a.ask("/status asleep", "one of|must be|expected")
+    a.sees_new(lambda: a.type("/profile"))
+    a.sees("online_status_2yellow")
+    a.sees_new(lambda: a.press("status"))
+    a.sees("Now: .*Away")
+    a.press("busy")
+    a.hears("You are busy now")
+    # Nobody in this test has the level for a title.
+    a.ask("/title", "from level 125, you have", panel=True)
+    a.ask("/title badge", "needs level 125")
+    a.ask("/notes", "Nothing is written here", panel=True)
+    a.sees_new(lambda: a.press("page.3"))
+    a.sees_new(lambda: a.press("edit"))
+    a.sees("add_text_box_input", "Page 4")
+    # The sign between fields cannot be part of one. The form stays open.
+    a.sees_new(lambda: a.press("save", note="add_button|x|"))
+    a.sees("add_text_box_input", "Page 4")
+    a.sees_new(lambda: a.press("save", note=NOTE))
+    a.sees("Page 4 of 5", "Meet at", "y{200}")
+    require("`4the" not in a.panels[-1] and "CR" not in a.panels[-1], "markup from a note")
+    b.ask("/notes", "Nothing is written here", panel=True)
+
+
+def remembered(a, b):
+    b.ask("/friends", r"Alpha \(busy\)", panel=True)
+    a.ask("/notes", "Page 1 of 5", panel=True)
+    a.sees_new(lambda: a.press("page.3"))
+    a.sees("Meet at", "y{200}")
+    a.ask("/status online", "You are online now")
+
+
 def standing(player):
     """Experience of a player in the first level, from the player menu."""
     shown = len(player.panels)
@@ -1412,6 +1454,7 @@ def run(transport, binary):
             print("Chat: world, private, global, ignore, friends and help passed.")
             auction = market(a, b, c)
             print("Market: auctions, refunds, offers, trades and expiry passed.")
+            about(a, b)
             a.ask("/world role Bravo co-owner", "co-owner")
             a.ask("/world hide", "saved")
             balances = [p.credits for p in players]
@@ -1423,6 +1466,8 @@ def run(transport, binary):
             a, b, c = players = [connect(port, n) for n in names]
             for p in players:
                 p.join("HARBOR")
+            remembered(a, b)
+            print("Oneself: status, titles and notes, also after a crash, passed.")
             bulk(a, b)
             operators(a, b, c)
             print("Operators: reports, sanctions, pardons and bulk edits passed.")

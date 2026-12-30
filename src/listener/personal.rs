@@ -1,4 +1,4 @@
-//! Checkpoints and dialog styles. Each is a small record of one account, written
+//! Checkpoints, dialog styles and personas. Each is a small record of one account, written
 //! beside the simulation. It counts, and the player is told, once it is stored.
 use super::*;
 use crate::logon::console;
@@ -6,10 +6,14 @@ use crate::logon::console;
 pub(super) enum Personal {
     Point(Checkpoint),
     Style(Box<dialogs::Unsaved>),
+    Persona(Box<persona::Turned>),
 }
 impl Personal {
     fn is_point(&self) -> bool {
         matches!(self, Self::Point(_))
+    }
+    fn is_like(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
     }
 }
 
@@ -63,13 +67,14 @@ impl Connections {
     /// Begins to store a record. An account has at most one of each kind on the way,
     /// so an older write cannot overtake a newer one.
     pub(super) fn save_personal(&mut self, store: &Store, account: AccountId, what: Personal) {
-        let same = |s: &Saving| s.account == account && s.what.is_point() == what.is_point();
+        let same = |s: &Saving| s.account == account && s.what.is_like(&what);
         if self.saving.iter().any(same) {
-            return self.saved_personal(account, what, false, 0);
+            return self.saved_personal(None, account, what, 0);
         }
         let task = match &what {
             Personal::Point(point) => store.save_checkpoint(account, point),
             Personal::Style(unsaved) => store.save_style(account, unsaved.style.0.join("|")),
+            Personal::Persona(turned) => store.save_persona(account, turned.persona.clone()),
         };
         self.saving.push(Saving {
             account,
@@ -79,24 +84,33 @@ impl Connections {
     }
 
     /// Notes what is stored by now. On shutdown it waits for all of it.
-    pub(super) async fn confirm_personal(&mut self, now: u64, wait: bool) {
+    pub(super) async fn confirm_personal(&mut self, state: &EngineState, now: u64, wait: bool) {
         for mut saving in std::mem::take(&mut self.saving) {
             if !wait && !saving.task.is_finished() {
                 self.saving.push(saving);
                 continue;
             }
             let stored = (&mut saving.task).await.unwrap_or(false);
-            self.saved_personal(saving.account, saving.what, stored, now);
+            self.saved_personal(stored.then_some(state), saving.account, saving.what, now);
         }
     }
 
-    fn saved_personal(&mut self, account: AccountId, what: Personal, stored: bool, now: u64) {
+    /// `state` is there if the record was stored.
+    fn saved_personal(
+        &mut self,
+        state: Option<&EngineState>,
+        account: AccountId,
+        what: Personal,
+        now: u64,
+    ) {
+        let stored = state.is_some();
         // The next login reads the store, but a ticket may already be waiting.
         if stored {
             for known in self.names.iter_mut().filter(|k| k.id == account) {
                 match &what {
                     Personal::Point(point) => known.point = Some(point.clone()),
                     Personal::Style(unsaved) => known.style = unsaved.style.clone(),
+                    Personal::Persona(turned) => known.persona = turned.persona.clone(),
                 }
             }
         }
@@ -117,6 +131,10 @@ impl Connections {
                 }
                 self.dialogs[i].saved(*unsaved, stored, now)
             }
+            Personal::Persona(turned) => match state {
+                Some(state) => return self.turned(state, i, *turned),
+                None => console("That could not be saved. Try again.").into(),
+            },
         };
         if self.writers[i] == Some(account) {
             self.hub.answer(i, reply);

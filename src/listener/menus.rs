@@ -3,10 +3,12 @@
 use super::cards::{act, card, View, DOOR, FIST, WRENCH};
 use super::hub::Ask;
 use super::ledger::market::{Auctioned, Offered};
+use super::persona::Wish;
 use super::questions::Names;
 use super::*;
 use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, Input, NoticeKind, Tone, Values};
 use crate::permissions::{Access, AccessChange, AccessList, WorldAction};
+use crate::players::Presence;
 use crate::text::{RichText, TextColor, TextRules};
 use crate::worlds::Policy;
 use std::collections::BTreeMap;
@@ -30,6 +32,11 @@ pub(super) enum Place {
     Items(String, usize, Option<u16>),
     /// A page, and what to put on or take off first.
     Wardrobe(usize, Option<u16>),
+    /// About oneself, see `persona`.
+    Status,
+    Titles,
+    Notebook(usize),
+    Writing(usize),
     World,
     Settings,
     Members(usize),
@@ -59,6 +66,8 @@ pub(super) enum Step {
     Go(Place),
     /// A command. Names in braces are fields of the page.
     Type(String),
+    /// Keeps the field `note` as this page of the notebook. It may be longer than a command.
+    Note(usize),
 }
 pub(super) type Steps = BTreeMap<String, Step>;
 
@@ -128,6 +137,12 @@ impl Sheet {
     ) -> Self {
         self.steps.insert(key.into(), Step::Type(line.into()));
         self.with(|d| d.push_button(Button::new(key, label, ButtonKind::Submit).tone(tone)))
+    }
+    pub(super) fn keeps_note(mut self, key: &str, label: &str, page: usize) -> Self {
+        self.steps.insert(key.into(), Step::Note(page));
+        self.with(|d| {
+            d.push_button(Button::new(key, label, ButtonKind::Submit).tone(Tone::Primary))
+        })
     }
     pub(super) fn write(self, name: &str, label: &str, least: u16, most: u16) -> Self {
         self.with(|d| d.field(Input::text(name, label, TextRules::line(least, most))))
@@ -758,7 +773,12 @@ impl Connections {
         if off {
             return Err(ComfortError::not_found("this is switched off"));
         }
+        if let Some(sheet) = self.own_page(slot, place) {
+            return sheet;
+        }
         match place {
+            // Drawn above.
+            Place::Status | Place::Titles | Place::Notebook(_) | Place::Writing(_) => Err(gone()),
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
             Place::Commands(_) | Place::Offered(..) => plain(place),
             // These change something, so `wares` draws them.
@@ -785,7 +805,11 @@ impl Connections {
                     .rows(&all, *page, Place::Friends, |(id, asks)| {
                         let there = match (asks, self.slot_of(*id)) {
                             (true, _) => " asks to be your friend",
-                            (_, Some(_)) => " (in a world)",
+                            (_, Some(i)) => match self.personas[i].presence {
+                                Presence::Online => " (in a world)",
+                                Presence::Busy => " (busy)",
+                                Presence::Away => " (away)",
+                            },
                             _ => "",
                         };
                         let step = Step::Go(Place::Contact(*id));
@@ -957,6 +981,11 @@ impl Connections {
                 let line = filled(line, values);
                 self.typed(store, state, slot, account, &line, now).await
             }
+            Step::Note(page) => {
+                let text = values.text("note").unwrap_or_default().to_owned();
+                let result = self.wish(slot, account, Wish::Note(*page, text));
+                Ok(self.reply(slot, result))
+            }
         }
     }
 }
@@ -1013,7 +1042,7 @@ mod tests {
         };
         match &steps[button] {
             Step::Type(line) => Some(filled(line, &sent.values)),
-            Step::Go(_) => None,
+            Step::Go(_) | Step::Note(_) => None,
         }
     }
 

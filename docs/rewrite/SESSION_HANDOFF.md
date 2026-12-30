@@ -20,7 +20,9 @@ Auctions and offers take all goods that can change hands, by number or by name.
 Accounts, checkpoints, dialog styles and kept logins are in redb. Nothing is stored in files
 any more. `Records` in the ledger gives access without keeping the database open.
 
-**Next:** the rest of R4 (profile, titles, settings), R5 and R6 by the
+[Status, titles and the notebook](PERSONA.md) work. The billboard waits for vending.
+
+**Next:** R5 and R6 by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

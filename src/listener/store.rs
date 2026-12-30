@@ -1,6 +1,7 @@
 //! Accounts, checkpoints and dialog styles. They are records in the database of the ledger.
 use super::ledger::Records;
 use super::*;
+use crate::players::Persona;
 use crate::storage::{Account, Point};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
@@ -134,6 +135,21 @@ impl Store {
                 return false;
             };
             let stored = held.repo().save_style(id, &body).await;
+            stored.is_ok()
+        })
+    }
+
+    pub(super) async fn persona(&self, id: AccountId) -> Result<Persona> {
+        Ok(self.0.hold()?.repo().load_persona(id).await?)
+    }
+    /// Begins to store a persona. The task tells whether it was.
+    pub(super) fn save_persona(&self, id: AccountId, persona: Persona) -> JoinHandle<bool> {
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_persona(id, &persona).await;
             stored.is_ok()
         })
     }

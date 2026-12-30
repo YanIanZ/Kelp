@@ -1,7 +1,7 @@
 # Persistence status
 
 State on 2026-12-30. There is one store and no switch for it. Gems, bags and worlds
-are in the ledger. Accounts, checkpoints, dialog styles and kept browser logins are small
+are in the ledger. Accounts, checkpoints, dialog styles, personas and kept browser logins are small
 records of their own in the same database, each replaced in one step.
 
 ## How it works
@@ -53,6 +53,7 @@ is confirmed once it is synced to the disk. Every account starts with 100 gems.
 | Friends, ignore lists, sanctions, reports | Yes | With `KELP_QA_SOCIAL` | `tools/world_qa.py` |
 | Entities such as dropped items | No | No | They exist only in `entities` |
 | Dialog styles, checkpoints, accounts, kept logins | Own records | Yes | `tools/listener_qa.py` |
+| Status, titles and notes | Own record | Yes | `tools/world_qa.py` |
 
 ## Known limits
 

@@ -18,6 +18,7 @@ pub(crate) mod ledger;
 mod menus;
 mod observers;
 mod passage;
+mod persona;
 mod personal;
 mod player;
 mod questions;
@@ -126,12 +127,18 @@ impl Pace {
 
 /// What an account keeps outside of worlds, read with its login, and the number of
 /// that login.
-type Kept = (Option<Checkpoint>, dialogs::Style, u64);
+type Kept = (
+    Option<Checkpoint>,
+    dialogs::Style,
+    u64,
+    crate::players::Persona,
+);
 struct Known {
     id: AccountId,
     name: String,
     point: Option<Checkpoint>,
     style: dialogs::Style,
+    persona: crate::players::Persona,
     login: u64,
 }
 /// Grants that clients keep to log in again without a form, one for each account.
@@ -158,7 +165,8 @@ async fn game_ticket(
 ) -> Result<SecretValue> {
     let (send, recv) = oneshot::channel();
     let id = verified.id();
-    let kept = (store.checkpoint(id).await?, store.style(id).await?, login);
+    let (point, style) = (store.checkpoint(id).await?, store.style(id).await?);
+    let kept = (point, style, login, store.persona(id).await?);
     tx.send(Control::Login(verified, Box::new(kept), send))
         .await
         .map_err(|_| "listener stopped")?;
@@ -436,6 +444,8 @@ struct Connections {
     farm: farm::Farm,
     /// What the players in worlds wear.
     worn: [crate::inventory::Outfit; LIMIT],
+    /// What the players in the slots have chosen about themselves.
+    personas: [crate::players::Persona; LIMIT],
     /// When the current visit of a player began.
     since: [Option<Instant>; LIMIT],
     /// When a client gets its menu although it has not asked for it. Zero if it has one.
@@ -479,6 +489,7 @@ impl Connections {
             point: kept.0,
             style: kept.1,
             login: kept.2,
+            persona: kept.3,
         });
         Some(ticket)
     }
@@ -503,6 +514,7 @@ impl Connections {
         self.accounts[i] = None;
         self.door.leave(i);
         self.styles[i] = dialogs::Style::default();
+        self.personas[i] = Default::default();
         self.arrivals.retain(|a| a.slot() != i);
         self.questions.retain(|q| q.slot() != i);
         self.catalog_sent[i] = false;
@@ -746,13 +758,13 @@ impl Connections {
                         }
                         let id = u32::try_from(player.get())
                             .map_err(|_| ComfortError::limit_exceeded("player id"))?;
-                        let account_name = self.native_names[i]
-                            .as_deref()
+                        let (account_name, badge) = self
+                            .tag(i)
                             .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                         let reply = crate::logon::world_entry(
                             &state.worlds[&world_id],
                             id,
-                            account_name,
+                            (&account_name, badge),
                             (x, y),
                             state
                                 .players
@@ -855,11 +867,18 @@ impl Connections {
             };
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
-                let (name, point, style) = self
+                let (name, point, style, persona) = self
                     .names
                     .iter()
                     .find(|k| k.id == account)
-                    .map(|k| (k.name.clone(), k.point.clone(), k.style.clone()))
+                    .map(|k| {
+                        (
+                            k.name.clone(),
+                            k.point.clone(),
+                            k.style.clone(),
+                            k.persona.clone(),
+                        )
+                    })
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
                 if let Some(address) = self.redirect.filter(|_| !redirected) {
                     let token = self.gate.redirect(peer)?;
@@ -869,6 +888,7 @@ impl Connections {
                 }
                 self.points[i] = point;
                 self.styles[i] = style;
+                self.personas[i] = persona;
                 self.accounts[i] = Some(account);
                 self.native_names[i] = Some(name);
                 // Clients ask for the rest with enter_game. Those that got the menu at once
@@ -1083,7 +1103,9 @@ async fn pump(
         }
         connections.confirm_edits(engine.state_mut()).await;
         connections.save_records(false).await;
-        connections.confirm_personal(tick * step, false).await;
+        connections
+            .confirm_personal(engine.state(), tick * step, false)
+            .await;
         connections.arrivals_step(engine.state()).await;
         connections.answer_questions(engine.state_mut()).await;
         let awaiting_login = action == 3 && !connections.active[i];
@@ -1392,6 +1414,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         menu_due: [0; LIMIT],
         since: [None; LIMIT],
         worn: std::array::from_fn(|_| Default::default()),
+        personas: std::array::from_fn(|_| Default::default()),
         directory: Directory::default(),
         redirect: None,
         door: door::Door::new(limits, local),
@@ -1469,7 +1492,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         if let Some(exporter) = research.take() {
             exporter.finish(&connections, engine.state());
         }
-        connections.confirm_personal(0, true).await;
+        connections.confirm_personal(engine.state(), 0, true).await;
         connections.save_records(true).await;
         let Connections {
             ledger, pace, hub, ..
@@ -1569,6 +1592,7 @@ mod tests {
             menu_due: [0; LIMIT],
             since: [None; LIMIT],
             worn: std::array::from_fn(|_| Default::default()),
+            personas: std::array::from_fn(|_| Default::default()),
             directory: Directory::default(),
             redirect: None,
             door: door::Door::new(door::Limits::read(|_| None, true)?, true),
@@ -1793,6 +1817,7 @@ mod tests {
                 name,
                 point: None,
                 style: dialogs::Style::default(),
+                persona: Default::default(),
                 login: 0,
             });
             slots.event(state, 1, i, &[], 0)?;

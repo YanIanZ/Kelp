@@ -263,6 +263,16 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
         let _ = writeln!(out, "add_checkbox|{}|{}|{value}", i.name, i.label.native());
         return Ok(());
     }
+    // A long line gets a box that wraps it, as the notebook of Wureta does.
+    if max > 200 {
+        let (label, value) = (i.label.native(), esc(&value));
+        let _ = writeln!(
+            out,
+            "add_text_box_input|{}|{label}|{value}|{max}|7|",
+            i.name
+        );
+        return Ok(());
+    }
     let _ = writeln!(
         out,
         "add_text_input|{}|{}|{}|{max}|",

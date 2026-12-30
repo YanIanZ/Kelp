@@ -35,7 +35,7 @@ COMMANDS = {
     "/pull": "/pull", "/ban": "/world ban", "/home": "/home", "/sethome": "/sethome",
     "/respawn": "/respawn", "/stats": "/stats", "/msg": "/msg", "/r": "/r", "/me": "/me",
     "/trade": "/trade", "/warp": "/warp", "/time": "/time",
-    "/unaccess": "/world remove", "/report": "/report", "/sb": "/all", "/find": "/find", "/wardrobe": "/wardrobe",
+    "/unaccess": "/world remove", "/report": "/report", "/sb": "/all", "/find": "/find", "/title": "/title", "/wardrobe": "/wardrobe",
 }
 # Systems whose place in the inventory differs from the decision of the feature matrix.
 SYSTEMS = {
@@ -51,8 +51,8 @@ KINDS = {
     "Wrench": PARTIAL, "Seed": PARTIAL, "Sign": PARTIAL, "Door": PARTIAL, "Portal": PARTIAL, "Clothing": PARTIAL,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
-# questions for dropping, for trashing, for a sign and for a door.
-SCREENS_DONE = 10
+# questions for dropping, for trashing, for a sign and for a door, and status, titles and notebook.
+SCREENS_DONE = 13
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 
