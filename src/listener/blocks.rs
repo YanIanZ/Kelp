@@ -725,6 +725,64 @@ mod tests {
         assert!(hurts(4) && !hurts(2));
     }
 
+    /// Actions for which clients read more bytes than a plain tile has, whatever its flags say.
+    /// Without them they take the next tiles for those bytes, and crash. From client 5.62, as
+    /// Wureta found it.
+    #[rustfmt::skip]
+    const MORE_BYTES: [u8; 83] = [
+        2, 3, 10, 13, 19, 26, 33, 34, 36, 38, 40, 43, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57,
+        59, 61, 62, 63, 65, 66, 67, 68, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86,
+        87, 88, 89, 91, 92, 93, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 109, 111, 113, 115,
+        116, 117, 118, 123, 124, 125, 126, 127, 130, 131, 133, 134, 137, 140,
+    ];
+
+    #[test]
+    fn clients_get_the_bytes_that_they_always_read() {
+        use super::super::signs::{attachment, Words};
+        let mut seen = 0;
+        let mut check = |action: u8, kind: Kind, raw: u32| {
+            if MORE_BYTES.contains(&action) || matches!(action, 141 | 142) {
+                let words = Words::of(kind, raw).unwrap_or_else(|| panic!("{action} {kind:?}"));
+                let (flag, bytes) = attachment(raw, &words);
+                assert!(
+                    flag & 0x0001_0000 != 0 && !bytes.is_empty(),
+                    "{action} {kind:?}"
+                );
+                seen += 1;
+            }
+        };
+        for action in 0..=u8::MAX {
+            for collision in 0..=8 {
+                let item = Record {
+                    name: "Block".into(),
+                    editable: 0,
+                    property: 0,
+                    action,
+                    collision,
+                    damage: 18,
+                    heals: 8,
+                    slot: 0,
+                    rarity: 1,
+                    seconds: 1,
+                    parents: (0, 0),
+                };
+                // A marker, and anything else.
+                for raw in [1684, 5000] {
+                    if let Some(kind) = item.kind(raw) {
+                        check(action, kind, raw);
+                    }
+                }
+            }
+        }
+        for (id, _, _, action) in BOXES {
+            check(action, Locker, id.into());
+        }
+        for (id, _) in MACHINES {
+            check(62, Vending, id.into());
+        }
+        assert!(seen > 20, "{seen}");
+    }
+
     #[test]
     fn another_item_file_is_refused() {
         assert!(read(&[7; 4096]).is_err() && read(&[]).is_err());

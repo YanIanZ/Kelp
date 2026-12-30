@@ -31,8 +31,10 @@ those, the tile has no list of them, only the last moves (`locker`). The contain
 places of the box when something is put in. Bag, container, gems and tile change in one journal
 entry. A copy of a world has empty boxes.
 
-Clients get the block without further bytes, like from Wureta. Nobody can see from outside
-whether something is in it.
+Clients get the flag 0x00010000, then kind 54 and an empty text of 2 bytes for its length, or
+only kind 74 for the Safe Vault. They read these bytes even without the flag, so a tile without
+them would crash the client. Wureta has no such bytes and hides these blocks instead. Nobody
+can see from outside whether something is in a box.
 
 ## Different from Wureta, on purpose
 

@@ -1,7 +1,7 @@
 //! Storage boxes. The owner of a world keeps goods in them. What is inside is written nowhere
 //! but in the container, so a box with 90 stacks is as cheap to change as an empty one.
 use super::cards::{act, card, item, View};
-use super::signs::Sign;
+use super::signs::{Sign, Words};
 use super::*;
 use crate::dialogs::{Button, ButtonKind, Dialog, Input, NoticeKind, Tone, Values};
 use crate::text::{format, TextRules};
@@ -294,7 +294,10 @@ impl Connections {
         let tile = (raw != place.raw).then(|| tools::Change::Tile {
             world: place.world.clone(),
             place: place.place,
-            frame: tools::tile_frame(x, y, stored.cell, None),
+            frame: {
+                let there = signs::attachment(raw, &Words::Locker(Locker::default()));
+                tools::tile_frame(x, y, stored.cell, Some(&there))
+            },
             experience: 0,
             seen: Vec::new(),
         });
@@ -316,7 +319,6 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
-    use super::super::signs::Words;
     use super::*;
     use crate::dialogs::render::{NativeRenderer, Renderer};
 
@@ -379,8 +381,9 @@ mod tests {
         detail.container = crate::base::ContainerId::new(5);
         locker.full = true;
         assert_eq!(Words::read(&detail), Some(Words::Locker(locker.clone())));
-        // Clients need nothing but the block.
-        let there = signs::attachment(6286, &Words::Locker(locker));
-        assert_eq!(there, (0, Vec::new()));
+        // Clients wait for these bytes, or they take the next tiles for them.
+        let there = |raw| signs::attachment(raw, &Words::Locker(locker.clone()));
+        assert_eq!(there(6286), (0x0001_0000, vec![54, 0, 0]));
+        assert_eq!(there(VAULT), (0x0001_0000, vec![74]));
     }
 }

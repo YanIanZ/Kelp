@@ -191,6 +191,11 @@ class Player:
             item, price = struct.unpack_from("<Ii", b, at + 5)
             require(bool(flags & 0x400000) == bool(item), "flag of a machine")
             return "machine", item, price
+        if flags == 0x10000 and kind == 54:
+            require(b[at + 5:at + 7] == b"\0\0", "text of a box")
+            return ("box",)
+        if flags == 0x10000 and kind == 74:
+            return ("vault",)
         places = {23: 1, 43: 4}.get(kind)
         return struct.unpack_from(f"<{places}I", b, at + 5) if flags == 0x10000 and places else None
 
@@ -236,7 +241,10 @@ class Player:
                    else 12 + len(door[0].encode()) if door else 10 if die is not None
                    else 34 + len(case[0].encode()) if case and len(case) == 10
                    else 17 if case and case[0] == "machine"
+                   else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + 4 * len(case) if case else 8)
+            # Clients read these bytes for a box whatever the flags say.
+            require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -1997,7 +2005,7 @@ def storing(a, b, c):
         return p.panels[-1]
     use(a, small)
     for p in (a, b, c):
-        p.wait(lambda: p.layers[x, y][0] == small, "a box in the world")
+        p.wait(lambda: p.layers[x, y][0] == small and p.cases[x, y] == ("box",), "a box in the world")
     require("0 of 20 places" in look(a), a.panels[-1])
     for p in (b, c):
         refused(p, wrench, "belongs to the owner")
@@ -2047,7 +2055,7 @@ def storing(a, b, c):
     page = moves(a, "upgrade")
     require("of 40 places" in page and f"{have - 4} Dirt" in page, page)
     for p in (a, b, c):
-        p.wait(lambda: p.layers[x, y][0] == big, "the next level")
+        p.wait(lambda: p.layers[x, y][0] == big and p.cases[x, y] == ("box",), "the next level")
     a.wait(lambda: a.credits == gems - 100, "gems of the upgrade")
     # Somebody who comes later sees the same.
     c.leave()

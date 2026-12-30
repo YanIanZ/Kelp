@@ -59,6 +59,8 @@ changes nothing.
 - `Kind`s of Wureta have other names than the bytes: dice are `Random_Block`. Search for both.
 - `WorldAction::ManageSettings` starts at co-owner. Administrators do not have it.
 - A client only hears of a changed bag with `Change::Tile`, `Ground`, `Purchase` or `Bag`.
+- Clients read more bytes for some actions, whatever the flags say, and crash without them. A test
+  in `blocks.rs` has the list. `world/official_map.rs` of Wureta has the layouts.
 - redb closes with a full sync, which takes seconds on a busy disk. Wait for
   `Ledger::shut` before opening the same file again.
 - Comfort hides the reason of storage errors. A lock looks like damage.

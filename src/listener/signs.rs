@@ -43,7 +43,10 @@ pub(super) enum Words {
 impl Words {
     /// Of a block that was just placed.
     pub fn blank(raw: u32) -> Option<Self> {
-        match blocks::find(raw)?.kind {
+        Self::of(blocks::find(raw)?.kind, raw)
+    }
+    pub fn of(kind: blocks::Kind, raw: u32) -> Option<Self> {
+        match kind {
             blocks::Kind::Sign => Some(Self::Sign(String::new())),
             blocks::Kind::Door | blocks::Kind::Marker => Some(Self::Passage(Passage::default())),
             blocks::Kind::Board => Some(Self::Board(Board::new(false))),
@@ -232,7 +235,9 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             out.extend(price.to_le_bytes());
             (WRITTEN | if raw != 0 { ON } else { 0 }, out)
         }
-        Words::Locker(_) => (0, Vec::new()),
+        // The vault has only its number. The others have a text, which is empty like in a new box.
+        Words::Locker(_) if raw == super::lockers::VAULT => (WRITTEN, vec![74]),
+        Words::Locker(_) => (WRITTEN, vec![54, 0, 0]),
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
