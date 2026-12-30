@@ -5,7 +5,7 @@ client.
 
 | | Rule |
 |---|---|
-| Which | Items of action 10 that have a seed and a rarity and can be traded. Path markers are left out, because they name destinations of doors |
+| Which | Items of action 10 that have a seed and a rarity and can be traded. Path markers belong to [doors](DOORS.md) |
 | Place | Like a decoration. A new sign says nothing |
 | Write | Wrench, then a question. Needs the right to change objects and at most 4 tiles of distance, both when it is asked and when it is answered |
 | Text | One line of up to 128 characters, with codes for colors. A vertical bar brings the question back |
@@ -26,5 +26,5 @@ four bytes of 255. This follows a capture in Wureta of an official server.
 | 5 tiles of distance on both axes | 4 tiles in a circle, as for all tools | One rule |
 | Whoever is muted can write | Refused | Signs are read by everyone |
 
-Not built: path markers, doors with destinations, bulletin boards, mailboxes. Nothing filters
+Not built: bulletin boards, mailboxes. Nothing filters
 words. Reports of a sign do not exist.

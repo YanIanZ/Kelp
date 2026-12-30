@@ -15,9 +15,17 @@ pub(super) fn at_exit(state: &EngineState, player: PlayerId, x: u32, y: u32) -> 
     else {
         return false;
     };
-    let dx = p.body.x + p.body.width / 2. - (x as f32 + 0.5);
-    let dy = p.body.y + p.body.height - (y as f32 + 1.);
-    tile.fg_raw == EXIT && tile.flags.contains(TileFlags::INTERACTABLE) && dx * dx + dy * dy <= 2.25
+    tile.fg_raw == EXIT && tile.flags.contains(TileFlags::INTERACTABLE) && touches(p.body, x, y)
+}
+/// Whether somebody stands at a door.
+pub(super) fn touches(body: Aabb2D, x: u32, y: u32) -> bool {
+    let dx = body.x + body.width / 2. - (x as f32 + 0.5);
+    let dy = body.y + body.height - (y as f32 + 1.);
+    dx * dx + dy * dy <= 2.25
+}
+/// The place of a player who comes out of a door.
+pub(super) fn inside(x: u32, y: u32) -> (f32, f32) {
+    (x as f32 + (1. - WIDTH) / 2., y as f32 + 1. - HEIGHT)
 }
 
 /// Size of an avatar as clients draw it, 20 by 30 pixels. With Comfort's default of 0.8 by

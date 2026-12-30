@@ -262,7 +262,7 @@ fn native_check_agrees_with_the_renderer() {
     }
     // Every problem is listed at once, hidden tabs included.
     fn bad(d: DialogBuilder) -> DialogBuilder {
-        d.toggle("t", "T", true).image("a", "A")
+        d.password("p", "P").image("a", "A")
     }
     let d = form()
         .tabs("x", &[("x", "X", |d| d.text("ok")), ("y", "Y", bad)])

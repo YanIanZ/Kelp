@@ -12,7 +12,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R2 | redb | Ledger moved, with migration. PostgreSQL removed. Accounts are still files |
 | R3 | Formats | [`.kwrld`](KWRLD.md) done. The others wait until something needs them |
 | R4 | Players and accounts | Logins, levels, clothes. No profile, titles or settings |
-| R5 | Worlds and gameplay | Worlds, movement, blocks. No doors, portals or signs |
+| R5 | Worlds and gameplay | Worlds, movement, blocks, signs, doors and portals |
 | R6 | Items | Bag, store, [the ground](GROUND.md), trash. No consumables |
 | R7 | Farming | Seeds, trees, mixing, harvests and gems on the ground. No gems in blocks |
 | R8 | Ownership | Whole worlds. No locks, no areas |

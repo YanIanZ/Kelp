@@ -7,6 +7,8 @@ use crate::text::format;
 
 /// Time between two journeys, because each one loads a map. Wureta waits as long.
 const TRAVEL_MS: u64 = 15_000;
+/// Doors are part of how a world is played, so they wait less.
+const DOOR_MS: u64 = 3_000;
 /// Clocks and daily deals follow Western Indonesia.
 const WIB_MS: u64 = 7 * 3_600_000;
 const DAY_MS: u64 = 86_400_000;
@@ -24,10 +26,20 @@ pub(super) struct Journeys {
     next: std::collections::BTreeMap<usize, WorldId>,
     /// By account, so that leaving and entering again does not help.
     wait: std::collections::BTreeMap<AccountId, u64>,
+    doors: std::collections::BTreeMap<AccountId, u64>,
 }
 impl Journeys {
     pub(super) fn take(&mut self, slot: usize) -> Option<WorldId> {
         self.next.remove(&slot)
+    }
+    /// Counts a way through a door into another world.
+    pub(super) fn pass(&mut self, who: AccountId, now: u64) -> ComfortResult<()> {
+        self.doors.retain(|_, until| *until > now);
+        if self.doors.contains_key(&who) {
+            return Err(ComfortError::rate_limited("Wait a moment."));
+        }
+        self.doors.insert(who, now + DOOR_MS);
+        Ok(())
     }
     fn begin(&mut self, slot: usize, who: AccountId, to: WorldId, now: u64) -> ComfortResult<()> {
         self.wait.retain(|_, until| *until > now);
@@ -176,17 +188,28 @@ impl Connections {
         if self.here(state, slot).is_some_and(|(_, w)| w == to) {
             return Err(ComfortError::conflict("you are already there"));
         }
+        self.may_visit(state, &to, account).await?;
+        self.journeys.begin(slot, account, to, now)?;
+        say("")
+    }
+
+    /// Whether a player could enter a world that exists.
+    pub(super) async fn may_visit(
+        &self,
+        state: &EngineState,
+        to: &WorldId,
+        account: AccountId,
+    ) -> ComfortResult<()> {
         // Creating a world is a decision of its own, and a typing error is not one.
-        if !self.ledger.knows(&to).await && !Directory::public(&to) {
+        if !self.ledger.knows(to).await && !Directory::public(to) {
             return Err(ComfortError::not_found(
                 "there is no such world. New ones are made from the world menu",
             ));
         }
-        if !self.directory.allowed(&to, account) || self.is_full(state, &to, account).await {
+        if !self.directory.allowed(to, account) || self.is_full(state, to, account).await {
             return Err(ComfortError::forbidden("you cannot enter this world now"));
         }
-        self.journeys.begin(slot, account, to, now)?;
-        say("")
+        Ok(())
     }
 
     /// Leaves a world. Returns the menu alone, which fits into other bundles.

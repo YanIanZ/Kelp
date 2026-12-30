@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 /// Line-oriented dialog text for the native client. Emits only the commands
-/// that the dialog studio and store already use.
+/// that the dialog studio, the store and the door question use.
 ///
 /// Fallbacks: rows, columns and grids stack vertically. Tables, lists, items and
 /// progress become text. Tabs become buttons. Tooltips follow their component.
 /// Disabled buttons become text. Numbers use a text field.
 ///
-/// Errors: images, toggles, choices, passwords and multiline text, because no
+/// Errors: images, choices, passwords and multiline text, because no
 /// verified native command exists for them in Kelp yet.
 pub struct NativeRenderer;
 
@@ -69,7 +69,6 @@ pub fn native_issues(d: &Dialog) -> Vec<String> {
                 let what = match &i.kind {
                     InputKind::Text { secret: true, .. } => "a password",
                     InputKind::Text { rules, .. } if rules.multiline => "multiline text",
-                    InputKind::Toggle { .. } => "a toggle",
                     InputKind::Choice { .. } | InputKind::Multi { .. } => "a choice",
                     InputKind::Number { slider: true, .. } => {
                         out.push(format!("note: slider '{}' becomes a text field", i.name));
@@ -246,7 +245,7 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
         }
         InputKind::Text { value, rules, .. } => (value.clone(), rules.max),
         InputKind::Number { value, .. } => (value.to_string(), 20),
-        InputKind::Toggle { .. } => return Err(unsupported("toggles")),
+        InputKind::Toggle { value } => (if *value { "1" } else { "0" }.into(), 0),
         InputKind::Choice { .. } | InputKind::Multi { .. } => return Err(unsupported("choices")),
     };
     if i.read_only {
@@ -258,6 +257,11 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
             out,
             &RichText::default().colored(format!("{} {e}", i.label.plain()), TextColor::Red),
         );
+    }
+    if matches!(i.kind, InputKind::Toggle { .. }) {
+        // As Wureta sends it, which has no separator at the end.
+        let _ = writeln!(out, "add_checkbox|{}|{}|{value}", i.name, i.label.native());
+        return Ok(());
     }
     let _ = writeln!(
         out,

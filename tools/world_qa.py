@@ -4,6 +4,7 @@ Uses synthetic accounts in a temporary directory. Shows that the listener behave
 does not show how a stock client displays any of it.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,7 @@ class Player:
     def __init__(self, pipe, port, name, token, life=120, prefix=(), host=()):
         self.name, self.bag, self.credits = name, {}, None
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
-        self.ids, self.moves, self.puts, self.looks = {}, [], [], {}
+        self.ids, self.moves, self.puts, self.looks, self.thawed = {}, [], [], {}, 0
         self.map, self.closed, self.buffer = None, False, b""
         # Player, strength and place of every punch that did not break a block.
         self.hits = []
@@ -38,7 +39,7 @@ class Player:
         # The trade window: who with, what each side shows, and lines on the screen.
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
-        self.layers, self.trees, self.signs = {}, {}, {}
+        self.layers, self.trees, self.signs, self.doors = {}, {}, {}, {}
         # What lies around, by the number that clients give it: item, count, x, y.
         self.objects, self.last = {}, 0
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -106,6 +107,8 @@ class Player:
                 self.trading = None
             elif name == "OnTextOverlay":
                 self.over.append(values[1])
+            elif name == "OnSetFreezeState":
+                self.thawed += 1
             elif name == "OnSetPos":
                 self.puts.append(struct.unpack("<ff", values[1]))
             elif name == "OnSpawn":
@@ -141,6 +144,7 @@ class Player:
             self.tiles.append((*place, layers[0]))
             self.layers[place] = layers
             self.trees[place], self.signs[place] = self.tree(b, 64), self.sign(b, 64)
+            self.doors[place] = self.door(b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
 
@@ -159,18 +163,36 @@ class Player:
         require(b[at + 7 + length:at + 11 + length] == b"\xff" * 4, "end of a sign")
         return b[at + 7:at + 7 + length].decode()
 
+    @staticmethod
+    def door(b, at):
+        """What stands on a door and whether it is locked, if there is one."""
+        flags, kind, length = struct.unpack_from("<IBH", b.ljust(at + 7, b"\0"), at)
+        if flags != 0x10000 or kind != 1:
+            return None
+        return b[at + 7:at + 7 + length].decode(), b[at + 7 + length] == 8
+
+    def enter(self, x, y):
+        """Goes through a door, as clients ask for it."""
+        header = bytearray(60)
+        header[0], header[4] = 4, 7
+        header[48:56] = struct.pack("<II", x, y)
+        time.sleep(0.2)
+        self.send(bytes(header))
+
     def read_map(self, b):
         n = struct.unpack_from("<H", b, 6)[0]
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.map, self.width, self.layers, self.trees, self.signs = [], width, {}, {}, {}
+        self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
             self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
             tree = self.trees[len(self.map) % width, len(self.map) // width] = self.tree(b, at + 4)
             sign = self.signs[len(self.map) % width, len(self.map) // width] = self.sign(b, at + 4)
-            at += 14 if tree else 15 + len(sign.encode()) if sign is not None else 16 if extra else 8
+            door = self.doors[len(self.map) % width, len(self.map) // width] = self.door(b, at + 4)
+            at += (14 if tree else 15 + len(sign.encode()) if sign is not None
+                   else 12 + len(door[0].encode()) if door else 8)
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -877,6 +899,7 @@ def item_file():
     items = {int(n): (name, *kinds[kind], 0, 0) for n, name, kind in rows}
     items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
               20: ("Sign", 10, 0, 0, 0), 1684: ("Path Marker", 10, 0, 0, 0),
+              12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
     items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
@@ -1153,7 +1176,6 @@ def signs(a, b, c):
     sign, wall, wrench, text = 20, 52, 32, "`4Mind`` the lava, caf\u00e9"
     door = a.map.index(6)
     x, y = door % a.width + 2, door // a.width - 1
-    a.ask("/find path marker", "0 items", panel=True)
     a.ask("/find sign", "1 items", panel=True)
     a.press(f"buy.{sign}")
     a.wait(lambda: a.bag.get(sign) == 10, "signs")
@@ -1197,8 +1219,138 @@ def signs(a, b, c):
     print("Signs: buying, writing, reading, visitors, walls behind them, refusals and breaking passed.")
 
 
-def pages(transport, binary):
-    """The menus on a server of their own, at the same time as everything else."""
+def doors(a, b):
+    """Doors within a world and between two, locked ones, and destinations that do not work."""
+    door, marker, wrench = 12, 1684, 32
+    a.ask("/find password door", "0 items", panel=True)
+    a.ask("/find blue portal", "1 items", panel=True)
+    # The portal is of the same kind.
+    for item, name, found in ((door, "door", 2), (marker, "path marker", 1)):
+        a.ask(f"/find {name}", f"{found} items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+
+    def feet(player):
+        """Where somebody stands who has just entered."""
+        spot = re.search(r"posXY\|(\d+)\|(\d+)", player.own)
+        return (int(spot[1]) + 10) // 32, int(spot[2]) // 32
+
+    def beside(player, aside):
+        """A free tile that a new player reaches without a step. Their own is protected."""
+        x, y = feet(player)
+        require(player.layers[x + aside, y] == (0, 0), f"no free tile, {player.layers[x + aside, y]}")
+        return x + aside, y
+
+    def setup(x, y, **fields):
+        a.sees_new(lambda: a.use(wrench, x, y))
+        # Clients send every field of a dialog.
+        rest = {"name": "", "to": ""} if "open" in fields else {}
+        a.press("write", **rest | fields)
+
+    def put(x, y):
+        """Where clients show somebody who comes out at this tile."""
+        return (x * 32 + 6.0, y * 32 + 2.0)
+
+    def arrives(player, spot, at):
+        player.wait(lambda: spot in player.puts[at:], f"{spot}, only {player.puts[at:]}")
+    # A second world of the same owner, with a marker in it.
+    a.leave()
+    a.join("QUAY")
+    far = beside(a, 1)
+    a.use(marker, *far)
+    a.wait(lambda: a.layers[far][0] == marker, "a marker")
+    time.sleep(0.4)
+    setup(*far, id="pier")
+    a.wait(lambda: a.signs.get(far) == "", "a marker without its ID")
+    a.drain()
+    a.leave()
+    a.join("HARBOR")
+    first, second = beside(a, -1), beside(a, 1)
+    for spot in (first, second):
+        a.use(door, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.doors.get(spot) == ("", False), f"a new door, not {p.doors.get(spot)}")
+        time.sleep(0.4)
+    a.ask("/pull Bravo", "You pulled")
+    # Within the world, for everyone, and nobody else learns the ID.
+    setup(*second, name="Attic", id="up", open="1")
+    a.wait(lambda: a.doors[second] == ("Attic", False), "a name")
+    setup(*first, name="", to=":up", id="down", open="1")
+    a.drain(), b.drain()
+    at, seen, free = len(b.puts), len(a.puts), b.thawed
+    b.enter(*first)
+    arrives(b, put(*second), at)
+    arrives(a, put(*second), seen)
+    b.wait(lambda: b.thawed > free, "release")
+    require("up" not in "".join(d[0] for d in b.doors.values() if d and d[0] != "Attic"), "an ID was shown")
+    b.sees_new(lambda: b.use(wrench, *second))
+    require("Block inspector" in b.panels[-1] and "Leads to" not in b.panels[-1], b.panels[-1])
+    # An ID belongs to one door, and a destination has a form.
+    at = len(a.over)
+    setup(*second, name="Attic", id="down", open="1")
+    a.wait(lambda: any("has this ID" in s for s in a.over[at:]), "a refusal of the ID")
+    setup(*second, name="Attic", to="two words", id="up", open="1")
+    a.wait(lambda: any("A destination is" in s for s in a.over[at:]), "a refusal of the destination")
+    # A locked door is for those who may build.
+    setup(*first, name="", to=":up", id="down", open="0")
+    for p in (a, b):
+        p.wait(lambda: p.doors[first][1], "a lock")
+    a.ask("/pull Bravo", "You pulled")
+    b.drain()
+    at, puts = len(b.over), len(b.puts)
+    b.enter(*first)
+    b.wait(lambda: any("door is locked" in s for s in b.over[at:]), "a locked door")
+    require(len(b.puts) == puts, "a locked door let somebody in")
+    at = len(a.puts)
+    a.enter(*first)
+    arrives(a, put(*second), at)
+    # Nothing is created by a door, and somebody far away does not get in.
+    setup(*second, name="Attic", to="NOWHERE99", id="up", open="1")
+    a.drain()
+    at = len(a.over)
+    a.enter(*second)
+    a.wait(lambda: any("no such world" in s for s in a.over[at:]), "a refusal of a new world")
+    a.enter(second[0] - 40 if second[0] > 40 else second[0] + 40, second[1])
+    # To the other world, and to an ID that is not there.
+    setup(*second, name="Attic", to="quay:pier", id="up", open="1")
+    a.drain()
+    a.map, at = None, len(a.puts)
+    a.enter(*second)
+    a.wait(lambda: a.map, "the other world")
+    arrives(a, put(*far), at)
+    require(a.layers[far][0] == marker, "not the world with the marker")
+    a.leave()
+    # Whoever comes first stands right at the entrance.
+    b.leave()
+    a.join("HARBOR")
+    b.join("HARBOR")
+    require(a.doors[second] == ("Attic", False) and a.doors[first] == ("", True), "doors after coming back")
+    a.sees_new(lambda: a.use(wrench, *second))
+    require("QUAY:PIER" in a.panels[-1], a.panels[-1])
+    a.press("write", name="Attic", to="quay:lost", id="up", open="1")
+    a.drain()
+    b.map, lines, at = None, len(b.lines), len(b.over)
+    time.sleep(3)
+    a.ask("/pull Bravo", "You pulled")
+    b.enter(*second)
+    b.wait(lambda: b.map or len(b.over) > at, "an answer for a visitor")
+    require(b.map, f"a visitor was refused: {b.over[at:]}")
+    b.hears("no door with this ID", lines)
+    b.leave()
+    b.join("HARBOR")
+    for spot in (first, second):
+        for _ in range(2):
+            a.crack(*spot)
+        a.use(FIST, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.doors.get(spot) is None, "a broken door")
+        a.gather(*spot)
+    print("Doors: IDs, names, locks, two worlds, markers, refusals and breaking passed.")
+
+
+@contextmanager
+def played(transport, binary, *names):
+    """Players in a world of the first of them, on a server of their own."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
     with tempfile.TemporaryDirectory() as tmp:
@@ -1209,23 +1361,30 @@ def pages(transport, binary):
         env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog))
         with listener(binary, root, host, env) as port:
             players = []
-            for name in ("Alpha", "Bravo", "Charlie"):
+            for name in names:
                 require(request(root, 1, password, name.encode()) == 1, "registration")
-                players.append(Player(pipe, port, name, request(root, 2, password, name.encode())))
+                token = request(root, 2, password, name.encode())
+                players.append(Player(pipe, port, name, token, life=300))
                 players[-1].punches = 3
                 players[-1].join("HARBOR")
-            a, b, c = players
-            a.buy("dirt")
-            a.ask("/friend Bravo", "was asked")
-            b.ask("/friend Alpha", "your friend now")
-            menus(a, b, c)
-            blocks(a, b, c)
-            farming(a, b, c)
-            drops(a, b, c)
-            signs(a, b, c)
-            clothing(a, b, c)
+            yield players
             for p in players:
                 p.quit()
+
+
+def pages(transport, binary):
+    """The menus and most blocks, at the same time as everything else."""
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
+        a.buy("dirt")
+        a.ask("/friend Bravo", "was asked")
+        b.ask("/friend Alpha", "your friend now")
+        for part in (menus, blocks, farming, drops, signs, clothing):
+            part(a, b, c)
+
+
+def ways(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo") as players:
+        doors(*players)
 
 
 def run(transport, binary):
@@ -1360,8 +1519,9 @@ if __name__ == "__main__":
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
-    # Both at the same time, or only the one that is named.
-    parts = [part for part in (run, pages) if part.__name__ in (sys.argv[2:] or ["run", "pages"])]
+    # All at the same time, or only those that are named.
+    named = sys.argv[2:] or ["run", "pages", "ways"]
+    parts = [part for part in (run, pages, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

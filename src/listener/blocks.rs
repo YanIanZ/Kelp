@@ -21,6 +21,10 @@ pub(super) enum Kind {
     Wall,
     /// Stands in front like [`Decor`] and says something.
     Sign,
+    /// Stands in front like [`Decor`] and leads somewhere.
+    Door,
+    /// Doors can lead to it.
+    Marker,
 }
 use Kind::*;
 
@@ -197,7 +201,7 @@ impl Block {
             }
             Solid => TileFlags::SOLID,
             Platform => TileFlags::PLATFORM,
-            Decor | Sign => TileFlags::NONE,
+            Decor | Sign | Door | Marker => TileFlags::NONE,
         };
         (tile.fg_raw == 0).then_some(TileCell {
             fg_raw: self.id.into(),
@@ -397,8 +401,12 @@ impl Record {
     const SEED: u8 = 19;
     const CLOTHES: u8 = 20;
     const SIGN: u8 = 10;
+    const DOOR: u8 = 2;
+    const PORTAL: u8 = 26;
     /// Signs that name a destination for doors instead of showing a text.
     const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
+    /// The password door and the gateway with five destinations work in their own way.
+    const OTHER_DOORS: [u32; 2] = [762, 1682];
 
     /// Not for staff, tests or one player only, not without a rarity, and not made up by
     /// another server, which shows in codes for colors.
@@ -433,13 +441,15 @@ impl Record {
             },
         })
     }
-    fn kind(&self) -> Option<Kind> {
+    fn kind(&self, raw: u32) -> Option<Kind> {
         match (self.action, self.collision) {
             (Self::WALL, _) => Some(Wall),
             (Self::PLATFORM, _) | (Self::BLOCK, 2) => Some(Platform),
             (Self::BLOCK, 1) => Some(Solid),
             (Self::BLOCK, 0) => Some(Decor),
+            (Self::SIGN, 0) if Self::MARKERS.contains(&raw) => Some(Marker),
             (Self::SIGN, 0) => Some(Sign),
+            (Self::DOOR | Self::PORTAL, 0) if !Self::OTHER_DOORS.contains(&raw) => Some(Door),
             // Anything else moves, hurts or carries players in its own way.
             _ => None,
         }
@@ -498,7 +508,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                 slot: item.slot,
                 price: item.price(8),
             });
-        } else if let Some(kind) = item.kind().filter(|_| !Record::MARKERS.contains(raw)) {
+        } else if let Some(kind) = item.kind(*raw) {
             if add(id, &item.name).is_some() {
                 let least = if kind == Solid { 5 } else { 3 };
                 let block = b(

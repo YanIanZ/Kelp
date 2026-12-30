@@ -37,6 +37,8 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Platform => "Platform",
             blocks::Kind::Wall => "Background",
             blocks::Kind::Sign => "Sign",
+            blocks::Kind::Door => "Door",
+            blocks::Kind::Marker => "Marker",
         },
         count: blocks::PACK,
         price: b.price,

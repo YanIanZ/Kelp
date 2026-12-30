@@ -638,14 +638,14 @@ impl Connections {
             };
         }
         if let View::Sign(sign) = view {
-            let text = sent.values.text("text").unwrap_or("").to_owned();
-            return match self.write(state, slot, account, sign, &text).await {
+            let words = signs::Words::answered(sign.raw, &sent.values)?;
+            return match self.write(state, slot, account, sign, &words).await {
                 Ok(()) => nothing(),
                 Err(e) if matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
                     Some(Err(e))
                 }
                 Err(e) if e.kind() == ErrorKind::Forbidden => {
-                    let text = "You may not write on this sign.";
+                    let text = "You may not change this.";
                     Some(Ok(crate::logon::overlay(text).into()))
                 }
                 Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),

@@ -12,7 +12,7 @@ tests or visual inspection), BLOCKED, RESEARCH.
 | M02 | Unicode normalization, grapheme clusters, lookalike detection | NOT_STARTED | Lengths count characters. Needs a dependency decision |
 | M03 | Components, builder, validation, registry, router, sessions | VERIFIED | `tests/dialogs.rs`, `dev dialog-test` |
 | M03 | Text, HTML and JSON renderers | VERIFIED | `dev dialog-preview` |
-| M03 | Native renderer | TESTED | Checked over ENet with the QA client, not yet shown on a stock client. Images, toggles, choices, passwords and multiline return errors |
+| M03 | Native renderer | TESTED | Checked over ENet with the QA client, not yet shown on a stock client. Images, choices, passwords and multiline return errors. Toggles become checkboxes |
 | M03 | Multiple choices, rules between inputs, templates, native check | TESTED | `tests/dialog_rules.rs`, `dev dialog-lint` |
 | M04 | Messages, audiences, bounded outbox, translation per recipient | VERIFIED | `tests/simulation.rs` |
 | M04 | Client packets for each message kind | NOT_STARTED | Needs client evidence per kind |

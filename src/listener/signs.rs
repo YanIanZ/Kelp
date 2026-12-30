@@ -1,10 +1,12 @@
-//! Signs. What is written on one belongs to its tile, so it is stored with the world and gone
-//! with the sign. Clients show it by themselves to whoever stands in front.
+//! Signs, and the questions for signs and doors. What is written on one belongs to its tile, so
+//! it is stored with the world and gone with the sign. Clients show it by themselves to whoever stands in front.
 use super::cards::{card, View};
+use super::passage::{self, Passage};
 use super::*;
 use crate::building;
 use crate::dialogs::{Button, ButtonKind, Dialog, Input, Tone};
 use crate::text::TextRules;
+use crate::worlds::TileDetail;
 
 /// Bytes behind a tile that clients need to draw it, after the flag that announces them.
 pub(crate) type Attachment = (u32, Vec<u8>);
@@ -15,6 +17,72 @@ const WRITTEN: u32 = 0x0001_0000;
 /// What an editor of clients takes, and Wureta allows.
 pub(super) const RULES: TextRules = TextRules::line(0, 128);
 
+/// What a sign, a door or a marker knows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Words {
+    Sign(String),
+    Passage(Passage),
+}
+impl Words {
+    /// Of a block that was just placed.
+    pub fn blank(raw: u32) -> Option<Self> {
+        match blocks::find(raw)?.kind {
+            blocks::Kind::Sign => Some(Self::Sign(String::new())),
+            blocks::Kind::Door | blocks::Kind::Marker => Some(Self::Passage(Passage::default())),
+            _ => None,
+        }
+    }
+    pub fn check(&self) -> ComfortResult<()> {
+        match self {
+            Self::Sign(text) => RULES.check(text),
+            Self::Passage(door) => door.check(),
+        }
+    }
+    pub fn detail(&self) -> TileDetail {
+        let (label, data) = match self {
+            Self::Sign(text) => (text, Default::default()),
+            Self::Passage(door) => {
+                let closed = if door.closed { "closed" } else { "open" };
+                let rows = [("door", closed), ("to", &door.to), ("id", &door.id)];
+                let rows = rows.into_iter().filter(|(_, v)| !v.is_empty());
+                let data = rows.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+                (&door.name, data)
+            }
+        };
+        TileDetail {
+            label: Some(label.clone()),
+            data,
+            ..TileDetail::default()
+        }
+    }
+    pub fn read(detail: &TileDetail) -> Option<Self> {
+        let label = detail.label.clone()?;
+        let Some(state) = detail.data.get("door") else {
+            return Some(Self::Sign(label));
+        };
+        let get = |key: &str| detail.data.get(key).cloned().unwrap_or_default();
+        Some(Self::Passage(Passage {
+            name: label,
+            to: get("to"),
+            id: get("id"),
+            closed: state == "closed",
+        }))
+    }
+    /// From the answer to [`question`].
+    pub fn answered(raw: u32, sent: &crate::dialogs::Values) -> Option<Self> {
+        let text = |name| sent.text(name).unwrap_or("");
+        Some(match blocks::find(raw)?.kind {
+            blocks::Kind::Sign => Self::Sign(text("text").trim().to_owned()),
+            blocks::Kind::Door => {
+                let open = sent.toggle("open").unwrap_or(false);
+                Self::Passage(Passage::new(text("name"), text("to"), text("id"), !open))
+            }
+            blocks::Kind::Marker => Self::Passage(Passage::new("", "", text("id"), false)),
+            _ => return None,
+        })
+    }
+}
+
 /// A sign that somebody may write on.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Sign {
@@ -23,7 +91,24 @@ pub(super) struct Sign {
     pub raw: u32,
 }
 
-pub(super) fn attachment(text: &str) -> Attachment {
+pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
+    match words {
+        Words::Sign(text) => sign(text),
+        // Clients take a marker for a sign. Its ID is only for those who may build.
+        Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
+            sign("")
+        }
+        Words::Passage(door) => {
+            let label = door.label();
+            let mut out = vec![1];
+            out.extend((label.len() as u16).to_le_bytes());
+            out.extend(label.as_bytes());
+            out.push(if door.closed { 8 } else { 0 });
+            (WRITTEN, out)
+        }
+    }
+}
+fn sign(text: &str) -> Attachment {
     let length = u16::try_from(text.len()).unwrap_or(0);
     let text = &text.as_bytes()[..length.into()];
     let mut out = vec![2];
@@ -33,18 +118,37 @@ pub(super) fn attachment(text: &str) -> Attachment {
     (WRITTEN, out)
 }
 
-fn question(raw: u32, text: &str) -> ComfortResult<Dialog> {
+fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
     let name = blocks::name(raw).unwrap_or("Sign".into());
-    card("card.sign", &format!("Edit {name}"), raw)?
-        .field(Input::text("text", "What should it say?", RULES).with_text(text))
-        .push_button(Button::new("write", "Write", ButtonKind::Submit).tone(Tone::Primary))
+    let card = card("card.sign", &format!("Edit {name}"), raw)?;
+    let id = |text: &str, door: &Passage| {
+        Input::text("id", text.to_owned(), passage::ID).with_text(door.id.clone())
+    };
+    let card = match words {
+        Words::Sign(text) => {
+            card.field(Input::text("text", "What should it say?", RULES).with_text(text.clone()))
+        }
+        Words::Passage(door)
+            if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) =>
+        {
+            card.text("Doors can lead here by this ID.")
+                .field(id("ID", door))
+        }
+        Words::Passage(door) => card
+            .field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))
+            .field(Input::text("to", "Leads to", passage::TARGET).with_text(door.to.clone()))
+            .text("WORLD, WORLD:ID, or :ID for a door in this world. Empty leads to the entrance.")
+            .field(id("ID of this door", door))
+            .toggle("open", "Everyone may use it", !door.closed),
+    };
+    card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
         .close_button("Cancel")
         .build()
 }
 
 impl Connections {
-    pub(super) fn ask_to_write(&mut self, slot: usize, sign: Sign, text: &str) {
-        let dialog = question(sign.raw, text);
+    pub(super) fn ask_to_write(&mut self, slot: usize, sign: Sign, words: &Words) {
+        let dialog = question(sign.raw, words);
         self.show_card(slot, dialog, View::Sign(sign));
     }
 
@@ -55,7 +159,7 @@ impl Connections {
         slot: usize,
         account: AccountId,
         sign: Sign,
-        text: &str,
+        words: &Words,
     ) -> ComfortResult<()> {
         let away = || ComfortError::conflict("You are too far away.");
         let (player, world) = self.here(state, slot).ok_or_else(away)?;
@@ -65,10 +169,9 @@ impl Connections {
             return Err(away());
         }
         self.hub.may_write(account, ledger::now_ms())?;
-        let text = text.trim();
         let written = self
             .ledger
-            .write_later(account, &world, (sign.place, sign.raw), text);
+            .write_later(account, &world, (sign.place, sign.raw), words);
         let Some((cell, ticket)) = written.await? else {
             return Ok(());
         };
@@ -78,7 +181,7 @@ impl Connections {
             change: tools::Change::Tile {
                 world,
                 place: sign.place,
-                frame: tools::tile_frame(x, y, cell, Some(&attachment(text))),
+                frame: tools::tile_frame(x, y, cell, Some(&attachment(sign.raw, words))),
                 experience: 0,
                 seen: Vec::new(),
             },
@@ -90,16 +193,42 @@ impl Connections {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::render::{NativeRenderer, Renderer};
 
     #[test]
     fn clients_get_the_length_the_text_and_an_end() {
-        let (flag, bytes) = attachment("Hé");
+        let written = |text: &str| attachment(20, &Words::Sign(text.into()));
+        let (flag, bytes) = written("Hé");
         assert_eq!((flag, &bytes[..3]), (0x1_0000, &[2, 3, 0][..]));
         assert_eq!(bytes[3..], *b"H\xc3\xa9\xff\xff\xff\xff");
         let long = "x".repeat(128);
-        let frame = tools::tile_frame(1, 2, TileCell::AIR, Some(&attachment(&long)));
+        let frame = tools::tile_frame(1, 2, TileCell::AIR, Some(&written(&long)));
         assert_eq!(frame.len(), 68 + 1 + 2 + 128 + 4);
         assert_eq!(tools::tile_frame(1, 2, TileCell::AIR, None).len(), 117);
-        assert!(question(20, "a|b").is_ok());
+        assert!(question(20, &Words::Sign("a|b".into())).is_ok());
+    }
+
+    #[test]
+    fn doors_are_stored_and_shown_with_their_state() {
+        let mut door = Passage::new("", "cove:a1", "b2", true);
+        for closed in [true, false] {
+            door.closed = closed;
+            let words = Words::Passage(door.clone());
+            assert_eq!(Words::read(&words.detail()), Some(words.clone()));
+            let (flag, bytes) = attachment(12, &words);
+            assert_eq!((flag, bytes.len()), (WRITTEN, 1 + 2 + 7 + 1));
+            assert_eq!(&bytes[..10], b"\x01\x07\x00COVE...");
+            assert_eq!(bytes[10], if closed { 8 } else { 0 });
+            let markup = NativeRenderer
+                .render(&question(12, &words).unwrap(), "t")
+                .unwrap();
+            let shown = format!(
+                "add_checkbox|open|Everyone may use it|{}\n",
+                u8::from(!closed)
+            );
+            assert!(markup.contains(&shown), "{markup}");
+        }
+        let sign = Words::Sign(String::new());
+        assert_eq!(Words::read(&sign.detail()), Some(sign));
     }
 }

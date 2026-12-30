@@ -15,6 +15,7 @@ pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
 pub(super) use land::Land;
 
+use super::signs::Words;
 use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
 use crate::economy::{
@@ -254,13 +255,6 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     })?;
     Ok(all)
 }
-/// The detail of a sign.
-fn written(text: String) -> TileDetail {
-    TileDetail {
-        label: Some(text),
-        ..TileDetail::default()
-    }
-}
 /// A tree in a world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Plant {
@@ -310,8 +304,8 @@ pub(super) struct Extra {
     /// Leaves the bag instead of the blocks that were placed.
     pub spends: Option<u32>,
     pub plant: Option<Plant>,
-    /// What a new sign says.
-    pub text: Option<String>,
+    /// What a new sign or door knows.
+    pub words: Option<Words>,
 }
 
 /// Everything the live listener knows.
@@ -1003,8 +997,8 @@ impl Ledger {
             let detail = plant.detail(new.fg.0.into());
             tx.set_detail(world, p, Some(detail))?;
         }
-        if let Some(text) = extra.text {
-            tx.set_detail(world, p, Some(written(text)))?;
+        if let Some(words) = extra.words {
+            tx.set_detail(world, p, Some(words.detail()))?;
         }
         // The caller has checked reach, protection and occupancy.
         let mut edit = world.stage(&tx, Authority::Server)?;
@@ -1045,31 +1039,45 @@ impl Ledger {
         world.check_action(account, action, Some(p))
     }
 
-    /// Writes on a sign of the given kind. Returns its tile and the batch, or nothing if it
+    /// Writes on a sign or door of the given kind. Returns its tile and the batch, or nothing if it
     /// says that already.
     pub async fn write_later(
         &self,
         account: AccountId,
         id: &WorldId,
         ((x, y), raw): ((u32, u32), u32),
-        text: &str,
+        words: &Words,
     ) -> ComfortResult<Option<(TileCell, u64)>> {
-        super::signs::RULES.check(text)?;
+        words.check()?;
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
         Self::room(state)?;
-        let gone = || ComfortError::conflict("The sign is gone.");
+        let gone = || {
+            ComfortError::conflict(match words {
+                Words::Sign(_) => "The sign is gone.",
+                Words::Passage(_) => "The door is gone.",
+            })
+        };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
         let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
         world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
         let tile = tile.ok_or_else(gone)?;
-        let old = world.detail(p).and_then(|d| d.label.as_deref());
-        if old.ok_or_else(gone)? == text {
+        let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
+        if std::mem::discriminant(&old) != std::mem::discriminant(words) {
+            return Err(gone());
+        }
+        if old == *words {
             return Ok(None);
         }
+        if let Words::Passage(door) = words {
+            // With two of them nobody could tell where a door leads.
+            if Self::found(world, &door.id).is_some_and(|other| other != p) {
+                return Err(ComfortError::conflict("Another door here has this ID."));
+            }
+        }
         let mut tx = world.begin(1);
-        tx.set_detail(world, p, Some(written(text.into())))?;
+        tx.set_detail(world, p, Some(words.detail()))?;
         let edit = world.stage(&tx, Authority::Server)?;
         let nothing = state.economy.containers().begin();
         let prepared = state.economy.prepare_terrain(nothing, edit.clone())?;
@@ -1078,18 +1086,31 @@ impl Ledger {
         live.world.apply_edit(&edit)?;
         Ok(Some((comfort_world::cell(tile), ticket)))
     }
-    /// All signs of a world and what they say.
-    pub async fn signs(&self, id: &WorldId) -> Vec<((u32, u32), String)> {
+    /// The door or marker with an ID. Without one there is nothing to find.
+    fn found(world: &World, id: &str) -> Option<TilePos> {
+        let is = |d: &TileDetail| {
+            d.data.contains_key("door") && d.data.get("id").is_some_and(|i| i == id)
+        };
+        let mut all = world.details().iter();
+        all.find(|(_, d)| !id.is_empty() && is(d)).map(|(p, _)| *p)
+    }
+    pub async fn landing(&self, id: &WorldId, door: &str) -> Option<(u32, u32)> {
+        let state = self.state.lock().await;
+        let p = Self::found(&state.worlds.get(id)?.world, door)?;
+        Some((p.x as u32, p.y as u32))
+    }
+    /// All signs and doors of a world and what they know.
+    pub async fn all_words(&self, id: &WorldId) -> Vec<((u32, u32), Words)> {
         let state = self.state.lock().await;
         let details = state.worlds.get(id).map(|live| live.world.details().iter());
         let sign =
-            |(p, d): (&TilePos, &TileDetail)| Some(((p.x as u32, p.y as u32), d.label.clone()?));
+            |(p, d): (&TilePos, &TileDetail)| Some(((p.x as u32, p.y as u32), Words::read(d)?));
         details.into_iter().flatten().filter_map(sign).collect()
     }
-    pub async fn sign(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<String> {
+    pub async fn words(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<Words> {
         let state = self.state.lock().await;
         let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
-        state.worlds.get(id)?.world.detail(p)?.label.clone()
+        Words::read(state.worlds.get(id)?.world.detail(p)?)
     }
     /// What is in a tile, for undoing an edit elsewhere.
     pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
@@ -1991,17 +2012,23 @@ pub(super) mod tests {
             fg_raw: raw,
             ..TileCell::AIR
         };
+        let says = |text: &str| Words::Sign(text.into());
         // What it looks like does not matter to the ledger.
         let new = Extra {
-            text: Some(String::new()),
+            words: Some(says("")),
             ..Extra::default()
         };
         ledger
             .change_later(a, &id, at, cell(2), &bag(4), new)
             .await?;
-        assert_eq!(ledger.sign(&id, at).await.as_deref(), Some(""));
+        assert_eq!(ledger.words(&id, at).await, Some(says("")));
         let long = "x".repeat(129);
-        let write = |who, raw, text| ledger.write_later(who, &id, (at, raw), text);
+        let ledger_ = &ledger;
+        let world = &id;
+        let write = |who, raw, text: &str| {
+            let words = says(text);
+            async move { ledger_.write_later(who, world, (at, raw), &words).await }
+        };
         let done = write(a, 2, "Mind the lava|").await?;
         assert!(done.is_some_and(|(there, _)| there.fg_raw == 2));
         assert!(write(a, 2, "Mind the lava|").await?.is_none());
@@ -2013,18 +2040,66 @@ pub(super) mod tests {
         assert!(ledger.store_edits().await.is_empty());
         drop(ledger);
         let ledger = dir.open().await;
-        assert_eq!(ledger.signs(&id).await, [(at, "Mind the lava|".into())]);
+        assert_eq!(ledger.all_words(&id).await, [(at, says("Mind the lava|"))]);
         // A wall behind it leaves the text alone.
         let behind = TileCell {
             bg_raw: 2,
             ..cell(2)
         };
         ledger.edit(a, &id, at, behind, &bag(3)).await?;
-        assert!(ledger.sign(&id, at).await.is_some());
+        assert!(ledger.words(&id, at).await.is_some());
         ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
-        assert!(ledger.signs(&id).await.is_empty());
-        let gone = ledger.write_later(a, &id, (at, 2), "too late").await;
+        assert!(ledger.all_words(&id).await.is_empty());
+        let gone = ledger.write_later(a, &id, (at, 2), &says("too late")).await;
         assert!(gone.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn doors_are_found_by_an_id_that_only_one_of_them_has(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use super::super::passage::Passage;
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let a = who(1);
+        ledger.purchase(a, order(1, 6, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("DOORS")?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let left = ledger.bag(a).await?.0;
+        let (one, two) = ((5, 1), (7, 1));
+        let door = |to: &str, id: &str| Words::Passage(Passage::new("", to, id, false));
+        for (n, at) in [one, two].into_iter().enumerate() {
+            let mut bag = left.clone();
+            bag.iter_mut().find(|(i, _)| *i == 2).unwrap().1 -= 1 + n as u16;
+            let cell = TileCell {
+                fg_raw: 2,
+                ..TileCell::AIR
+            };
+            let words = Some(door("", ""));
+            let extra = Extra {
+                words,
+                ..Extra::default()
+            };
+            ledger.change_later(a, &id, at, cell, &bag, extra).await?;
+        }
+        assert_eq!(ledger.landing(&id, "").await, None);
+        ledger
+            .write_later(a, &id, (one, 2), &door("cove", "a1"))
+            .await?;
+        assert_eq!(ledger.landing(&id, "A1").await, Some(one));
+        let same = ledger.write_later(a, &id, (two, 2), &door("", "A1")).await;
+        assert_eq!(same.unwrap_err().kind(), crate::base::ErrorKind::Conflict);
+        // Its own ID is no obstacle, and a door does not turn into a sign.
+        ledger
+            .write_later(a, &id, (one, 2), &door("reef", "a1"))
+            .await?;
+        let sign = Words::Sign("door?".into());
+        assert!(ledger.write_later(a, &id, (one, 2), &sign).await.is_err());
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.words(&id, one).await, Some(door("REEF", "A1")));
         Ok(())
     }
 

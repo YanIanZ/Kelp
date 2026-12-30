@@ -104,6 +104,8 @@ looks like.
 | F10 | Break a block with a second player watching | Both see the goods at the block. When one takes them they vanish for both | |
 | F11 | Leave a pile, leave the world, enter again | The pile is there once and can be picked up | |
 | F14 | Place a sign, use the wrench on it, write something with a color | The text shows when you stand in front of it, also for others and after entering again | |
+| F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |
+| F16 | Let a door lead to another world of yours with `WORLD:ID`, then lock it with the checkbox | You arrive at the door or marker with that ID. A visitor reads that the door is locked and can move on | |
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
 

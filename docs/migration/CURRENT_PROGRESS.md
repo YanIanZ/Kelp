@@ -8,8 +8,8 @@ Reference: Wureta a8616c1. Started on 2026-12-30. Begin here, then read the
 |---|--:|--:|--:|--:|--:|--:|
 | Systems | 42 | 39 | 7 | 17 | 15 | 17.9 % |
 | Commands | 279 | 279 | 20 | 0 | 259 | 7.2 % |
-| Screens | 566 | 566 | 9 | 0 | 557 | 1.6 % |
-| Kinds of blocks | 78 | 78 | 3 | 8 | 67 | 3.8 % |
+| Screens | 566 | 566 | 10 | 0 | 556 | 1.8 % |
+| Kinds of blocks | 78 | 78 | 3 | 10 | 65 | 3.8 % |
 <!-- counts: end -->
 
 - **Systems** are the 42 groups of the matrix. **Commands** are the entries of the table of
@@ -34,7 +34,7 @@ no test client types a command that is listed as verified.
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
 | W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |
-| W10 Signs and doors | Place signs and write on them | Doors, path markers, boards |
+| W10 Signs and doors | Signs. Doors, portals and path markers with destinations and locks | Password doors, the gateway, paid entry, boards |
 | W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks, with gems | Gems in blocks, farmable blocks, a tree that others see ripen without entering again |
 
 ## Next

@@ -15,11 +15,10 @@ database.
 
 Auctions and offers take all goods that can change hands, by number or by name.
 
-[Signs](SIGNS.md) work.
+[Signs](SIGNS.md) and [doors](DOORS.md) work.
 
-**Next:** doors with destinations and path markers (W10). Item 12 and 17 others have action 2,
-1684, 1912, 4446 and 4482 are the markers. The client gets 1, the length in two bytes, the label
-and a byte that is 8 for a locked door. Entering one is packet 7, see `listener/door.rs`.
+**Next:** the rest of R5 and R6 by the [matrix](../migration/WURETA_FEATURE_MATRIX.md). Accounts,
+checkpoints and dialog styles are still files and have to move into redb (R4).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of

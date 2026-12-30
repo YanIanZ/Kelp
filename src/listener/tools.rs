@@ -224,8 +224,12 @@ impl Connections {
                     let mut attachments: Attachments = plants
                         .map(|(place, seed, plant)| (place, self.farm.sprout(seed, plant, now)))
                         .collect();
-                    let signs = self.ledger.signs(&id).await.into_iter();
-                    attachments.extend(signs.map(|(at, text)| (at, signs::attachment(&text))));
+                    let written = self.ledger.all_words(&id).await.into_iter();
+                    attachments.extend(written.map(|(at, words)| {
+                        let tile = state.worlds.get(&id).and_then(|w| w.get_tile(at.0, at.1));
+                        let raw = tile.map_or(0, |t| t.fg_raw);
+                        (at, signs::attachment(raw, &words))
+                    }));
                     self.directory.entered(id.clone(), account);
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
@@ -243,6 +247,21 @@ impl Connections {
                         self.since[i] = Some(Instant::now());
                     }
                     return result;
+                }
+                // The player goes through a door.
+                Payload::Update { header, extra }
+                    if self.native_spawned[i]
+                        && header[0] == 7
+                        && extra.is_empty()
+                        && header[12] & 8 == 0
+                        && self.writers[i] == Some(account) =>
+                {
+                    let word = |n: usize| u32::from_le_bytes(header[n..n + 4].try_into().unwrap());
+                    let place = (word(44), word(48));
+                    let went = Box::pin(self.through(store, state, i, account, place, tick));
+                    if let Some(reply) = went.await {
+                        return reply;
+                    }
                 }
                 // The player touches something on the ground.
                 Payload::Update { header, .. }
@@ -320,8 +339,8 @@ impl Connections {
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
-                        Ok(Used::Reads(sign, text)) => {
-                            self.ask_to_write(i, sign, &text);
+                        Ok(Used::Reads(sign, words)) => {
+                            self.ask_to_write(i, sign, &words);
                             Ok(Arc::from([]))
                         }
                         Err(e) => Err(e),
@@ -380,7 +399,8 @@ impl Connections {
                             let _ = map.set_tile(place.0, place.1, cell);
                             // Someone may have entered in between and seen it.
                             let now = ledger::now_ms();
-                            let there = attached(ledger, &self.farm, &world, place, now).await;
+                            let there =
+                                attached(ledger, &self.farm, &world, cell.fg_raw, place, now).await;
                             frame = tile_frame(place.0, place.1, cell, there.as_ref());
                         }
                     }
@@ -525,14 +545,15 @@ async fn attached(
     ledger: &ledger::Ledger,
     farm: &farm::Farm,
     world: &WorldId,
+    raw: u32,
     place: (u32, u32),
     now: u64,
 ) -> Option<signs::Attachment> {
     if let Some((seed, plant)) = ledger.plant(world, place).await {
         return Some(farm.sprout(seed, plant, now));
     }
-    let text = ledger.sign(world, place).await;
-    text.map(|text| signs::attachment(&text))
+    let words = ledger.words(world, place).await;
+    words.map(|words| signs::attachment(raw, &words))
 }
 
 /// What a tool needs besides the player and the world.
@@ -549,7 +570,7 @@ struct Hand<'a> {
 enum Used {
     Answered(Arc<[u8]>),
     /// The wrench on a sign, by somebody who may write on it.
-    Reads(signs::Sign, String),
+    Reads(signs::Sign, signs::Words),
     /// Everyone in the world sees another crack.
     Damaged(WorldId, [u8; cracks::FRAME]),
 }
@@ -595,7 +616,7 @@ async fn use_tool(
     };
     let ripens = tree.map(|t| hand.farm.left(front, t, hand.clock));
     if tool == 32 {
-        if let Some(text) = ledger.sign(&actor.world_id, place).await {
+        if let Some(words) = ledger.words(&actor.world_id, place).await {
             let action = WorldAction::ModifyObjects;
             let may = ledger.may(account, &actor.world_id, action, place).await;
             if may.is_ok() {
@@ -604,7 +625,7 @@ async fn use_tool(
                     place,
                     raw: front,
                 };
-                return Ok(Used::Reads(sign, text));
+                return Ok(Used::Reads(sign, words));
             }
         }
         let label = blocks::name(front).unwrap_or("Block".into());
@@ -721,20 +742,19 @@ async fn use_tool(
         }
         placed
     };
-    let is_sign = blocks::find(replacement.fg_raw).is_some_and(|b| b.kind == blocks::Kind::Sign);
-    if is_sign && replacement.fg_raw != front {
-        extra.text = Some(String::new());
+    if replacement.fg_raw != front {
+        extra.words = signs::Words::blank(replacement.fg_raw);
     }
     let mut next = actor.inventory.clone();
     if !breaks {
         next.try_remove(item, 1)?;
     }
-    let there = match (&extra.plant, &extra.text) {
+    let there = match (&extra.plant, &extra.words) {
         (Some(plant), _) => Some(hand.farm.sprout(replacement.fg_raw, *plant, hand.clock)),
-        (_, Some(text)) => Some(signs::attachment(text)),
+        (_, Some(words)) => Some(signs::attachment(replacement.fg_raw, words)),
         // A wall behind a tree or a sign leaves it as it is.
         _ if replacement.fg_raw == front => {
-            attached(ledger, hand.farm, &actor.world_id, place, hand.clock).await
+            attached(ledger, hand.farm, &actor.world_id, front, place, hand.clock).await
         }
         _ => None,
     };

@@ -114,7 +114,7 @@ impl Farm {
                 fruit: 1 + self.rng.below(4) as u8,
                 spliced: false,
             }),
-            text: None,
+            words: None,
         }
     }
 

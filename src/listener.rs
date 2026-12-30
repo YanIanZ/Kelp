@@ -17,6 +17,7 @@ mod hub;
 pub(crate) mod ledger;
 mod menus;
 mod observers;
+mod passage;
 mod personal;
 mod player;
 mod questions;

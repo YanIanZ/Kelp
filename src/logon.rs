@@ -80,6 +80,7 @@ enum Argument<'a> {
     Balance(i64),
     Vector([f32; 3]),
     Point(f32, f32),
+    Float(f32),
 }
 
 fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
@@ -100,6 +101,10 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
                 packet.push(3);
                 packet.extend_from_slice(&x.to_le_bytes());
                 packet.extend_from_slice(&y.to_le_bytes());
+            }
+            Argument::Float(value) => {
+                packet.push(1);
+                packet.extend_from_slice(&value.to_le_bytes());
             }
             Argument::Balance(value) => {
                 packet.push(10);
@@ -171,6 +176,29 @@ pub(crate) fn ordered_packets(packets: &[&[u8]]) -> Vec<u8> {
         reply.extend_from_slice(packet);
     }
     reply
+}
+
+/// The same reply with one more packet at its end.
+pub(crate) fn followed(reply: &[u8], packet: &[u8]) -> Vec<u8> {
+    if !reply.starts_with(b"KLP3") {
+        return ordered_packets(&[reply, packet]);
+    }
+    let mut reply = reply.to_vec();
+    reply.extend_from_slice(&(packet.len() as u32).to_le_bytes());
+    reply.extend_from_slice(packet);
+    reply
+}
+
+/// Clients stop and zoom in at a door. This lets the player move again and zooms out.
+pub(crate) fn release(player: u32) -> [Vec<u8>; 2] {
+    let mut thaw = variant(&[Argument::Text("OnSetFreezeState"), Argument::Signed(0)]);
+    thaw[8..12].copy_from_slice(&player.to_le_bytes());
+    let zoom = variant(&[
+        Argument::Text("OnZoomCamera"),
+        Argument::Float(10_000.),
+        Argument::Signed(1_000),
+    ]);
+    [thaw, zoom]
 }
 
 pub(crate) fn dialog(text: &str) -> Vec<u8> {

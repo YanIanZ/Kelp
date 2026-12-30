@@ -104,6 +104,8 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Decor => "Decoration. Players walk past it.",
             Kind::Platform => "Stand on it, or jump through it from below.",
             Kind::Sign => "Place it, then use the wrench on it to write something.",
+            Kind::Door => "Leads to a world or another door. Set it up with the wrench.",
+            Kind::Marker => "Doors can lead to it. Give it an ID with the wrench.",
             Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
         };
     }

@@ -12,6 +12,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Items on the ground: drop, trash and pick up. They survive a crash.
 - Auctions and offers for everything that can change hands. The menu lists the backpack.
 - Signs. The wrench asks what to write, for those who may change objects.
+- Doors and portals lead to another world, or to a door or path marker with an ID. They can be
+  locked for visitors. Dialogs of the client can have checkboxes.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
