@@ -523,11 +523,11 @@ def cards(a, b):
     other = a.sees("Bravo", "Worlds owned")
     require("Dirt" not in other and "credits" not in other, "private things in a profile")
     b.type("/profile")
-    b.sees("This is you", "Test credits", "gui_wrench_wardrobe")
+    b.sees("add_player_info", "test credits", "gui_wrench_wardrobe")
     b.press("wardrobe")
     b.sees("Wardrobe", "not been brought")
     b.press("back")
-    b.sees("This is you")
+    b.sees("add_player_info")
     b.press("worlds")
     b.sees("HARBOR")
 
@@ -876,6 +876,14 @@ def blocks(a, b, c):
     print("Blocks: store, both layers, cracks, healing, refusals, rights, later visitors and return passed.")
 
 
+def standing(player):
+    """Experience of a player in the first level, from the player menu."""
+    shown = len(player.panels)
+    player.type("/profile")
+    player.wait(lambda: len(player.panels) > shown, "player menu")
+    return int(re.search(r"add_player_info\|`w\w+``\|1\|(\d+)\|150\|", player.panels[-1])[1])
+
+
 def farming(a, b, c):
     """Seeds from blocks, planting, mixing, growth and harvest. Alpha owns the world."""
     dirt_seed, grass, grass_seed = 3, 16, 17
@@ -927,6 +935,11 @@ def farming(a, b, c):
     time.sleep(4.2)
     step(FIST, 0)
     a.wait(lambda: a.bag.get(grass, 0) >= 1, "grass")
+    known = standing(a)
+    step(DIRT, DIRT)
+    step(FIST, 0, 3)
+    a.drain()
+    require(standing(a) == known + 1, f"experience {standing(a)} after {known}")
     print("Farming: seeds, trees, refusals, visitors, harvest and mixing passed.")
 
 
@@ -1092,7 +1105,8 @@ def run(transport, binary):
             c.hears("you are muted")
             a.ask("/reports", "unknown command")
             c.ask("/offer list", "Nothing", panel=True)
-            c.wait(lambda: True, "nothing")
+            known = standing(a)
+            require(known > 0, "no experience for all the digging")
             a.quit()
             c.quit()
         if local:
@@ -1109,6 +1123,7 @@ def run(transport, binary):
             a.join("HARBOR")
             a.edits(FIST, *spot, False)
             a.ask("/world info", "belongs to Charlie", panel=True)
+            require(standing(a) == known, "experience was lost in a restart")
             lines = len(a.lines)
             a.type("hello")
             a.read(0.5)

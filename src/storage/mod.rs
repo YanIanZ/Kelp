@@ -5,6 +5,7 @@
 //! the change.
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
+use crate::gameplay::Progress;
 use crate::gameplay::{Auction, AuctionStep, Offer};
 use crate::inventory::Looks;
 use crate::items::ItemCatalog;
@@ -57,6 +58,11 @@ const OFFERS: Schema = Schema {
 };
 const RELATIONS: Schema = Schema {
     kind: "kelp-relations",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const PROGRESS: Schema = Schema {
+    kind: "kelp-progress",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -603,6 +609,18 @@ impl<'a> Repository<'a> {
     pub async fn load_relations(&self) -> ComfortResult<(Relations, Version)> {
         let found = self.load_document(&RELATIONS, "all").await?;
         Ok(found.unwrap_or((Relations::default(), Version::NEW)))
+    }
+    pub async fn save_progress(
+        &self,
+        progress: &Progress,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&PROGRESS, "all", progress, expected)
+            .await
+    }
+    pub async fn load_progress(&self) -> ComfortResult<(Progress, Version)> {
+        let found = self.load_document(&PROGRESS, "all").await?;
+        Ok(found.unwrap_or((Progress::default(), Version::NEW)))
     }
     pub async fn save_looks(&self, looks: &Looks, expected: Version) -> ComfortResult<Version> {
         self.save_document(&LOOKS, "all", looks, expected).await

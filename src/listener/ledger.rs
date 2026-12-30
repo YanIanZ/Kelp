@@ -1187,6 +1187,9 @@ impl Ledger {
     pub async fn relations(&self) -> ComfortResult<(Relations, Version)> {
         self.repo().load_relations().await
     }
+    pub async fn progress_of_all(&self) -> ComfortResult<(crate::gameplay::Progress, Version)> {
+        self.repo().load_progress().await
+    }
     pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
         self.repo().load_looks().await
     }

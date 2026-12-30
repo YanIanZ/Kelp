@@ -7,7 +7,6 @@
 | Full bag | Rewards stay on the ground | The last punch is refused. Block and tree stay | Nothing may be lost |
 | Damage | Heals 30 seconds after the first punch at the earliest | Heals after the last punch, by the time of the item file | Clients draw cracks by that time |
 | Rights | Checked before a punch | Checked for each punch, and again when the edit is stored | Rights can change in between |
-| Player menu | Level and experience on top | Role in the world instead | Kelp has no levels yet, and shows no invented numbers |
 | Buttons for missing features | - | Shown, and answer that the part is not here yet | The owner wants the menu to look the same |
 | Trade, last question | Closing it does nothing | Closing it cancels the trade | Nobody waits for an answer that never comes |
 | Trade, room in the bag | Counts places that become free | Needs room before anything leaves the bag | Everything moves at once or not at all |

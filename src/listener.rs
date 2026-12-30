@@ -432,6 +432,8 @@ struct Connections {
     farm: farm::Farm,
     /// What the players in worlds wear.
     worn: [crate::inventory::Outfit; LIMIT],
+    /// When the current visit of a player began.
+    since: [Option<Instant>; LIMIT],
     /// When a client gets its menu although it has not asked for it. Zero if it has one.
     menu_due: [u64; LIMIT],
     directory: Directory,
@@ -478,6 +480,7 @@ impl Connections {
     }
 
     fn forget(&mut self, state: &mut EngineState, i: usize) {
+        self.clock_out(i);
         self.leave_trade(i);
         self.journeys.take(i);
         if let Some(account) = self.accounts[i] {
@@ -671,6 +674,7 @@ impl Connections {
         self.gate.leave_world(state, peer)?;
         self.native_spawned[i] = false;
         self.leave_trade(i);
+        self.clock_out(i);
         self.hub.disconnect(i, self.writers[i].take());
         self.shops[i] = shop::Shop::default();
         self.dialogs[i] = dialogs::Editor::default();
@@ -1374,6 +1378,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         cracks: cracks::Cracks::new(facts.tough),
         farm: farm::Farm::new(facts.seeds),
         menu_due: [0; LIMIT],
+        since: [None; LIMIT],
         worn: std::array::from_fn(|_| Default::default()),
         directory: Directory::default(),
         redirect: None,
@@ -1545,6 +1550,7 @@ mod tests {
             cracks: cracks::Cracks::default(),
             farm: farm::Farm::new(Default::default()),
             menu_due: [0; LIMIT],
+            since: [None; LIMIT],
             worn: std::array::from_fn(|_| Default::default()),
             directory: Directory::default(),
             redirect: None,

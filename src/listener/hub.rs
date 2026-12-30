@@ -11,6 +11,7 @@ use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
+use crate::gameplay::Progress;
 use crate::logon;
 use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
@@ -125,6 +126,11 @@ pub(super) struct Hub {
     pub(super) relations: Document<Relations>,
     moderation: Document<Moderation>,
     pub(super) looks: Document<crate::inventory::Looks>,
+    /// Changes with every block, so it is stored only now and then.
+    pub(super) standings: Progress,
+    progress: Document<Progress>,
+    /// When the standings have to be stored. None if nothing has changed.
+    pub(super) progress_due: Option<Instant>,
     next_purge: u64,
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
@@ -698,6 +704,9 @@ impl Hub {
             relations: Document::default(),
             moderation: Document::default(),
             looks: Document::default(),
+            standings: Progress::default(),
+            progress: Document::default(),
+            progress_due: None,
             next_purge: 0,
             groups: Groups::default(),
             permissions,
@@ -740,6 +749,9 @@ impl Hub {
         self.moderation = Document::new(moderation, version);
         let (looks, version) = ledger.looks().await?;
         self.looks = Document::new(looks, version);
+        let (progress, version) = ledger.progress_of_all().await?;
+        self.standings = progress.clone();
+        self.progress = Document::new(progress, version);
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
@@ -1414,6 +1426,7 @@ impl Connections {
                 world: world.clone(),
                 place: (x, y),
                 frame: tools::tile_frame(x, y, cell, None),
+                experience: 0,
             });
             let live = state.worlds.get_mut(world);
             live.ok_or_else(|| ComfortError::not_found("live world"))?
@@ -1500,14 +1513,30 @@ impl Connections {
     pub(super) async fn save_records(&mut self, wait: bool) {
         loop {
             let (hub, ledger) = (&mut self.hub, &self.ledger);
+            let due = hub
+                .progress_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.progress.idle() {
+                hub.progress_due = None;
+                // The next change stores everything again if this one is lost.
+                let _ = hub
+                    .progress
+                    .change(hub.standings.clone(), Follow::default());
+            }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
+            done.extend(hub.progress.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
             }
             let hub = &self.hub;
-            if !wait || hub.moderation.idle() && hub.relations.idle() && hub.looks.idle() {
+            if !wait
+                || hub.moderation.idle()
+                    && hub.relations.idle()
+                    && hub.looks.idle()
+                    && hub.progress.idle()
+            {
                 return;
             }
         }
@@ -1518,8 +1547,9 @@ impl Connections {
             self.enforce_ban(target, then.now);
         }
         let Some(account) = then.account else {
-            let how = if kept { "done" } else { "failed" };
-            eprintln!("qa moderation purge {how}");
+            if !kept {
+                eprintln!("qa upkeep of a record failed");
+            }
             return;
         };
         if !kept {

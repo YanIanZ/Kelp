@@ -67,8 +67,8 @@ fn white() -> TextColor {
 impl DialogTheme {
     /// Colors of Kelp UI, see docs/ui/DESIGN_SYSTEM.md.
     pub const KELP: Self = Self {
-        background: Rgba([0x13, 0x29, 0x40, 0xf0]),
-        border: Rgba([0x3a, 0x65, 0x83, 0xff]),
+        background: Rgba([0x12, 0x3a, 0x2a, 0xf0]),
+        border: Rgba([0x4f, 0xa8, 0x6c, 0xff]),
         text: TextColor::White,
     };
 }
@@ -123,6 +123,14 @@ pub enum Component {
         item: ItemId,
         count: u32,
         caption: RichText,
+    },
+    /// A player with a bar for the way to the next level. As the first part of a dialog it
+    /// takes the place of the title.
+    Standing {
+        name: RichText,
+        level: u32,
+        experience: u64,
+        needed: u64,
     },
     /// Line with the picture of an item, for a value that is not a count of it.
     Entry {

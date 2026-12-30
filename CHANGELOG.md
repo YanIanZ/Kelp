@@ -280,6 +280,12 @@ backpack and credits. My worlds and trades work. The others say that their part 
 The menu of another player follows the order of Wureta. All dialogs share the colors of Kelp UI
 unless a player has chosen their own.
 
+Players gain experience for blocks they break and fruit they pluck, and levels with the amounts
+of Wureta. The world hears of a new level. The player menu starts with the client's own bar for
+it and has the lines of Wureta, with the time played. All dialogs are green now. Experience is
+stored every 30 seconds and at the end, in the record `kelp-progress`, so a crash can cost the
+last half minute of it, and nothing of value.
+
 Trades use the client's own window: four places for any items, an amount for stacks, an accept
 button for both that every change resets, and a last question for both. `/trade NAME` or the
 wrench opens it, and a player can offer something before the other comes. The world reads what

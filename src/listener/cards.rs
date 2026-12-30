@@ -20,9 +20,7 @@ pub(super) const DOOR: u32 = 6;
 pub(super) const FIST: u32 = 18;
 pub(super) const WRENCH: u32 = 32;
 /// Pictures beside facts in the player menu.
-const HOME: u32 = 12;
 const LOCK: u32 = 242;
-const GEMS: u32 = 112;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum View {
@@ -78,6 +76,7 @@ pub(super) struct Own {
     pub kinds: usize,
     pub home: Option<String>,
     pub at: (i32, i32),
+    pub standing: crate::gameplay::Standing,
 }
 
 /// The buttons of the player menu, in the order of Wureta. Some features do not exist yet.
@@ -85,12 +84,12 @@ pub(super) struct Own {
 const TILES: [(&str, &str, &str); 16] = [
     (
         "status",
-        "Online status",
+        "Set Online Status",
         "interface/large/gui_wrench_online_status_1green.rttex",
     ),
     (
         "billboard",
-        "Billboard",
+        "Edit Billboard",
         "interface/large/gui_wrench_edit_billboard.rttex",
     ),
     (
@@ -100,7 +99,7 @@ const TILES: [(&str, &str, &str); 16] = [
     ),
     (
         "diary",
-        "Seed diary",
+        "Seed Diary",
         "interface/large/gui_wrench_seed_diary.rttex",
     ),
     (
@@ -110,17 +109,17 @@ const TILES: [(&str, &str, &str); 16] = [
     ),
     (
         "goals",
-        "Goals and quests",
+        "Goals & Quests",
         "interface/large/gui_wrench_goals_quests.rttex",
     ),
     (
         "bonus",
-        "Daily bonus",
+        "Grow Pass",
         "interface/large/gui_wrench_daily_bonus_active.rttex",
     ),
     (
         "worlds",
-        "My worlds",
+        "My Worlds",
         "interface/large/gui_wrench_my_worlds.rttex",
     ),
     (
@@ -135,28 +134,28 @@ const TILES: [(&str, &str, &str); 16] = [
     ),
     (
         "missions",
-        "Marvelous missions",
+        "Marvelous Missions",
         "interface/large/gui_wrench_marvelous_missions.rttex",
     ),
-    ("titles", "Titles", "interface/large/gui_wrench_title.rttex"),
+    ("titles", "Title", "interface/large/gui_wrench_title.rttex"),
     (
         "market",
-        "Trades and market",
+        "Trade-Scan",
         "interface/large/gui_wrench_trades.rttex",
     ),
     (
         "pets",
-        "Battle pets",
+        "Battle Pets",
         "interface/large/gui_wrench_battle_pets.rttex",
     ),
     (
         "style",
-        "Wrench style",
+        "Wrench Customization",
         "interface/large/gui_wrench_customization.rttex",
     ),
     (
         "bank",
-        "Lock storage",
+        "World Lock Bank",
         "interface/large/gui_wrench_auction.rttex",
     ),
 ];
@@ -194,49 +193,69 @@ pub(super) fn profile(p: &Person) -> ComfortResult<Dialog> {
 /// The player menu, with the parts and the order of Wureta.
 fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
     let (x, y) = own.at;
-    let people = match p.people {
-        1 => "only you".into(),
-        n => format!("{n} players"),
-    };
     let tiles = |d: DialogBuilder| {
         TILES.iter().fold(d, |d, (action, label, image)| {
             d.push_button(act(action, label, Tone::Unset).picture(image))
         })
     };
-    let value = |name: &str, value: String| row(name, value, TextColor::White);
+    let white = |text: String| (text, TextColor::White);
+    let line = |parts: Vec<(String, TextColor)>| {
+        parts
+            .into_iter()
+            .fold(RichText::default(), |line, (text, color)| {
+                line.colored(text, color)
+            })
+    };
+    let gray = |text: &str| (text.to_owned(), TextColor::Gray);
+    let people = if p.people == 1 { "person" } else { "people" };
+    let hours = own.standing.seconds as f64 / 3600.;
+    let title = RichText::default().colored(&p.name, TextColor::White);
     card("card.profile", &p.name, FIST)?
-        .text(row("This is you. Here you are", p.role, TextColor::Green))
-        .spacer()
+        .standing(
+            title,
+            own.standing.level,
+            own.standing.experience,
+            own.standing.needed(),
+        )
         .row(tiles)
-        .entry(
-            item(DOOR)?,
-            value("World", format!("{} ({x}, {y}), {people}", p.world)),
-        )
-        .entry(
-            item(HOME)?,
-            value(
-                "Home",
-                own.home.clone().unwrap_or("none, type /sethome".into()),
-            ),
-        )
-        .entry(item(LOCK)?, value("Worlds owned", p.worlds.to_string()))
-        .entry(
-            item(2)?,
-            value(
-                "Backpack",
-                format!("{} of {} slots used", own.kinds, ledger::SLOTS),
-            ),
-        )
-        .entry(
-            item(GEMS)?,
-            row("Test credits", own.credits, TextColor::Yellow),
-        )
-        .when(p.friend.is_some(), |d| {
-            d.text(value("Friends", own.friends.to_string()))
+        .text(line(vec![
+            gray("You have "),
+            white(ledger::SLOTS.to_string()),
+            gray(" backpack slots, "),
+            white(own.kinds.to_string()),
+            gray(" in use."),
+        ]))
+        .text(line(vec![
+            gray("Current world: "),
+            white(p.world.clone()),
+            gray(" ("),
+            white(x.to_string()),
+            gray(", "),
+            white(y.to_string()),
+            gray(") ("),
+            white(p.people.to_string()),
+            gray(&format!(" {people}). You are {} here.", p.role)),
+        ]))
+        .when(own.home.is_some(), |d| {
+            let home = own.home.clone().unwrap_or_default();
+            d.text(line(vec![gray("Home World: "), white(home)]))
         })
+        .text(line(vec![
+            gray("You have "),
+            (format!("{} test credits", own.credits), TextColor::Yellow),
+            gray(" and own "),
+            white(p.worlds.to_string()),
+            gray(" worlds."),
+        ]))
+        .text(line(vec![
+            gray("Total time played is "),
+            white(format!("{hours:.2}")),
+            gray(" hours."),
+        ]))
         .spacer()
         .when(p.friend.is_some(), |d| {
-            d.push_button(act("friends", "Friends", Tone::Plain))
+            let label = format!("Friends ({})", own.friends);
+            d.push_button(act("friends", &label, Tone::Plain))
         })
         .push_button(act("menu", "Kelp menu", Tone::Plain))
         .close_button("Continue")
@@ -364,6 +383,11 @@ impl Connections {
             credits: self.shops[slot].credits,
             friends: self.hub.friends(account),
             kinds: bag.slots().iter().flatten().count(),
+            standing: {
+                let mut standing = self.hub.standings.of(account);
+                standing.seconds += self.since[slot].map_or(0, |s| s.elapsed().as_secs());
+                standing
+            },
             home: self.points[slot].as_ref().map(|p| p.world.as_str().into()),
             at: (
                 (body.x + body.width / 2.) as i32,
@@ -614,6 +638,7 @@ mod tests {
                 kinds: 4,
                 home: None,
                 at: (3, 4),
+                standing: Default::default(),
             }),
             friend,
             trades: true,
@@ -624,7 +649,12 @@ mod tests {
     #[test]
     fn profiles_of_others_hide_bag_and_balance() {
         let own = drawn(profile(&person(true, Some(false))));
-        for shown in ["4 of 36", "`985``", "This is you.", "Friends", "(3, 4)"] {
+        for shown in [
+            "add_player_info|`wBravo``|1|0|150|",
+            "85 test credits",
+            "Friends",
+            "0.00",
+        ] {
             assert!(own.contains(shown), "{shown}: {own}");
         }
         assert!(!own.contains("|trade|") && !own.contains("|friend|"));
@@ -636,7 +666,14 @@ mod tests {
             assert_eq!(tile(action), Some(label));
             assert!(drawn(menus::later(label).unwrap().finish().map(|p| p.0)).contains("|back|"));
         }
-        for hidden in ["Backpack", "Home", "credits", "`985", "Friends", "(3, 4)"] {
+        for hidden in [
+            "backpack",
+            "Home",
+            "credits",
+            "Friends",
+            "Current world",
+            "add_player_info",
+        ] {
             assert!(!other.contains(hidden), "{hidden}: {other}");
         }
         assert!(other.contains("add_button|friend|") && other.contains("|trade|"));

@@ -54,6 +54,12 @@ impl Farm {
         gains
     }
 
+    /// Experience for a block that was broken or a fruit that was plucked.
+    pub fn experience(&self, block: u32) -> u64 {
+        let kind = self.seeds.get(&(block + 1));
+        kind.map_or(0, |k| u64::from(k.rarity) / 5).max(1)
+    }
+
     /// What a tree leaves that was broken before it was ripe.
     pub fn uprooted(&mut self, seed: u32) -> Vec<(u32, u32)> {
         match self.roll(50) {
@@ -175,6 +181,7 @@ mod tests {
             let wanted = N * percent / 100;
             assert!(got.abs_diff(wanted) < N / 50, "{got} instead of {wanted}");
         }
+        assert_eq!((f.experience(2), f.experience(186)), (1, 40));
         // Without an item file nothing is a seed.
         assert_eq!(Farm::new(BTreeMap::new()).broken(2), [(2, 1)]);
     }

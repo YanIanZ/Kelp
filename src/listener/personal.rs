@@ -20,6 +20,40 @@ pub(super) struct Saving {
 }
 
 impl Connections {
+    /// Experience for a player. Everyone in the world hears of a new level.
+    pub(super) fn learn(&mut self, state: &EngineState, account: AccountId, experience: u64) {
+        let level = self.hub.standings.gain(account, experience);
+        self.keep_standings();
+        let there = self
+            .slot_of(account)
+            .and_then(|i| Some((i, self.here(state, i)?)));
+        let (Some(level), Some((slot, (player, world)))) = (level, there) else {
+            return;
+        };
+        let text = format!("{} is now level {level}!", self.name_of(slot));
+        let bubble = crate::logon::bubble(player.get() as i32, &text);
+        self.show(state, &world, &crate::logon::console(&text));
+        self.show(state, &world, &bubble);
+        if let Some(p) = state.players.get(&player) {
+            let (x, y) = (p.body.x + p.body.width / 2., p.body.y + p.body.height / 2.);
+            self.show(state, &world, &crate::logon::particle(46, x, y));
+        }
+    }
+    /// Counts the time of a visit that ends now.
+    pub(super) fn clock_out(&mut self, slot: usize) {
+        let since = self.since[slot].take();
+        if let Some((since, account)) = since.zip(self.writers[slot]) {
+            self.hub
+                .standings
+                .played(account, since.elapsed().as_secs());
+            self.keep_standings();
+        }
+    }
+    fn keep_standings(&mut self) {
+        let due = Instant::now() + Duration::from_secs(30);
+        self.hub.progress_due.get_or_insert(due);
+    }
+
     pub(super) fn saves_point(&self, account: AccountId) -> bool {
         self.saving
             .iter()

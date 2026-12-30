@@ -9,6 +9,7 @@ mod interaction;
 mod leaderboard;
 mod loot;
 mod market;
+mod progress;
 mod quest;
 mod rounds;
 mod season;
@@ -25,6 +26,7 @@ pub use interaction::{Attempt, Interaction, InteractionBuilder, Interactions, Tr
 pub use leaderboard::Leaderboard;
 pub use loot::{LootEntry, LootTable, LootTableBuilder};
 pub use market::{Auction, AuctionStep, AuctionTerms, Fee, Offer};
+pub use progress::{Progress, Standing};
 pub use quest::{Goal, Objective, Quest, QuestBuilder, QuestLog, QuestStatus, Repeat};
 pub use rounds::{Round, RoundPhase, RoundRules};
 pub use season::GameEvent;

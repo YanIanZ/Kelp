@@ -26,13 +26,18 @@ impl Renderer for NativeRenderer {
             color => color,
         };
         let mut out = format!(
-            "set_default_color|`{}\nset_bg_color|{}|\nset_border_color|{}|\nadd_label_with_icon|big|{}|left|{}|\nadd_spacer|small|\n",
+            "set_default_color|`{}\nset_bg_color|{}|\nset_border_color|{}|\n",
             text.native_code(),
             rgba(d.theme.background),
             rgba(d.theme.border),
-            d.title().native(),
-            d.icon.map_or(0, |i| i.get()),
         );
+        if !matches!(d.body().first(), Some(Component::Standing { .. })) {
+            let (title, icon) = (d.title().native(), d.icon.map_or(0, |i| i.get()));
+            let _ = write!(
+                out,
+                "add_label_with_icon|big|{title}|left|{icon}|\nadd_spacer|small|\n"
+            );
+        }
         let mut close = "Close".to_owned();
         for c in d.body() {
             component(c, &mut out, &mut close)?;
@@ -126,6 +131,18 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
                 "add_label_with_icon|small|{}|left|{}|",
                 line.native(),
                 item.get()
+            );
+        }
+        Component::Standing {
+            name,
+            level,
+            experience,
+            needed,
+        } => {
+            let _ = writeln!(
+                out,
+                "add_player_info|{}|{level}|{experience}|{needed}|\nadd_spacer|small|",
+                name.native()
             );
         }
         Component::Entry { item, text } => {

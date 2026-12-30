@@ -13,7 +13,8 @@ content and buttons of Wureta in the one style of `DialogTheme::KELP`.
 
 **Next, in this order:**
 
-1. Items on the ground and picking them up. Then gems from blocks, and levels with experience.
+1. Items on the ground and picking them up. Then gems from blocks. Levels and experience are done
+   (`gameplay::Progress`), without bonuses, events and the gift at level 50.
    - A broken block is usually lost and leaves a seed, gems or rarely itself. This replaces
      "the block always returns" in `farm.rs` and [the changes](../migration/BEHAVIORAL_CHANGES.md).
    - Harvests and rewards fall on the ground instead of going into the bag.
@@ -29,8 +30,8 @@ content and buttons of Wureta in the one style of `DialogTheme::KELP`.
 `server/blocks/tile_yield.rs`, `tile_yield_drop.rs`, `tile_yield_items.rs`.
 
 **What the owner still has to see in the stock client:** bag, colors of the avatar, `/menu`,
-the player menu, clothes, the trade window, cracks and trees. Only the saved login is confirmed,
-by the log of Nemo. Ask for screenshots. Programs passed all of it.
+clothes, the trade window, cracks and trees. The saved login and the
+picture buttons of the player menu are confirmed. Ask for screenshots. Programs passed all of it.
 
 **Learned the hard way:**
 
@@ -53,7 +54,7 @@ Counts and what is done: [progress of the migration](../migration/CURRENT_PROGRE
 
 | Area | State | Evidence |
 |---|---|---|
-| Kelp, automated | VERIFIED on macOS | 284 tests, Clippy with and without PostgreSQL, `listener_qa.py`, `world_qa.py`, `postgres_qa.sh` |
+| Kelp, automated | VERIFIED on macOS | 285 tests, Clippy with and without PostgreSQL, `listener_qa.py`, `world_qa.py`, `postgres_qa.sh` |
 | Kelp on Linux | VERIFIED | CI for 4a5c5f2, x86-64 and ARM64 |
 | New terrain | IMPLEMENTED | The layout of Wureta, as the owner asked after three other versions |
 | Stock client 5.63, macOS | PARTIAL | The owner logged in with two clients. Empty bag, gray avatars and movement out of step were found and changed, not seen again yet. Results for each row of the checklist are not recorded |

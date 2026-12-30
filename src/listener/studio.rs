@@ -281,8 +281,8 @@ mod tests {
             let edit = wire(&edit(&style.0, None).unwrap(), "kd_1").unwrap();
             let mut edit = edit.to_vec();
             for (now, then) in [
-                ("19,41,64,240", "16,53,74,235"),
-                ("58,101,131,255", "84,231,203,255"),
+                ("18,58,42,240", "16,53,74,235"),
+                ("79,168,108,255", "84,231,203,255"),
                 ("`wDialog studio", "`2Dialog studio"),
             ] {
                 let at = edit.windows(now.len()).position(|w| w == now.as_bytes());

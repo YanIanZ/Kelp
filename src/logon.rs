@@ -217,6 +217,24 @@ pub(crate) fn trade_status(player: i32, name: &str, body: &str) -> Vec<u8> {
 pub(crate) fn end_trade() -> Vec<u8> {
     variant(&[Argument::Text("OnForceTradeEnd")])
 }
+/// An effect of the client at a place in tiles.
+pub(crate) fn particle(effect: i32, x: f32, y: f32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnParticleEffect"),
+        Argument::Signed(effect),
+        Argument::Point(x * 32., y * 32.),
+    ])
+}
+/// Words above a player.
+pub(crate) fn bubble(player: i32, text: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnTalkBubble"),
+        Argument::Signed(player),
+        Argument::Text(text),
+        Argument::Signed(0),
+        Argument::Signed(0),
+    ])
+}
 /// A line in the middle of the screen for a moment.
 pub(crate) fn overlay(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnTextOverlay"), Argument::Text(text)])

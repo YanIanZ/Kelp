@@ -47,6 +47,8 @@ pub(super) enum Change {
         world: WorldId,
         place: (u32, u32),
         frame: [u8; TILE_SIZE],
+        /// For whoever broke something, once it is stored.
+        experience: u64,
     },
     Purchase {
         credits: i32,
@@ -212,6 +214,7 @@ impl Connections {
                     self.sprouts.clear();
                     if result.is_ok() && self.native_spawned[i] {
                         self.writers[i] = Some(account);
+                        self.since[i] = Some(Instant::now());
                     }
                     return result;
                 }
@@ -300,6 +303,7 @@ impl Connections {
         let pending: BTreeSet<_> = waiting.iter().map(|e| e.account).collect();
         self.unconfirmed = waiting;
         let (mut shown, mut answers) = (Vec::new(), Vec::new());
+        let mut gained = Vec::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
             ticket,
@@ -313,8 +317,10 @@ impl Connections {
                     world,
                     place,
                     mut frame,
+                    experience,
                 } => {
                     if kept {
+                        gained.push((account, experience));
                         stored.insert(account);
                     } else {
                         let cell = ledger.tile(&world, place).await;
@@ -349,6 +355,9 @@ impl Connections {
         }
         for (world, frame) in &shown {
             self.show(state, world, frame);
+        }
+        for (account, experience) in gained.into_iter().filter(|(_, n)| *n > 0) {
+            self.learn(state, account, experience);
         }
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
@@ -530,6 +539,12 @@ async fn use_tool(
     {
         return Ok(notice("Protected tile.").into());
     }
+    let experience = match (breaks, tree) {
+        (false, _) => 0,
+        (true, None) => hand.farm.experience(target),
+        (true, Some(_)) if ripens == Some(0) => hand.farm.experience(front - 1),
+        (true, Some(_)) => 0,
+    };
     let mut extra = ledger::Extra::default();
     let replacement = if breaks {
         ledger.may_break(account, &actor.world_id, place).await?;
@@ -626,6 +641,7 @@ async fn use_tool(
             world: actor.world_id.clone(),
             place: (x, y),
             frame: update,
+            experience,
         },
     });
     state

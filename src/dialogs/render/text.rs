@@ -34,6 +34,15 @@ fn component(c: &Component, depth: usize, out: &mut Vec<String>) {
             count,
             caption,
         } => line(format!("<{item}> x{count} {}", caption.plain())),
+        Component::Standing {
+            name,
+            level,
+            experience,
+            needed,
+        } => line(format!(
+            "{} (level {level}, {experience}/{needed})",
+            name.plain()
+        )),
         Component::Entry { item, text } => line(format!("<{item}> {}", text.plain())),
         Component::Progress { label, value, max } => {
             let filled = (u128::from(*value) * 20 / u128::from(*max)) as usize;
