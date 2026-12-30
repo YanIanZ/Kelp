@@ -17,10 +17,7 @@ impl GenerationStage for Terrain {
             TerrainStyle::Empty => {}
             TerrainStyle::Floating => floating(ctx, rock),
             _ => {
-                ctx.surface = match &ctx.config.features.landscape {
-                    Some(l) if t.style == TerrainStyle::Surface => landscape::heights(ctx, l),
-                    _ => heights(ctx),
-                };
+                ctx.surface = heights(ctx);
                 for x in 0..ctx.width() {
                     for y in ctx.surface[x as usize]..ctx.height() {
                         ctx.put(TilePos::new(x, y), rock);

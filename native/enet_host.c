@@ -38,13 +38,14 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     size_t offset = 4;
     unsigned count = 0;
     while (offset < size) {
-        if (size - offset < 4 || ++count > 4) return -1;
+        if (size - offset < 4 || ++count > 6) return -1;
         const unsigned char *head = b + offset;
         uint32_t length = (uint32_t)head[0] | (uint32_t)head[1] << 8 |
                           (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;
         offset += 4;
         if (length < 60 || length > size - offset || b[offset] != 4 ||
-            (b[offset + 4] != 1 && b[offset + 4] != 4 && b[offset + 4] != 5 && b[offset + 4] != 9)) return -1;
+            (b[offset + 4] != 1 && b[offset + 4] != 4 && b[offset + 4] != 5 && b[offset + 4] != 9 &&
+             b[offset + 4] != 20)) return -1;
         ENetPacket *packet = enet_packet_create(b + offset, length, ENET_PACKET_FLAG_RELIABLE);
         if (!packet) return -1;
         if (enet_peer_send(peer, 0, packet) != 0) {
@@ -121,24 +122,26 @@ static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *sou
             continue;
         }
         if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
-            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5 && body[4] != 9)) return -1;
+            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5 && body[4] != 9 && body[4] != 20)) return -1;
         for (unsigned i = 0; i < PEER_LIMIT; i++) {
             if (!(header[i/8] & (1u << (i%8)))) continue;
             ENetPeer *target = &host->peers[i];
             if (target->state != ENET_PEER_STATE_CONNECTED) continue;
             const uint64_t recipient = UINT64_C(1) << i;
             if (!body[4] && (!source || source->incomingPeerID >= PEER_LIMIT)) return -1;
-            const int reliable = body[4] || !(motion_started[source->incomingPeerID] & recipient);
-            if (!reliable && send_queue_full(target)) continue;
-            // Allow room for a fragmented map and one complete 64-slot roster.
+            // Slow clients miss movement, except for the first one after somebody appears.
+            const int needed = body[4] || !(motion_started[source->incomingPeerID] & recipient);
+            if (!needed && send_queue_full(target)) continue;
+            // Allow room for a fragmented map and a full roster, three packets for each avatar.
             if (enet_list_size(&target->sentReliableCommands) +
                 enet_list_size(&target->outgoingSendReliableCommands) +
-                enet_list_size(&target->outgoingCommands) >= 256) {
+                enet_list_size(&target->outgoingCommands) >= 512) {
                 enet_peer_disconnect(target, 0);
                 continue;
             }
-            ENetPacket *packet = enet_packet_create(body, length,
-                reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
+            // Clients send a movement only when something changes. If the last one were lost,
+            // the others would see somebody walk on the spot for ever.
+            ENetPacket *packet = enet_packet_create(body, length, ENET_PACKET_FLAG_RELIABLE);
             if (!packet) return -1;
             if (enet_peer_send(target, 0, packet)) {
                 enet_packet_destroy(packet);

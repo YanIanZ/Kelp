@@ -277,18 +277,52 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
+    let [clothes, state] = look(player);
+    // The bag comes before the map. After it, the stock client showed empty slots.
     Ok(ordered_packets(&[
-        &map,
         &inventory_frame(inventory)?,
+        &map,
         &spawn,
+        &clothes,
+        &state,
         &notice,
     ]))
+}
+
+/// Skin and abilities of an avatar. Without them clients draw it gray.
+pub(crate) fn look(player: u32) -> [Vec<u8>; 2] {
+    const NONE: [f32; 3] = [0.; 3];
+    const SKIN: u32 = 0x8295_c3ff;
+    let mut clothes = variant(&[
+        Argument::Text("OnSetClothing"),
+        Argument::Vector(NONE),
+        Argument::Vector(NONE),
+        Argument::Vector(NONE),
+        Argument::Unsigned(SKIN),
+        Argument::Vector(NONE),
+    ]);
+    clothes[8..12].copy_from_slice(&player.to_le_bytes());
+    let mut state = vec![0; 61];
+    // Reach for building and for punching, without a bonus.
+    (state[0], state[4], state[6], state[7]) = (4, 20, 128, 128);
+    state[8..12].copy_from_slice(&player.to_le_bytes());
+    // Speed in water, acceleration, force of a punch, speed, gravity.
+    for (at, value) in [
+        (20, 125f32),
+        (28, 1200.),
+        (32, 200.),
+        (36, 250.),
+        (40, 1000.),
+    ] {
+        state[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    [clothes, state]
 }
 
 pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {
     let mut packet = variant(&[
         Argument::Text("OnSetPos"),
-        Argument::Point(x * 32., y * 32. + crate::listener::terrain::Y_OFFSET),
+        Argument::Point(x * 32., y * 32.),
     ]);
     packet[8..12].copy_from_slice(&player.to_le_bytes());
     packet
@@ -307,7 +341,7 @@ pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: boo
         Argument::Text("OnSpawn"),
         Argument::Text(&format!(
             "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
-            (x * 32.0) as i32, (y * 32.0 + crate::listener::terrain::Y_OFFSET).round() as i32, if local { "\ntype|local" } else { "" },
+            (x * 32.0) as i32, (y * 32.0).round() as i32, if local { "\ntype|local" } else { "" },
         )),
     ])
 }

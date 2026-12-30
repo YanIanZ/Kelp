@@ -79,7 +79,7 @@ mod tests {
         let state = engine.state_mut();
         let world = WorldId::parse("COVE42")?;
         let (x, y) = generated::landing(state, &world, false)?.unwrap();
-        let id = state.spawn_player(SessionId::new(1).unwrap(), world.clone(), x, y)?;
+        let id = terrain::enter(state, 1, &world, (x, y))?;
         equip(state, id)?;
         equip(state, id)?;
         for raw in [18, 32] {

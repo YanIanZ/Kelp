@@ -464,7 +464,7 @@ mod tests {
         let world = WorldId::parse("TEST42")?;
         ledger.enter(state, &world, None).await?;
         let (x, y) = terrain::safe_position(state, &world, None)?.unwrap();
-        let id = state.spawn_player(SessionId::new(1).unwrap(), world.clone(), x, y)?;
+        let id = terrain::enter(state, 1, &world, (x, y))?;
         player::equip(state, id)?;
         let point = Checkpoint::capture(state, id).unwrap();
         let (x, y) = (point.x, point.floor);

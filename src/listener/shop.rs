@@ -357,7 +357,7 @@ mod tests {
         let world = WorldId::parse("STOREQA")?;
         ledger.enter(state, &world, None).await?;
         let (x, y) = terrain::safe_position(state, &world, None)?.unwrap();
-        let id = state.spawn_player(SessionId::new(1).unwrap(), world, x, y)?;
+        let id = terrain::enter(state, 1, &world, (x, y))?;
         player::equip(state, id)?;
         let account = AccountId::new(1).unwrap();
         ledger.bag(account).await?;

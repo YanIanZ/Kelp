@@ -219,9 +219,8 @@ Reorganized the documentation, with an [index](docs/README.md), a security polic
 templates for issues and pull requests. Added NOTICE and the Apache text that A2NC is based
 on. The license itself is unchanged.
 
-New worlds have gentle hills with steps of one tile, soil with single rocks that never touch,
-a few whole caves and pools of lava above the bedrock. Lava no longer appears on the surface.
-Stored worlds keep their shape, also `KELP`, `REEF` and others made before.
+New worlds have the layout of Wureta: level ground at half height, single rocks in the soil,
+lava in the four rows above six rows of bedrock. Stored worlds keep their shape.
 
 Added optional telemetry for Retro with `KELP_RETRO_DIR`: sessions, menus, worlds, movement,
 bags, balances and step times, without identities. `tools/retro_qa.py` checks that all
@@ -236,3 +235,11 @@ for each pack what you get and what it is for. Packs and prices are unchanged.
 
 Added dialogs for the profile of a player and for trades, with the wrench or `/profile`. Both
 players see every change at once and confirm twice. If one of them leaves, the other is told.
+
+Fixed what the first play with two stock clients showed. The bag is sent before the map, as in
+Wureta. Avatars get skin and abilities. Others see direction, steps, jumps and stops of a
+player, because the state and the speeds are passed on. Movement is no longer sent back to
+the player who made it. A refused movement is answered with the true place instead of being
+ignored, which had left both sides apart for good. Players are as large as they are drawn, 20
+by 30 pixels, and fit into ways one tile high. The limit is a distance that grows with time,
+20 tiles a second and 8 at most, instead of one tile for each step. Rebuild the helper.

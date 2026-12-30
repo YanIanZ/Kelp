@@ -359,6 +359,7 @@ struct Connections {
     pace: Pace,
     gauges: gauge::Gauges,
     strides: [Stride; LIMIT],
+    leashes: [Leash; LIMIT],
     points: [Option<Checkpoint>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
@@ -433,6 +434,7 @@ impl Connections {
         self.save_after[i] = 0;
         self.points[i] = None;
         self.strides[i] = Stride::default();
+        self.leashes[i] = Leash::default();
         self.accounts[i] = None;
         self.door.leave(i);
         self.styles[i] = dialogs::Style::default();
@@ -629,7 +631,9 @@ impl Connections {
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let player = self.gate.spawn(state, peer, world_id.clone(), x, y)?;
+                        let top = y + terrain::HEIGHT - terrain::ENTRY;
+                        let player = self.gate.spawn(state, peer, world_id.clone(), x, top)?;
+                        terrain::shrink(state, player)?;
                         player::equip(state, player)?;
                         for &(item, qty) in &self.entering {
                             if matches!(item, 2 | 10) {
@@ -742,37 +746,22 @@ impl Connections {
                     _ => return Ok(Arc::from([])),
                 }
             }
+            if self.native_spawned[i] {
+                return self.walk(state, i, peer, wire, tick);
+            }
             // Keep one authoritative movement per simulation step.
             if self.last[i] == Some(tick) {
                 return Ok(Arc::from([]));
             }
-            let mut adjusted = [0; 61];
-            let wire = if self.native_spawned[i] && matches!(wire.len(), 60 | 61) {
-                adjusted[..wire.len()].copy_from_slice(wire);
-                let y = f32::from_le_bytes(wire[32..36].try_into().unwrap()) - terrain::Y_OFFSET;
-                adjusted[32..36].copy_from_slice(&y.to_le_bytes());
-                &adjusted[..wire.len()]
-            } else {
-                wire
-            };
             let before = self
                 .gate
                 .player_id(peer)
                 .and_then(|id| Some(state.players.get(&id)?.body));
-            let id = match self.gate.movement(state, peer, 0, wire) {
-                Ok(id) => id,
-                Err(error) if self.native_spawned[i] && error.kind() == ErrorKind::Validation => {
-                    return Ok(Arc::from([]));
-                }
-                Err(error) => return Err(error),
-            };
+            let id = self.gate.movement(state, peer, 0, wire)?;
             self.last[i] = Some(tick);
             if let (Some(a), Some(b)) = (before, state.players.get(&id).map(|p| p.body)) {
                 let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
                 self.strides[i].note(&mut self.pace, tick, hz, (b.x - a.x, b.y - a.y));
-            }
-            if self.native_spawned[i] && terrain::on_lava(state, id) {
-                return self.respawn(state, i, id, tick);
             }
             id
         } else {
@@ -814,14 +803,82 @@ impl Connections {
             u32::try_from(player.get()).map_err(|_| ComfortError::limit_exceeded("player id"))?;
         movement[8..12].copy_from_slice(&id.to_le_bytes());
         movement[28..32].copy_from_slice(&(body.x * 32.).to_le_bytes());
-        let offset = if self.native_spawned[i] {
-            terrain::Y_OFFSET
-        } else {
-            0.
-        };
-        movement[32..36].copy_from_slice(&(body.y * 32. + offset).to_le_bytes());
+        movement[32..36].copy_from_slice(&(body.y * 32.).to_le_bytes());
         Ok(movement.into())
     }
+
+    /// Takes over where a stock client shows its player. The answer is for the others in
+    /// the world. The player hears of it only if the server disagrees.
+    fn walk(
+        &mut self,
+        state: &mut EngineState,
+        i: usize,
+        peer: Peer,
+        wire: &[u8],
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        self.gate.authorize(peer, Permission::GameplayConnect)?;
+        let Ok((x, y)) = crate::motion::coordinates(wire) else {
+            return Ok(Arc::from([]));
+        };
+        let missing = || ComfortError::not_found("player");
+        let id = self.gate.player_id(peer).ok_or_else(missing)?;
+        let from = state.players.get(&id).ok_or_else(missing)?.body;
+        let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+        let (dx, dy) = (x - from.x, y - from.y);
+        let near = self.leashes[i].allows(tick, hz, dx.hypot(dy));
+        if !near || terrain::walk(state, id, x, y).is_err() {
+            // Ignoring it would leave both sides apart for good.
+            if tick < self.leashes[i].told {
+                return Ok(Arc::from([]));
+            }
+            self.leashes[i].told = tick + hz.div_ceil(4);
+            let packet = crate::logon::reposition(id.get() as u32, from.x, from.y);
+            return Ok(packet.into());
+        }
+        self.strides[i].note(&mut self.pace, tick, hz, (dx, dy));
+        if terrain::on_lava(state, id) {
+            return self.respawn(state, i, id, tick);
+        }
+        // Direction, steps, jumps and punches are drawn from the state and the speeds.
+        let mut shown = [0u8; 61];
+        shown[..4].copy_from_slice(&wire[..4]);
+        shown[8..12].copy_from_slice(&(id.get() as u32).to_le_bytes());
+        for part in [16..20, 28..44, 48..56] {
+            shown[part.clone()].copy_from_slice(&wire[part]);
+        }
+        Ok(shown.to_vec().into())
+    }
+}
+
+/// Distance a player may still cover, in tiles. It grows with time up to a limit, so that
+/// a short delay of the network is no reason to put anybody back.
+#[derive(Clone, Copy, Default)]
+struct Leash {
+    left: f32,
+    since: u64,
+    /// Earliest step for telling the player again where they are.
+    told: u64,
+}
+impl Leash {
+    /// Tiles for each second. Running needs 8, falling more.
+    const SPEED: f32 = 20.;
+    const LONGEST: f32 = 8.;
+    fn allows(&mut self, tick: u64, hz: u64, far: f32) -> bool {
+        let steps = tick.saturating_sub(self.since) as f32;
+        self.left = (self.left + steps * Self::SPEED / hz as f32).min(Self::LONGEST);
+        self.since = tick;
+        let allowed = far <= self.left;
+        if allowed {
+            self.left -= far;
+        }
+        allowed
+    }
+}
+
+/// Movement is news for the others only. An echo would pull its own player back.
+fn is_movement(packet: &[u8]) -> bool {
+    packet.len() == 61 && packet.starts_with(&[4, 0, 0, 0, 0])
 }
 
 async fn pump(
@@ -1026,6 +1083,10 @@ async fn pump(
         } else {
             observers::Frames::default()
         };
+        let response = match connections.native_spawned[i] && is_movement(&response) {
+            true => Arc::from([]),
+            false => response,
+        };
         // A world that is stored by now, for a client that asked earlier.
         if frames.count <= MAX_BEFORE_ARRIVAL && response.is_empty() {
             if let Some((slot, wire)) = connections.next_arrival().await {
@@ -1178,6 +1239,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         pace: Pace::default(),
         gauges: gauge::Gauges::default(),
         strides: [Stride::default(); LIMIT],
+        leashes: [Leash::default(); LIMIT],
         points: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
@@ -1333,6 +1395,7 @@ mod tests {
             pace: Pace::default(),
             gauges: gauge::Gauges::default(),
             strides: [Stride::default(); LIMIT],
+            leashes: [Leash::default(); LIMIT],
             points: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
@@ -1447,6 +1510,26 @@ mod tests {
             assert!(line.contains(&format!("\"cause\":{cause},")), "{line}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_leash_forgives_delays_but_no_teleports() {
+        let mut leash = Leash::default();
+        // Running for a minute, at 20 steps a second.
+        assert!((1..=1200).all(|tick| leash.allows(tick, 20, 0.4)));
+        // Two seconds without a packet, then the distance of half a second at once.
+        assert!(leash.allows(1240, 20, 8.));
+        assert!(!leash.allows(1240, 20, 0.1));
+        // A long silence allows no more than a short one.
+        assert!(!leash.allows(9000, 20, 8.1));
+        assert!(leash.allows(9000, 20, 7.9));
+        // Never faster than the limit for long.
+        let mut leash = Leash::default();
+        let far: f32 = (1..=2000)
+            .filter(|&tick| leash.allows(tick, 20, 1.3))
+            .map(|_| 1.3)
+            .sum();
+        assert!(far <= Leash::SPEED * 100. + Leash::LONGEST, "{far}");
     }
 
     #[tokio::test]
@@ -1585,7 +1668,8 @@ mod tests {
             slots.ledger.enter(state, &id, None).await?;
             let response = slots.event(state, 3, i, &join, 1)?;
             let frames = view.update(&slots, state, i, &response);
-            assert_eq!(frames.count, if i == 2 { 2 } else { 0 });
+            // Two avatars, each with skin and abilities.
+            assert_eq!(frames.count, if i == 2 { 6 } else { 0 });
             let mut bytes = frames.bytes.as_slice();
             while !bytes.is_empty() {
                 let recipients = u64::from_le_bytes(bytes[..8].try_into()?);

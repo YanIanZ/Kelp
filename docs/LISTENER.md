@@ -119,9 +119,10 @@ receive a remote spawn, accepted movement positions and reliable OnRemove
 when membership ends. The first position per sender and observer after either
 enters a world shares the reliable channel with spawn and removal. The helper
 resets both directions of its 64-slot delivery mask on ordered entry bundles.
-Slow peers skip subsequent movement at 64 queued commands and
-disconnect at the reliable update ceiling of 256. The replay motion model
-still limits updates to one tile per accepted sample. Each active world has an independent recipient mask.
+Movement is reliable, because clients send one only when something changes. Slow peers
+skip it at 64 queued commands and disconnect at 512. Every movement carries the state and
+speeds of its client. A player may cover 20 tiles a second and 8 at once, not through
+walls. Otherwise `OnSetPos` tells the client where the player is. Each active world has an independent recipient mask.
 
 From Nemo run tests/kelp_qa.py with --observers and a matching Kelp target.
 One client joins KELP and the other START. Both check distinct spawn IDs,
@@ -148,14 +149,14 @@ and require fresh authentication. No public logout route is added here.
 ## Native terrain and player entry
 
 The first successful world allocation uses the normalized name as its seed.
-Default geometry is 128 by 64 tiles. The center has a flat landing above
-soil, stone and cave pockets. Two bedrock rows close the bottom. The current
-adapter expects a compatible catalog with soil 2, bedrock 8, rock 10 and
-background 14. Only numeric references are generated.
+Default geometry is 128 by 64 tiles with the layout of Wureta: level ground at half height,
+rocks in 2 of 51 tiles below, lava in 16 of 76 tiles of the last four rows, then six rows of
+bedrock. The door stands in the middle, not at a random column. The catalog has to contain
+soil 2, lava 4, bedrock 8, rock 10 and background 14.
 
 Entry searches outward from the center for an unoccupied supported body.
-A full or obstructed surface returns OnFailedToEnterWorld. The native
-30-pixel avatar and Comfort's 1.8-tile body share a foot position.
+A full or obstructed surface returns OnFailedToEnterWorld. In the server a
+player has the size of the avatar, 20 by 30 pixels.
 Re-entry keeps current tiles but chooses a new safe landing. Edits are stored and
 survive a restart.
 

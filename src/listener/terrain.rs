@@ -20,10 +20,69 @@ pub(super) fn at_exit(state: &EngineState, player: PlayerId, x: u32, y: u32) -> 
     tile.fg_raw == EXIT && tile.flags.contains(TileFlags::INTERACTABLE) && dx * dx + dy * dy <= 2.25
 }
 
-// Comfort's default avatar collider is 0.8 by 1.8 tiles. The native rectangle
-// is 30 pixels high. Anchor both representations at the player's feet.
-const HEIGHT: f32 = 1.8;
-pub(crate) const Y_OFFSET: f32 = HEIGHT * 32.0 - 30.0;
+/// Size of an avatar as clients draw it, 20 by 30 pixels. With Comfort's default of 0.8 by
+/// 1.8 tiles players would get stuck where their screen shows a way.
+/// Height of a new player before [`shrink`].
+pub(super) const ENTRY: f32 = 1.8;
+pub(super) const WIDTH: f32 = 20.0 / 32.0;
+pub(super) const HEIGHT: f32 = 30.0 / 32.0;
+/// Clients stop a little inside of what they touch.
+const TOUCH: f32 = 0.13;
+
+/// Gives a player who has just entered the size of an avatar, at the same place.
+pub(super) fn shrink(state: &mut EngineState, id: PlayerId) -> ComfortResult<()> {
+    let missing = || ComfortError::not_found("player");
+    let body = &mut state.players.get_mut(&id).ok_or_else(missing)?.body;
+    let feet = body.y + body.height;
+    *body = Aabb2D::new(body.x, feet - HEIGHT, WIDTH, HEIGHT)?;
+    Ok(())
+}
+
+/// A player in a world, without a connection.
+#[cfg(test)]
+pub(super) fn enter(
+    state: &mut EngineState,
+    session: u64,
+    world: &WorldId,
+    (x, y): (f32, f32),
+) -> ComfortResult<PlayerId> {
+    let session = SessionId::new(session).expect("nonzero");
+    let id = state.spawn_player(session, world.clone(), x, y + HEIGHT - ENTRY)?;
+    shrink(state, id)?;
+    Ok(id)
+}
+
+/// Moves a player to where their client shows them. Refuses solid places and ways through
+/// walls. A step of less than a wall and an avatar cannot pass one.
+pub(super) fn walk(state: &mut EngineState, id: PlayerId, x: f32, y: f32) -> ComfortResult<()> {
+    let missing = || ComfortError::not_found("player");
+    let player = state.players.get(&id).ok_or_else(missing)?;
+    let world = state.worlds.get(&player.world_id).ok_or_else(missing)?;
+    let from = player.body;
+    let free = |x: f32, y: f32| {
+        let (width, height) = (WIDTH - 2. * TOUCH, HEIGHT - 2. * TOUCH);
+        // Players may jump above the world.
+        let body = Aabb2D::new(x + TOUCH, (y + TOUCH).max(0.), width, height);
+        body.is_ok_and(|b| !world.intersects_solid(b))
+    };
+    let (dx, dy) = (x - from.x, y - from.y);
+    let far = dx.hypot(dy);
+    let steps = if far < 1.5 {
+        1
+    } else {
+        (far / 0.4).ceil() as u32
+    };
+    let blocked = (1..=steps).any(|n| {
+        let part = n as f32 / steps as f32;
+        !free(from.x + dx * part, from.y + dy * part)
+    });
+    if blocked {
+        return Err(ComfortError::validation("the way is blocked"));
+    }
+    let body = Aabb2D::new(x, y, WIDTH, HEIGHT)?;
+    state.players.get_mut(&id).ok_or_else(missing)?.body = body;
+    Ok(())
+}
 
 pub(super) fn safe_position(
     state: &EngineState,
@@ -65,8 +124,10 @@ pub(super) fn supported(
     if floor < 2 || !ground.is_solid() || ground.fg_raw == LAVA {
         return None;
     }
-    let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, 0.8, HEIGHT).ok()?;
-    if world.intersects_solid(body) {
+    let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, WIDTH, HEIGHT).ok()?;
+    // Comfort creates players taller than they are here.
+    let entering = Aabb2D::new(body.x, floor as f32 - ENTRY, 0.8, ENTRY).ok()?;
+    if world.intersects_solid(entering) {
         return None;
     }
     let occupied = state.players.iter().any(|(pid, p)| {
@@ -87,7 +148,7 @@ pub(super) fn on_lava(state: &EngineState, id: PlayerId) -> bool {
     };
     let body = &p.body;
     let feet = body.y + body.height;
-    if (feet - feet.round()).abs() > 0.01 {
+    if (feet - feet.round()).abs() > TOUCH {
         return false;
     }
     [body.x, body.x + body.width - 0.001].into_iter().any(|x| {
@@ -111,8 +172,7 @@ mod tests {
         for i in 1..=super::super::LIMIT {
             let (x, y) = generated::landing(state, &world, false)?.unwrap();
             assert!(used.insert(x as u32));
-            let player =
-                state.spawn_player(SessionId::new(i as u64).unwrap(), world.clone(), x, y)?;
+            let player = enter(state, i as u64, &world, (x, y))?;
             let body = state.players[&player].body;
             let map = &state.worlds[&world];
             assert!(!map.intersects_solid(body));
@@ -120,7 +180,7 @@ mod tests {
                 .get_tile(x as u32, (y + body.height).round() as u32)
                 .unwrap()
                 .is_solid());
-            assert!((y * 32. + Y_OFFSET + 30. - (y + body.height) * 32.).abs() < 0.001);
+            assert!((body.y - y).abs() < 0.001);
         }
         let map = state.worlds.get_mut(&world).unwrap();
         for x in 0..map.width_tiles() {
@@ -128,5 +188,35 @@ mod tests {
         }
         assert_eq!(generated::landing(state, &world, false)?, None);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn walls_stop_players_and_low_ways_do_not() -> ComfortResult<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("KELP")?;
+        let (x, y) = generated::landing(state, &world, false)?.unwrap();
+        let id = enter(state, 1, &world, (x, y))?;
+        let rock = TileCell::solid(ItemId::new(10).unwrap());
+        let (cx, floor) = (x as u32, (y + HEIGHT).round() as u32);
+        let map = state.worlds.get_mut(&world).unwrap();
+        // A way that is one tile high, and a wall further on.
+        for dx in 2..5 {
+            map.set_tile(cx + dx, floor - 2, rock)?;
+        }
+        for up in 1..9 {
+            map.set_tile(cx + 8, floor - up, rock)?;
+        }
+        for n in 1..=70 {
+            walk(state, id, x + n as f32 * 0.1, y)?;
+        }
+        let here = state.players[&id].body;
+        // Into the wall, through it at once, and into the ground.
+        for (to, down) in [(7.8, 0.), (9.2, 0.), (12., 0.), (7., 0.5)] {
+            assert!(walk(state, id, x + to, y + down).is_err(), "{to} {down}");
+            assert_eq!(state.players[&id].body, here);
+        }
+        // Touching both is what clients do.
+        walk(state, id, x + 7.45, y + 0.05)
     }
 }

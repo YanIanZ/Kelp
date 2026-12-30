@@ -141,6 +141,9 @@ impl Roster {
                         recipients,
                         &crate::logon::avatar(id.get() as u32, name, body.x, body.y, false),
                     );
+                    for packet in crate::logon::look(id.get() as u32) {
+                        out.push(recipients, &packet);
+                    }
                 }
             }
         }

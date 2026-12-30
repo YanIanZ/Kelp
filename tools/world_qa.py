@@ -28,7 +28,7 @@ class Player:
     def __init__(self, pipe, port, name, token, life=120, prefix=(), host=()):
         self.name, self.bag, self.credits = name, {}, None
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
-        self.ids = {}
+        self.ids, self.moves, self.puts, self.looks = {}, [], [], {}
         self.map, self.closed, self.buffer = None, False, b""
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
@@ -60,6 +60,10 @@ class Player:
     def packet(self, b):
         if b[0] == 1:
             self.hello = True
+        elif b[0] == 4 and b[4] == 0:
+            self.moves.append((struct.unpack_from("<I", b, 8)[0], b))
+        elif b[0] == 4 and b[4] == 20:
+            self.looks[struct.unpack_from("<I", b, 8)[0]] = b
         elif b[0] == 4 and b[4] == 1:
             values, at = [], 61
             for _ in range(b[60]):
@@ -75,7 +79,11 @@ class Player:
             name = values[0]
             if name == "OnConsoleMessage":
                 self.lines.append(values[1])
+            elif name == "OnSetPos":
+                self.puts.append(struct.unpack("<ff", values[1]))
             elif name == "OnSpawn":
+                if "type|local" in values[1]:
+                    self.own = values[1]
                 fields = dict(line.split("|", 1) for line in values[1].splitlines() if "|" in line)
                 self.ids[fields["name"]] = fields["netID"]
             elif name == "OnDialogRequest":
@@ -411,6 +419,7 @@ def market(a, b, c):
     b.ask("/trade accept 2", "Trade complete")
     b.wait(lambda: b.credits == 90 and b.bag.get(DIRT, 0) == held + 1, "traded goods")
     a.hears("Trade complete")
+    movement(a, b)
     cards(a, b)
     # Ends by itself while everyone is online.
     short = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 3 10s", "started")).group(1)
@@ -419,6 +428,50 @@ def market(a, b, c):
     a.wait(lambda: any("Nobody bid" in s for s in a.lines), f"end of auction {short}", 16)
     a.wait(lambda: a.bag.get(DIRT) == held + 1, "goods returned")
     return number
+
+
+def movement(a, b):
+    """What the other player sees when one moves, and what the server refuses."""
+    me, spot = int(a.ids[a.name]), re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+    x, y = float(spot[1]), float(spot[2])
+    require(me in a.looks and me in b.looks, "an avatar without skin and abilities")
+
+    def step(to, state, speed, high=0.0):
+        frame = bytearray(61)
+        frame[0] = 4
+        frame[16:20] = struct.pack("<I", state)
+        frame[28:44] = struct.pack("<ffff", to, y + high, speed, 0.0)
+        a.send(bytes(frame))
+    a.drain(), b.drain()
+    a.moves, b.moves, a.puts = [], [], []
+    # Eight tiles in a second, twice in one step, then a stop.
+    for n in range(1, 21):
+        step(x + 12 * n, 0x20, 250.0)
+        step(x + 12 * n + 1, 0x20, 250.0)
+        time.sleep(0.05)
+    x += 244
+    step(x, 0x30, 0.0)
+    b.wait(lambda: b.moves and struct.unpack_from("<f", b.moves[-1][1], 28)[0] == x, "last position")
+    a.drain()
+    require(len(b.moves) == 41, f"{len(b.moves)} of 41 movements arrived")
+    require({who for who, _ in b.moves} == {me}, "movement of somebody else")
+    state, speed = (struct.unpack_from(f, b.moves[-1][1], o)[0] for f, o in (("<I", 16), ("<f", 36)))
+    require((state, speed) == (0x30, 0.0), f"stop shown as {state:#x} {speed}")
+    require(struct.unpack_from("<f", b.moves[0][1], 36)[0] == 250.0, "speed is missing")
+    require(not a.moves and not a.puts, "a player was moved by the server")
+    # Too far, and into the ground. Both are answered with the true place.
+    for to, high in ((x + 640, 0.0), (x, 64.0)):
+        time.sleep(1)
+        b.moves, a.puts = [], []
+        step(to, 0x20, 250.0, high)
+        a.wait(lambda: a.puts, "correction")
+        require(a.puts[-1] == (x, y), f"put to {a.puts[-1]}, not {(x, y)}")
+        b.drain()
+        require(not b.moves, "a refused movement was shown")
+    # Nobody is stuck afterwards.
+    step(x - 32, 0x20, -250.0)
+    b.wait(lambda: b.moves, "movement after a correction")
+    print("Movement: state, speed, stops, corrections and no echo passed.")
 
 
 def cards(a, b):
