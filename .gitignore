@@ -5,3 +5,5 @@ __pycache__/
 control.sock
 **/id-[0-9]*
 **/user-*
+# Details of a private repository. The owner decides whether they are published.
+/docs/ui/WURETA_DIALOG_INVENTORY.*
