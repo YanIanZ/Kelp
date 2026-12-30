@@ -421,7 +421,7 @@ fn history(economy: &Economy, account: AccountId) -> History {
         if bought && cost > 0 {
             let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
             let mut row = super::shop::Row {
-                cost: small(cost),
+                cost: u16::try_from(cost).unwrap_or(u16::MAX),
                 ..Default::default()
             };
             for (place, (item, n)) in row.goods.iter_mut().zip(goods) {

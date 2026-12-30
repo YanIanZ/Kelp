@@ -2,7 +2,8 @@
 
 | Feature | Wureta | Kelp | Reason |
 |---|---|---|---|
-| Broken block | Is usually lost. Leaves a seed, gems, or rarely itself | Always lies there, sometimes with a seed | Placing and breaking a block would otherwise pay for ever, or lose what players bought. **Waits for the owner**, see [gems](../rewrite/GROUND.md#gems) |
+| Broken block | Leaves nothing but its seed if something lies near it already | Leaves the same as elsewhere | See [the ground](../rewrite/GROUND.md#what-a-broken-block-leaves) |
+| Store | Sells chosen packs | Sells every block for more than its gems are worth | Buying and breaking must not pay |
 | Items on the ground | | | See [the ground](../rewrite/GROUND.md) |
 | Damage | Heals 30 seconds after the first punch at the earliest | Heals after the last punch, by the time of the item file | Clients draw cracks by that time |
 | Rights | Checked before a punch | Checked for each punch, and again when the edit is stored | Rights can change in between |

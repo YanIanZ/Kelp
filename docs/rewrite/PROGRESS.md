@@ -14,7 +14,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R4 | Players and accounts | Logins, levels, clothes, [status, titles and notebook](PERSONA.md). No other settings |
 | R5 | Worlds and gameplay | Worlds, movement, blocks, signs, doors and portals, [hazards, checkpoints, switches, gates](ACTING_BLOCKS.md) |
 | R6 | Items | Bag, store, [the ground](GROUND.md), trash. No consumables |
-| R7 | Farming | Seeds, trees, mixing, harvests and gems on the ground. No gems in blocks |
+| R7 | Farming | Seeds, trees, mixing, harvests, gems in trees and blocks |
 | R8 | Ownership | Whole worlds. No locks, no areas |
 | R9 | Economy | Gems, 1:1 from test credits |
 | R10 | Trade, store, vending | Trades and offers for all goods, behind a switch. No vending |

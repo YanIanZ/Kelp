@@ -195,7 +195,7 @@ one block. Select the block and target empty space to place it. Wrench
 shows the tile name, coordinates and background in a themed dialog.
 Starter tools are granted on entry. Collected resources travel with
 the account across worlds and restarts, up to 200 of each.
-What a broken block leaves lies on the ground until somebody touches it. The bag has buttons to
+With an item file most broken blocks are lost and leave a seed or gems. What a broken block leaves lies on the ground until somebody touches it. The bag has buttons to
 drop and to trash, see [the ground](rewrite/GROUND.md).
 Use disposable test worlds. In a world with an owner, visitors need a role to build.
 

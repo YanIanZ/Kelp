@@ -317,6 +317,17 @@ class Player:
         self.read(0.1)
         self.wait(done, f"an empty tile {x}, {y}")
 
+    def loot(self, x, y):
+        """Picks up what a broken block left, which can be nothing, and tells what it was."""
+        self.drain()
+        left = {}
+        for number in self.at(x, y):
+            item, count = self.objects[number][:2]
+            left[item] = left.get(item, 0) + count
+        if left:
+            self.gather(x, y)
+        return left
+
     def crack(self, x, y):
         """Punches until a crack shows. On a busy machine two punches can come so close
         together that the server takes them for one."""
@@ -346,7 +357,8 @@ class Player:
                 self.use(item, x, y, **kw)
             self.wait(lambda: new in self.tiles[tiles:], f"tile {new}")
             if item == FIST:
-                self.gather(x, y)
+                # Without an item file every block comes back.
+                (self.gather if self.punches == 1 else self.loot)(x, y)
         else:
             self.hears("You may not do this in this world", lines)
             require(len(self.tiles) == tiles, "refused edit changed a tile")
@@ -878,6 +890,8 @@ def essentials(a, b, c):
     a.type("/who")
     require("Charlie" not in a.sees("Players here"), "a player who has left")
     p = ground(c)
+    # What was dug up may be lost.
+    c.buy("dirt")
     c.edits(FIST, *p, True)
     c.edits(DIRT, *p, True)
     c.ask("/home", r"wait 1?\d more seconds")
@@ -915,6 +929,8 @@ def item_file():
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
               456: ("Dice Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
+    # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
+    items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
     items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
     items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
     key, out = b"PBG892FXX982ABC*", bytearray(struct.pack("<hi", 27, len(items)))
@@ -1057,13 +1073,21 @@ def farming(a, b, c):
         a.use(item, x, y)
         for p in (a, b):
             p.wait(lambda: p.layers[x, y][0] == front, f"{front} after {item}")
-    for _ in range(40):
-        if a.bag.get(dirt_seed, 0) >= 3:
-            break
+    # Broken blocks are lost. They leave one of themselves, a seed or a gem, or nothing.
+    time.sleep(0.6)
+    a.buy("soil", "locks")
+    a.drain()
+    dirt, purse, found, spent = a.bag[DIRT], a.credits, {}, 0
+    while found.get(dirt_seed, 0) < 3 and spent < 32:
         step(DIRT, DIRT)
         step(FIST, 0, 3)
-        a.gather(x, y)
-        a.drain()
+        left, spent = a.loot(x, y), spent + 1
+        require(sum(left.values()) <= 1 and set(left) <= {DIRT, dirt_seed, GEMS}, f"a block left {left}")
+        for item in left:
+            found[item] = found.get(item, 0) + 1
+    a.drain()
+    require(a.bag[DIRT] == dirt - spent + found.get(DIRT, 0), f"{a.bag[DIRT]} dirt of {dirt}, {found} from {spent}")
+    require(a.credits == purse + found.get(GEMS, 0), f"{a.credits} gems after {purse} and {found}")
     seeds, dirt = a.bag.get(dirt_seed, 0), a.bag[DIRT]
     require(seeds >= 3, f"only {seeds} seeds")
     step(dirt_seed, dirt_seed)
@@ -1110,7 +1134,7 @@ def farming(a, b, c):
     known = standing(a)
     step(DIRT, DIRT)
     step(FIST, 0, 3)
-    a.gather(x, y)
+    a.loot(x, y)
     a.drain()
     require(standing(a) == known + 1, f"experience {standing(a)} after {known}")
     print(f"Farming: seeds, trees, refusals, visitors, harvest, mixing and {gems} gems passed.")
@@ -1429,12 +1453,19 @@ def played(transport, binary, *names):
 
 
 def pages(transport, binary):
-    """The menus and most blocks, at the same time as everything else."""
+    """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
         a.buy("dirt")
         a.ask("/friend Bravo", "was asked")
         b.ask("/friend Alpha", "your friend now")
-        for part in (menus, blocks, farming, drops, signs, clothing):
+        menus(a, b, c)
+
+
+def goods(transport, binary):
+    """Everything that is bought, built, planted, dropped and worn."""
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
+        a.buy("dirt")
+        for part in (blocks, farming, drops, signs, clothing):
             part(a, b, c)
 
 
@@ -1686,8 +1717,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "ways"]
-    parts = [part for part in (run, pages, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "ways"]
+    parts = [part for part in (run, pages, goods, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

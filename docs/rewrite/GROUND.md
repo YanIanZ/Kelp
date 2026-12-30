@@ -14,7 +14,7 @@ Feature W09, written on 2026-12-30. State: verified by programs, not seen in a s
 | Full bag | As much as fits is taken, at most 200 of a kind. The rest stays |
 | Who | Anyone, also in worlds of others. The question warns of that |
 | Trash | Destroys for good, with a receipt. Fist and wrench cannot be dropped or trashed |
-| Blocks and trees | What they leave lies where they were. The chances are as before |
+| Blocks and trees | What they leave lies where they were. See [what a broken block leaves](#what-a-broken-block-leaves) |
 | Time | Nothing disappears by itself |
 
 ## Storage
@@ -50,13 +50,14 @@ Somebody who enters in between sees what was announced so far.
 | Bag and world are saved separately | One entry | A crash could double or lose items |
 | Reach of 8 tiles, also from the position in the request | 5 tiles from the position of the server | A forged request cannot collect from afar |
 | A position that is missing is not checked | Out of reach | The same |
+| Blocks and small gems are lost if something lies near them already | They are not | Whoever does not tidy up would be punished without a word |
 | Item 1424 and 5816 cannot be dropped | Only what the item file calls untradable | Not decided |
 
 ## Gems
 
 | | Rule |
 |---|---|
-| Source | Ripe trees: 0 up to a quarter of the rarity of the block, at least up to 1 |
+| Source | Broken blocks, and ripe trees: 0 up to a quarter of the rarity of the block, at least up to 1 |
 | Piles | 100, 50, 10, 5 or 1, for which clients have pictures. Gems within 16 pixels are changed into the fewest piles |
 | Taking | A whole pile. In one entry its items are destroyed and the money is made. There is no receipt, the change of the ground is the evidence |
 | Full | At 1,000,000 gems a pile stays where it is |
@@ -65,10 +66,26 @@ Somebody who enters in between sees what was announced so far.
 Wureta has a table with the most gems for each item, which is not used here. For the blocks
 that were compared, it follows the rarity closely: 8 has 2, 16 has 4, 40 has 11, 100 has 26.
 
-**Blocks leave no gems, and that is for the owner to decide.** In Wureta most broken blocks are
-lost and leave gems instead. In Kelp a block always comes back, so placing and breaking one
-would pay for ever. Even if blocks were lost, a block of rarity 100 costs 2 gems in the store and
-would leave 12 on average. Both the loss of blocks and the prices have to change together.
+## What a broken block leaves
+
+The owner decided on 2026-12-30 to follow Wureta. **A broken block is lost.** It leaves one of
+these at most:
+
+| | Chance |
+|---|---|
+| Itself | 8 percent of the blocks with any gems in them |
+| Otherwise its seed | 38 percent less an eighth of the rarity, at least 21. Some blocks never leave one |
+| Otherwise gems | 0 up to a quarter of the rarity, at least up to 1 |
+
+This is true for walls, signs, doors and everything else that can be placed. Blocks that the
+item file marks for it come back every time, but none of the 703 is one of them.
+
+**Without an item file** the rarity is unknown. Blocks come back and leave no gems.
+
+**Prices:** ten blocks cost at least 5 gems for each gem that one of them can leave, plus 3 to
+15. That is more than breaking them brings on average, so the store cannot be used to make gems.
+Trees bring more than that, but they take time. Ten blocks of rarity 4 to 7 cost 8 or 10, of
+rarity 100 about 130.
 
 Not built: trash for gems, gems from events and pets, the bonus of a world, drops edited by operators, fish by weight, events that take
 drops. Every change writes the whole container of the ground, at most 512 stacks.

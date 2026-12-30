@@ -15,8 +15,8 @@ content and buttons of Wureta in the one style of `DialogTheme::KELP`.
 
 1. Items on the ground and picking them up. Then gems from blocks. Levels and experience are done
    (`gameplay::Progress`), without bonuses, events and the gift at level 50.
-   - A broken block is usually lost and leaves a seed, gems or rarely itself. This replaces
-     "the block always returns" in `farm.rs` and [the changes](../migration/BEHAVIORAL_CHANGES.md).
+   - A broken block is usually lost and leaves a seed, gems or rarely itself. Done, see
+     [the ground](../rewrite/GROUND.md#what-a-broken-block-leaves).
    - Harvests and rewards fall on the ground instead of going into the bag.
    - Gems replace test credits. Balances are exchanged 1:1, nothing may be lost.
    - Drops have to survive a crash without a new format for worlds. Not designed yet.

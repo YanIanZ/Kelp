@@ -101,7 +101,7 @@ looks like.
 | F7 | New world with `KELP_QA_TERRAIN=features` | You arrive at the door. Islands and dungeons can be climbed | |
 | F8 | Fill the bag, then win an auction | The rest arrives after `/claim` | |
 | F9 | Drop dirt, step away, step back | The pile lies in front of you with its count, then goes into the bag | |
-| F10 | Break a block with a second player watching | Both see the goods at the block. When one takes them they vanish for both | |
+| F10 | Break some blocks with a second player watching | Most are gone. Some leave a seed or gems, and both see them at the block. When one takes them they vanish for both | |
 | F11 | Leave a pile, leave the world, enter again | The pile is there once and can be picked up | |
 | F14 | Place a sign, use the wrench on it, write something with a color | The text shows when you stand in front of it, also for others and after entering again | |
 | F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |

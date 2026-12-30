@@ -9,12 +9,12 @@ struct Offer {
     key: &'static str,
     label: &'static str,
     goods: Goods,
-    cost: u8,
+    cost: u16,
 }
 /// Items and how many of them. Unused places are zero.
 type Goods = [(u16, u8); 2];
 
-const fn pack(key: &'static str, label: &'static str, dirt: u8, rock: u8, cost: u8) -> Offer {
+const fn pack(key: &'static str, label: &'static str, dirt: u8, rock: u8, cost: u16) -> Offer {
     Offer {
         key,
         label,
@@ -51,7 +51,7 @@ pub(super) struct History {
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub(super) struct Row {
     pub(super) goods: Goods,
-    pub(super) cost: u8,
+    pub(super) cost: u16,
 }
 
 impl History {
@@ -189,6 +189,7 @@ impl Shop {
     fn packs(&self, wanted: impl Fn(Kind) -> bool) -> Vec<Offer> {
         let all = blocks::BLOCKS
             .iter()
+            .filter_map(|b| blocks::find(b.id.into()))
             .filter(|b| self.more && wanted(b.kind));
         let offer = |b: &blocks::Block| Offer {
             key: b.key,
@@ -234,11 +235,11 @@ impl Shop {
             let tag = if daily { "Today: " } else { "" };
             // What dirt and rock cost in the smallest packs.
             let single = |&(id, n): &(u16, u8)| match id {
-                2 => n,
-                10 => 3 * n,
+                2 => u16::from(n),
+                10 => 3 * u16::from(n),
                 _ => 0,
             };
-            let single: u8 = o.goods.iter().map(single).sum();
+            let single: u16 = o.goods.iter().map(single).sum();
             let save = single.saturating_sub(o.cost);
             let desc = contents(&o.goods);
             let note = if save > 0 {
@@ -320,7 +321,7 @@ impl Shop {
         changes: &mut Vec<tools::Unconfirmed>,
         state: &mut EngineState,
         who: (AccountId, PlayerId),
-        (label, goods, cost): (&'static str, (u16, u8), u8),
+        (label, goods, cost): (&'static str, (u16, u8), u16),
     ) -> ComfortResult<String> {
         let o = Offer {
             key: "item",

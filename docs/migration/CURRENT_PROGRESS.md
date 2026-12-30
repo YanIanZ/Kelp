@@ -36,7 +36,7 @@ no test client types a command that is listed as verified.
 | W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |
 | W10 Signs and doors | Signs. Doors, portals and path markers with destinations and locks | Password doors, the gateway, paid entry, boards |
 | W25 Profile | Set a status, wear titles from level 125 and 250, keep notes | 16 titles, billboard, looks of the wrench |
-| W08 Seeds and trees | Find, plant, mix and harvest seeds of 703 blocks, with gems | Gems in blocks, farmable blocks, a tree that others see ripen without entering again |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 703 blocks, with gems | Farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 

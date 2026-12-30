@@ -60,12 +60,12 @@ pub(super) struct Block {
     /// Exactly as in the item file.
     pub name: &'static str,
     pub kind: Kind,
-    /// Test credits for a pack of [`PACK`].
-    pub price: u8,
+    /// Gems for a pack of [`PACK`], or more if the item file calls it rare.
+    pub price: u16,
 }
 pub(super) const PACK: u8 = 10;
 
-const fn b(id: u16, key: &'static str, name: &'static str, kind: Kind, price: u8) -> Block {
+const fn b(id: u16, key: &'static str, name: &'static str, kind: Kind, price: u16) -> Block {
     Block {
         id,
         key,
@@ -134,7 +134,7 @@ pub(super) struct Cloth {
     pub name: &'static str,
     /// Place on the body, as the item file counts them.
     pub slot: u8,
-    pub price: u8,
+    pub price: u16,
 }
 pub(super) const SLOTS: [&str; 9] = [
     "Hair", "Shirt", "Pants", "Feet", "Face", "Hand", "Back", "Mask", "Neck",
@@ -347,6 +347,8 @@ impl<'a> Reader<'a> {
 /// What is used of one item.
 struct Record {
     name: String,
+    /// More properties, such as whether its seed can be found.
+    editable: u8,
     /// Properties, such as whether players may trade it.
     property: u8,
     action: u8,
@@ -397,6 +399,7 @@ fn record(r: &mut Reader) -> Option<(u32, Record)> {
     r.texts(1)?;
     let record = Record {
         name: String::from_utf8_lossy(&name).into_owned(),
+        editable: bits[0],
         property: bits[1],
         action: bits[2],
         collision: hit[0],
@@ -461,12 +464,17 @@ impl Record {
         };
         Some(farm::Kind {
             seconds,
-            rarity: u8::try_from(self.rarity).unwrap_or(u8::MAX),
+            rarity: self.rarity(),
             parents: match self.parents {
                 (a @ 1.., b @ 1..) => Some((a as u32, b as u32)),
                 _ => None,
             },
+            returns: false,
+            seedless: false,
         })
+    }
+    fn rarity(&self) -> u8 {
+        u8::try_from(self.rarity.max(0)).unwrap_or(u8::MAX)
     }
     fn kind(&self, raw: u32) -> Option<Kind> {
         match (self.action, self.collision) {
@@ -501,9 +509,9 @@ impl Record {
             _ => None,
         }
     }
-    /// Rare things cost more, and nothing more than most players can ever pay.
-    fn price(&self, least: i16) -> u8 {
-        (least + self.rarity / 8).clamp(least, 60) as u8
+    /// Clothes. Rare ones cost more, and nothing more than most players can ever pay.
+    fn price(&self, least: i16) -> u16 {
+        (least + self.rarity / 8).clamp(least, 60) as u16
     }
 }
 
@@ -520,7 +528,13 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         {
             return None;
         }
-        let growth = seed.growth()?;
+        const RETURNS: u8 = 0x02;
+        const SEEDLESS: u8 = 0x10;
+        let growth = farm::Kind {
+            returns: block.property & RETURNS != 0,
+            seedless: block.editable & SEEDLESS != 0,
+            ..seed.growth()?
+        };
         let (tough, seedling) = (block.toughness()?, seed.toughness()?);
         facts.tough.insert(id.into(), tough);
         facts.tough.insert(u32::from(id) + 1, seedling);
@@ -535,7 +549,13 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         })?;
     }
     let mut blocks = BTreeMap::new();
-    for known in BLOCKS {
+    // More than the gems that ten of them leave.
+    let cost = |id: u16, least: u16| {
+        let rarity = all.get(&(u32::from(id) + 1)).map_or(0, Record::rarity);
+        least + farm::worth_of_ten(rarity)
+    };
+    for mut known in BLOCKS {
+        known.price = cost(known.id, known.price);
         blocks.insert(known.id, known);
     }
     let mut clothes = Vec::new();
@@ -563,7 +583,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                     forever(&format!("block{id}")),
                     forever(&item.name),
                     kind,
-                    item.price(least),
+                    cost(id, least),
                 );
                 blocks.insert(id, block);
             }
@@ -613,6 +633,7 @@ mod tests {
         let kind = |raw, name: &str, action, collision| {
             let item = Record {
                 name: name.into(),
+                editable: 0,
                 property: 0,
                 action,
                 collision,

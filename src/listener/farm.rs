@@ -16,6 +16,10 @@ pub(super) struct Kind {
     pub rarity: u8,
     /// Two seeds that make this one when they are planted together.
     pub parents: Option<(u32, u32)>,
+    /// The block always comes back when it is broken, and leaves nothing else.
+    pub returns: bool,
+    /// The block never leaves its seed.
+    pub seedless: bool,
 }
 
 pub(super) struct Farm {
@@ -26,10 +30,21 @@ pub(super) struct Farm {
 /// Flag of a tile with a tree.
 const SPROUT: u32 = 0x0010_0000;
 
-/// Most gems in a ripe tree. Wureta has a table that follows the rarity closely. Blocks leave
-/// none, because they are never lost: placing and breaking one would pay for ever.
+/// Percent of the broken blocks that come back, of those with any gems in them.
+const BACK: u64 = 8;
+
+/// Most gems in a ripe tree or a broken block. Wureta has a table that follows the rarity closely.
 fn most_gems(rarity: u8) -> u64 {
     u64::from(rarity / 4).max(1)
+}
+/// Percent of the broken blocks that leave a seed.
+fn seed_chance(rarity: u8) -> u64 {
+    38u64.saturating_sub(u64::from(rarity) / 8).max(21)
+}
+/// What the gems of ten blocks can be worth on average, rounded up. Whoever sells blocks for
+/// less would pay players for breaking them.
+pub(super) fn worth_of_ten(rarity: u8) -> u16 {
+    5 * most_gems(rarity) as u16
 }
 
 impl Farm {
@@ -54,16 +69,25 @@ impl Farm {
         self.rng.below(100) < percent
     }
 
-    /// What a broken block leaves: itself, and sometimes its seed.
+    /// What a broken block leaves: seldom itself, or else its seed, or else gems, or nothing.
+    /// Without an item file nothing is known about it, so it comes back.
     pub fn broken(&mut self, block: u32) -> Vec<(u32, u32)> {
-        let mut gains = vec![(block, 1)];
-        if let Some(kind) = self.seeds.get(&(block + 1)) {
-            let chance = 38u64.saturating_sub(u64::from(kind.rarity) / 8).max(21);
-            if self.roll(chance) {
-                gains.push((block + 1, 1));
-            }
+        let kind = self.seeds.get(&(block + 1)).copied();
+        let Some(kind) = kind.filter(|k| !k.returns) else {
+            return vec![(block, 1)];
+        };
+        let gems = self.rng.below(most_gems(kind.rarity) + 1) as u32;
+        let seed = self.roll(seed_chance(kind.rarity)) && !kind.seedless;
+        if gems > 0 && self.roll(BACK) {
+            vec![(block, 1)]
+        } else if seed {
+            vec![(block + 1, 1)]
+        } else {
+            Self::gems(gems).collect()
         }
-        gains
+    }
+    fn gems(n: u32) -> impl Iterator<Item = (u32, u32)> {
+        coins(n).into_iter().map(|n| (GEMS.get() as u32, n))
     }
 
     /// Lets things fall where a tile was, not all on the same spot.
@@ -100,7 +124,7 @@ impl Farm {
         }
         let rarity = self.seeds.get(&seed).map_or(0, |k| k.rarity);
         let gems = self.rng.below(most_gems(rarity) + 1) as u32;
-        gains.extend(coins(gems).into_iter().map(|n| (GEMS.get() as u32, n)));
+        gains.extend(Self::gems(gems));
         gains
     }
 
@@ -157,6 +181,8 @@ mod tests {
             seconds,
             rarity,
             parents,
+            returns: false,
+            seedless: false,
         };
         Farm::new(
             [
@@ -199,11 +225,19 @@ mod tests {
         let mut f = farm();
         const N: u32 = 20_000;
         let (mut seeds, mut found) = ([0u32; 4], [0u32; 2]);
+        let (mut blocks, mut mined) = ([0u32; 2], [0u32; 2]);
         for _ in 0..N {
             for (n, block) in [(0, 2), (1, 186)] {
-                let gains = f.broken(block);
-                assert_eq!(gains[0], (block, 1));
-                seeds[n] += gains.len() as u32 - 1;
+                let left = f.broken(block);
+                // One kind of thing at most.
+                assert!(left.windows(2).all(|w| w[0].0 == w[1].0));
+                match left.first() {
+                    None => {}
+                    Some(one) if *one == (block, 1) => blocks[n] += 1,
+                    Some(one) if *one == (block + 1, 1) => seeds[n] += 1,
+                    Some((112, _)) => mined[n] += left.iter().map(|l| l.1).sum::<u32>(),
+                    other => panic!("{other:?}"),
+                }
             }
             let ripe = f.harvested(3, PLANT);
             assert!(ripe[0].0 == 2 && (1..=5).contains(&ripe[0].1));
@@ -218,13 +252,30 @@ mod tests {
             found[1] += rare;
             seeds[3] += f.uprooted(3).len() as u32;
         }
-        for (got, percent) in seeds.into_iter().zip([38, 21, 21, 50]) {
+        for (got, percent) in seeds.into_iter().zip([36, 19, 21, 50]) {
             let wanted = N * percent / 100;
             assert!(got.abs_diff(wanted) < N / 50, "{got} instead of {wanted}");
         }
         // Half a gem and 25 gems on average.
         assert!(found[0].abs_diff(N / 2) < N / 50 && found[1].abs_diff(N * 25) < N);
+        assert!(blocks[0].abs_diff(N * 4 / 100) < N / 100);
+        assert!(blocks[1].abs_diff(N * 8 / 100) < N / 100);
+        // Ten of them bring less than their price in the store, also with those that come back.
+        for (n, rarity) in [(0, 1), (1, 200)] {
+            assert!(
+                mined[n] > 0 && mined[n] * 10 < (N - blocks[n]) * u32::from(worth_of_ten(rarity))
+            );
+        }
         assert_eq!((f.experience(2), f.experience(186)), (1, 40));
+        for (returns, seedless) in [(true, false), (false, true)] {
+            let kind = f.seeds.get_mut(&3).unwrap();
+            (kind.returns, kind.seedless) = (returns, seedless);
+            for _ in 0..200 {
+                let left = f.broken(2);
+                assert!(!returns || left == [(2, 1)]);
+                assert!(left.iter().all(|(raw, _)| *raw != 3));
+            }
+        }
         // Without an item file nothing is a seed.
         assert_eq!(Farm::new(BTreeMap::new()).broken(2), [(2, 1)]);
     }

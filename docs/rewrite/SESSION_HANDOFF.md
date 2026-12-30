@@ -10,8 +10,8 @@ What blocks and trees leave lies on the ground now.
 Gems from trees replaced the test credits 1:1. The currency is still called `credit` in the
 database.
 
-**Waits for the owner:** whether broken blocks are lost and leave gems, see
-[the ground](GROUND.md#gems). The prices have to change with it.
+Broken blocks are lost and leave a seed or gems, as the owner decided. The store charges more
+than they are worth, see [the ground](GROUND.md#what-a-broken-block-leaves).
 
 Auctions and offers take all goods that can change hands, by number or by name.
 

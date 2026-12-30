@@ -15,7 +15,7 @@ struct Good {
     name: &'static str,
     what: &'static str,
     count: u8,
-    price: u8,
+    price: u16,
 }
 
 /// Everything for sale whose name has all the words, in the order of the item file.
