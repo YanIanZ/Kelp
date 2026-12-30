@@ -29,6 +29,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   worlds.
 - Storage boxes, the Safe Vault and the Dynasty Vase keep goods. Levels can be upgraded with
   everything inside, and one button puts away all that is there already.
+- Cows, chickens, wells and five more blocks give milk, eggs and other goods every few hours.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 

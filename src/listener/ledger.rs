@@ -280,7 +280,7 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     })?;
     Ok(all)
 }
-/// A tree in a world.
+/// A tree in a world, or a provider since its last harvest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Plant {
     /// Milliseconds of the clock.
@@ -337,7 +337,8 @@ pub(super) struct Extra {
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
     let more = super::blocks::all().iter().map(|b| b.definition());
     let clothes = super::blocks::clothes().iter().map(|c| c.definition());
-    let more = more.chain(clothes);
+    let goods = super::blocks::goods().iter().map(|g| g.definition());
+    let more = more.chain(clothes).chain(goods);
     collect(
         basics()?
             .into_iter()
@@ -1240,7 +1241,7 @@ impl Ledger {
         Some(comfort_world::cell(tile))
     }
 
-    /// All trees of a world, with their seed.
+    /// All trees and providers of a world, with their seed or block.
     pub async fn plants(&self, id: &WorldId) -> Vec<((u32, u32), u32, Plant)> {
         let state = self.state.lock().await;
         let Some(live) = state.worlds.get(id) else {
@@ -1254,7 +1255,7 @@ impl Ledger {
             })
             .collect()
     }
-    /// A tree and its seed.
+    /// A tree and its seed, or a provider.
     pub async fn plant(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<(u32, Plant)> {
         let state = self.state.lock().await;
         let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);

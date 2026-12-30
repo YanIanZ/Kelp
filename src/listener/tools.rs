@@ -708,7 +708,8 @@ async fn use_tool(
     }
     let place = (x, y);
     let front = tile.fg_raw;
-    let tree = match hand.farm.is_seed(front) {
+    let provides = hand.farm.provides(front);
+    let tree = match provides || hand.farm.is_seed(front) {
         true => ledger.plant(&actor.world_id, place).await.map(|p| p.1),
         false => None,
     };
@@ -765,6 +766,11 @@ async fn use_tool(
             raw => blocks::name(raw.into()).unwrap_or("another block".into()),
         };
         let growth = match ripens {
+            Some(0) if provides => ". Punch it to collect".into(),
+            Some(s) if provides => format!(
+                ". Ready in {}",
+                crate::text::format::duration(u64::from(s) * 1000)
+            ),
             Some(0) => ". The tree is ripe".into(),
             Some(s) => format!(
                 ". Ripe in {}",
@@ -885,6 +891,7 @@ async fn use_tool(
     let experience = match (breaks, tree) {
         (false, _) => 0,
         (true, None) => hand.farm.experience(target),
+        (true, Some(_)) if provides => hand.farm.experience(front),
         (true, Some(_)) if ripens == Some(0) => hand.farm.experience(front - 1),
         (true, Some(_)) => 0,
     };
@@ -892,7 +899,7 @@ async fn use_tool(
     let replacement = if breaks {
         let action = WorldAction::Break;
         ledger.may(account, &actor.world_id, action, place).await?;
-        // Ripe trees are plucked with a single punch.
+        // Ripe trees and providers are plucked with a single punch.
         if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
             let frame = cracks::frame(id, place);
             let here = actor.world_id.clone();
@@ -905,19 +912,26 @@ async fn use_tool(
             }
             return Ok(Used::Damaged(here, frame, told));
         }
+        let ready = provides && ripens == Some(0);
         let goods = match tree {
+            Some(plant) if ready => hand.farm.provided(front, plant, hand.clock),
+            Some(_) if provides => hand.farm.broken(front),
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
             Some(_) => hand.farm.uprooted(front),
             None => hand.farm.broken(target),
         };
         extra.leaves = Some(hand.farm.scatter(goods, place));
-        TileCell {
-            bg_raw: if front == 0 { 0 } else { tile.bg_raw },
-            ..TileCell::AIR
+        extra.plant = ready.then(|| farm::Farm::tended(hand.clock));
+        match ready {
+            true => tile,
+            false => TileCell {
+                bg_raw: if front == 0 { 0 } else { tile.bg_raw },
+                ..TileCell::AIR
+            },
         }
     } else if sowing {
         extra = hand.farm.planted(tool, hand.clock);
-        let grows = match tree {
+        let grows = match tree.filter(|_| !provides) {
             None if front == 0 => tool,
             None => return Ok(notice("Something is already here.").into()),
             Some(t) if t.spliced => {
@@ -961,6 +975,9 @@ async fn use_tool(
                 .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
         {
             return Ok(notice("Tile occupied.").into());
+        }
+        if hand.farm.provides(placed.fg_raw) && placed.fg_raw != front {
+            extra.plant = Some(farm::Farm::tended(hand.clock));
         }
         placed
     };

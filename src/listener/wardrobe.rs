@@ -58,6 +58,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Case(_) => "Display",
             blocks::Kind::Vending => "Machine",
             blocks::Kind::Locker => "Storage",
+            blocks::Kind::Provides => "Provider",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",

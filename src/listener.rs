@@ -25,6 +25,7 @@ mod passage;
 mod persona;
 mod personal;
 mod player;
+mod providers;
 mod questions;
 mod records;
 mod research;
@@ -1422,7 +1423,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
         cracks: cracks::Cracks::new(facts.tough),
-        farm: farm::Farm::new(facts.seeds),
+        farm: farm::Farm::new(facts.seeds).with(facts.providers),
         menu_due: [0; LIMIT],
         since: [None; LIMIT],
         worn: std::array::from_fn(|_| Default::default()),

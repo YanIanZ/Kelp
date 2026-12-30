@@ -194,6 +194,8 @@ class Player:
         if flags == 0x10000 and kind == 54:
             require(b[at + 5:at + 7] == b"\0\0", "text of a box")
             return ("box",)
+        if flags == 0x10000 and kind == 9:
+            return "provider", struct.unpack_from("<i", b, at + 5)[0]
         if flags == 0x10000 and kind == 74:
             return ("vault",)
         places = {23: 1, 43: 4}.get(kind)
@@ -241,10 +243,12 @@ class Player:
                    else 12 + len(door[0].encode()) if door else 10 if die is not None
                    else 34 + len(case[0].encode()) if case and len(case) == 10
                    else 17 if case and case[0] == "machine"
+                   else 13 if case and case[0] == "provider"
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
+            require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -972,6 +976,7 @@ def item_file():
               1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0),
               1420: ("Mannequin", 49, 0, 0, 0), 2978: ("Vending Machine", 62, 0, 0, 0), 9268: ("DigiVend Machine", 62, 0, 0, 0),
               6286: ("Storage Box Xtreme - Level 1", 97, 1, 0, 0), 6288: ("Storage Box Xtreme - Level 2", 97, 1, 0, 0),
+              872: ("Chicken", 38, 0, 0, 0), 874: ("Egg", 8, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -982,13 +987,13 @@ def item_file():
     for n, (name, action, collision, slot, bits) in sorted(items.items()):
         out += struct.pack("<iBBBBH", n, 0, bits, action, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
-        # Three punches, eight seconds until it heals, a rarity of one. Trees take four
+        # Three punches, eight seconds until it heals, a rarity of one. Trees and hens take four
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         rarity = 200 if n == 17 else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 8 + 8 + 16)
-        out += struct.pack("<i", 4 * seed) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<i", 4 * (seed or n == 872)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
@@ -2075,6 +2080,73 @@ def storing(a, b, c):
     print("Storage: rights, moves, old pages, filling up, upgrade, entering and breaking passed.")
 
 
+def keeping(a, b, c):
+    """Alpha keeps a hen that lays every four seconds. Bravo and Charlie watch."""
+    hen, egg, wrench = 872, 874, 32
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    a.ask("/find chicken", "1 items", panel=True)
+    a.press(f"buy.{hen}")
+    a.wait(lambda: a.bag.get(hen) == 1 and a.credits == 20, "a hen")
+    # Nobody can buy what it gives.
+    a.ask("/find egg", "0 items", panel=True)
+
+    def use(p, item):
+        time.sleep(0.4)
+        p.use(item, x, y)
+
+    def young(*players):
+        for p in players:
+            p.wait(lambda: p.layers[x, y][0] == hen and p.cases[x, y] == ("provider", 0), f"a young hen, not {p.cases.get((x, y))}")
+
+    def collect(least, most):
+        have = a.bag.get(egg, 0)
+        for p in (a, b, c):
+            p.cases[x, y] = None
+        use(a, FIST)
+        # One punch, and the hen stays.
+        young(a, b, c)
+        a.gather(x, y)
+        a.wait(lambda: least <= a.bag.get(egg, 0) - have <= most, f"{least} to {most} eggs")
+        a.drain()
+        require(a.bag[egg] - have <= most, f"{a.bag[egg] - have} eggs")
+    use(a, hen)
+    young(a, b, c)
+    a.sees_new(lambda: use(a, wrench))
+    require("Ready in" in a.panels[-1], a.panels[-1])
+    time.sleep(4.2)
+    a.sees_new(lambda: use(a, wrench))
+    require("Punch it to collect" in a.panels[-1], a.panels[-1])
+    at = len(b.lines)
+    b.use(FIST, x, y)
+    b.hears("You may not do this in this world", at)
+    c.leave()
+    c.join("HARBOR")
+    require(c.cases[x, y] == ("provider", 4), f"a visitor sees {c.cases[x, y]}")
+    require(not a.bag.get(egg), "eggs without a punch")
+    collect(1, 4)
+    # Three harvests wait, and no more.
+    time.sleep(17)
+    collect(3, 6)
+    # An egg is no block, but it can change hands.
+    at = len(a.lines)
+    use(a, egg)
+    a.hears("Cannot edit", at)
+    offer = re.search(r"Offer (\d+)", a.ask(f"/offer sell {egg} 1 5 1", "is listed"))[1]
+    b.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    b.wait(lambda: b.bag.get(egg) == 1, "a bought egg")
+    # A hen that has nothing ready breaks like any other block.
+    use(a, FIST)
+    young(a, b, c)
+    a.crack(x, y)
+    a.crack(x, y)
+    a.use(FIST, x, y)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == 0 and p.cases[x, y] is None, "nothing there")
+    a.wait(lambda: any(o[0] == hen for o in a.objects.values()), "a hen that came back")
+    print("Providers: time, harvests, waiting ones, visitors, goods and breaking passed.")
+
+
 @contextmanager
 def played(transport, binary, *names):
     """Players in a world of the first of them, on a server of their own."""
@@ -2139,6 +2211,11 @@ def shops(transport, binary):
 def boxes(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         storing(*players)
+
+
+def barns(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        keeping(*players)
 
 
 def games(transport, binary):
@@ -2393,8 +2470,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

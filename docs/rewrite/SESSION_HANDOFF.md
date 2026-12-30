@@ -32,7 +32,11 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Storage boxes](STORAGE.md) keep goods, with upgrades and a log of moves.
 
-**Next:** the rest of R5 and R6, by the
+[Providers](PROVIDERS.md) give goods over time. Those are the first items that players only hold,
+`blocks::goods`. Recipes and consumables can use them next.
+
+**Next:** consumables and recipes (R6), which use the goods of providers. Then the password door and the
+gateway, weather machines, and locks for areas. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

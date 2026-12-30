@@ -5,6 +5,7 @@
 use super::cases::Form;
 use super::farm;
 use super::lockers::BOXES;
+use super::providers::{self, PROVIDERS};
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
@@ -41,6 +42,8 @@ pub(super) enum Kind {
     Vending,
     /// Stores goods for the owner. Stops players.
     Locker,
+    /// Stands in front like [`Decor`] and gives something again and again.
+    Provides,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -161,11 +164,19 @@ pub(super) const SLOTS: [&str; 9] = [
     "Hair", "Shirt", "Pants", "Feet", "Face", "Hand", "Back", "Mask", "Neck",
 ];
 
+/// Something that players only hold, such as an egg.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Good {
+    pub id: u16,
+    pub name: &'static str,
+}
+
 /// Sorted by number.
 #[derive(Debug, Default)]
 pub(super) struct Table {
     blocks: Vec<Block>,
     clothes: Vec<Cloth>,
+    goods: Vec<Good>,
 }
 /// Set once at start, before anything asks for an item, and never changed.
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -178,6 +189,12 @@ pub(super) fn all() -> &'static [Block] {
 }
 pub(super) fn clothes() -> &'static [Cloth] {
     TABLE.get().map_or(&[], |t| &t.clothes)
+}
+pub(super) fn goods() -> &'static [Good] {
+    TABLE.get().map_or(&[], |t| &t.goods)
+}
+fn good(raw: u32) -> Option<&'static Good> {
+    goods().iter().find(|g| u32::from(g.id) == raw)
 }
 pub(super) fn find(raw: u32) -> Option<&'static Block> {
     let all = all();
@@ -202,6 +219,14 @@ impl Cloth {
     }
 }
 
+impl Good {
+    pub fn definition(&self) -> ComfortResult<ItemDefinition> {
+        ItemBuilder::new(self.id.into(), &format!("good{}", self.id), self.name)
+            .stack(super::ledger::CAPACITY as u16)
+            .build()
+    }
+}
+
 /// Name of anything a player can hold or meet in a world.
 pub(super) fn name(raw: u32) -> Option<Cow<'static, str>> {
     if is_seed(raw) {
@@ -219,7 +244,10 @@ pub(super) fn name(raw: u32) -> Option<Cow<'static, str>> {
         112 => "Gems",
         _ => match cloth(raw) {
             Some(cloth) => cloth.name,
-            None => find(raw)?.name,
+            None => match good(raw) {
+                Some(good) => good.name,
+                None => find(raw)?.name,
+            },
         },
     };
     Some(name.into())
@@ -229,7 +257,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker => 1,
+            Vending | Locker | Provides => 1,
             _ => PACK,
         }
     }
@@ -280,6 +308,8 @@ pub(super) struct Toughness {
 pub(super) struct Facts {
     pub tough: BTreeMap<u32, Toughness>,
     pub seeds: BTreeMap<u32, farm::Kind>,
+    /// Seconds in which clients draw each provider getting ready.
+    pub providers: BTreeMap<u32, u32>,
     pub table: Table,
 }
 
@@ -328,7 +358,8 @@ pub(super) fn named(text: &str) -> Option<u32> {
     let mut all = [(2, "Dirt"), (10, "Rock")]
         .into_iter()
         .chain(blocks)
-        .chain(clothes);
+        .chain(clothes)
+        .chain(goods().iter().map(|g| (u32::from(g.id), g.name)));
     if let Some((raw, _)) = all.find(|(_, name)| same(name)) {
         return Some(raw);
     }
@@ -341,7 +372,11 @@ pub(super) fn named(text: &str) -> Option<u32> {
 
 /// Whether players can hold it.
 pub(super) fn exists(raw: u32) -> bool {
-    matches!(raw, 2 | 10 | 18 | 32) || find(raw).is_some() || is_seed(raw) || cloth(raw).is_some()
+    matches!(raw, 2 | 10 | 18 | 32)
+        || find(raw).is_some()
+        || is_seed(raw)
+        || cloth(raw).is_some()
+        || good(raw).is_some()
 }
 fn is_seed(raw: u32) -> bool {
     matches!(raw, 3 | 11) || raw.checked_sub(1).is_some_and(|b| find(b).is_some())
@@ -519,6 +554,7 @@ impl Record {
             (33, 1) => Some(SolidMailbox),
             (34, 0) if raw != Self::LETTER => Some(Board),
             (36, 1) => Some(Dice),
+            (38, 0) if providers::find(raw).is_some() => Some(Provides),
             (47, 1) => Some(Case(Form::Gifts)),
             (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
@@ -640,7 +676,41 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             blocks.insert(id, b(id, key, name, kind, price));
         }
     }
+    let mut given = BTreeMap::new();
+    for p in &PROVIDERS {
+        let raw = u32::from(p.id);
+        let item = all.get(&raw).filter(|i| (i.action, i.collision) == (38, 0));
+        // It needs everything that it gives, by a name that clients know.
+        let goods = p.goods.iter().map(|(id, _)| {
+            let good = all.get(&u32::from(*id)).filter(|g| !g.name.is_empty())?;
+            Some((*id, good.name.as_str()))
+        });
+        let goods: Option<BTreeMap<_, _>> = goods.collect();
+        let (Some(item), Some(goods)) = (item, goods) else {
+            continue;
+        };
+        let (Some(tough), Ok(seconds @ 1..)) = (item.toughness(), u32::try_from(item.seconds))
+        else {
+            continue;
+        };
+        // The ordinary ones have seeds and are here already, but at the price of a pack.
+        facts.tough.entry(raw).or_insert(tough);
+        let block = blocks.entry(p.id).or_insert_with(|| {
+            let key = forever(&format!("block{}", p.id));
+            b(p.id, key, forever(&item.name), Provides, p.price)
+        });
+        block.price = p.price;
+        facts.providers.insert(raw, seconds);
+        given.extend(goods);
+    }
+    // Without all of its goods a provider is nothing.
+    blocks.retain(|id, b| b.kind != Provides || facts.providers.contains_key(&(*id).into()));
+    let goods = given.into_iter().map(|(id, name)| Good {
+        id,
+        name: forever(name),
+    });
     facts.table = Table {
+        goods: goods.collect(),
         blocks: blocks.into_values().collect(),
         clothes,
     };
@@ -741,6 +811,10 @@ mod tests {
         use super::super::signs::{attachment, Words};
         let mut seen = 0;
         let mut check = |action: u8, kind: Kind, raw: u32| {
+            // Those are drawn by the farm, which tests it.
+            if kind == Provides {
+                return;
+            }
             if MORE_BYTES.contains(&action) || matches!(action, 141 | 142) {
                 let words = Words::of(kind, raw).unwrap_or_else(|| panic!("{action} {kind:?}"));
                 let (flag, bytes) = attachment(raw, &words);

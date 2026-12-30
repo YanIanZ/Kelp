@@ -1,6 +1,7 @@
 //! Seeds and trees. A tree is a tile with the time it was planted, so it needs no timer and
 //! grows while the server is down. Every number comes from the item file or from Wureta.
 use super::ledger::{Extra, Left, Plant};
+use super::providers::{self, WAITING};
 use super::signs::Attachment;
 use crate::base::{GameRng, Seed};
 use crate::entities::{coins, GEMS};
@@ -24,11 +25,15 @@ pub(super) struct Kind {
 
 pub(super) struct Farm {
     seeds: BTreeMap<u32, Kind>,
+    /// Seconds in which clients draw each provider getting ready.
+    providers: BTreeMap<u32, u32>,
     rng: GameRng,
 }
 
 /// Flag of a tile with a tree.
 const SPROUT: u32 = 0x0010_0000;
+/// Flag of a tile with a provider.
+const PROVIDES: u32 = 0x0001_0000;
 
 /// Percent of the broken blocks that come back, of those with any gems in them.
 const BACK: u64 = 8;
@@ -53,8 +58,15 @@ impl Farm {
         let secret = std::hash::RandomState::new().build_hasher().finish();
         Self {
             seeds,
+            providers: BTreeMap::new(),
             rng: Seed(secret).rng(),
         }
+    }
+    pub fn with(self, providers: BTreeMap<u32, u32>) -> Self {
+        Self { providers, ..self }
+    }
+    pub fn provides(&self, raw: u32) -> bool {
+        self.providers.contains_key(&raw)
     }
     pub fn is_seed(&self, raw: u32) -> bool {
         self.seeds.contains_key(&raw)
@@ -148,6 +160,30 @@ impl Farm {
         }
     }
 
+    /// A provider that was just placed or harvested.
+    pub fn tended(now: u64) -> Plant {
+        Plant {
+            at: now,
+            fruit: 1,
+            spliced: false,
+        }
+    }
+    /// Everything that a provider has ready.
+    pub fn provided(&mut self, raw: u32, plant: Plant, now: u64) -> Vec<(u32, u32)> {
+        let Some(provider) = providers::find(raw) else {
+            return Vec::new();
+        };
+        let age = now.saturating_sub(plant.at) / 1000;
+        let harvests = age / u64::from(self.whole(raw).max(1));
+        let mut gains: BTreeMap<u32, u32> = BTreeMap::new();
+        for _ in 0..harvests.min(WAITING.into()) {
+            let one = self.rng.below(provider.goods.len() as u64) as usize;
+            let (good, most) = provider.goods[one];
+            *gains.entry(good.into()).or_default() += 1 + self.rng.below(most.into()) as u32;
+        }
+        gains.into_iter().collect()
+    }
+
     /// The seed that grows if `added` is planted on a tree of `there`.
     pub fn spliced(&self, there: u32, added: u32) -> Option<u32> {
         let fits = |k: &Kind| {
@@ -160,8 +196,16 @@ impl Farm {
             .map(|(raw, _)| *raw)
     }
 
+    /// Seconds that a tree or a provider takes.
+    fn whole(&self, raw: u32) -> u32 {
+        if let Some(official) = self.providers.get(&raw) {
+            let ours = providers::find(raw).map_or(*official, |p| p.seconds);
+            return ours.min(*official);
+        }
+        self.seeds.get(&raw).map_or(0, |k| k.seconds)
+    }
     fn age(&self, seed: u32, plant: Plant, now: u64) -> (u32, u32) {
-        let whole = self.seeds.get(&seed).map_or(0, |k| k.seconds);
+        let whole = self.whole(seed);
         let age = now.saturating_sub(plant.at) / 1000;
         (age.min(whole.into()) as u32, whole)
     }
@@ -172,7 +216,15 @@ impl Farm {
     }
     /// What clients need to draw a tree.
     pub fn sprout(&self, seed: u32, plant: Plant, now: u64) -> Attachment {
-        let age = self.age(seed, plant, now).0.to_le_bytes();
+        let (age, whole) = self.age(seed, plant, now);
+        if let Some(official) = self.providers.get(&seed) {
+            // Clients know a longer time, so that a part of it stands for the same part of ours.
+            let part = u64::from(age) * u64::from(*official) / u64::from(whole.max(1));
+            let mut bytes = vec![9];
+            bytes.extend((part as u32).to_le_bytes());
+            return (PROVIDES, bytes);
+        }
+        let age = age.to_le_bytes();
         let bytes = vec![4, age[0], age[1], age[2], age[3], plant.fruit];
         (SPROUT, bytes)
     }
@@ -217,6 +269,34 @@ mod tests {
             f.sprout(3, PLANT, u64::MAX),
             (0x10_0000, vec![4, 31, 0, 0, 0, 4])
         );
+    }
+
+    #[test]
+    fn providers_keep_three_harvests_and_clients_see_them_ready_in_time() {
+        let mut f = farm().with([(872, 86_400), (928, 43_200), (866, 4)].into());
+        const HOUR: u64 = 3_600_000;
+        let hen = Farm::tended(1_000);
+        let after = |hours: u64| 1_000 + hours * HOUR;
+        assert_eq!(f.left(872, hen, after(5)), 3600);
+        assert!(f.provided(872, hen, after(5)).is_empty());
+        // Half of six hours is drawn as half a day, and all of them as a whole one.
+        for (hours, drawn) in [(0, 0u32), (3, 43_200), (6, 86_400), (90, 86_400)] {
+            let mut bytes = vec![9];
+            bytes.extend(drawn.to_le_bytes());
+            assert_eq!(f.sprout(872, hen, after(hours)), (0x0001_0000, bytes));
+        }
+        // The item file may say less than Kelp.
+        assert_eq!(f.left(866, hen, 5_000), 0);
+        for _ in 0..200 {
+            for (hours, harvests) in [(6, 1), (13, 2), (18, 3), (900, 3)] {
+                let eggs = f.provided(872, hen, after(hours));
+                assert!(matches!(eggs[..], [(874, n)] if (harvests..=2 * harvests).contains(&n)));
+            }
+            let mixed = f.provided(928, hen, after(12));
+            assert_eq!(mixed.iter().map(|g| g.1).sum::<u32>(), 3);
+        }
+        assert!(f.provides(872) && !f.provides(3) && !f.is_seed(872));
+        assert!(f.provided(2, hen, after(99)).is_empty());
     }
 
     #[test]
