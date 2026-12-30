@@ -32,6 +32,7 @@ mod records;
 mod research;
 mod shop;
 mod signs;
+mod sky;
 mod tools;
 mod trading;
 mod vending;
@@ -437,8 +438,8 @@ struct Connections {
     /// Trees and signs of the world that is being entered.
     attachments: Attachments,
     /// The weather of a world that somebody enters, and what the players in each one see.
-    sky: u8,
-    skies: std::collections::BTreeMap<WorldId, u8>,
+    sky: sky::Air,
+    skies: std::collections::BTreeMap<WorldId, sky::Air>,
     /// What lies in that world.
     objects: Objects,
     grounds: ground::Grounds,
@@ -785,7 +786,12 @@ impl Connections {
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
-                            (&self.attachments, &self.objects, &self.worn[i], self.sky),
+                            (
+                                &self.attachments,
+                                &self.objects,
+                                &self.worn[i],
+                                self.sky.number,
+                            ),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -1089,6 +1095,10 @@ async fn pump(
             }
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
+            if tick % 20 == 0 {
+                let now = ledger::now_ms();
+                connections.turn_skies(engine.state(), now).await;
+            }
             tick = due;
             for i in 0..LIMIT {
                 if connections.menu_due[i] != 0 && connections.menu_due[i] <= tick {
@@ -1414,7 +1424,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         attachments: Attachments::new(),
-        sky: 0,
+        sky: Default::default(),
         skies: Default::default(),
         objects: Objects::default(),
         grounds: ground::Grounds::default(),
@@ -1595,7 +1605,7 @@ mod tests {
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             attachments: Attachments::new(),
-            sky: 0,
+            sky: Default::default(),
             skies: Default::default(),
             objects: Objects::default(),
             grounds: ground::Grounds::default(),

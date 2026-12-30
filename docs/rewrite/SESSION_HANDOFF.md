@@ -37,7 +37,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Weather machines](WEATHER.md) change the sky of a world, one at a time.
 
-**Next:** weather machines with settings, and locks for areas. Then sewing, which
+Some have settings. Their pages use the item picker of the client, `Input::item`.
+
+**Next:** locks for areas. Then sewing, which
 uses wool, and chemistry. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

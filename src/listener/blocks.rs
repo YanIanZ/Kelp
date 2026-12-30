@@ -7,6 +7,7 @@ use super::farm;
 use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::providers::{self, PROVIDERS};
+use super::sky;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
@@ -59,6 +60,8 @@ pub(super) enum Kind {
     Gate,
     /// Stands in front like [`Decor`]. A punch gives the world this weather, or takes it away.
     Weather(u8),
+    /// The same with settings.
+    Sky(sky::Form),
 }
 use Kind::*;
 
@@ -75,7 +78,7 @@ impl Kind {
         }
     }
     pub fn switches(self) -> bool {
-        matches!(self, Switch | SolidSwitch | Gate | Weather(_))
+        matches!(self, Switch | SolidSwitch | Gate | Weather(_) | Sky(_))
     }
 }
 
@@ -266,7 +269,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker | Provides | Oven => 1,
+            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) => 1,
             _ => PACK,
         }
     }
@@ -607,12 +610,18 @@ impl Record {
             _ => None,
         }
     }
-    /// Weather machines that need nothing but a punch. Others have settings.
-    fn weather(&self) -> Option<Kind> {
-        let plain = (self.action, self.collision) == (41, 0);
-        let usable = plain && self.property & Self::HIDDEN == 0 && self.is_named();
+    /// Weather machines. Most need nothing but a punch, the others have settings.
+    fn weather(&self, raw: u32) -> Option<Kind> {
+        if self.collision != 0 || self.property & Self::HIDDEN != 0 || !self.is_named() {
+            return None;
+        }
+        if let Some(form) = sky::form(raw) {
+            let known = form.number().is_none_or(|n| i32::from(n) == self.weather);
+            return (known && self.action == form.action()).then_some(Sky(form));
+        }
+        let plain = self.action == 41 || sky::carries_bytes(raw) && self.action == 81;
         let number = u8::try_from(self.weather).ok().filter(|n| *n != 0);
-        number.filter(|_| usable).map(Weather)
+        number.filter(|_| plain).map(Weather)
     }
     /// Clothes. Rare ones cost more, and nothing more than most players can ever pay.
     fn price(&self, least: i16) -> u16 {
@@ -713,13 +722,17 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     }
     for (raw, item) in &all {
         let (Ok(id), Some(kind), Some(tough)) =
-            (u16::try_from(*raw), item.weather(), item.toughness())
+            (u16::try_from(*raw), item.weather(*raw), item.toughness())
         else {
             continue;
         };
         facts.tough.insert(*raw, tough);
         let (key, name) = (forever(&format!("block{id}")), forever(&item.name));
-        blocks.insert(id, b(id, key, name, kind, WEATHER_PRICE));
+        let price = match kind {
+            Sky(_) => WEATHER_PRICE * 6 / 5,
+            _ => WEATHER_PRICE,
+        };
+        blocks.insert(id, b(id, key, name, kind, price));
     }
     let mut given = BTreeMap::new();
     for p in &PROVIDERS {
@@ -863,7 +876,7 @@ mod tests {
 
     #[test]
     fn a_weather_machine_needs_a_number_and_no_settings() {
-        let made = |action, weather, property| {
+        let made = |raw, action, weather, property| {
             let item = Record {
                 name: "Weather Machine - Mt. Growmore".into(),
                 editable: 0,
@@ -878,11 +891,17 @@ mod tests {
                 parents: (0, 0),
                 weather,
             };
-            item.weather()
+            item.weather(raw)
         };
-        assert_eq!(made(41, 64, 2), Some(Weather(64)));
+        assert_eq!(made(932, 41, 64, 2), Some(Weather(64)));
+        assert_eq!(made(4892, 81, 33, 2), Some(Weather(33)));
+        assert_eq!(made(3694, 81, 28, 2), Some(Sky(sky::Form::Heat)));
+        assert_eq!(made(5958, 89, 400, 2), Some(Sky(sky::Form::Epoch)));
+        // Not what this server means by them.
+        assert_eq!(made(3694, 81, 27, 2), None);
+        assert_eq!(made(16094, 89, 85, 2), None);
         for (action, weather, property) in [(41, 0, 2), (41, 400, 2), (41, 88, 0x82), (81, 4, 2)] {
-            assert_eq!(made(action, weather, property), None);
+            assert_eq!(made(932, action, weather, property), None);
         }
         assert!(Weather(4).switches() && !Weather(4).flags(true).contains(TileFlags::SOLID));
     }
@@ -951,6 +970,11 @@ mod tests {
             check(98, Oven, id.into());
         }
         check(41, Weather(4), 932);
+        check(81, Weather(33), 4892);
+        for raw in [3694, 3832, 5000, 5958, 10058] {
+            let form = sky::form(raw).unwrap();
+            check(form.action(), Sky(form), raw);
+        }
         assert!(seen > 20, "{seen}");
     }
 

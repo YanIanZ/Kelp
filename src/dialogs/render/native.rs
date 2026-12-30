@@ -259,6 +259,7 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
         }
         InputKind::Text { value, rules, .. } => (value.clone(), rules.max),
         InputKind::Number { value, .. } => (value.to_string(), 20),
+        InputKind::Item { value, .. } => (value.to_string(), 0),
         InputKind::Toggle { value } => (if *value { "1" } else { "0" }.into(), 0),
         InputKind::Choice { .. } | InputKind::Multi { .. } => return Err(unsupported("choices")),
     };
@@ -271,6 +272,11 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
             out,
             &RichText::default().colored(format!("{} {e}", i.label.plain()), TextColor::Red),
         );
+    }
+    if let InputKind::Item { prompt, .. } = &i.kind {
+        let label = i.label.native();
+        let _ = writeln!(out, "add_item_picker|{}|{label}|{}|", i.name, esc(prompt));
+        return Ok(());
     }
     if matches!(i.kind, InputKind::Toggle { .. }) {
         // As Wureta sends it, which has no separator at the end.

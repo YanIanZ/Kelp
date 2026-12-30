@@ -128,6 +128,7 @@ fn input(i: &Input) -> String {
         InputKind::Number {
             value, min, max, ..
         } => format!("{label}: {value} ({min}..{max}){lock}"),
+        InputKind::Item { value, .. } => format!("{label}: item {value}{lock}"),
         InputKind::Toggle { value } => {
             format!("[{}] {label}{lock}", if *value { 'x' } else { ' ' })
         }

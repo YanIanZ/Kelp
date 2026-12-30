@@ -183,6 +183,14 @@ fn field(input: &Input, raw: Option<&String>) -> Result<Value, String> {
             None if input.read_only => *value,
             None => return Err("is missing".into()),
         }),
+        InputKind::Item { value, .. } => Value::Number(match raw {
+            Some(raw) => raw
+                .trim()
+                .parse::<u32>()
+                .map_err(|_| "must be an item".to_owned())?
+                .into(),
+            None => (*value).into(),
+        }),
         InputKind::Choice {
             options, selected, ..
         } => Value::Choice(match raw {
@@ -215,6 +223,33 @@ fn field(input: &Input, raw: Option<&String>) -> Result<Value, String> {
     })
 }
 
+/// Clients press no button when somebody chooses an item. This takes it as the button that
+/// submits, with what was shown in every field that they left out.
+pub fn complete_pick(dialog: &Dialog, response: &mut DialogResponse) {
+    let picked = |i: &Input| {
+        matches!(i.kind, InputKind::Item { .. }) && response.fields.contains_key(&i.name)
+    };
+    if response.action.is_some() || !dialog.inputs().any(picked) {
+        return;
+    }
+    let mut buttons = dialog.buttons();
+    let submits = buttons.find(|b| b.enabled && b.kind == ButtonKind::Submit);
+    response.action = submits.map(|b| b.action.clone());
+    for input in dialog.inputs() {
+        let shown = match &input.kind {
+            InputKind::Text {
+                value,
+                secret: false,
+                ..
+            } => value.clone(),
+            InputKind::Number { value, .. } => value.to_string(),
+            InputKind::Toggle { value } => u8::from(*value).to_string(),
+            _ => continue,
+        };
+        response.fields.entry(input.name.clone()).or_insert(shown);
+    }
+}
+
 /// Copies valid answers and error messages into a dialog that is shown again.
 /// Secrets are never echoed.
 pub(super) fn annotate(
@@ -237,6 +272,9 @@ pub(super) fn annotate(
                         (InputKind::Text { value, .. }, Value::Text(v)) => *value = v,
                         (InputKind::Number { value, .. }, Value::Number(v)) => *value = v,
                         (InputKind::Toggle { value }, Value::Toggle(v)) => *value = v,
+                        (InputKind::Item { value, .. }, Value::Number(v)) => {
+                            *value = v.try_into().unwrap_or(*value);
+                        }
                         (InputKind::Choice { selected, .. }, Value::Choice(v)) => *selected = v,
                         (InputKind::Multi { selected, .. }, Value::Multi(v)) => *selected = v,
                         _ => {}

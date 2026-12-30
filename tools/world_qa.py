@@ -203,6 +203,8 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags & ~0x400000 == 0x10000 and kind in (40, 49, 77):
+            return "sky", kind, b[at + 5:at + 4 + {40: 5, 49: 10, 77: 9}[kind]]
         places = {23: 1, 43: 4}.get(kind)
         return struct.unpack_from(f"<{places}I", b, at + 5) if flags == 0x10000 and places else None
 
@@ -253,11 +255,13 @@ class Player:
                    else 13 if case and case[0] == "provider"
                    else 29 if case == ("oven",)
                    else 11 if case == ("box",) else 9 if case == ("vault",)
+                   else 9 + len(case[2]) if case and case[0] == "sky"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
             require(fg != 4618 or case == ("oven",), "oven without its bytes")
             require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
+            require(fg not in (3832, 5958, 10058) or case and case[0] == "sky", "machine without its bytes")
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -991,6 +995,8 @@ def item_file():
               5414: ("Gingerbread Man", 20, 1, 0, 0x80), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
               932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
               936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
+              3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
+              10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -1005,7 +1011,7 @@ def item_file():
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
-        weather = {932: 4, 934: 2, 936: 88}.get(n, 0)
+        weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
         rarity = 200 if n == 17 else 999 if weather else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n == 872)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
@@ -1798,11 +1804,11 @@ def clouding(a, b, c):
     offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 60 2", "is listed"))[1]
     for p in (b, c):
         p.ask(f"/offer buy {offer} 1 1", "Bought 1")
-    a.ask("/find weather machine", "2 items", panel=True)
+    a.ask("/find weather machine", "5 items", panel=True)
     for item in (sunny, night):
         a.press(f"buy.{item}")
         a.wait(lambda: a.bag.get(item), "a machine")
-        a.ask("/find weather machine", "2 items", panel=True)
+        a.ask("/find weather machine", "5 items", panel=True)
     middle = a.map.index(6)
     y = middle // a.width
     first, second = (middle % a.width - 1, y), (middle % a.width + 1, y)
@@ -1858,6 +1864,78 @@ def clouding(a, b, c):
     c.drain()
     require(c.sky == 0, "weather of a machine that is gone")
     print("Weather: one at a time, rests, rights, later visitors and breaking passed.")
+
+
+def raining(a, *others):
+    """Alpha sets up machines with settings. The others watch, and one comes later."""
+    b, *_, late = others
+    stuff, night, cycle, wrench = 3832, 934, 10058, 32
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 100 3", "is listed"))[1]
+    for p in others:
+        # Whoever starts with a hundred gems can pay exactly this.
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    names = {stuff: "stuff", night: "night", cycle: "infinity"}
+    for item in names:
+        a.ask(f"/find {names[item]}", rf"buy\.{item}\|", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 1, f"machine {item}, not {a.bag}")
+    late.leave()
+    middle = a.map.index(6)
+    x, y = middle % a.width, middle // a.width
+    spots = {stuff: (x - 1, y), night: (x + 1, y), cycle: (x + 1, y - 1)}
+    for item, spot in spots.items():
+        require(a.layers[spot] == (0, 0), "no free tile")
+        a.use(item, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.layers[spot][0] == item, "a new machine")
+
+    def sky(number, *players):
+        for p in players:
+            p.wait(lambda: p.sky == number, f"weather {number}, not {p.sky}")
+
+    def falls(raw, gravity, flags):
+        what = "sky", 49, struct.pack("<IiB", raw, gravity, flags)
+        for p in (a, b):
+            p.wait(lambda: p.cases[spots[stuff]] == what, f"{what}, not {p.cases[spots[stuff]]}")
+    falls(DIRT, 50, 0)
+    # The client answers without a button when an item is chosen, and may leave the rest out.
+    a.sees_new(lambda: a.use(wrench, *spots[stuff]))
+    a.sees("add_item_picker\\|item\\|", "Gravity")
+    token = re.search(r"end_dialog\|([^|]+)\|", a.panels[-1])[1]
+    time.sleep(0.5)
+    a.text(f"action|dialog_return\ndialog_name|{token}\nitem|{ROCK}\n")
+    falls(ROCK, 50, 0)
+    a.crack(*spots[stuff])
+    sky(29, a, b)
+    # Settings of a machine that is on reach everyone, and it stays on.
+    a.sees_new(lambda: a.use(wrench, *spots[stuff]))
+    b.sky = None
+    a.press("write", item=ROCK, gravity=-20, spin=1, invert=0)
+    falls(ROCK, -20, 1)
+    sky(29, a, b)
+    require(spots[stuff] in b.on, "a machine that went off")
+    a.sees_new(lambda: a.use(wrench, *spots[stuff]))
+    at = len(a.over)
+    a.press("write", item=31337, gravity=0, spin=0, invert=0)
+    a.wait(lambda: any("can't rain" in s for s in a.over[at:]), "refusal of an unknown item")
+    # Strangers see no settings.
+    shown = len(b.panels)
+    b.use(wrench, *spots[stuff])
+    b.drain()
+    require(not any("item_picker" in p for p in b.panels[shown:]), "settings for a stranger")
+    # The one that goes through the others starts with the only plain one, and stops the rain.
+    a.crack(*spots[cycle])
+    sky(2, a, b)
+    for p in (a, b):
+        p.wait(lambda: spots[stuff] not in p.on, "a rain that did not stop")
+    late.join("HARBOR")
+    sky(2, late)
+    require(spots[cycle] in late.on and spots[stuff] not in late.on, "state of the machines on the map")
+    time.sleep(1.1)
+    a.crack(*spots[cycle])
+    sky(0, a, b, late)
+    print("Weather with settings: picker, refusals, changes while it is on, turns and later visitors passed.")
 
 
 def asking(a, b, c):
@@ -2519,6 +2597,11 @@ def skies(transport, binary):
         clouding(*players)
 
 
+def rains(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", "Delta") as players:
+        raining(*players)
+
+
 def gates(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         asking(*players)
@@ -2776,8 +2859,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

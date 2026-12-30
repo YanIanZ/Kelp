@@ -621,6 +621,7 @@ impl Connections {
         };
         let shown = self.view(session);
         response.fields.retain(|key, _| asked.contains(key));
+        crate::dialogs::complete_pick(dialog, &mut response);
         let answer = self
             .cards
             .sessions

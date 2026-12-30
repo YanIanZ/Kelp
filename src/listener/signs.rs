@@ -7,6 +7,7 @@ use super::dice::{self, Dice};
 use super::kitchen::Oven;
 use super::lockers::Locker;
 use super::passage::{self, Passage};
+use super::sky::{self, Sky};
 use super::vending::Vend;
 use super::*;
 use crate::building;
@@ -41,6 +42,7 @@ pub(super) enum Words {
     /// The same for a storage box, which only its container knows the goods of.
     Locker(Locker),
     Oven(Oven),
+    Sky(Sky),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -60,6 +62,7 @@ impl Words {
             blocks::Kind::Vending => Some(Self::Vend(Vend::default())),
             blocks::Kind::Locker => Some(Self::Locker(Locker::default())),
             blocks::Kind::Oven => Some(Self::Oven(Oven::default())),
+            blocks::Kind::Sky(form) => Some(Self::Sky(Sky::new(form))),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -75,7 +78,8 @@ impl Words {
             | Self::Case(_)
             | Self::Vend(_)
             | Self::Locker(_)
-            | Self::Oven(_) => Ok(()),
+            | Self::Oven(_)
+            | Self::Sky(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -126,6 +130,13 @@ impl Words {
                 let all = serde_json::to_string(oven).unwrap_or_default();
                 return TileDetail {
                     data: [("oven".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Sky(sky) => {
+                let all = serde_json::to_string(sky).unwrap_or_default();
+                return TileDetail {
+                    data: [("sky".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -188,6 +199,9 @@ impl Words {
         if let Some(all) = detail.data.get("oven") {
             return serde_json::from_str(all).ok().map(Self::Oven);
         }
+        if let Some(all) = detail.data.get("sky") {
+            return serde_json::from_str(all).ok().map(Self::Sky);
+        }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
             return Some(Self::Sign(label));
@@ -202,6 +216,17 @@ impl Words {
             story: get("story"),
             ways: serde_json::from_str(&get("ways")).unwrap_or_default(),
         }))
+    }
+    /// What a punch makes of a switch, a gate or a weather machine.
+    pub fn turned(&self, now: u64) -> Option<Self> {
+        match self {
+            Self::Switch(on) => Some(Self::Switch(!on)),
+            Self::Sky(sky) => Some(Self::Sky(sky.turned(now))),
+            _ => None,
+        }
+    }
+    pub fn is_on(&self) -> bool {
+        matches!(self, Self::Switch(true)) || matches!(self, Self::Sky(sky) if sky.on)
     }
     /// From the answer to [`question`].
     pub fn answered(raw: u32, sent: &crate::dialogs::Values) -> Option<ComfortResult<Self>> {
@@ -226,6 +251,10 @@ impl Words {
                 }
                 Self::Passage(door)
             }
+            blocks::Kind::Sky(form) => match Sky::answered(form, sent) {
+                Ok(sky) => Self::Sky(sky),
+                Err(e) => return Some(Err(e)),
+            },
             blocks::Kind::Marker => Self::Passage(Passage::new("", "", text("id"), false)),
             _ => return None,
         }))
@@ -288,7 +317,12 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
         }
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         // Clients hear of the weather in a packet of its own.
+        Words::Switch(_) if sky::carries_bytes(raw) => (WRITTEN, vec![40, 0, 0, 0, 0]),
         Words::Switch(_) if blocks::weather(raw).is_some() => (0, Vec::new()),
+        Words::Sky(sky) => match sky::form(raw) {
+            Some(form) => (WRITTEN | if sky.on { ON } else { 0 }, sky.bytes(form)),
+            None => (0, Vec::new()),
+        },
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
@@ -321,6 +355,10 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         Input::text("id", text.to_owned(), passage::ID).with_text(door.id.clone())
     };
     let card = match words {
+        Words::Sky(sky) => match sky::form(raw) {
+            Some(form) => sky.fields(form, card),
+            None => return Err(ComfortError::validation("nothing to set here")),
+        },
         Words::Sign(text) => {
             card.field(Input::text("text", "What should it say?", RULES).with_text(text.clone()))
         }
@@ -413,7 +451,16 @@ impl Connections {
         if world != sign.world || !building::within_reach(body, x, y) {
             return Err(away());
         }
-        self.hub.may_write(account, ledger::now_ms())?;
+        let now = ledger::now_ms();
+        self.hub.may_write(account, now)?;
+        // It may have been turned while the page was open.
+        let mut merged = None;
+        if let Words::Sky(asked) = words {
+            if let Some(Words::Sky(old)) = self.ledger.words(&world, sign.place).await {
+                merged = Some(Words::Sky(old.with_settings_of(asked, now)));
+            }
+        }
+        let words = merged.as_ref().unwrap_or(words);
         let written = self
             .ledger
             .write_later(account, &world, (sign.place, sign.raw), words);

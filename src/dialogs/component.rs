@@ -329,6 +329,12 @@ pub enum InputKind {
     Toggle {
         value: bool,
     },
+    /// One item out of the bag of the player. Clients answer as soon as something is chosen,
+    /// and leave the field out if nothing was.
+    Item {
+        value: u32,
+        prompt: String,
+    },
     Choice {
         options: Vec<Choice>,
         selected: Option<String>,
@@ -371,6 +377,11 @@ impl Input {
         };
         Self::new(name, label, kind)
     }
+    /// Lets the player choose an item. `value` is the one that stays if they do not.
+    pub fn item(name: &str, label: impl Into<RichText>, value: u32, prompt: &str) -> Self {
+        let prompt = prompt.into();
+        Self::new(name, label, InputKind::Item { value, prompt })
+    }
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
@@ -389,6 +400,7 @@ impl Input {
             InputKind::Text { value, .. } => value.clone(),
             InputKind::Number { value, .. } => value.to_string(),
             InputKind::Toggle { value } => if *value { "on" } else { "off" }.into(),
+            InputKind::Item { value, .. } => value.to_string(),
             InputKind::Choice {
                 options, selected, ..
             } => labels(options, &|k| selected.as_deref() == Some(k)),

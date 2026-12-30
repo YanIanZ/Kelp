@@ -73,7 +73,7 @@ impl Rule {
             })?;
             Ok::<_, ComfortError>(match input.kind {
                 InputKind::Text { .. } => Kind::Text,
-                InputKind::Number { .. } => Kind::Number,
+                InputKind::Number { .. } | InputKind::Item { .. } => Kind::Number,
                 InputKind::Toggle { .. } => Kind::Toggle,
                 InputKind::Choice { .. } | InputKind::Multi { .. } => Kind::Choice,
             })

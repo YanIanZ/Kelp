@@ -1090,6 +1090,7 @@ impl Ledger {
                 Words::Sign(_) => "The sign is gone.",
                 Words::Passage(_) => "The door is gone.",
                 Words::Switch(_) => "The switch is gone.",
+                Words::Sky(_) => "The machine is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
                 Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_) => {
@@ -1134,11 +1135,13 @@ impl Ledger {
             tile.flags = block.kind.flags(*on);
         }
         // A world has one weather, so the machine before this one stops with the same entry.
-        let stops = match words {
-            Words::Switch(true) if super::blocks::weather(raw).is_some() => {
-                Self::weathers(world).map(|(p, _)| p).collect()
-            }
-            _ => Vec::new(),
+        let makes_weather = matches!(words, Words::Sky(_)) || super::blocks::weather(raw).is_some();
+        let stops = match words.is_on() && makes_weather {
+            true => Self::weathers(world)
+                .filter(|(other, _)| *other != p)
+                .filter_map(|(other, words)| Some((other, words.turned(0)?)))
+                .collect(),
+            false => Vec::new(),
         };
         Ok(Some(self.keep(state, id, (p, tile), (words, &stops))?))
     }
@@ -1213,15 +1216,15 @@ impl Ledger {
         state: &mut State,
         id: &WorldId,
         (p, tile): (TilePos, Tile),
-        (words, stops): (&Words, &[TilePos]),
+        (words, stops): (&Words, &[(TilePos, Words)]),
     ) -> ComfortResult<(TileCell, u64)> {
         let gone = || ComfortError::not_found("live world");
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
         let mut tx = world.begin(1 + stops.len());
         tx.set(world, p, tile)?;
         tx.set_detail(world, p, Some(words.detail()))?;
-        for other in stops {
-            tx.set_detail(world, *other, Some(Words::Switch(false).detail()))?;
+        for (other, off) in stops {
+            tx.set_detail(world, *other, Some(off.detail()))?;
         }
         let edit = world.stage(&tx, Authority::Server)?;
         let nothing = state.economy.containers().begin();
@@ -1231,21 +1234,42 @@ impl Ledger {
         live.world.apply_edit(&edit)?;
         Ok((comfort_world::cell(tile), ticket))
     }
-    /// Weather machines that are on.
-    fn weathers(world: &World) -> impl Iterator<Item = (TilePos, u8)> + '_ {
-        let on = |d: &TileDetail| d.data.get("switch").is_some_and(|s| s == "on");
-        let all = world.details().iter().filter(move |(_, d)| on(d));
-        all.filter_map(|(p, _)| {
+    /// Weather machines that are on, with what they know.
+    fn weathers(world: &World) -> impl Iterator<Item = (TilePos, Words)> + '_ {
+        let all = world.details().iter();
+        let on = all.filter(|(_, d)| {
+            d.data.get("switch").is_some_and(|s| s == "on") || d.data.contains_key("sky")
+        });
+        on.filter_map(|(p, d)| {
             let raw = world.tile(*p)?.fg.0;
-            Some((*p, super::blocks::weather(raw.into())?))
+            let words = Words::read(d).filter(Words::is_on)?;
+            let makes = super::sky::form(raw.into()).is_some()
+                || super::blocks::weather(raw.into()).is_some();
+            makes.then_some((*p, words))
         })
     }
     /// The weather of a world. Zero is the ordinary one.
-    pub async fn sky(&self, id: &WorldId) -> u8 {
+    pub async fn sky(&self, id: &WorldId, now: u64) -> super::sky::Air {
         let state = self.state.lock().await;
-        let live = state.worlds.get(id);
-        let on = live.and_then(|live| Self::weathers(&live.world).next());
-        on.map_or(0, |(_, number)| number)
+        let Some(world) = state.worlds.get(id).map(|live| &live.world) else {
+            return Default::default();
+        };
+        let raw = |p: &TilePos| world.tile(*p).map_or(0, |t| u32::from(t.fg.0));
+        let Some((p, words)) = Self::weathers(world).next() else {
+            return Default::default();
+        };
+        match (words, super::sky::form(raw(&p))) {
+            (Words::Sky(sky), Some(form)) => {
+                let switches = world.details().iter();
+                let switches = switches.filter(|(_, d)| d.data.contains_key("switch"));
+                let plain = switches.filter_map(|(p, _)| super::blocks::weather(raw(p)));
+                sky.air(form, &plain.collect::<Vec<_>>(), now)
+            }
+            _ => super::sky::Air {
+                number: super::blocks::weather(raw(&p)).unwrap_or(0),
+                ..Default::default()
+            },
+        }
     }
     /// The door or marker with an ID. Without one there is nothing to find.
     fn found(world: &World, id: &str) -> Option<TilePos> {

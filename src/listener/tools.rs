@@ -245,7 +245,7 @@ impl Connections {
                     self.attachments = attachments;
                     self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
-                    self.sky = self.ledger.sky(&id).await;
+                    self.sky = self.ledger.sky(&id, now).await;
                     // Whoever is here already hears of a new one from `confirm_edits`.
                     self.skies.retain(|w, _| state.worlds.contains_key(w));
                     self.skies.entry(id.clone()).or_insert(self.sky);
@@ -555,10 +555,7 @@ impl Connections {
             self.show(state, world, frame);
         }
         for world in touched {
-            let sky = self.ledger.sky(&world).await;
-            if self.skies.insert(world.clone(), sky).unwrap_or(0) != sky {
-                self.show(state, &world, &logon::weather(sky));
-            }
+            self.show_sky(state, &world, ledger::now_ms()).await;
         }
         for (account, experience) in gained.into_iter().filter(|(_, n)| *n > 0) {
             self.learn(state, account, experience);
@@ -763,6 +760,7 @@ async fn use_tool(
             (Some(signs::Words::Switch(on)), Some(blocks::Kind::Gate)) => {
                 [". It is closed", ". It is open"][usize::from(*on)]
             }
+            (Some(signs::Words::Sky(sky)), _) => [". It is off", ". It is on"][usize::from(sky.on)],
             (Some(signs::Words::Switch(on)), _) => [". It is off", ". It is on"][usize::from(*on)],
             _ => "",
         };
@@ -969,8 +967,8 @@ async fn use_tool(
                 if let Some(signs::Words::Board(board)) = ledger.words(&here, place).await {
                     told = board.count(&blocks::name(front).unwrap_or("Mailbox".into()));
                 }
-                let rests =
-                    blocks::weather(front).is_some() && !hand.cracks.turns(&here, place, hand.now);
+                let weather = blocks::weather(front).is_some() || sky::form(front).is_some();
+                let rests = weather && !hand.cracks.turns(&here, place, hand.now);
                 if !rests {
                     flip(ledger, unconfirmed, state, account, &here, place).await?;
                 }
@@ -1114,7 +1112,10 @@ async fn flip(
     world: &WorldId,
     place: (u32, u32),
 ) -> ComfortResult<()> {
-    let Some(signs::Words::Switch(on)) = ledger.words(world, place).await else {
+    let Some(old) = ledger.words(world, place).await else {
+        return Ok(());
+    };
+    let Some(words) = old.turned(ledger::now_ms()) else {
         return Ok(());
     };
     let (x, y) = place;
@@ -1122,12 +1123,17 @@ async fn flip(
     let raw = map.get_tile(x, y).ok_or_else(storage_error)?.fg_raw;
     let kind = blocks::find(raw).ok_or_else(storage_error)?.kind;
     // Nobody gets stuck in a gate that closes.
-    let closes = kind == blocks::Kind::Gate && on;
+    let closes = kind == blocks::Kind::Gate && old.is_on();
     let mut inside = state.players.values().filter(|p| p.world_id == *world);
     if closes && inside.any(|p| building::overlaps(p.body, x, y)) {
         return Ok(());
     }
-    let words = signs::Words::Switch(!on);
+    // Turning one machine on stops the others.
+    let makes_weather = blocks::weather(raw).is_some() || sky::form(raw).is_some();
+    let stopped = match makes_weather && words.is_on() {
+        true => sky::others(ledger, world, place).await,
+        false => Vec::new(),
+    };
     let turned = ledger.write_later(account, world, (place, raw), &words);
     let Some((cell, ticket)) = turned.await? else {
         return Ok(());
@@ -1143,6 +1149,17 @@ async fn flip(
             seen: Vec::new(),
         },
     });
+    unconfirmed.extend(stopped.into_iter().map(|(place, frame)| Unconfirmed {
+        ticket,
+        account,
+        change: Change::Tile {
+            world: world.clone(),
+            place,
+            frame,
+            experience: 0,
+            seen: Vec::new(),
+        },
+    }));
     let map = state.worlds.get_mut(world).ok_or_else(storage_error)?;
     map.set_tile(x, y, cell)
 }

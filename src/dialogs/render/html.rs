@@ -138,6 +138,9 @@ fn input(i: &Input, out: &mut String) {
             "<input type=\"{}\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{value}\"{off}>",
             if *slider { "range" } else { "number" }
         ),
+        InputKind::Item { value, .. } => {
+            format!("<input type=\"number\" min=\"0\" value=\"{value}\"{off}>")
+        }
         InputKind::Toggle { value } => {
             format!("<input type=\"checkbox\"{}{off}>", if *value { " checked" } else { "" })
         }
