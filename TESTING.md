@@ -23,6 +23,7 @@ The snapshot tools need SQLite and zstd.
 | `python3 -B tools/listener_qa.py` | Registration, login, item download, worlds, movement, building, store and restart |
 | `python3 -B tools/world_qa.py` | Several players, rights, bans and crashes |
 | `python3 -B tools/crash_qa.py target/debug/kelp-server target/transport` | Floods, killed processes and SIGTERM |
+| `python3 -B tools/retro_qa.py target/transport [RETRO]` | Telemetry: complete, without identities, bags and balances add up |
 | `python3 -B tools/check_sandbox.py` | Confinement of the helper on Linux |
 | `python3 -B tools/soak.py target/debug/kelp-server target/transport 2` | Three busy players for the given minutes, with measurements |
 

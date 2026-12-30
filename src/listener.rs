@@ -14,6 +14,7 @@ mod personal;
 mod player;
 mod questions;
 mod records;
+mod research;
 mod shop;
 mod tools;
 use player::Checkpoint;
@@ -824,9 +825,9 @@ async fn pump(
     engine: &mut ComfortEngine,
     connections: &mut Connections,
     (child, ip): (&tokio::process::Child, std::net::Ipv4Addr),
-    mut input: ChildStdout,
-    mut output: ChildStdin,
+    (mut input, mut output): (ChildStdout, ChildStdin),
     mut rx: mpsc::Receiver<Control>,
+    research: &mut Option<research::Exporter>,
 ) -> Result<()> {
     let port = timeout(DEADLINE, input.read_u16_le()).await??;
     if connections.native_logon.is_some() && std::env::var("KELP_QA_HANDOFF").as_deref() == Ok("1")
@@ -905,6 +906,10 @@ async fn pump(
             connections.purge_step(ledger::now_ms());
             tick = due;
             connections.gauges.step.note(begun.elapsed());
+            if let Some(exporter) = research {
+                let took = begun.elapsed().as_micros() as u64;
+                exporter.tick(took, engine.state().players.len());
+            }
             let pending = connections.unconfirmed.len()
                 + connections.arrivals.len()
                 + connections.questions.len()
@@ -993,6 +998,7 @@ async fn pump(
                 }
             );
         }
+        let failed = result.is_err();
         let response = match result {
             Ok(response) => response,
             Err(_) => {
@@ -1004,6 +1010,13 @@ async fn pump(
                 Arc::from([])
             }
         };
+        if let Some(exporter) = research {
+            let state = engine.state();
+            exporter.observe(connections, state, action, i, &data[..n], failed, closed);
+            if action == 3 && response[..] == crate::logon::failed_entry()[..] {
+                exporter.join_refused(i);
+            }
+        }
         let mut frames = if connections.native_logon.is_some() && (action != 0 || closed != 0) {
             view.update(connections, engine.state(), i, &response)
         } else {
@@ -1195,6 +1208,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     if features.any() {
         eprintln!("qa {features:?}");
     }
+    let mut research = research::Exporter::from_env()?;
     let store = Store::open(root).await?;
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
         let names = names.into_string().map_err(|_| "invalid operator name")?;
@@ -1234,7 +1248,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             unconfirmed: false,
         };
         let status = tokio::select! {
-            result=pump(&store,engine,&mut connections,(&child, *exposure.address.ip()),input,output,rx)=>result,
+            result=pump(&store,engine,&mut connections,(&child, *exposure.address.ip()),(input,output),rx,&mut research)=>result,
             result=control(listener,desk)=>result,
             result=helper::stop_requested()=>result,
         };
@@ -1242,6 +1256,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("qa metrics {}", connections.report(seconds));
         for i in 0..LIMIT {
             connections.forget(engine.state_mut(), i);
+        }
+        if let Some(exporter) = research.take() {
+            exporter.finish(&connections, engine.state());
         }
         connections.confirm_personal(0, true).await;
         connections.save_records(true).await;
@@ -1335,6 +1352,95 @@ mod tests {
             remembered: None,
             native_names: std::array::from_fn(|_| None),
         })
+    }
+
+    #[tokio::test]
+    async fn research_records_causes_without_identity() -> Result<()> {
+        let dir = std::env::temp_dir().canonicalize()?.join(format!(
+            "kelp-research-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir(&dir)?;
+        assert!(research::Exporter::open(&dir, "real").is_err());
+        assert!(research::Exporter::open(Path::new("relative"), "live").is_err());
+        let mut exporter = research::Exporter::open(&dir, "simulation")?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        generated::landing(state, &WorldId::parse("COVE42")?, false)?;
+        let mut slots = connections().await?;
+        slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
+        let id = AccountId::new(987_654_321).unwrap();
+        let token = slots
+            .admit(Verified(id, "HiddenName".into()), Default::default(), 0)
+            .unwrap();
+        let mut login = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        login.extend(token.expose_bytes());
+        let text = |t: &str| [b"\x02\0\0\0", t.as_bytes()].concat();
+        let steps = [
+            (1, vec![], false),
+            (3, login, false),
+            (3, text("action|join_request\nname|HiddenName!"), true),
+            (3, text("action|join_request\nname|COVE42"), false),
+            (3, text("action|quit_to_exit"), false),
+            (3, text("action|join_request\nname|COVE42"), false),
+            (2, vec![], false),
+        ];
+        for (tick, (action, wire, refused)) in steps.into_iter().enumerate() {
+            slots.event(state, action, 0, &wire, tick as u64)?;
+            exporter.observe(&slots, state, action, 0, &wire, false, 0);
+            if refused {
+                exporter.join_refused(0);
+            }
+        }
+        exporter.finish(&slots, state);
+        let file = std::fs::read_dir(&dir)?.next().ok_or("no file")??.path();
+        let written = std::fs::read_to_string(file)?;
+        std::fs::remove_dir_all(&dir)?;
+        for secret in [
+            "HiddenName",
+            "987654321",
+            std::str::from_utf8(token.expose_bytes())?,
+        ] {
+            assert!(!written.contains(secret));
+        }
+        let kinds: Vec<&str> = written
+            .lines()
+            .skip(1)
+            .map(|line| {
+                let kind = line.split("\"type\":\"").nth(1).unwrap();
+                kind.split('"').next().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "session_phase", // 1 connected
+                "session_phase", // 2 authenticated
+                "dialog_choice", // 3 join
+                "condition",     // 4 refused
+                "dialog_choice", // 5 join
+                "world_snapshot",
+                "world_enter",
+                "inventory_snapshot",
+                "property",
+                "session_phase", // 10 exit requested
+                "world_leave",
+                "dialog_choice", // 12 join
+                "world_enter",
+                "inventory_snapshot",
+                "property",
+                "session_phase", // 16 disconnected
+                "world_leave",
+            ]
+        );
+        for (line, cause) in [(2, 1), (4, 3), (7, 5), (11, 10), (13, 12), (17, 16)] {
+            let line = written.lines().nth(line).unwrap();
+            assert!(line.contains(&format!("\"cause\":{cause},")), "{line}");
+        }
+        Ok(())
     }
 
     #[tokio::test]
