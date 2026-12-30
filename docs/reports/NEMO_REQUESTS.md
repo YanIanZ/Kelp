@@ -48,12 +48,12 @@ and waits the 16 minutes. If Nemo is down, players in the game go on.
 | `Nemo` 434f8aa, `tests/kelp_qa.py` with protocols 228 and 230, and with `--handoff` | Passed |
 | Unfinished work on `Nemo-delivery` after c976c2e, a copy from 30 December, 02:50 | N1 to N5 passed |
 | `Nemo` 8c57d61 (0.2.0-alpha), committed | N1 to N5 passed. Other runs stopped because of a [fault in the test](../engineering/SESSION_HANDOFF.md#solved-sessions-of-idle-players-that-ended) |
-| `Nemo` 8c7e7a0 (0.9.0-beta), with real WebKit | **No login is possible**, see below |
-| The same with the change below | WebKit, N2 to N4, lifecycle, logout, contract, protocol 230 with handoff, observers and remembered login passed |
+| `Nemo` 8c7e7a0 (0.9.0-beta), with real WebKit | No login was possible, see below |
+| The same with the change below | WebKit, N2 to N4, lifecycle, logout, contract, protocol 230 with handoff, observers and remembered login passed. Committed as 071e2e8, N1 to N5 passed four times |
 
-## Open: logins from the WebView are refused
+## Logins from the WebView were refused
 
-Since 8c57d61 `html()` in `src/main.rs` sends `Referrer-Policy: no-referrer`. A browser then
+Fixed in 071e2e8, points 2 and 3 are open. Since 8c57d61 `html()` in `src/main.rs` sends `Referrer-Policy: no-referrer`. A browser then
 sends `Origin: null` with the login form, and Nemo refuses that with an empty 403. The
 stock client on macOS showed an empty page after "Create account". Scripted logins do not
 notice it, because they set the header themselves.

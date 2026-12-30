@@ -18,7 +18,7 @@ tagged without the owner.
 | 0.6 | Worlds and generation | M4 | Done |
 | 0.7 | Core gameplay, state synchronization | M5, M7 | Done |
 | 0.8 | Performance, efficiency, reliability | M10 | Done |
-| **0.9.0-beta** | **Foundation complete, integration freeze** | All of the above | **In development, waits for [one condition](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
+| **0.9.0-beta** | **Foundation complete, integration freeze** | All of the above | **In development, waits for [the owner's decision](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
 | 0.9.1-beta | Testing and qualification | All of the above | Not started |
 | 0.9.x | Fixes and stabilization | | |
 | 1.0.0 | First stable release | M11 | |
