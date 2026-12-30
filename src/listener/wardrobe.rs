@@ -16,11 +16,14 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
     if let Some(soil) = SOIL.iter().find(|s| u32::from(s.0) == raw) {
         return Some((blocks::PACK, soil.2));
     }
-    if let Some(food) = kitchen::PANTRY.iter().find(|p| u32::from(p.0) == raw) {
+    let mut shelf = kitchen::PANTRY.iter().chain(&sewing::BOLTS);
+    if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
     let block = blocks::find(raw).map(|b| (b.pack(), b.price));
-    block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)))
+    let sold = block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)));
+    // Without a price it is only made or found.
+    sold.filter(|s| s.1 > 0)
 }
 
 /// One line of the list of items.
@@ -63,6 +66,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Locker => "Storage",
             blocks::Kind::Provides => "Provider",
             blocks::Kind::Oven => "Oven",
+            blocks::Kind::Sewing => "Machine",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
@@ -80,12 +84,14 @@ fn goods(find: &str) -> Vec<Good> {
         count: 1,
         price: c.price,
     });
-    let pantry = kitchen::PANTRY.iter().filter_map(|(id, price)| {
+    let shelf = kitchen::PANTRY.iter().map(|p| (p, "Ingredient"));
+    let shelf = shelf.chain(sewing::BOLTS.iter().map(|b| (b, "Cloth")));
+    let pantry = shelf.filter_map(|((id, price), what)| {
         let name = blocks::goods().iter().find(|g| g.id == *id)?.name;
         Some(Good {
             id: *id,
             name,
-            what: "Ingredient",
+            what,
             count: kitchen::PORTION,
             price: *price,
         })
@@ -94,6 +100,7 @@ fn goods(find: &str) -> Vec<Good> {
         .chain(blocks)
         .chain(clothes)
         .chain(pantry)
+        .filter(|g| g.price > 0)
         .filter(|g| {
             let text = format!("{} {}", g.name, g.what).to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))

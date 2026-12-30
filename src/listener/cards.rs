@@ -56,6 +56,9 @@ pub(super) enum View {
     /// The page of an oven or a recipe, and the question how hot.
     Oven(signs::Sign),
     Heat(signs::Sign, u16),
+    /// The pattern book of a sewing machine at a page, and the question for a stitch.
+    Sewing(signs::Sign, usize),
+    Stitch(signs::Sign, u16),
     /// A lock as it was shown, and the players who could be added.
     Lock(signs::Sign, crate::worlds::Area, Vec<(AccountId, String)>),
     /// A door that asks for its password, and a gateway with the ways that were shown.
@@ -766,6 +769,16 @@ impl Connections {
             View::Oven(place) => {
                 let pressed = (sent.action.as_str(), &sent.values);
                 Some(self.answer_oven(slot, place.clone(), pressed).await)
+            }
+            View::Sewing(place, page) => {
+                let shown = (place.clone(), *page);
+                let pressed = (sent.action.as_str(), &sent.values);
+                Some(self.answer_sewing(slot, shown, pressed).await)
+            }
+            View::Stitch(place, raw) => {
+                let stitch = sewing::chosen(&sent.action)?;
+                let act = sewing::Act::Add(*raw, Some(stitch));
+                Some(self.sew(state, slot, account, place.clone(), act).await)
             }
             View::Heat(place, raw) => {
                 let heat = sent.action.strip_prefix("heat.");

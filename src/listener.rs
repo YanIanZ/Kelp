@@ -31,6 +31,7 @@ mod providers;
 mod questions;
 mod records;
 mod research;
+mod sewing;
 mod shop;
 mod signs;
 mod sky;

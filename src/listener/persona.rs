@@ -105,7 +105,7 @@ fn writing(p: &Persona, page: usize) -> ComfortResult<Sheet> {
 }
 
 impl Connections {
-    fn level_of(&self, slot: usize) -> u32 {
+    pub(super) fn level_of(&self, slot: usize) -> u32 {
         let account = self.accounts[slot].or(self.writers[slot]);
         account.map_or(1, |a| self.hub.standings.of(a).level)
     }

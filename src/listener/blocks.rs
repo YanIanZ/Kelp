@@ -8,6 +8,7 @@ use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::locks::LOCKS;
 use super::providers::{self, PROVIDERS};
+use super::sewing;
 use super::sky;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
@@ -65,6 +66,8 @@ pub(super) enum Kind {
     Sky(sky::Form),
     /// Stops players, and decides who may build around it.
     Lock,
+    /// Cloth goes in, and clothes come out.
+    Sewing,
 }
 use Kind::*;
 
@@ -272,7 +275,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock => 1,
+            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing => 1,
             _ => PACK,
         }
     }
@@ -585,6 +588,7 @@ impl Record {
             (36, 1) => Some(Dice),
             (38, 0) if providers::find(raw).is_some() => Some(Provides),
             (98, 0) if OVENS.iter().any(|o| u32::from(o.0) == raw) => Some(Oven),
+            (73, 0) if raw == u32::from(sewing::MACHINE) => Some(Sewing),
             (47, 1) => Some(Case(Form::Gifts)),
             (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
@@ -778,7 +782,33 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         });
         block.price = price;
     }
-    for id in kitchen::goods().chain(grown.iter().copied()) {
+    if let Some(machine) = blocks.get_mut(&sewing::MACHINE) {
+        machine.price = sewing::PRICE;
+    }
+    for id in sewing::made() {
+        let item = all.get(&id.into());
+        let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
+        let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
+            continue;
+        };
+        let name = forever(&item.name);
+        if item.action == Record::CLOTHES && usize::from(item.slot) < SLOTS.len() {
+            clothes.push(Cloth {
+                id,
+                name,
+                slot: item.slot,
+                price: 0,
+            });
+        } else if let (Some(kind), Some(tough)) = (item.kind(id.into()), item.toughness()) {
+            // Without a kind in the farm it always comes back.
+            facts.tough.insert(id.into(), tough);
+            blocks.insert(id, b(id, forever(&format!("block{id}")), name, kind, 0));
+        }
+    }
+    clothes.sort_unstable_by_key(|c| c.id);
+    clothes.dedup_by_key(|c| c.id);
+    let shelves = kitchen::goods().chain(sewing::goods());
+    for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
         if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
             given.insert(id, item.name.as_str());
@@ -972,6 +1002,7 @@ mod tests {
         for (id, _, _, action) in BOXES {
             check(action, Locker, id.into());
         }
+        check(73, Sewing, sewing::MACHINE.into());
         for (id, ..) in LOCKS {
             check(3, Lock, id.into());
         }

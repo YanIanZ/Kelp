@@ -372,9 +372,14 @@ impl Connections {
                             used @ (Used::Opens(_)
                             | Used::Stores(..)
                             | Used::Cooks(..)
+                            | Used::Sews(..)
                             | Used::Eats(_)),
                         ) => {
-                            let cooks = matches!(used, Used::Cooks(..));
+                            let owned = match used {
+                                Used::Cooks(..) => "That oven isn't yours!",
+                                Used::Sews(..) => "That sewing machine isn't yours!",
+                                _ => "This storage belongs to the owner of the world.",
+                            };
                             let done = match used {
                                 Used::Opens(place) => {
                                     self.open_locker(i, account, place, String::new(), 0).await
@@ -385,16 +390,16 @@ impl Connections {
                                 Used::Cooks(place, act) => {
                                     self.cook(state, i, account, place, act).await
                                 }
+                                Used::Sews(place, act) => {
+                                    self.sew(state, i, account, place, act).await
+                                }
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
                                 _ => Ok(()),
                             };
                             match done {
                                 Ok(()) => Ok(Arc::from([])),
                                 Err(e) if e.kind() == ErrorKind::Forbidden => {
-                                    let text = match cooks {
-                                        true => "That oven isn't yours!",
-                                        false => "This storage belongs to the owner of the world.",
-                                    };
+                                    let text = owned;
                                     Ok(logon::overlay(text).into())
                                 }
                                 Err(e)
@@ -416,6 +421,9 @@ impl Connections {
                                 signs::Words::Lock(area) => {
                                     let shown = (area, manages);
                                     self.show_lock(state, i, account, sign, shown)
+                                }
+                                signs::Words::Sewing(sewing) => {
+                                    self.show_sewing(i, sign, &sewing, 0)
                                 }
                                 signs::Words::Oven(oven) => self.show_oven(i, sign, &oven),
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
@@ -722,6 +730,8 @@ enum Used {
     Stores(signs::Sign, u32),
     /// An ingredient on an oven, or a punch on one that is in use.
     Cooks(signs::Sign, kitchen::Act),
+    /// Cloth on a sewing machine, or a punch on one that is in use.
+    Sews(signs::Sign, sewing::Act),
     Eats(u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
@@ -833,6 +843,7 @@ async fn use_tool(
                     | signs::Words::Case(_)
                     | signs::Words::Vend(_)
                     | signs::Words::Oven(_)
+                    | signs::Words::Sewing(_)
             );
             if may.is_ok() || public {
                 let sign = signs::Sign {
@@ -940,6 +951,24 @@ async fn use_tool(
                 raw: front,
             };
             return Ok(Used::Cooks(there, act));
+        }
+    }
+    if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Sewing) {
+        let words = ledger.words(&actor.world_id, place).await;
+        let busy = matches!(words, Some(signs::Words::Sewing(s)) if !s.0.is_empty());
+        let act = match tool {
+            18 => busy.then_some(sewing::Act::Undo),
+            sewing::FLEECE_RAW => Some(sewing::Act::Spin),
+            raw if sewing::sewable(raw) => Some(sewing::Act::Add(raw as u16, None)),
+            _ => None,
+        };
+        if let Some(act) = act {
+            let there = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Sews(there, act));
         }
     }
     if kitchen::edible(tool) {

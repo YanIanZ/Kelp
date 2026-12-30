@@ -8,6 +8,7 @@ use super::kitchen::Oven;
 use super::lockers::Locker;
 use super::locks;
 use super::passage::{self, Passage};
+use super::sewing::Sewing;
 use super::sky::{self, Sky};
 use super::vending::Vend;
 use super::*;
@@ -45,6 +46,7 @@ pub(super) enum Words {
     Oven(Oven),
     Sky(Sky),
     Lock(Area),
+    Sewing(Sewing),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -64,6 +66,7 @@ impl Words {
             blocks::Kind::Vending => Some(Self::Vend(Vend::default())),
             blocks::Kind::Locker => Some(Self::Locker(Locker::default())),
             blocks::Kind::Oven => Some(Self::Oven(Oven::default())),
+            blocks::Kind::Sewing => Some(Self::Sewing(Sewing::default())),
             blocks::Kind::Sky(form) => Some(Self::Sky(Sky::new(form))),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
@@ -82,7 +85,8 @@ impl Words {
             | Self::Locker(_)
             | Self::Oven(_)
             | Self::Sky(_)
-            | Self::Lock(_) => Ok(()),
+            | Self::Lock(_)
+            | Self::Sewing(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -133,6 +137,13 @@ impl Words {
                 let all = serde_json::to_string(oven).unwrap_or_default();
                 return TileDetail {
                     data: [("oven".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Sewing(sewing) => {
+                let all = serde_json::to_string(sewing).unwrap_or_default();
+                return TileDetail {
+                    data: [("sewing".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -210,6 +221,9 @@ impl Words {
         }
         if let Some(all) = detail.data.get("oven") {
             return serde_json::from_str(all).ok().map(Self::Oven);
+        }
+        if let Some(all) = detail.data.get("sewing") {
+            return serde_json::from_str(all).ok().map(Self::Sewing);
         }
         if let Some(all) = detail.data.get("sky") {
             return serde_json::from_str(all).ok().map(Self::Sky);
@@ -328,6 +342,7 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             (WRITTEN, out)
         }
         Words::Lock(area) => locks::attachment(raw, area),
+        Words::Sewing(sewing) => (WRITTEN, sewing.bytes()),
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         // Clients hear of the weather in a packet of its own.
         Words::Switch(_) if sky::carries_bytes(raw) => (WRITTEN, vec![40, 0, 0, 0, 0]),
@@ -431,6 +446,7 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         // A punch is enough for a switch, and the others have pages of their own.
         Words::Switch(_)
         | Words::Lock(_)
+        | Words::Sewing(_)
         | Words::Board(_)
         | Words::Dice(_)
         | Words::Case(_)

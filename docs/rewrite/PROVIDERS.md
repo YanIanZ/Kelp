@@ -22,8 +22,8 @@ lie on the ground. It stays and starts anew.
 - **Seeds**: cow, chicken, buffalo, station and coffee maker have them, like other blocks. The
   others always come back.
 - **Goods** are items to hold. They can be dropped, traded, sold and stored, but not bought from
-  the store. Milk, eggs and water go into [the oven](KITCHEN.md), coffee and tea can be drunk. Wool and
-  chemicals have no use yet.
+  the store. Milk, eggs and water go into [the oven](KITCHEN.md), coffee and tea can be drunk. Wool
+  becomes cloth for [sewing](SEWING.md). Chemicals have no use yet.
 
 ## Storage and packets
 

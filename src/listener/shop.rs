@@ -129,6 +129,7 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Gate => "Stops players. Punch it to open or close it.",
             Kind::Weather(_) => "Punch it to give your world this weather. One at a time.",
             Kind::Lock => "Protects the tiles around it. The wrench says who may build there.",
+            Kind::Sewing => "Makes clothes of cloth. The wrench opens the pattern book.",
             Kind::Sky(_) => "Set its weather up with the wrench, then punch it.",
             Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
         };

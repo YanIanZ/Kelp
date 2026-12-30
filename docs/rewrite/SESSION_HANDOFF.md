@@ -42,7 +42,9 @@ Some have settings. Their pages use the item picker of the client, `Input::item`
 [Locks](LOCKS.md) protect a part of a world. Rebuild the transport after pulling them, because the
 helper has to know packet kind 15: `bash tools/build_transport.sh target/enet target/transport`.
 
-**Next:** sewing, which uses wool, and chemistry. The rest is in the
+[Sewing](SEWING.md) makes clothes that the store does not sell. Items without a price are only made.
+
+**Next:** chemistry, whose chemicals come from the Science Station. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
@@ -64,6 +66,7 @@ changes nothing.
   other's parts. Records that anyone may create need a single value, as in `storage/accounts.rs`.
 - `KELP_QA_UPGRADE_FROM` needs a build of 11b3ed0 and one of 1bfdfa4. Both are in
   `/Volumes/Ext/DevCache/kelp-next/upgrade`.
+- Items are only made or destroyed together with a tile, or in a transaction of the economy.
 - A tile whose detail names a container cannot be changed until it is empty. Whoever moves the
   goods calls `WorldTransaction::empties`.
 - `Kind`s of Wureta have other names than the bytes: dice are `Random_Block`. Search for both.

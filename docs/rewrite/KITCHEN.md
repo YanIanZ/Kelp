@@ -62,5 +62,5 @@ inside, because nobody has explained these numbers.
 | Trees grow 5% faster | 10% | Half an hour of cooking should be felt |
 | Meals change the look and speed of players | Only what the server decides | Clients move by themselves, which has to be tested with one |
 
-Not built: 22 recipes with ingredients from events, fishing and old packs, sewing, forge, chemistry,
+Not built: 22 recipes with ingredients from events, fishing and old packs, forge, chemistry,
 the replicator, and items that make a kitchen better.

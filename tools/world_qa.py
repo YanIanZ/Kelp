@@ -218,6 +218,9 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags == 0x10000 and kind == 32:
+            n = struct.unpack_from("<I", b, at + 5)[0]
+            return "sewing", struct.unpack_from(f"<{n}I", b, at + 9)
         if flags & ~0x800000 == 0x10000 and kind == 3:
             settings, owner, n = struct.unpack_from("<BII", b, at + 5)
             require(struct.unpack_from("<II", b, at + 14 + 4 * n) == (1, 0), "end of a lock")
@@ -277,6 +280,7 @@ class Player:
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + len(case[2]) if case and case[0] == "sky"
                    else 30 + 4 * case[2] if case and case[0] == "lock"
+                   else 13 + 4 * len(case[1]) if case and case[0] == "sewing"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
@@ -1017,6 +1021,9 @@ def item_file():
               932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
               936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
               202: ("Small Lock", 3, 1, 0, 0),
+              3354: ("Sewing Machine", 73, 0, 0, 0), 3888: ("Sheep", 38, 0, 0, 0), 3890: ("Wool", 8, 1, 0, 0),
+              3336: ("Silk Bolt - Red", 8, 1, 0, 0), 3344: ("Silk Bolt - White", 8, 1, 0, 0), 3892: ("Wool Bolt", 8, 1, 0, 0),
+              3358: ("Patchwork Mess", 20, 1, 8, 0), 3360: ("Silk Vest - Red", 20, 1, 1, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1034,9 +1041,9 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
-        out += struct.pack("<i", 4 * (seed or n == 872)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<i", 4 * (seed or n in (872, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
@@ -2054,6 +2061,80 @@ def fencing(a, b, c):
     print("Locks: tiles, refusals, members, public, later visitors, empty air and breaking passed.")
 
 
+def sewing(a, *others):
+    """Alpha sews a vest and a mess, and spins wool. Bravo may only look."""
+    b, *_ = others
+    machine, sheep, wool, red, white, spun, mess, vest, wrench = 3354, 3888, 3890, 3336, 3344, 3892, 3358, 3360, 32
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 100 3", "is listed"))[1]
+    for p in others:
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    # What is only made has no price.
+    a.ask("/find silk", "2 items", panel=True)
+    for item, name in ((machine, "sewing"), (sheep, "sheep"), (red, "red silk"), (white, "white silk")):
+        a.ask(f"/find {name}", rf"buy\.{item}\|", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item), f"item {item}, not {a.bag}")
+    middle = a.map.index(6)
+    x, y = middle % a.width, middle // a.width
+    spot, barn = (x - 1, y), (x + 1, y)
+    for item, at in ((machine, spot), (sheep, barn)):
+        require(a.layers[at] == (0, 0), "no free tile")
+        a.use(item, *at)
+        for p in (a, b):
+            p.wait(lambda: p.layers[at][0] == item, "a new machine")
+
+    def inside(*bolts):
+        for p in (a, b):
+            p.wait(lambda: p.cases[spot] == ("sewing", bolts), f"bolts {bolts}, not {p.cases[spot]}")
+
+    def stitch(bolt, number, name):
+        a.sees_new(lambda: a.use(bolt, *spot))
+        a.sees(name, r"Zigzag, from level 2")
+        a.press(f"stitch.{number}")
+    inside()
+    a.use(red, *spot)
+    inside(red)
+    # A punch gives the piece back, and the machine stays.
+    a.use(FIST, *spot)
+    inside()
+    a.wait(lambda: a.bag[red] == 5, f"a bolt that came back, not {a.bag}")
+    a.use(red, *spot)
+    stitch(white, 1, "Straight Stitch")
+    inside(red, white)
+    a.wait(lambda: (a.bag.get(red), a.bag.get(white)) == (4, 4), "a bolt less of each")
+    # The book shows what goes on from here. Strangers only read.
+    b.sees_new(lambda: b.use(wrench, *spot))
+    b.sees("Pattern book", "1 patterns", "Silk Vest - Red")
+    b.sees_new(lambda: b.press(f"pattern.{vest}"))
+    b.sees("Normal stitch: Silk Bolt - Red", "Straight stitch: Silk Bolt - White")
+    at = len(b.over)
+    b.use(FIST, *spot)
+    b.wait(lambda: any("isn't yours" in s for s in b.over[at:]), "refusal of a punch")
+    stitch(red, 1, "Straight Stitch")
+    inside()
+    a.wait(lambda: a.bag.get(vest) == 1, f"a vest, not {a.bag}")
+    for bolt in (white, white, white):
+        if bolt == white and a.cases[spot][1]:
+            stitch(bolt, 1, "Straight Stitch")
+        else:
+            a.use(bolt, *spot)
+        a.drain()
+    a.wait(lambda: a.bag.get(mess) == 1, f"a mess, not {a.bag}")
+    # Two or three harvests give enough wool for a bolt.
+    for _ in range(8):
+        if a.bag.get(wool, 0) >= 4:
+            break
+        time.sleep(4.1)
+        a.use(FIST, *barn)
+        a.drain()
+        a.gather(*barn)
+    held = a.bag[wool]
+    a.use(wool, *spot)
+    a.wait(lambda: a.bag.get(spun) == 1 and a.bag.get(wool, 0) == held - 4, f"a wool bolt, not {a.bag}")
+    print("Sewing: pieces, taking back, the book, strangers, a vest, a mess and wool passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -2723,6 +2804,11 @@ def fences(transport, binary):
         fencing(*players)
 
 
+def tailors(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", "Delta") as players:
+        sewing(*players)
+
+
 def gates(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         asking(*players)
@@ -2980,8 +3066,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

@@ -15,6 +15,7 @@ mod load;
 mod lockers;
 pub(super) mod locks;
 pub(super) mod market;
+mod sewing;
 pub(super) mod vending;
 pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
@@ -1107,7 +1108,8 @@ impl Ledger {
                 | Words::Vend(_)
                 | Words::Locker(_)
                 | Words::Oven(_)
-                | Words::Lock(_) => "It is gone.",
+                | Words::Lock(_)
+                | Words::Sewing(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1119,7 +1121,12 @@ impl Ledger {
         // Goods only move together with their list.
         if matches!(
             words,
-            Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_) | Words::Lock(_)
+            Words::Case(_)
+                | Words::Vend(_)
+                | Words::Locker(_)
+                | Words::Oven(_)
+                | Words::Lock(_)
+                | Words::Sewing(_)
         ) {
             return Err(gone());
         }
