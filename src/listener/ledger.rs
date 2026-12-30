@@ -9,7 +9,7 @@ mod format;
 mod land;
 #[cfg(test)]
 mod load;
-mod market;
+pub(super) mod market;
 pub(super) use land::Land;
 
 use super::{gauge, generated, records, shop::History, store::Bag};

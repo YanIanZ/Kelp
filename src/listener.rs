@@ -4,12 +4,14 @@ mod browsers;
 mod cards;
 mod dialogs;
 mod door;
+mod essentials;
 mod exposure;
 mod gauge;
 mod generated;
 mod helper;
 mod hub;
 pub(crate) mod ledger;
+mod menus;
 mod observers;
 mod personal;
 mod player;
@@ -351,6 +353,9 @@ struct Connections {
     active: [bool; LIMIT],
     last: [Option<u64>; LIMIT],
     respawn_after: [u64; LIMIT],
+    /// The simulation step the current event belongs to.
+    tick: u64,
+    journeys: essentials::Journeys,
     native_logon: Option<Arc<[u8]>>,
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
@@ -425,6 +430,10 @@ impl Connections {
 
     fn forget(&mut self, state: &mut EngineState, i: usize) {
         self.leave_trade(i);
+        self.journeys.take(i);
+        if let Some(account) = self.accounts[i] {
+            self.hub.heard_from.remove(&account);
+        }
         if let Some(peer) = self.peers[i].take() {
             let _ = self.gate.disconnect(state, peer);
         }
@@ -568,6 +577,22 @@ impl Connections {
             tick.saturating_add(u64::from(state.config.engine.tick_rate_hz.max(1)) * 2);
         self.last[i] = Some(tick);
         Ok(crate::logon::reposition(id.get() as u32, x, y).into())
+    }
+
+    /// Begins to store where a player stands. They are told once it is stored.
+    fn checkpoint(&mut self, state: &EngineState, i: usize, account: AccountId) -> Arc<[u8]> {
+        let no = |text| Arc::from(crate::logon::console(text));
+        if self.tick < self.save_after[i] || self.saves_point(account) {
+            return no("Wait before saving another checkpoint.");
+        }
+        let here = self.peers[i].and_then(|peer| self.gate.player_id(peer));
+        let Some(point) = here.and_then(|id| Checkpoint::capture(state, id)) else {
+            return no("Stand on safe ground to save a checkpoint.");
+        };
+        let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+        self.save_after[i] = self.tick.saturating_add(hz * 5);
+        self.pending = Some((account, point));
+        Arc::from([])
     }
 
     fn leave_to_menu(
@@ -715,27 +740,8 @@ impl Connections {
                                     matches!(l, "|text|/checkpoint" | "text|/checkpoint")
                                 }) =>
                             {
-                                if tick < self.save_after[i] || self.saves_point(account) {
-                                    return Ok(crate::logon::console(
-                                        "Wait before saving another checkpoint.",
-                                    )
-                                    .into());
-                                }
-                                let Some(point) = self
-                                    .gate
-                                    .player_id(peer)
-                                    .and_then(|id| Checkpoint::capture(state, id))
-                                else {
-                                    return Ok(crate::logon::console(
-                                        "Stand on safe ground to save a checkpoint.",
-                                    )
-                                    .into());
-                                };
-                                self.save_after[i] = tick.saturating_add(
-                                    u64::from(state.config.engine.tick_rate_hz.max(1)) * 5,
-                                );
-                                self.pending = Some((account, point));
-                                Ok(Arc::from([]))
+                                self.tick = tick;
+                                Ok(self.checkpoint(state, i, account))
                             }
                             (Some("quit"), None) => {
                                 Err(ComfortError::unauthorized("peer requested disconnect"))
@@ -1231,6 +1237,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         active: [false; LIMIT],
         last: [None; LIMIT],
         respawn_after: [0; LIMIT],
+        tick: 0,
+        journeys: Default::default(),
         native_logon,
         catalog: catalog.map(|catalog| catalog.packet),
         catalog_sent: [false; LIMIT],
@@ -1387,6 +1395,8 @@ mod tests {
             active: [false; LIMIT],
             last: [None; LIMIT],
             respawn_after: [0; LIMIT],
+            tick: 0,
+            journeys: Default::default(),
             native_logon: None,
             catalog: None,
             catalog_sent: [false; LIMIT],

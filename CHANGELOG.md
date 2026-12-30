@@ -243,3 +243,9 @@ the player who made it. A refused movement is answered with the true place inste
 ignored, which had left both sides apart for good. Players are as large as they are drawn, 20
 by 30 pixels, and fit into ways one tile high. The limit is a distance that grows with time,
 20 tiles a second and 8 at most, instead of one tile for each step. Rebuild the helper.
+
+Added `/menu` with pages for worlds, players, friends, the market, members, rights, settings and
+reports, in the look of Kelp UI. The panels of older commands became pages. Added `/warp`,
+`/home`, `/sethome`, `/respawn`, `/r`, `/me`, `/worlds`, `/stats`, `/time`, `/kick`, `/pull` and
+`/world ban`. The server chooses the path to the network helper by the kind of packet, because a
+small bundle in a short frame stopped the helper and with it the server.

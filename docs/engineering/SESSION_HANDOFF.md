@@ -1,6 +1,6 @@
 # Handoff
 
-2026-12-30. Version 0.9.0-beta, branch `v0.9`, pushed up to 4a5c5f2.
+2026-12-30. Version 0.9.0-beta, branch `v0.9`, pushed up to 73a236f. Later commits are local.
 The owner declared 0.9.0-beta. It is not tagged and not published. Read this first, then `git status` and the
 [audit](../reports/FOUNDATION_AUDIT.md#before-090).
 
@@ -8,7 +8,7 @@ The owner declared 0.9.0-beta. It is not tagged and not published. Read this fir
 
 | Area | State | Evidence |
 |---|---|---|
-| Kelp, automated | VERIFIED on macOS | 257 tests, Clippy with and without PostgreSQL, `listener_qa.py`, `world_qa.py` |
+| Kelp, automated | VERIFIED on macOS | 270 tests, Clippy with and without PostgreSQL, `listener_qa.py`, `world_qa.py`, `postgres_qa.sh` |
 | Kelp on Linux | VERIFIED | CI for 4a5c5f2, x86-64 and ARM64 |
 | New terrain | IMPLEMENTED | The layout of Wureta, as the owner asked after three other versions |
 | Stock client 5.63, macOS | PARTIAL | The owner logged in with two clients. Empty bag, gray avatars and movement out of step were found and changed, not seen again yet. Results for each row of the checklist are not recorded |
@@ -47,7 +47,8 @@ once after a handoff, for the connection that was left. That is harmless.
 
 | What | Why |
 |---|---|
-| Look at profile, trade and store in the client | They use controls that Kelp never sent before |
+| Look at `/menu`, profile, trade and store in the client | They use controls that Kelp never sent before |
+| Try `/warp` in the client | It gets a new map without the world menu in between. Wureta does the same, but nobody has seen it with Kelp |
 | May the list of dialogs be published? | It describes the private repository of Wureta |
 | Look at the new terrain, and [observations](../qa/OWNER_OBSERVATIONS.md) | Only a person can |
 | [Decisions about Wureta](../migration/WURETA_FEATURE_MATRIX.md#decisions-for-the-owner) | Origin of the code, currencies, casino, payments |

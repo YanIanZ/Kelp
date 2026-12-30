@@ -1,0 +1,1036 @@
+//! Pages of Kelp UI that players reach from `/menu`. A page shows what the server knows. Its
+//! buttons open another page or type a command, so all rules stay with the commands.
+use super::cards::{act, card, View, DOOR, FIST, WRENCH};
+use super::hub::Ask;
+use super::ledger::market::{Auctioned, Offered};
+use super::questions::Names;
+use super::*;
+use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, Input, NoticeKind, Tone, Values};
+use crate::permissions::{Access, AccessChange, AccessList, WorldAction};
+use crate::text::{RichText, TextColor, TextRules};
+use crate::worlds::Policy;
+use std::collections::BTreeMap;
+
+/// Rows on one page of a list.
+const ROWS: usize = 8;
+const DIRT: u32 = 2;
+const ROCK: u32 = 10;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Place {
+    Home,
+    Commands(Vec<String>),
+    People(usize),
+    Friends(usize),
+    Ignored(usize),
+    Contact(AccountId),
+    /// Text for a player with this name.
+    Message(String),
+    Report(String),
+    Worlds(usize),
+    World,
+    Settings,
+    Members(usize),
+    Member(AccountId),
+    Rights(AccountId),
+    Log(usize),
+    Give,
+    /// A world somebody offers, and their name.
+    Offered(WorldId, String),
+    Market,
+    Auctions(usize),
+    Auction(String),
+    NewAuction,
+    Offers(usize),
+    Offer(String),
+    NewOffer,
+    Reports(usize),
+    Case(u64),
+}
+
+/// What a button does.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Step {
+    Go(Place),
+    /// A command. Names in braces are fields of the page.
+    Type(String),
+}
+pub(super) type Steps = BTreeMap<String, Step>;
+
+/// Puts fields into a command. What a player typed is never searched for braces.
+pub(super) fn filled(command: &str, values: &Values) -> String {
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (name, tail) = after.split_once('}').unwrap_or((after, ""));
+        out.push_str(before);
+        match (values.number(name), values.text(name)) {
+            (Ok(n), _) => out.push_str(&n.to_string()),
+            (_, Ok(text)) => out.push_str(text.trim()),
+            _ => {}
+        }
+        rest = tail;
+    }
+    out + rest
+}
+
+/// A dialog together with what its buttons do.
+pub(super) struct Sheet {
+    dialog: DialogBuilder,
+    steps: Steps,
+}
+
+impl Sheet {
+    fn new(id: &str, title: &str, icon: u32) -> ComfortResult<Self> {
+        Ok(Self {
+            dialog: card(&format!("menu.{id}"), title, icon)?,
+            steps: Steps::new(),
+        })
+    }
+    fn with(mut self, change: impl FnOnce(DialogBuilder) -> DialogBuilder) -> Self {
+        self.dialog = change(self.dialog);
+        self
+    }
+    fn text(self, text: impl Into<RichText>) -> Self {
+        self.with(|d| d.text(text))
+    }
+    fn space(self) -> Self {
+        self.with(DialogBuilder::spacer)
+    }
+    fn when(self, condition: bool, change: impl FnOnce(Self) -> Self) -> Self {
+        match condition {
+            true => change(self),
+            false => self,
+        }
+    }
+    fn button(mut self, key: &str, label: &str, tone: Tone, step: Step) -> Self {
+        self.steps.insert(key.into(), step);
+        self.with(|d| d.push_button(act(key, label, tone)))
+    }
+    fn go(self, key: &str, label: &str, to: Place) -> Self {
+        self.button(key, label, Tone::Plain, Step::Go(to))
+    }
+    fn types(self, key: &str, label: &str, tone: Tone, line: impl Into<String>) -> Self {
+        self.button(key, label, tone, Step::Type(line.into()))
+    }
+    /// A command with fields, which are checked first.
+    fn submit(mut self, key: &str, label: &str, tone: Tone, line: impl Into<String>) -> Self {
+        self.steps.insert(key.into(), Step::Type(line.into()));
+        self.with(|d| d.push_button(Button::new(key, label, ButtonKind::Submit).tone(tone)))
+    }
+    fn write(self, name: &str, label: &str, least: u16, most: u16) -> Self {
+        self.with(|d| d.field(Input::text(name, label, TextRules::line(least, most))))
+    }
+    fn number(self, name: &str, label: &str, value: i64, most: i64) -> Self {
+        self.with(|d| d.number(name, label, value.min(most), 1, most))
+    }
+    /// One page of a list. Only its own rows are asked for, because names cost a lookup.
+    fn rows<T>(
+        mut self,
+        all: &[T],
+        page: usize,
+        to: fn(usize) -> Place,
+        row: impl Fn(&T) -> (String, Option<Step>),
+    ) -> Self {
+        let pages = all.len().div_ceil(ROWS).max(1);
+        let page = page.min(pages - 1);
+        for (n, one) in all.iter().skip(page * ROWS).take(ROWS).enumerate() {
+            self = match row(one) {
+                (label, Some(step)) => self.button(&format!("row.{n}"), &label, Tone::Plain, step),
+                (label, None) => self.text(label),
+            };
+        }
+        self.when(pages > 1, |s| {
+            s.space()
+                .text(format!("Page {} of {pages}", page + 1))
+                .when(page + 1 < pages, |s| {
+                    s.go("next", "Next page", to(page + 1))
+                })
+                .when(page > 0, |s| {
+                    s.go("previous", "Previous page", to(page - 1))
+                })
+        })
+    }
+    fn back(self, to: Place) -> Self {
+        self.space().go("back", "Back", to)
+    }
+    pub(super) fn finish(self) -> ComfortResult<(Dialog, View)> {
+        let dialog = self.dialog.close_button("Close").build()?;
+        Ok((dialog, View::Menu(self.steps)))
+    }
+}
+
+/// Decides which buttons are worth showing. The commands check again.
+pub(super) struct Sight {
+    pub social: bool,
+    pub market: bool,
+    pub staff: bool,
+}
+
+fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
+    let people = match people {
+        1 => "You are alone here.".into(),
+        n => format!("{n} players are here."),
+    };
+    let s = Sheet::new("home", "Kelp menu", FIST)?
+        .text(RichText::new("You are in ").colored(world, TextColor::Green))
+        .text(people)
+        .space()
+        .go("worlds", "Worlds", Place::Worlds(0))
+        .go("people", "Players here", Place::People(0))
+        .types("profile", "My profile", Tone::Plain, "/profile")
+        .when(sight.social, |s| {
+            s.go("friends", "Friends", Place::Friends(0))
+        })
+        .when(sight.market, |s| s.go("market", "Market", Place::Market))
+        .types("world", "This world", Tone::Plain, "/world info")
+        .space()
+        .types("gohome", "Go home", Tone::Plain, "/home")
+        .types("sethome", "Make this spot my home", Tone::Plain, "/sethome")
+        .types("respawn", "Respawn", Tone::Plain, "/respawn")
+        .space()
+        .types("commands", "All commands", Tone::Plain, "/help")
+        .when(sight.staff, |s| {
+            s.go("reports", "Reports", Place::Reports(0))
+        });
+    Ok(s)
+}
+
+fn commands(lines: &[String]) -> ComfortResult<Sheet> {
+    let s = Sheet::new("commands", "Commands", WRENCH)?;
+    let s = lines.iter().fold(s, |s, line| s.text(line.as_str()));
+    Ok(s.back(Place::Home))
+}
+
+fn message(name: &str) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("message", &format!("Message to {name}"), FIST)?
+        .text("Only this player reads it.")
+        .write("text", "Message", 1, 120)
+        .submit(
+            "send",
+            "Send",
+            Tone::Primary,
+            format!("/msg {name} {{text}}"),
+        )
+        .back(Place::Friends(0)))
+}
+
+fn report(name: &str) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("report", &format!("Report {name}"), WRENCH)?
+        .text("Say what happened and in which world. The operators read it.")
+        .write("text", "What happened", 5, 200)
+        .submit(
+            "send",
+            "Send report",
+            Tone::Danger,
+            format!("/report {name} {{text}}"),
+        )
+        .back(Place::People(0)))
+}
+
+fn worlds(rows: &[(&str, bool, usize)], here: &str, page: usize) -> ComfortResult<Sheet> {
+    let s = Sheet::new("worlds", "Worlds", DOOR)?
+        .write("world", "Name of a world", 1, 24)
+        .submit("visit", "Go there", Tone::Primary, "/warp {world}")
+        .space()
+        .rows(rows, page, Place::Worlds, |&(name, mine, n)| {
+            let own = if mine { ", yours" } else { "" };
+            let line = format!("{name}, {n} inside{own}");
+            match name == here {
+                true => (format!("{line}, you are here"), None),
+                false => (line, Some(Step::Type(format!("/warp {name}")))),
+            }
+        });
+    Ok(s.back(Place::Home))
+}
+
+fn world(
+    world: &WorldId,
+    owner: &str,
+    land: &ledger::Land,
+    viewer: AccountId,
+) -> ComfortResult<Sheet> {
+    let list = &land.access;
+    let state = match list.public {
+        Access::Build => "open for building by everyone",
+        _ => "locked",
+    };
+    let manages = list.allows(viewer, WorldAction::ManageAccess);
+    let settings = list.allows(viewer, WorldAction::ManageSettings);
+    let shown = match land.settings.listed {
+        true => "listed in the menu",
+        false => "not listed",
+    };
+    let s = Sheet::new("world", world.as_str(), DOOR)?
+        .text(format!("{world} belongs to {owner}, {state}"))
+        .text(format!("Your role: {}", list.level(viewer).role()))
+        .when(manages, |s| {
+            s.text(format!(
+                "Up to {} players, {shown}",
+                land.settings.max_players
+            ))
+            .space()
+            .go("members", "Members", Place::Members(0))
+            .go("log", "Latest changes", Place::Log(0))
+        })
+        .when(manages || settings, |s| {
+            s.go("settings", "Settings", Place::Settings)
+        })
+        .when(list.owner() == Some(viewer), |s| {
+            s.go("give", "Give this world away", Place::Give)
+        });
+    Ok(s.back(Place::Home))
+}
+
+fn settings(land: &ledger::Land, viewer: AccountId) -> ComfortResult<Sheet> {
+    let list = &land.access;
+    let open = list.public == Access::Build;
+    let s = Sheet::new("settings", "World settings", WRENCH)?
+        .when(
+            list.allows(viewer, WorldAction::ManageAccess),
+            |s| match open {
+                true => s.text("Everyone may build here.").types(
+                    "lock",
+                    "Only members build",
+                    Tone::Primary,
+                    "/world lock",
+                ),
+                false => s.text("Only members build here.").types(
+                    "open",
+                    "Let everyone build",
+                    Tone::Danger,
+                    "/world open",
+                ),
+            },
+        )
+        .when(list.allows(viewer, WorldAction::ManageSettings), |s| {
+            let s = s.space();
+            let s = match land.settings.listed {
+                true => s.text("Everyone sees this world in the menu.").types(
+                    "hide",
+                    "Hide it",
+                    Tone::Plain,
+                    "/world hide",
+                ),
+                false => s.text("Only you see this world in the menu.").types(
+                    "show",
+                    "Show it to everyone",
+                    Tone::Plain,
+                    "/world show",
+                ),
+            };
+            let most = LIMIT as i64;
+            let now = i64::from(land.settings.max_players);
+            s.space()
+                .number("players", "Most players at a time", now, most)
+                .submit("limit", "Save limit", Tone::Plain, "/world limit {players}")
+        });
+    Ok(s.back(Place::World))
+}
+
+fn members(list: &AccessList, names: &Names, page: usize) -> ComfortResult<Sheet> {
+    let all: Vec<_> = list.members().collect();
+    let s = Sheet::new("members", "Members", FIST)?
+        .when(all.is_empty(), |s| s.text("Nobody but the owner yet."))
+        .rows(&all, page, Place::Members, |(id, level)| {
+            let label = format!("{}: {}", names.show(*id), level.role());
+            (label, Some(Step::Go(Place::Member(*id))))
+        })
+        .space()
+        .write("player", "Name of a player", 3, 20)
+        .submit(
+            "builder",
+            "Add as builder",
+            Tone::Primary,
+            "/world role {player} builder",
+        )
+        .submit(
+            "visitor",
+            "Add as visitor",
+            Tone::Plain,
+            "/world role {player} visitor",
+        )
+        .submit(
+            "ban",
+            "Ban from this world",
+            Tone::Danger,
+            "/world ban {player}",
+        );
+    Ok(s.back(Place::World))
+}
+
+fn member(list: &AccessList, id: AccountId, name: &str, viewer: AccountId) -> ComfortResult<Sheet> {
+    let (level, mine) = (list.level(id), list.level(viewer));
+    let banned = level == Access::None;
+    let mut s = Sheet::new("member", name, FIST)?.text(format!("Role: {}", level.role()));
+    if level >= mine {
+        return Ok(s
+            .text("Only somebody with a higher role can change this.")
+            .back(Place::Members(0)));
+    }
+    s = s.space();
+    for (to, role) in [
+        (Access::Visit, "visitor"),
+        (Access::Build, "builder"),
+        (Access::Manage, "administrator"),
+        (Access::CoOwner, "co-owner"),
+    ] {
+        // Nobody hands out their own role.
+        if to != level && to < mine {
+            let line = format!("/world role {name} {role}");
+            s = s.types(role, &format!("Make {role}"), Tone::Plain, line);
+        }
+    }
+    let (label, tone) = match banned {
+        true => ("Lift the ban", Tone::Primary),
+        false => ("Take off the list", Tone::Danger),
+    };
+    Ok(s.when(!banned, |s| {
+        s.go("rights", "Single rights", Place::Rights(id))
+    })
+    .types("remove", label, tone, format!("/world remove {name}"))
+    .when(!banned, |s| {
+        s.types(
+            "ban",
+            "Ban from this world",
+            Tone::Danger,
+            format!("/world ban {name}"),
+        )
+    })
+    .back(Place::Members(0)))
+}
+
+fn rights(list: &AccessList, id: AccountId, name: &str) -> ComfortResult<Sheet> {
+    let mut s = Sheet::new("rights", &format!("Rights of {name}"), WRENCH)?
+        .text("Press a right to change it. Changing the role does not reset them.");
+    for action in WorldAction::ALL {
+        if action == WorldAction::TransferOwnership {
+            continue;
+        }
+        let right = action.name();
+        let (now, next) = match list.allows(id, action) {
+            true => ("yes", "deny"),
+            false => ("no", "allow"),
+        };
+        let line = format!("/world {next} {name} {right}");
+        s = s.types(right, &format!("{right}: {now}"), Tone::Plain, line);
+    }
+    Ok(s.back(Place::Member(id)))
+}
+
+/// One line for a stored change of rights.
+fn changed(policy: &Policy, names: &Names) -> String {
+    let name = |id: &AccountId| names.show(*id);
+    match policy {
+        Policy::Access(AccessChange::SetLevel { target, level }) => {
+            format!("{} became {}", name(target), level.role())
+        }
+        Policy::Access(AccessChange::Remove { target }) => format!("{} was removed", name(target)),
+        Policy::Access(AccessChange::SetRight {
+            target,
+            action,
+            allowed,
+        }) => {
+            let how = match allowed {
+                Some(true) => "allowed",
+                Some(false) => "denied",
+                None => "reset",
+            };
+            format!("{} {how} for {}", action.name(), name(target))
+        }
+        Policy::Access(AccessChange::SetPublic { level }) => match level {
+            Access::Build => "opened for everyone".into(),
+            _ => "locked".into(),
+        },
+        Policy::Access(AccessChange::Transfer { to }) => format!("given to {}", name(to)),
+        Policy::Settings(_) => "settings changed".into(),
+    }
+}
+
+fn log(land: &ledger::Land, names: &Names, page: usize) -> ComfortResult<Sheet> {
+    let all: Vec<_> = land.audit.iter().rev().collect();
+    Ok(Sheet::new("log", "World log", WRENCH)?
+        .when(all.is_empty(), |s| s.text("No changes yet."))
+        .rows(&all, page, Place::Log, |r| {
+            let what = changed(&r.change, names);
+            (
+                format!("{}. {}: {what}", r.number, names.show(r.actor)),
+                None,
+            )
+        })
+        .back(Place::World))
+}
+
+fn give(world: &WorldId) -> ComfortResult<Sheet> {
+    let warning = "You lose all rights here as soon as the other player accepts.";
+    Ok(Sheet::new("give", &format!("Give {world} away"), DOOR)?
+        .with(|d| d.notice(NoticeKind::Warning, warning))
+        .text("The player must be in a world and has a minute to accept.")
+        .write("player", "Name of the new owner", 3, 20)
+        .submit(
+            "offer",
+            "Offer this world",
+            Tone::Danger,
+            "/world transfer {player}",
+        )
+        .back(Place::World))
+}
+
+fn offered(world: &WorldId, from: &str) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("offered", "A world for you", DOOR)?
+        .text(format!("{from} wants to give you {world}."))
+        .text("You have a minute to decide.")
+        .space()
+        .types("accept", "Take it", Tone::Primary, "/world accept"))
+}
+
+fn market(credits: i32) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("market", "Market", WRENCH)?
+        .text(RichText::new("Test credits  ").colored(credits.to_string(), TextColor::Yellow))
+        .space()
+        .go("offers", "Fixed prices", Place::Offers(0))
+        .go("auctions", "Auctions", Place::Auctions(0))
+        .space()
+        .go("newoffer", "Sell at a fixed price", Place::NewOffer)
+        .go("newauction", "Start an auction", Place::NewAuction)
+        .types("claim", "Fetch waiting goods", Tone::Plain, "/claim")
+        .back(Place::Home))
+}
+
+fn auctions(all: &[Auctioned], page: usize) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("auctions", "Auctions", WRENCH)?
+        .when(all.is_empty(), |s| s.text("No auctions are running."))
+        .rows(all, page, Place::Auctions, |a| {
+            (a.line(), Some(Step::Go(Place::Auction(a.id.clone()))))
+        })
+        .space()
+        .go("new", "Start an auction", Place::NewAuction)
+        .back(Place::Market))
+}
+
+fn auction(a: &Auctioned, credits: i32) -> ComfortResult<Sheet> {
+    let id = &a.id;
+    let (credits, least) = (i64::from(credits), a.next_bid as i64);
+    let s = Sheet::new("auction", &format!("Auction {id}"), a.item.get() as u32)?
+        .text(a.line())
+        .text(format!("You have {credits} test credits."))
+        .space();
+    let s = match (a.yours, a.leading) {
+        (true, _) if a.bids => s.text("Somebody has bid, so this runs to its end."),
+        (true, _) => {
+            let line = format!("/auction cancel {id}");
+            s.types("cancel", "Cancel this auction", Tone::Danger, line)
+        }
+        (_, true) => s.text("You lead. Your credits are set aside until somebody bids more."),
+        _ if credits < least => {
+            let missing = least - credits;
+            s.text(format!("You need {missing} more test credits to bid."))
+        }
+        _ => s
+            .with(|d| d.number("credits", "Your bid", least, least, credits))
+            .submit(
+                "bid",
+                "Bid",
+                Tone::Primary,
+                format!("/auction bid {id} {{credits}}"),
+            ),
+    };
+    Ok(s.back(Place::Auctions(0)))
+}
+
+/// Both ways to sell ask for the same goods.
+fn selling(s: Sheet, own: (u32, u32), fields: impl FnOnce(Sheet) -> Sheet, line: &str) -> Sheet {
+    let (dirt, rock) = own;
+    let most = dirt.max(rock).min(200);
+    let s = s.text(format!("You have {dirt} Dirt and {rock} Rock."));
+    if most == 0 {
+        return s.text("Dig something first, then you can sell it.");
+    }
+    let s = fields(s.number("count", "How many together", 1, i64::from(most)));
+    let line = |item: &str| line.replace("ITEM", item);
+    s.when(dirt > 0, |s| {
+        s.submit("dirt", "Sell Dirt", Tone::Primary, line("dirt"))
+    })
+    .when(rock > 0, |s| {
+        s.submit("rock", "Sell Rock", Tone::Primary, line("rock"))
+    })
+}
+fn new_auction(own: (u32, u32)) -> ComfortResult<Sheet> {
+    let s = Sheet::new("newauction", "Start an auction", ROCK)?;
+    let fields = |s: Sheet| {
+        s.number("minimum", "First bid in test credits", 10, 1_000_000)
+            .number("hours", "Hours", 1, 24)
+    };
+    let line = "/auction sell ITEM {count} {minimum} {hours}h";
+    Ok(selling(s, own, fields, line).back(Place::Market))
+}
+fn new_offer(own: (u32, u32)) -> ComfortResult<Sheet> {
+    let s = Sheet::new("newoffer", "Sell at a fixed price", DIRT)?;
+    let fields = |s: Sheet| {
+        s.number("price", "Price of one pack", 10, 1_000_000)
+            .number("packs", "Number of packs", 1, 200)
+    };
+    let line = "/offer sell ITEM {count} {price} {packs}";
+    Ok(selling(s, own, fields, line).back(Place::Market))
+}
+
+fn offers(all: &[Offered], page: usize) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("offers", "Offers", WRENCH)?
+        .when(all.is_empty(), |s| s.text("Nothing is on offer."))
+        .rows(all, page, Place::Offers, |o| {
+            (o.line(), Some(Step::Go(Place::Offer(o.id.clone()))))
+        })
+        .space()
+        .go("new", "Sell something", Place::NewOffer)
+        .back(Place::Market))
+}
+
+fn offer(o: &Offered, credits: i32) -> ComfortResult<Sheet> {
+    let id = &o.id;
+    let credits = u64::try_from(credits).unwrap_or(0);
+    let most = (credits / o.price.max(1)).min(o.packs).min(200);
+    let s = Sheet::new("offer", &format!("Offer {id}"), o.item.get() as u32)?
+        .text(o.line())
+        .text(format!("You have {credits} test credits."))
+        .space();
+    let s = if o.yours {
+        s.number("price", "New price of one pack", o.price as i64, 1_000_000)
+            .submit(
+                "reprice",
+                "Change price",
+                Tone::Plain,
+                format!("/offer price {id} {{price}}"),
+            )
+            .types(
+                "close",
+                "Take it back",
+                Tone::Danger,
+                format!("/offer close {id}"),
+            )
+    } else if o.packs == 0 {
+        s.text("Sold out.")
+    } else if most == 0 {
+        s.text(format!("You need {} more test credits.", o.price - credits))
+    } else {
+        let line = format!("/offer buy {id} {} {{packs}}", o.version);
+        s.number("packs", "How many packs", 1, most as i64).submit(
+            "buy",
+            "Buy",
+            Tone::Primary,
+            line,
+        )
+    };
+    Ok(s.back(Place::Offers(0)))
+}
+
+fn case(r: &crate::social::Report, from: &str, about: &str) -> ComfortResult<Sheet> {
+    let line = |command: &str| format!("{command} {about} {{hours}}h {{reason}}");
+    let (mute, trade) = (line("/sanction mute"), line("/sanction trade"));
+    Ok(Sheet::new("case", &format!("Report {}", r.id), WRENCH)?
+        .text(format!("{from} about {about}"))
+        .text(r.text.as_str())
+        .space()
+        .types(
+            "done",
+            "Close report",
+            Tone::Primary,
+            format!("/close-report {}", r.id),
+        )
+        .space()
+        .number("hours", "Hours", 1, 30 * 24)
+        .write("reason", "Reason", 3, 120)
+        .submit("mute", "Stop them from speaking", Tone::Danger, mute)
+        .submit("trade", "Stop them from trading", Tone::Danger, trade)
+        .submit("ban", "Ban the account", Tone::Danger, line("/tempban"))
+        .back(Place::Reports(0)))
+}
+
+/// Pages that need nothing but what they are called with.
+pub(super) fn plain(place: &Place) -> ComfortResult<Sheet> {
+    match place {
+        Place::Commands(lines) => commands(lines),
+        Place::Offered(world, from) => offered(world, from),
+        _ => Err(ComfortError::internal("page with content")),
+    }
+}
+
+impl Connections {
+    /// Describes a page as of now. Names that are not known yet are noted in `names`, and
+    /// the page is made again once they are.
+    pub(super) async fn sheet(
+        &self,
+        names: &Names,
+        state: &EngineState,
+        slot: usize,
+        account: AccountId,
+        place: &Place,
+        now: u64,
+    ) -> ComfortResult<Sheet> {
+        let gone = || ComfortError::not_found("this is not there any more");
+        let (_, here) = self.here(state, slot).ok_or_else(gone)?;
+        let sight = self.hub.sight(account, now);
+        let bag = || self.own(state, slot).map_or((0, 0), |o| (o.dirt, o.rock));
+        let credits = self.shops[slot].credits;
+        let ledger = &self.ledger;
+        let relations = self.hub.relations.newest();
+        // The same answers as for the commands of a feature that is switched off.
+        let off = match place {
+            Place::Friends(_) | Place::Ignored(_) | Place::Contact(_) => !sight.social,
+            Place::Message(_) | Place::Report(_) => !sight.social,
+            _ => false,
+        };
+        if off {
+            return Err(ComfortError::not_found("this is switched off"));
+        }
+        match place {
+            Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
+            Place::Commands(_) | Place::Offered(..) => plain(place),
+            Place::People(page) => {
+                let all = self.inside(state, &here);
+                let s = Sheet::new("people", "Players here", FIST)?;
+                let s = s.rows(&all, *page, Place::People, |i| {
+                    let name = self.native_names[*i].clone().unwrap_or_default();
+                    let own = if *i == slot { ", you" } else { "" };
+                    let step = Step::Type(format!("/profile {name}"));
+                    (format!("{name}{own}"), Some(step))
+                });
+                Ok(s.back(Place::Home))
+            }
+            Place::Friends(page) => {
+                let asking = relations.requests_to(account).map(|id| (id, true));
+                let friends = relations.friends(account).map(|id| (id, false));
+                let all: Vec<_> = asking.chain(friends).collect();
+                let s = Sheet::new("friends", "Friends", FIST)?
+                    .when(all.is_empty(), |s| {
+                        s.text("Nobody yet. Type a name, or use the wrench on a player.")
+                    })
+                    .rows(&all, *page, Place::Friends, |(id, asks)| {
+                        let there = match (asks, self.slot_of(*id)) {
+                            (true, _) => " asks to be your friend",
+                            (_, Some(_)) => " (in a world)",
+                            _ => "",
+                        };
+                        let step = Step::Go(Place::Contact(*id));
+                        (format!("{}{there}", names.show(*id)), Some(step))
+                    })
+                    .space()
+                    .write("player", "Name of a player", 3, 20)
+                    .submit(
+                        "add",
+                        "Ask to be friends",
+                        Tone::Primary,
+                        "/friend {player}",
+                    )
+                    .go("ignored", "Ignored players", Place::Ignored(0));
+                Ok(s.back(Place::Home))
+            }
+            Place::Ignored(page) => {
+                let all: Vec<_> = relations.ignored(account).collect();
+                let s = Sheet::new("ignored", "Ignored players", FIST)?
+                    .when(all.is_empty(), |s| s.text("You read everybody."))
+                    .rows(&all, *page, Place::Ignored, |id| {
+                        (names.show(*id), Some(Step::Go(Place::Contact(*id))))
+                    });
+                Ok(s.back(Place::Friends(0)))
+            }
+            Place::Contact(id) => {
+                let (name, online) = (names.show(*id), self.slot_of(*id).is_some());
+                let friends = relations.are_friends(account, *id);
+                let asks = relations.requests_to(account).any(|from| from == *id);
+                let state = match (friends, online) {
+                    _ if relations.ignores(account, *id) => "You do not read this player.",
+                    _ if asks => "Asks to be your friend.",
+                    (true, true) => "Your friend, in a world now.",
+                    (true, false) => "Your friend, not here now.",
+                    _ => "Not your friend.",
+                };
+                let s = Sheet::new("contact", &name, FIST)?.text(state).space();
+                let s = if relations.ignores(account, *id) {
+                    let line = format!("/unignore {name}");
+                    s.types("read", "Read again", Tone::Primary, line)
+                } else if asks {
+                    s.types("accept", "Accept", Tone::Primary, format!("/friend {name}"))
+                        .types(
+                            "decline",
+                            "Decline",
+                            Tone::Plain,
+                            format!("/unfriend {name}"),
+                        )
+                } else {
+                    let message = Place::Message(name.clone());
+                    s.when(online, |s| s.go("message", "Send a message", message))
+                        .when(friends, |s| {
+                            let line = format!("/unfriend {name}");
+                            s.types("unfriend", "Remove friend", Tone::Danger, line)
+                        })
+                };
+                Ok(s.back(Place::Friends(0)))
+            }
+            Place::Message(name) => message(name),
+            Place::Report(name) => report(name),
+            Place::Worlds(page) => {
+                worlds(&self.directory.worlds(state, account), here.as_str(), *page)
+            }
+            Place::World => {
+                let land = self.land(&here).await?;
+                let nobody = || ComfortError::not_found("nobody owns this world");
+                let owner = land.access.owner().ok_or_else(nobody)?;
+                world(&here, &names.show(owner), &land, account)
+            }
+            Place::Settings => settings(&self.land(&here).await?, account),
+            Place::Members(_) | Place::Member(_) | Place::Rights(_) | Place::Log(_) => {
+                let land = self.land(&here).await?;
+                let list = &land.access;
+                if !list.allows(account, WorldAction::ManageAccess) {
+                    return Err(ComfortError::forbidden("only managers can read this"));
+                }
+                match place {
+                    Place::Member(id) => member(list, *id, &names.show(*id), account),
+                    Place::Rights(id) => rights(list, *id, &names.show(*id)),
+                    Place::Log(page) => log(&land, names, *page),
+                    Place::Members(page) => members(list, names, *page),
+                    _ => Err(gone()),
+                }
+            }
+            Place::Give => give(&here),
+            Place::Market
+            | Place::Auctions(_)
+            | Place::Auction(_)
+            | Place::NewAuction
+            | Place::Offers(_)
+            | Place::Offer(_)
+            | Place::NewOffer => {
+                if !sight.market {
+                    return Err(ComfortError::not_found("this is switched off"));
+                }
+                self.hub.may_trade(account, now)?;
+                match place {
+                    Place::Market => market(credits),
+                    Place::NewAuction => new_auction(bag()),
+                    Place::NewOffer => new_offer(bag()),
+                    Place::Auctions(page) => auctions(&ledger.auctions(account).await, *page),
+                    Place::Offers(page) => offers(&ledger.offers(account).await, *page),
+                    Place::Auction(id) => {
+                        let all = ledger.auctions(account).await;
+                        let one = all.iter().find(|a| a.id == *id).ok_or_else(gone)?;
+                        auction(one, credits)
+                    }
+                    Place::Offer(id) => {
+                        let all = ledger.offers(account).await;
+                        let one = all.iter().find(|o| o.id == *id).ok_or_else(gone)?;
+                        offer(one, credits)
+                    }
+                    _ => Err(gone()),
+                }
+            }
+            Place::Reports(_) | Place::Case(_) => {
+                let open = self.hub.reports(account, now)?;
+                if let Place::Case(id) = place {
+                    let r = open.iter().find(|r| r.id == *id).ok_or_else(gone)?;
+                    return case(r, &names.show(r.from), &names.show(r.about));
+                }
+                let page = match place {
+                    Place::Reports(page) => *page,
+                    _ => 0,
+                };
+                let s = Sheet::new("reports", "Reports", WRENCH)?
+                    .when(open.is_empty(), |s| s.text("No open reports."))
+                    .rows(&open, page, Place::Reports, |r| {
+                        let (from, about) = (names.show(r.from), names.show(r.about));
+                        let text: String = r.text.chars().take(80).collect();
+                        let step = Step::Go(Place::Case(r.id));
+                        (
+                            format!("{}. {from} about {about}: {text}", r.id),
+                            Some(step),
+                        )
+                    });
+                Ok(s.back(Place::Home))
+            }
+        }
+    }
+
+    /// Slots of the players in a world.
+    fn inside(&self, state: &EngineState, world: &WorldId) -> Vec<usize> {
+        let here = |i: &usize| self.here(state, *i).is_some_and(|(_, w)| w == *world);
+        (0..LIMIT).filter(here).collect()
+    }
+
+    /// Follows a button of a page.
+    pub(super) async fn follow_step(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        (step, values): (&Step, &Values),
+        now: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        match step {
+            Step::Go(place) => {
+                let ask = Ask::Show(place.clone());
+                let result = self.carry_out(store, state, slot, account, ask, now).await;
+                Ok(self.reply(slot, result))
+            }
+            Step::Type(line) => {
+                let line = filled(line, values);
+                self.typed(store, state, slot, account, &line, now).await
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialogs::render::{parse_response, NativeRenderer, Renderer};
+    use crate::dialogs::{DialogSessions, Outcome};
+
+    fn who(n: u64) -> AccountId {
+        AccountId::new(n).unwrap()
+    }
+    /// Markup and steps. Every button must do something.
+    fn drawn(sheet: ComfortResult<Sheet>) -> (String, Steps) {
+        let (dialog, view) = sheet.unwrap().finish().unwrap();
+        let View::Menu(steps) = view else {
+            panic!("no menu")
+        };
+        let buttons = dialog.buttons().filter(|b| b.kind != ButtonKind::Close);
+        let keys: Vec<_> = buttons.map(|b| b.action.clone()).collect();
+        assert_eq!(keys.len(), steps.len());
+        assert!(keys.iter().all(|k| steps.contains_key(k)), "{keys:?}");
+        (NativeRenderer.render(&dialog, "kd_1").unwrap(), steps)
+    }
+    fn sale(yours: bool, leading: bool, bids: bool) -> Auctioned {
+        Auctioned {
+            id: "3".into(),
+            item: ItemId::new(2).unwrap(),
+            count: 5,
+            next_bid: 40,
+            left_ms: 60_000,
+            yours,
+            leading,
+            bids,
+        }
+    }
+
+    /// Answers a page as a client would. The command, or nothing if it was refused.
+    fn pressed(sheet: Sheet, button: &str, fields: &str) -> Option<String> {
+        let (dialog, view) = sheet.finish().unwrap();
+        let session = crate::base::SessionId::new(1).unwrap();
+        let mut sessions = DialogSessions::new(1_000);
+        sessions.open(session, dialog, view, 0);
+        let token = sessions.current(session).unwrap().1.to_owned();
+        let packet =
+            format!("action|dialog_return\ndialog_name|{token}\nbuttonClicked|{button}\n{fields}");
+        let answer = parse_response(&packet).unwrap();
+        let Ok(Outcome::Submitted(sent)) = sessions.respond(session, &answer, 1, |_| false) else {
+            return None;
+        };
+        let View::Menu(steps) = &*sent.state else {
+            return None;
+        };
+        match &steps[button] {
+            Step::Type(line) => Some(filled(line, &sent.values)),
+            Step::Go(_) => None,
+        }
+    }
+
+    #[test]
+    fn fields_become_part_of_a_command_and_never_of_its_form() {
+        let send = |text: &str| pressed(message("Bravo").unwrap(), "send", &format!("text|{text}"));
+        assert_eq!(send("hello there").unwrap(), "/msg Bravo hello there");
+        assert_eq!(
+            send("{text} {player}").unwrap(),
+            "/msg Bravo {text} {player}"
+        );
+        assert!(send("").is_none());
+        let bid = |n: &str| {
+            let sheet = auction(&sale(false, false, true), 100).unwrap();
+            pressed(sheet, "bid", &format!("credits|{n}"))
+        };
+        assert_eq!(bid("55").unwrap(), "/auction bid 3 55");
+        // Too low, more than there is, and no number.
+        for wrong in ["39", "101", "x", "55 1"] {
+            assert!(bid(wrong).is_none(), "{wrong}");
+        }
+        let sell = pressed(
+            new_auction((7, 0)).unwrap(),
+            "dirt",
+            "count|7\nminimum|10\nhours|2",
+        );
+        assert_eq!(sell.unwrap(), "/auction sell dirt 7 10 2h");
+    }
+
+    #[test]
+    fn a_page_offers_only_what_can_work() {
+        let has = |sheet, key: &str| drawn(sheet).1.contains_key(key);
+        assert!(has(auction(&sale(false, false, true), 40), "bid"));
+        assert!(!has(auction(&sale(false, false, true), 39), "bid"));
+        assert!(!has(auction(&sale(false, true, true), 100), "bid"));
+        assert!(has(auction(&sale(true, false, false), 100), "cancel"));
+        assert!(!has(auction(&sale(true, false, true), 100), "cancel"));
+        assert!(!has(new_auction((7, 0)), "rock") && has(new_auction((7, 0)), "dirt"));
+        assert!(!has(new_offer((0, 0)), "dirt"));
+        let plain = Sight {
+            social: false,
+            market: false,
+            staff: false,
+        };
+        for key in ["friends", "market", "reports"] {
+            assert!(!has(home("HARBOR", 1, &plain), key), "{key}");
+        }
+    }
+
+    #[test]
+    fn roles_can_only_be_given_below_the_own_one() {
+        let (owner, admin, builder) = (who(1), who(2), who(3));
+        let mut list = AccessList::owned_by(owner);
+        list.set(owner, admin, Access::Manage).unwrap();
+        list.set(owner, builder, Access::Build).unwrap();
+        let steps = drawn(member(&list, builder, "Bravo", admin)).1;
+        assert!(steps.contains_key("visitor") && steps.contains_key("ban"));
+        assert!(!steps.contains_key("administrator") && !steps.contains_key("co-owner"));
+        assert_eq!(
+            drawn(member(&list, admin, "Alpha", admin)).1.len(),
+            1,
+            "only the way back"
+        );
+        let (markup, steps) = drawn(rights(&list, builder, "Bravo"));
+        assert!(markup.contains("break: yes") && markup.contains("access: no"));
+        assert_eq!(steps["break"], Step::Type("/world deny Bravo break".into()));
+        assert!(!steps.contains_key("transfer"));
+    }
+
+    #[test]
+    fn long_lists_have_pages_and_ask_only_for_visible_names() {
+        let mut list = AccessList::owned_by(who(1));
+        for n in 2..22 {
+            list.set(who(1), who(n), Access::Build).unwrap();
+        }
+        // The last page, also when the list has become shorter in the meantime.
+        for (page, rows, next, previous) in
+            [(0, 8, true, false), (1, 8, true, true), (9, 4, false, true)]
+        {
+            let steps = drawn(members(&list, &Names::default(), page)).1;
+            let count = steps.keys().filter(|k| k.starts_with("row.")).count();
+            assert_eq!(count, rows, "{page}");
+            assert_eq!(steps.contains_key("next"), next);
+            assert_eq!(steps.contains_key("previous"), previous);
+        }
+    }
+
+    #[test]
+    fn names_and_reports_cannot_add_markup() {
+        let r = crate::social::Report {
+            id: 4,
+            from: who(1),
+            about: who(2),
+            text: "a|b\nadd_button|x|y`4".into(),
+            at: 0,
+            closed: None,
+        };
+        let markup = drawn(case(&r, "Alpha", "Bravo")).0;
+        assert!(!markup.contains("\nadd_button|x"), "{markup}");
+        assert!(markup.contains("a/b add_button/x/y'4"));
+    }
+}

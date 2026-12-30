@@ -1,6 +1,7 @@
 //! Dialogs of Kelp UI for players: the profile and the trade. A card only shows what the
 //! server knows and types commands for the player. All rules stay with the commands.
 use super::hub::DealView;
+use super::menus::Place;
 use super::*;
 use crate::base::SessionId;
 use crate::dialogs::{
@@ -8,15 +9,16 @@ use crate::dialogs::{
     Button, ButtonKind, Dialog, DialogBuilder, DialogSessions, DialogTheme, Next, NoticeKind,
     Outcome, Rejection, Tone,
 };
+use crate::permissions::WorldAction;
 use crate::text::{RichText, TextColor};
 
 /// A trade may take a while. The token of a card is replaced with every change.
 const TTL_MS: u64 = 30 * 60_000;
 /// Nobody can open cards on somebody else's screen more often.
 const REQUEST_EVERY_MS: u64 = 5_000;
-const DOOR: u32 = 6;
-const FIST: u32 = 18;
-const WRENCH: u32 = 32;
+pub(super) const DOOR: u32 = 6;
+pub(super) const FIST: u32 = 18;
+pub(super) const WRENCH: u32 = 32;
 /// Shown for credits, which are no item.
 const CREDITS: u32 = 32;
 
@@ -30,6 +32,7 @@ pub(super) enum View {
     /// The version whose content was shown.
     Final(u32),
     Over,
+    Menu(menus::Steps),
 }
 
 pub(super) struct Cards {
@@ -61,6 +64,8 @@ pub(super) struct Person {
     /// None without chat and friends.
     pub friend: Option<bool>,
     pub trades: bool,
+    /// The viewer may move this player in the world.
+    pub manages: bool,
 }
 /// Only for the player's own profile.
 pub(super) struct Own {
@@ -74,14 +79,14 @@ fn item(raw: u32) -> ComfortResult<ItemId> {
     ItemId::new(raw.into()).ok_or_else(|| ComfortError::internal("item of a card"))
 }
 
-fn card(id: &str, title: &str, icon: u32) -> ComfortResult<DialogBuilder> {
+pub(super) fn card(id: &str, title: &str, icon: u32) -> ComfortResult<DialogBuilder> {
     Ok(Dialog::new(id)
         .title(RichText::default().colored(title, TextColor::White))
         .icon(item(icon)?)
         .theme(DialogTheme::KELP))
 }
 
-fn act(action: &str, label: &str, tone: Tone) -> Button {
+pub(super) fn act(action: &str, label: &str, tone: Tone) -> Button {
     Button::new(action, label, ButtonKind::Action).tone(tone)
 }
 
@@ -127,6 +132,19 @@ pub(super) fn profile(p: &Person) -> ComfortResult<Dialog> {
         .when(other && p.friend == Some(true), |d| {
             d.push_button(act("unfriend", "Remove friend", Tone::Danger))
         })
+        .when(other && p.friend.is_some(), |d| {
+            d.push_button(act("message", "Send a message", Tone::Plain))
+        })
+        .when(other && p.manages, |d| {
+            d.push_button(act("pull", "Pull to me", Tone::Plain))
+                .push_button(act("kick", "Send to the entrance", Tone::Plain))
+                .push_button(act("worldban", "Ban from this world", Tone::Danger))
+        })
+        .when(other && p.friend.is_some(), |d| {
+            d.push_button(act("ignore", "Ignore", Tone::Plain))
+                .push_button(act("report", "Report", Tone::Danger))
+        })
+        .push_button(act("menu", "Menu", Tone::Plain))
         .close_button("Close")
         .build()
 }
@@ -281,7 +299,7 @@ impl Connections {
         self.cards.sessions.state(session).cloned()
     }
 
-    fn own(&self, state: &EngineState, slot: usize) -> Option<Own> {
+    pub(super) fn own(&self, state: &EngineState, slot: usize) -> Option<Own> {
         let (player, _) = self.here(state, slot)?;
         let bag = &state.players.get(&player)?.inventory;
         let count = |raw| ItemId::new(raw).map_or(0, |id| bag.count_of(id));
@@ -314,9 +332,14 @@ impl Connections {
             return Err(missing());
         };
         let myself = me == them;
-        let role = match self.ledger.land(&world).await {
-            Some(land) => land.access.level(them).role(),
-            None => "visitor",
+        let (role, manages) = match self.ledger.land(&world).await {
+            Some(land) => {
+                let list = &land.access;
+                let above = list.level(me) > list.level(them);
+                let manages = above && list.allows(me, WorldAction::ManageAccess);
+                (list.level(them).role(), manages)
+            }
+            None => ("visitor", false),
         };
         let person = Person {
             name: self.native_names[target].clone().unwrap_or_default(),
@@ -330,19 +353,49 @@ impl Connections {
                 .social
                 .then(|| self.hub.are_friends(me, them)),
             trades: self.hub.features.market,
+            manages,
         };
         let view = View::Profile(person.name.clone());
         self.show_card(slot, profile(&person), view);
         Ok(())
     }
 
+    /// Whether somebody else may open a card on the screen of this player now.
+    fn may_interrupt(&mut self, slot: usize) -> bool {
+        let now = ledger::now_ms();
+        let free = now >= self.cards.request_after[slot];
+        if free {
+            self.cards.request_after[slot] = now + REQUEST_EVERY_MS;
+        }
+        free
+    }
     /// Asks a player to trade. Without a card if there was one a moment ago.
     pub(super) fn show_request(&mut self, slot: usize, from: &str) {
-        let now = ledger::now_ms();
-        if now >= self.cards.request_after[slot] {
-            self.cards.request_after[slot] = now + REQUEST_EVERY_MS;
+        if self.may_interrupt(slot) {
             self.show_card(slot, request(from), View::Request(from.into()));
         }
+    }
+    /// Shows a page to a player who did not ask for it. Trades are not covered up.
+    pub(super) fn show_offer(&mut self, slot: usize, sheet: ComfortResult<menus::Sheet>) {
+        let busy = self.card_session(slot).and_then(|s| self.view(s));
+        let trades = matches!(busy, Some(View::Trade | View::Amounts | View::Final(_)));
+        let Ok((dialog, view)) = sheet.and_then(menus::Sheet::finish) else {
+            return;
+        };
+        if !trades && self.may_interrupt(slot) {
+            self.show_card(slot, Ok(dialog), view);
+        }
+    }
+    /// Makes a page the current one and returns its packet.
+    pub(super) fn turn_to(&mut self, slot: usize, sheet: menus::Sheet) -> ComfortResult<Arc<[u8]>> {
+        let gone = || ComfortError::not_found("player");
+        let session = self.card_session(slot).ok_or_else(gone)?;
+        let (dialog, view) = sheet.finish()?;
+        let sessions = &mut self.cards.sessions;
+        sessions.open(session, dialog, view, ledger::now_ms());
+        let (dialog, token) = sessions.current(session).ok_or_else(gone)?;
+        let markup = NativeRenderer.render(dialog, token)?;
+        Ok(crate::logon::dialog(&markup).into())
     }
 
     /// Shows the current offers to one player, unless they are typing amounts.
@@ -397,19 +450,19 @@ impl Connections {
         }
         let session = self.card_session(slot)?;
         let name = dialogs::field(text, "dialog_name");
-        let (_, token) = self.cards.sessions.current(session)?;
+        let (dialog, token) = self.cards.sessions.current(session)?;
         if Some(token) != name {
             return None;
         }
+        // Clients also send fields that nobody asked for.
+        let asked: Vec<_> = dialog.inputs().map(|i| i.name.clone()).collect();
         let nothing = || Some(Ok(Arc::from([])));
         let now = ledger::now_ms();
         let Ok(mut response) = parse_response(text) else {
             self.push_card(slot, session);
             return nothing();
         };
-        response
-            .fields
-            .retain(|key, _| matches!(key.as_str(), "dirt" | "rock" | "credits"));
+        response.fields.retain(|key, _| asked.contains(key));
         let answer = self
             .cards
             .sessions
@@ -425,7 +478,34 @@ impl Connections {
         let view = (*sent.state).clone();
         // Every answer uses up its card. The next one shows what is true then.
         let _ = self.cards.sessions.finish(&sent, Next::Close, now);
+        if let View::Menu(steps) = &view {
+            let step = steps.get(&sent.action)?;
+            let step = (step, &sent.values);
+            return Some(
+                self.follow_step(store, state, slot, account, step, now)
+                    .await,
+            );
+        }
+        if let (View::Profile(name), action) = (&view, sent.action.as_str()) {
+            let place = match action {
+                "message" => Some(Place::Message(name.clone())),
+                "report" => Some(Place::Report(name.clone())),
+                "menu" => Some(Place::Home),
+                _ => None,
+            };
+            if let Some(place) = place {
+                let step = (&menus::Step::Go(place), &sent.values);
+                return Some(
+                    self.follow_step(store, state, slot, account, step, now)
+                        .await,
+                );
+            }
+        }
         let line = match (&view, sent.action.as_str()) {
+            (View::Profile(name), "pull") => format!("/pull {name}"),
+            (View::Profile(name), "kick") => format!("/kick {name}"),
+            (View::Profile(name), "worldban") => format!("/world ban {name}"),
+            (View::Profile(name), "ignore") => format!("/ignore {name}"),
             (View::Profile(name), "friend") => format!("/friend {name}"),
             (View::Profile(name), "unfriend") => format!("/unfriend {name}"),
             (View::Profile(name) | View::Request(name), "trade" | "open") => {
@@ -501,6 +581,7 @@ mod tests {
             }),
             friend,
             trades: true,
+            manages: false,
         }
     }
 
@@ -512,12 +593,16 @@ mod tests {
         }
         assert!(!own.contains("|trade|") && !own.contains("|friend|"));
         let other = drawn(profile(&person(false, Some(false))));
-        for hidden in ["Dirt", "Rock", "credits", "85", "Friends"] {
+        for hidden in ["Dirt", "Rock", "credits", "`985", "Friends"] {
             assert!(!other.contains(hidden), "{hidden}: {other}");
         }
         assert!(other.contains("add_custom_button|friend|") && other.contains("|trade|"));
         let friend = drawn(profile(&person(false, Some(true))));
         assert!(friend.contains("|unfriend|") && !friend.contains("|friend|"));
+        assert!(!friend.contains("|kick|") && !own.contains("|report|"));
+        let mut guest = person(false, Some(false));
+        guest.manages = true;
+        assert!(drawn(profile(&guest)).contains("|kick|"));
     }
 
     #[test]

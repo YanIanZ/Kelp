@@ -80,6 +80,7 @@ impl Connections {
         wire: &[u8],
         tick: u64,
     ) -> ComfortResult<Arc<[u8]>> {
+        self.tick = tick;
         if action == 3 && self.active[i] && self.native_logon.is_some() {
             let peer = self.peers[i].ok_or_else(storage_error)?;
             let (account, payload) = self.gate.receive(peer, 0, wire)?;
@@ -102,7 +103,10 @@ impl Connections {
                 }
                 if self.native_spawned[i] && self.writers[i] == Some(account) {
                     if let Some(reply) = self.answer_card(store, state, i, account, text).await {
-                        return reply;
+                        return match self.journeys.take(i) {
+                            Some(to) => self.travel(store, state, i, to, tick).await,
+                            None => reply,
+                        };
                     }
                     if dialogs::field(text, "action") == Some("wrench") {
                         return Ok(self.wrenched(state, i, text).await);
@@ -116,7 +120,11 @@ impl Connections {
                 }) {
                     // Mutes outlive the process, so this is the time of day.
                     let now = ledger::now_ms();
-                    return self.typed(store, state, i, account, line, now).await;
+                    let reply = self.typed(store, state, i, account, line, now).await;
+                    return match self.journeys.take(i) {
+                        Some(to) => self.travel(store, state, i, to, tick).await,
+                        None => reply,
+                    };
                 }
                 if self.native_spawned[i]
                     && self.writers[i] == Some(account)
@@ -336,7 +344,12 @@ impl Connections {
 
     /// Whether a world has its owner's limit of players, or bans this one. The
     /// owner can always enter.
-    async fn is_full(&self, state: &EngineState, id: &WorldId, account: AccountId) -> bool {
+    pub(super) async fn is_full(
+        &self,
+        state: &EngineState,
+        id: &WorldId,
+        account: AccountId,
+    ) -> bool {
         let Some(land) = self.ledger.land(id).await else {
             return false;
         };

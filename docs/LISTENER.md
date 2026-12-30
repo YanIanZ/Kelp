@@ -248,6 +248,22 @@ alone shows your own. Its buttons and those of a trade type the same commands as
 would, so rights, limits and sanctions apply. An offer that changes takes back both
 acceptances, and a confirmation counts only for the offer that was shown.
 
+`/menu` leads to everything else: worlds, players here, friends, the market, the current
+world with members, single rights, settings and changes, and for operators the reports.
+`/friends`, `/who`, `/world info`, `/auction list` and similar commands open their page.
+Pages show only what the player may do, and the commands behind them check again.
+
+| Command | Effect |
+|---|---|
+| `/warp WORLD` | Goes to a world that exists. One journey every 15 seconds |
+| `/sethome`, `/checkpoint` | Keeps this spot as home, also after a restart |
+| `/home` | Goes to that spot, in this or another world |
+| `/respawn` | Back to safe ground |
+| `/msg NAME TEXT`, `/r TEXT`, `/me TEXT` | Private line, answer to the last one, action. Need `KELP_QA_SOCIAL` |
+| `/worlds`, `/stats`, `/time` | Worlds and players, uptime, time in Western Indonesia |
+| `/kick NAME`, `/pull NAME` | Moves a player with a lower role to the entrance, or to oneself. Needs the right `access` |
+| `/world ban NAME` | Puts a player with a lower role out until `/world remove NAME` |
+
 Flags and their dependencies are listed in the
 [integration status](reports/INTEGRATION_STATUS.md#flags). Players type `/help`.
 Rebuild the transport tools first, because the helper changed.

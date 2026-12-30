@@ -4,6 +4,7 @@ Uses synthetic accounts in a temporary directory, or the disposable database tha
 tools/postgres_qa.sh provides. Shows that the listener behaves as described. It
 does not show how a stock client displays any of it.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,8 @@ class Player:
         self.send(b"\x02\0\0\0protocol|228\nltoken|" + token)
 
     hello = False
+    # Number of dialogs before the last button or line.
+    turned = 0
 
     def send(self, data):
         self.process.stdin.write(data.hex().encode() + b"\n")
@@ -138,6 +141,7 @@ class Player:
     def type(self, line):
         # The server allows bursts of five commands, then two per second.
         time.sleep(0.25)
+        self.turned = len(self.panels)
         self.text(f"action|input\n|text|{line}")
 
     def ask(self, line, answer, panel=False):
@@ -167,6 +171,7 @@ class Player:
         typed = "".join(f"\n{k}|{v}" for k, v in fields.items())
         # Buttons type commands, which have a limit.
         time.sleep(0.5)
+        self.turned = len(self.panels)
         self.text(f"action|dialog_return\ndialog_name|{token}\nbuttonClicked|{button}\n{typed}")
 
     def hears(self, pattern, at=0):
@@ -558,6 +563,168 @@ def cards(a, b):
     print("Dialogs: profile, trade request, offers, last check, decline, cancel and leaving passed.")
 
 
+def menus(a, b, c):
+    """The pages behind /menu, and the commands every player expects."""
+    def opens(player, *patterns):
+        # Titles repeat the label of the button, so the old page would match too.
+        player.wait(lambda: len(player.panels) > player.turned, f"page with {patterns}")
+        return player.sees(*patterns)
+    a.type("/menu")
+    opens(a, "Kelp menu", "HARBOR", "3 players are here")
+    require("reports" not in a.panels[-1], "reports for a player")
+    a.press("people")
+    opens(a, "Players here", "Alpha, you", "Charlie")
+    a.press("back")
+    opens(a, "Kelp menu")
+    # A friend, through names that are looked up beside the simulation.
+    a.press("friends")
+    opens(a, "Friends", "Bravo")
+    a.press("row.0")
+    opens(a, "Your friend, in a world now")
+    a.press("message")
+    opens(a, "Message to Bravo")
+    old, at = a.panels[-1], len(b.lines)
+    a.press("send", text="see you at the {text} dock")
+    b.hears(r"\[private\] Alpha: see you at the \{text\} dock", at)
+    # The same page answered twice counts once.
+    a.press("send", old, text="a second time")
+    b.ask("/r on my way", r"\[private\] Bravo: on my way")
+    a.hears(r"\[private\] Bravo: on my way")
+    require(not any("a second time" in s for s in b.lines), "a used page counted")
+    a.ask("/me waves", r"^\* Alpha waves$")
+    b.hears(r"^\* Alpha waves$")
+    # Settings and members, with what is stored afterwards.
+    a.type("/world info")
+    opens(a, "belongs to Alpha, locked", "Your role: owner")
+    a.press("members")
+    opens(a, "Nobody but the owner yet")
+    a.press("builder", player="Charlie")
+    a.hears("Charlie is now builder")
+    a.type("/world info")
+    opens(a, "belongs to Alpha")
+    a.press("members")
+    opens(a, "Charlie: builder")
+    a.press("row.0")
+    opens(a, "Role: builder", "Make visitor")
+    a.press("rights")
+    opens(a, "break: yes", "settings: no")
+    a.press("break")
+    a.hears("break is denied to Charlie")
+    a.ask("/world remove Charlie", "taken off")
+    b.type("/world info")
+    opens(b, "Your role: visitor")
+    require("button|members|" not in b.panels[-1], "members for a visitor")
+    # A bid and a purchase with the numbers of the page.
+    number = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 5 1h", "started")).group(1)
+    a.type("/market")
+    opens(a, "Market", "Test credits")
+    a.press("newoffer")
+    opens(a, "Sell at a fixed price")
+    a.press("dirt", count=1, price=3, packs=1)
+    a.hears(r"Offer \d+ is listed")
+    # Clients hear of their balance when it changes. Everybody starts with 100.
+    before = 100 if b.credits is None else b.credits
+    b.type("/offer list")
+    row = re.search(r"button\|(row\.\d)\|[^\n]*1 Dirt for 3 credits", opens(b, "1 Dirt for 3 credits"))[1]
+    b.press(row)
+    opens(b, "How many packs")
+    b.press("buy", packs=2)
+    opens(b, "How many packs", "`4")
+    b.press("buy", packs=1)
+    b.hears("Bought 1 packs")
+    b.wait(lambda: b.credits == before - 3, "paid offer")
+    b.type("/auction list")
+    row = re.search(rf"button\|(row\.\d)\|[^\n]*{number}: 1 Dirt", opens(b, f"{number}: 1 Dirt"))[1]
+    b.press(row)
+    opens(b, "Your bid")
+    b.press("bid", credits=6)
+    b.hears(f"You lead auction {number} with 6")
+    c.ask(f"/auction bid {number} 7", "You lead")
+    b.wait(lambda: b.credits == before - 3, "returned bid")
+    print("Menus: pages, names, messages, members, rights, offers and bids passed.")
+    essentials(a, b, c)
+    return number
+
+
+def essentials(a, b, c):
+    """Home, travel, and moving or banning players in one's own world."""
+    a.ask("/time", r"It is \d\d:\d\d WIB")
+    a.ask("/stats", "3 players in 1 worlds")
+    c.ask("/home", "no home yet")
+    c.ask("/kick Alpha", "no rights|insufficient|not")
+    a.ask("/kick Alpha", "that is you")
+    a.ask("/pull Nobody", "not here")
+    entrance = re.search(r"posXY\|(\d+)\|(\d+)", c.own)
+    for player in (a, b, c):
+        player.drain()
+        player.puts = []
+    a.ask("/pull Charlie", "You pulled Charlie")
+    c.wait(lambda: c.puts, "place beside Alpha")
+    c.hears("Alpha pulled you")
+    b.wait(lambda: c.puts[-1] in b.puts, "the pull for others")
+    a.ask("/kick charlie", "Charlie is at the entrance")
+    c.wait(lambda: len(c.puts) == 2, "entrance")
+    require(entrance, "a first place")
+    c.ask("/sethome", "Checkpoint saved")
+    # Typing errors neither create a world nor end the visit.
+    c.ask("/warp NOSUCHWORLD", "no such world")
+    c.ask("/warp HARBOR", "already there")
+    c.ask("/warp not-a-name", "letters and digits")
+    c.map, at = None, len(c.lines)
+    c.type("/warp reef")
+    c.wait(lambda: c.map, "map of the next world")
+    c.hears("Welcome to", at)
+    c.ask("/world info", "Nobody owns")
+    a.type("/who")
+    require("Charlie" not in a.sees("Players here"), "a player who has left")
+    p = ground(c)
+    c.edits(FIST, *p, True)
+    c.edits(DIRT, *p, True)
+    c.ask("/home", r"wait 1?\d more seconds")
+    time.sleep(15)
+    c.map = None
+    c.type("/menu")
+    c.sees("Kelp menu", "REEF")
+    c.press("gohome")
+    c.wait(lambda: c.map, "map of the home world")
+    a.type("/who")
+    a.sees("Players here", "Charlie")
+    # Banned from one world, and only from that one.
+    a.ask("/world ban Charlie", "can no longer enter HARBOR")
+    c.hears("You were banned from HARBOR")
+    c.join("HARBOR", expect=False)
+    c.join("REEF")
+    c.ask("/home", "cannot enter this world|wait")
+    c.leave()
+    a.ask("/world remove Charlie", "taken off")
+    c.join("HARBOR")
+    print("Essentials: private answers, home, warp, pull, kick and world bans passed.")
+
+
+def pages(transport, binary):
+    """The menus on a server of their own, at the same time as everything else."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(secrets.token_bytes(4096))
+        with listener(binary, root, host, dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))) as port:
+            players = []
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+                players.append(Player(pipe, port, name, request(root, 2, password, name.encode())))
+                players[-1].join("HARBOR")
+            a, b, c = players
+            a.buy("dirt")
+            a.ask("/friend Bravo", "was asked")
+            b.ask("/friend Alpha", "your friend now")
+            menus(a, b, c)
+            for p in players:
+                p.quit()
+
+
 def run(transport, binary):
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
@@ -690,5 +857,12 @@ def run(transport, binary):
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
-    run(Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
-        Path(target) / "debug/kelp-server")
+    where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
+             Path(target) / "debug/kelp-server")
+    # Both at the same time, or only the one that is named. Two servers cannot share the
+    # disposable database, so tools/postgres_qa.sh names them one after the other.
+    parts = [part for part in (run, pages) if part.__name__ in (sys.argv[2:] or ["run", "pages"])]
+    require(parts, "unknown part")
+    with ThreadPoolExecutor(len(parts)) as pool:
+        for part in [pool.submit(part, *where) for part in parts]:
+            part.result()

@@ -47,6 +47,11 @@ impl Relations {
         self.ignored.contains(&(who, whom))
     }
 
+    pub fn ignored(&self, by: AccountId) -> impl Iterator<Item = AccountId> + '_ {
+        let mine = self.ignored.iter().filter(move |(who, _)| *who == by);
+        mine.map(|(_, whom)| *whom)
+    }
+
     /// Sends a request, or accepts the one the other side already sent. Returns
     /// whether they are friends now. An ignored sender is not told.
     pub fn request(&mut self, from: AccountId, to: AccountId) -> ComfortResult<bool> {

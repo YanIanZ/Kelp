@@ -23,6 +23,59 @@ fn label(item: ItemId) -> &'static str {
         _ => "item",
     }
 }
+/// A running auction as one player sees it.
+pub(in crate::listener) struct Auctioned {
+    pub id: String,
+    pub item: ItemId,
+    pub count: u32,
+    pub next_bid: u64,
+    pub left_ms: u64,
+    pub yours: bool,
+    pub leading: bool,
+    pub bids: bool,
+}
+impl Auctioned {
+    pub fn line(&self) -> String {
+        let mine = match (self.leading, self.yours) {
+            (true, _) => ", you lead",
+            (_, true) => ", yours",
+            _ => "",
+        };
+        format!(
+            "{}: {} {}, next bid {}, {} left{mine}",
+            self.id,
+            self.count,
+            label(self.item),
+            self.next_bid,
+            crate::text::format::duration(self.left_ms),
+        )
+    }
+}
+/// Packs at a fixed price as one player sees them.
+pub(in crate::listener) struct Offered {
+    pub id: String,
+    /// Changes with the price. A purchase names the version it was shown.
+    pub version: u32,
+    pub item: ItemId,
+    pub count: u32,
+    pub price: u64,
+    pub packs: u64,
+    pub yours: bool,
+}
+impl Offered {
+    pub fn line(&self) -> String {
+        format!(
+            "{} v{}: {} {} for {} credits, {} in stock{}",
+            self.id,
+            self.version,
+            self.count,
+            label(self.item),
+            self.price,
+            self.packs,
+            if self.yours { ", yours" } else { "" },
+        )
+    }
+}
 fn sellable(raw: u64) -> ComfortResult<ItemId> {
     match raw {
         2 | 10 => Ok(item(raw)),
@@ -328,7 +381,7 @@ impl Ledger {
     }
 
     /// Lines for the auction list, the next to end first.
-    pub async fn auctions(&self, viewer: AccountId) -> Vec<String> {
+    pub async fn auctions(&self, viewer: AccountId) -> Vec<Auctioned> {
         let state = self.settled().await;
         let now = now_ms();
         let mut all: Vec<_> = state
@@ -339,19 +392,16 @@ impl Ledger {
         all.sort_by_key(|a| a.ends_at());
         let line = |a: &&crate::storage::StoredAuction| {
             let t = a.terms();
-            let mine = match a.leader() {
-                Some((who, _)) if who == viewer => ", you lead",
-                _ if t.seller == viewer => ", yours",
-                _ => "",
-            };
-            format!(
-                "{}: {} {}, next bid {}, {} left{mine}",
-                a.id(),
-                t.count,
-                label(t.item),
-                a.next_bid(),
-                crate::text::format::duration(a.ends_at().saturating_sub(now)),
-            )
+            Auctioned {
+                id: a.id().to_string(),
+                item: t.item,
+                count: t.count,
+                next_bid: a.next_bid(),
+                left_ms: a.ends_at().saturating_sub(now),
+                yours: t.seller == viewer,
+                leading: a.leader().is_some_and(|(who, _)| who == viewer),
+                bids: a.leader().is_some(),
+            }
         };
         all.iter().map(line).collect()
     }
@@ -456,18 +506,16 @@ impl Ledger {
         .await?;
         self.collect(state, actor).await
     }
-    pub async fn offers(&self, viewer: AccountId) -> Vec<String> {
+    pub async fn offers(&self, viewer: AccountId) -> Vec<Offered> {
         let state = self.settled().await;
-        let line = |(id, o): (&String, &Offer)| {
-            format!(
-                "{id} v{}: {} {} for {} credits, {} in stock{}",
-                o.version(),
-                o.bundle,
-                label(o.item),
-                o.price,
-                o.available(&state.economy),
-                if o.seller == viewer { ", yours" } else { "" },
-            )
+        let line = |(id, o): (&String, &Offer)| Offered {
+            id: id.clone(),
+            version: o.version(),
+            item: o.item,
+            count: o.bundle,
+            price: o.price,
+            packs: o.available(&state.economy),
+            yours: o.seller == viewer,
         };
         state.offers.iter().map(line).collect()
     }

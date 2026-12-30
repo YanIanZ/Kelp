@@ -120,7 +120,13 @@ impl Directory {
         }
     }
 
-    pub(crate) fn menu(&self, state: &EngineState, account: AccountId, page: Page) -> Vec<u8> {
+    /// Worlds a player may see, whether they own them, and players inside. The fullest
+    /// come first.
+    pub(crate) fn worlds(
+        &self,
+        state: &EngineState,
+        account: AccountId,
+    ) -> Vec<(&str, bool, usize)> {
         let mut counts = BTreeMap::new();
         for player in state.players.values() {
             *counts.entry(player.world_id.as_str()).or_insert(0usize) += 1;
@@ -137,6 +143,11 @@ impl Directory {
             .map(|(name, mine)| (name, mine, counts.get(name).copied().unwrap_or(0)))
             .collect();
         rows.sort_unstable_by_key(|&(name, _, n)| (std::cmp::Reverse(n), name));
+        rows
+    }
+
+    pub(crate) fn menu(&self, state: &EngineState, account: AccountId, page: Page) -> Vec<u8> {
+        let rows = self.worlds(state, account);
         let mut out = String::new();
         if page == Page::Categories {
             for (title, key, color) in [

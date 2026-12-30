@@ -8,7 +8,7 @@ A stage counts only what is finished. A concept is not an implementation.
 
 | Phase | Family | Screens | Designed | Implemented | Seen in a client | Stage |
 |---|---|--:|--:|--:|--:|---|
-| A | Player profile | 19 | 2 | 2 | 0 | Own and other profile: AUTOMATED_TESTED. 17 DISCOVERED |
+| A | Player profile | 19 | 2 | 2 | 0 | Own and other profile, with friends, reports and moving players: AUTOMATED_TESTED. 17 DISCOVERED |
 | B | Trade | 9 | 3 | 3 | 0 | Offers, amounts and last check: AUTOMATED_TESTED. 6 DISCOVERED, four of them price lists |
 | C | Shop | 74 | 1 | 1 | 0 | The store page follows Wureta: AUTOMATED_TESTED. The other 73 are DISCOVERED |
 | D | Inventory and items | 52 | 0 | 0 | 0 | DISCOVERED |
@@ -22,3 +22,21 @@ A stage counts only what is finished. A concept is not an implementation.
 
 The phase of a screen is guessed from its name and file. Disabled, deprecated and
 experimental dialogs cannot be told apart in the source and are unknown.
+
+## Pages without a counterpart in the count
+
+Kelp has 26 more pages behind `/menu` in `src/listener/menus.rs`. They follow the features
+of Kelp and not single screens of Wureta, so the table does not count them.
+All are AUTOMATED_TESTED, and **none was seen in a stock client**.
+
+| Family | Pages |
+|---|---|
+| World | World, settings, members, one member, single rights, changes, give away, accept, list of worlds |
+| Social | Players here, friends, ignored players, one contact, message, report |
+| Market | Overview, auctions, one auction, new auction, offers, one offer, new offer |
+| System | Menu, commands |
+| Staff | Reports and one report with sanctions |
+
+The other screens wait for features that Kelp does not have. Most need the registry of items
+([W04](../migration/WURETA_FEATURE_MATRIX.md)): inventory, clothing, vending, machines, guilds,
+quests and events. A dialog without its feature is not built.
