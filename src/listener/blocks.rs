@@ -34,7 +34,7 @@ pub(super) enum Kind {
     SolidMailbox,
     /// Stops players. A punch throws it.
     Dice,
-    /// Holds goods. Players stand on a shelf, and the others stop them.
+    /// Holds goods. Players stand on a shelf, walk past a mannequin, and the others stop them.
     Case(Form),
     /// Stops players and sends those who stand on it back.
     Hurts,
@@ -56,6 +56,7 @@ impl Kind {
             Solid | Hurts | SolidSwitch | SolidMailbox | Dice => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
             Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
+            Case(Form::Mannequin) => TileFlags::NONE,
             Case(_) => TileFlags::SOLID,
             _ => TileFlags::NONE,
         }
@@ -504,6 +505,7 @@ impl Record {
             (34, 0) if raw != Self::LETTER => Some(Board),
             (36, 1) => Some(Dice),
             (47, 1) => Some(Case(Form::Gifts)),
+            (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
             (83, 2) => Some(Case(Form::Shelf)),
             // Spikes and everything like lava.
@@ -688,6 +690,7 @@ mod tests {
             Some(Case(Form::Display))
         );
         assert_eq!(kind(3794, "Display Shelf", 83, 2), Some(Case(Form::Shelf)));
+        assert_eq!(kind(1420, "Mannequin", 49, 0), Some(Case(Form::Mannequin)));
         let solid = |kind: Kind, on| kind.flags(on).contains(TileFlags::SOLID);
         assert!(solid(Gate, false) && !solid(Gate, true));
         assert!(solid(SolidSwitch, true) && !solid(Switch, false) && solid(Hurts, false));

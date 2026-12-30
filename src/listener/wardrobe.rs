@@ -43,6 +43,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Mailbox | blocks::Kind::SolidMailbox => "Mailbox",
             blocks::Kind::Dice => "Dice",
             blocks::Kind::Case(cases::Form::Gifts) => "Donation",
+            blocks::Kind::Case(cases::Form::Mannequin) => "Mannequin",
             blocks::Kind::Case(_) => "Display",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
@@ -206,10 +207,23 @@ impl Connections {
         }
         let missing = || ComfortError::not_found("player");
         let account = self.writers[slot].ok_or_else(missing)?;
-        let (player, world) = self.here(state, slot).ok_or_else(missing)?;
-        let place = &mut self.worn[slot][usize::from(cloth.slot)];
+        let mut outfit = self.worn[slot];
+        let place = &mut outfit[usize::from(cloth.slot)];
         *place = if *place == cloth.id { 0 } else { cloth.id };
-        let outfit = self.worn[slot];
+        self.dress(state, slot, account, outfit)
+    }
+
+    /// Wears exactly this. All of it has to be in the bag.
+    pub(super) fn dress(
+        &mut self,
+        state: &EngineState,
+        slot: usize,
+        account: AccountId,
+        outfit: Outfit,
+    ) -> ComfortResult<()> {
+        let missing = || ComfortError::not_found("player");
+        let (player, world) = self.here(state, slot).ok_or_else(missing)?;
+        self.worn[slot] = outfit;
         let mut next = self.hub.looks.newest().clone();
         next.set(account, outfit);
         let then = Follow {

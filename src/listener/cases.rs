@@ -1,4 +1,4 @@
-//! Blocks that hold goods: display blocks, shelves and donation boxes. The goods are in a
+//! Blocks that hold goods: display blocks, shelves, mannequins and donation boxes. The goods are in a
 //! container of their own, which `ledger::cases` changes together with the list on the tile.
 use super::cards::{act, card, item, View};
 use super::signs::{Sign, Words};
@@ -23,6 +23,8 @@ pub(super) enum Form {
     Shelf,
     /// Everyone puts something in, and the owner takes it out.
     Gifts,
+    /// Wears one thing in each place of the body.
+    Mannequin,
 }
 impl Form {
     pub const fn places(self) -> usize {
@@ -30,6 +32,7 @@ impl Form {
             Self::Display => 1,
             Self::Shelf => 4,
             Self::Gifts => 20,
+            Self::Mannequin => blocks::SLOTS.len(),
         }
     }
 }
@@ -42,6 +45,9 @@ pub(super) struct Thing {
     /// At the time of giving.
     pub name: String,
     pub note: String,
+    /// Where a mannequin wears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u8>,
 }
 impl Thing {
     fn called(&self) -> String {
@@ -60,6 +66,9 @@ pub(super) struct Case {
     pub things: Vec<Thing>,
     /// Who gave something, and what, also after it was taken out.
     pub thanks: Vec<(String, String)>,
+    /// On the sign of a mannequin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 impl Case {
@@ -68,7 +77,13 @@ impl Case {
             form,
             things: Vec::new(),
             thanks: Vec::new(),
+            text: String::new(),
         }
+    }
+    /// What has to go before something else fits, because a mannequin wears it there.
+    pub fn in_the_way(&self, thing: &Thing) -> Option<&Thing> {
+        let worn = self.things.iter().find(|t| t.slot == thing.slot);
+        worn.filter(|_| self.form == Form::Mannequin)
     }
     /// After somebody put something in. `manages` is true for the owner and admins.
     pub fn with(&self, thing: Thing, manages: bool) -> ComfortResult<Self> {
@@ -78,10 +93,21 @@ impl Case {
         if !gifts && !manages {
             return Err(ComfortError::forbidden("only the owner puts items here"));
         }
-        if self.things.len() >= self.form.places() {
+        if self.form == Form::Mannequin {
+            let fits = thing
+                .slot
+                .is_some_and(|s| usize::from(s) < self.form.places());
+            if !fits || thing.count != 1 {
+                return refuse("It only wears clothes.");
+            }
+            if self.in_the_way(&thing).is_some_and(|t| t.raw == thing.raw) {
+                return refuse("It wears that already.");
+            }
+        }
+        if self.things.len() >= self.form.places() && self.in_the_way(&thing).is_none() {
             return refuse(match self.form {
                 Form::Display => "Remove what's in there first!",
-                Form::Shelf => "The shelf is full.",
+                Form::Shelf | Form::Mannequin => "The shelf is full.",
                 Form::Gifts => "You aren't able to fit another gift inside, it's jammed full.",
             });
         }
@@ -97,12 +123,23 @@ impl Case {
             let more = next.thanks.len().saturating_sub(THANKS);
             next.thanks.drain(..more);
         }
+        let worn = self.in_the_way(&thing).cloned();
+        next.things.retain(|t| Some(t) != worn.as_ref());
         next.things.push(thing);
         Ok(next)
     }
     /// What clients draw, by place.
     pub fn shown(&self) -> impl Iterator<Item = u32> + '_ {
-        (0..self.form.places()).map(|n| self.things.get(n).map_or(0, |t| t.raw))
+        (0..self.form.places()).map(|n| {
+            let thing = match self.form {
+                Form::Mannequin => self
+                    .things
+                    .iter()
+                    .find(|t| t.slot.map(usize::from) == Some(n)),
+                _ => self.things.get(n),
+            };
+            thing.map_or(0, |t| t.raw)
+        })
     }
 }
 
@@ -115,11 +152,16 @@ fn page(raw: u32, case: &Case, manages: bool) -> ComfortResult<Dialog> {
         (true, 0) => new.text("The box is currently empty."),
         (true, _) if manages => new.text(format!("You have {n} gifts waiting:")),
         (true, _) => new.text(format!("You see {n} gifts in the box!")),
+        (false, 0) if case.form == Form::Mannequin => new.text("It wears nothing."),
+        (false, _) if case.form == Form::Mannequin => new.text("It wears:"),
         (false, 0) => new.text("Nothing is on display here."),
         (false, _) => new.text("On display here:"),
     };
     for (i, thing) in case.things.iter().enumerate() {
         let mut line = thing.called();
+        if let Some(slot) = thing.slot.and_then(|s| blocks::SLOTS.get(usize::from(s))) {
+            line = format!("{slot}: {line}");
+        }
         if gifts {
             line += &format!(" from {}", thing.name);
             if !thing.note.is_empty() {
@@ -152,6 +194,18 @@ fn page(raw: u32, case: &Case, manages: bool) -> ComfortResult<Dialog> {
                 .spacer()
                 .header("Thanks to")
                 .list(case.thanks.iter().rev().map(row));
+        }
+    } else if case.form == Form::Mannequin {
+        if manages {
+            let text = Input::text("text", "What should its sign say?", signs::RULES);
+            new = new
+                .text("Use clothes from your backpack on it to dress it. A punch takes one off.")
+                .push_button(act("swap", "Swap with what I wear", Tone::Plain))
+                .spacer()
+                .field(text.with_text(case.text.clone()))
+                .push_button(Button::new("write", "Save sign", ButtonKind::Submit));
+        } else if !case.text.is_empty() {
+            new = new.spacer().text(format!("Its sign says: {}", case.text));
         }
     } else if manages && n < case.form.places() {
         new = new.text("Use an item from your backpack on it to display that item.");
@@ -235,6 +289,7 @@ impl Connections {
             by: account,
             name: self.name_of(slot),
             note,
+            slot: self.place_on(&place, raw),
         };
         let told = format!("{} puts {} into the", thing.name, thing.called());
         let at = (place.place, place.raw);
@@ -256,8 +311,22 @@ impl Connections {
         slot: usize,
         account: AccountId,
         (place, case): (Sign, Case),
-        action: &str,
+        (action, values): (&str, &Values),
     ) -> ComfortResult<()> {
+        if case.form == Form::Mannequin && action == "swap" {
+            return self.swap_clothes(state, slot, account, place).await;
+        }
+        if case.form == Form::Mannequin && action == "write" {
+            let text = values.text("text").unwrap_or("").trim().to_owned();
+            self.near(state, slot, &place)?;
+            self.hub.may_write(account, ledger::now_ms())?;
+            let at = (place.place, place.raw);
+            let wrote = self.ledger.caption_later(account, &place.world, at, text);
+            let changed = wrote.await?;
+            return self
+                .changed_case(state, account, place, changed, None)
+                .await;
+        }
         let n = action.strip_prefix("take.").and_then(|n| n.parse().ok());
         let wanted = match n.and_then(|n: usize| case.things.get(n)) {
             Some(thing) => vec![thing.clone()],
@@ -276,6 +345,69 @@ impl Connections {
         let answer = Some(tools::Change::Answer(text));
         self.changed_case(state, account, place, (cell, ticket, case), answer)
             .await
+    }
+
+    /// A punch takes off what a mannequin put on last.
+    pub(super) async fn undress_one(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        place: Sign,
+        case: Case,
+    ) -> ComfortResult<()> {
+        let last = format!("take.{}", case.things.len().saturating_sub(1));
+        let pressed = (last.as_str(), &Values::default());
+        self.answer_case(state, slot, account, (place, case), pressed)
+            .await
+    }
+
+    /// Where a mannequin wears something. Other blocks do not ask.
+    fn place_on(&self, place: &Sign, raw: u32) -> Option<u8> {
+        let kind = blocks::find(place.raw)?.kind;
+        let cloth = blocks::cloth(raw)?;
+        (kind == blocks::Kind::Case(Form::Mannequin)).then_some(cloth.slot)
+    }
+
+    /// Player and mannequin change clothes, all at once.
+    async fn swap_clothes(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        place: Sign,
+    ) -> ComfortResult<()> {
+        self.near(state, slot, &place)?;
+        if self.deal_of(account).is_some() {
+            return Err(ComfortError::conflict("Finish your trade first."));
+        }
+        let name = self.name_of(slot);
+        let worn = self.worn[slot]
+            .iter()
+            .zip(0..)
+            .filter(|(raw, _)| **raw != 0);
+        let give = worn.map(|(raw, place)| Thing {
+            raw: (*raw).into(),
+            count: 1,
+            by: account,
+            name: name.clone(),
+            note: String::new(),
+            slot: Some(place),
+        });
+        let give: Vec<_> = give.collect();
+        let at = (place.place, place.raw);
+        let swapped = self.ledger.swap_later(account, &place.world, at, give);
+        let (cell, ticket, case, taken) = swapped.await?;
+        let mut outfit = crate::inventory::Outfit::default();
+        for thing in &taken {
+            if let Some(at) = thing.slot.and_then(|s| outfit.get_mut(usize::from(s))) {
+                *at = u16::try_from(thing.raw).unwrap_or(0);
+            }
+        }
+        let answer = Some(tools::Change::Answer("You swap clothes.".into()));
+        self.changed_case(state, account, place, (cell, ticket, case), answer)
+            .await?;
+        self.dress(state, slot, account, outfit)
     }
 
     fn near(&self, state: &EngineState, slot: usize, place: &Sign) -> ComfortResult<()> {
@@ -327,6 +459,7 @@ pub(super) mod tests {
             by: AccountId::new(by).unwrap(),
             name: format!("P{by}"),
             note: String::new(),
+            slot: None,
         }
     }
 
@@ -357,6 +490,46 @@ pub(super) mod tests {
             ..thing(3, 2, 1)
         };
         assert!(Case::new(Form::Gifts).with(long, false).is_err());
+    }
+
+    #[test]
+    fn a_mannequin_wears_one_thing_in_each_place() {
+        let on = |raw, slot| Thing {
+            slot: Some(slot),
+            ..thing(1, raw, 1)
+        };
+        let bare = Case::new(Form::Mannequin);
+        assert!(bare.with(on(48, 2), false).is_err());
+        assert!(bare.with(thing(1, 2, 1), true).is_err());
+        assert!(bare.with(on(48, 9), true).is_err());
+        let two = Thing {
+            count: 2,
+            ..on(48, 2)
+        };
+        assert!(bare.with(two, true).is_err());
+        let mut case = bare.with(on(48, 2), true).unwrap();
+        case = case.with(on(98, 5), true).unwrap();
+        assert!(case.with(on(48, 2), true).is_err());
+        assert_eq!(case.in_the_way(&on(50, 2)).map(|t| t.raw), Some(48));
+        case = case.with(on(50, 2), true).unwrap();
+        assert_eq!(case.things.len(), 2);
+        assert_eq!(
+            case.shown().collect::<Vec<_>>(),
+            [0, 0, 50, 0, 0, 98, 0, 0, 0]
+        );
+        case.text = "Hi".into();
+        let (flag, bytes) = signs::attachment(1420, &Words::Case(case.clone()));
+        assert_eq!((flag, bytes.len()), (0x0001_0000, 1 + 2 + 2 + 1 + 4 + 18));
+        assert_eq!(bytes[..10], [14, 2, 0, b'H', b'i', 0, 255, 255, 255, 255]);
+        assert_eq!(bytes[10..], *b"\0\0\0\0\x32\0\0\0\0\0\x62\0\0\0\0\0\0\0");
+        let shown = |manages| {
+            let dialog = page(1420, &case, manages).unwrap();
+            NativeRenderer.render(&dialog, "t").unwrap()
+        };
+        assert!(shown(true).contains("swap") && shown(true).contains("add_text_input|text|"));
+        let other = shown(false);
+        assert!(other.contains("Its sign says: Hi") && !other.contains("swap"));
+        assert!(other.contains("Pants: "), "{other}");
     }
 
     #[test]

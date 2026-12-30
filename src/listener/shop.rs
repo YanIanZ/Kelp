@@ -115,6 +115,9 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Case(Form::Gifts) => {
                 "Players use items on it to give them to you. Only you can take them out."
             }
+            Kind::Case(Form::Mannequin) => {
+                "Dress it with clothes from your backpack, or swap outfits with it."
+            }
             Kind::Case(_) => "Use an item on it to show it to everyone. You can take it back.",
             Kind::Hurts => "Sends players back who touch it.",
             Kind::Checkpoint => "Players who touch it come back to it.",

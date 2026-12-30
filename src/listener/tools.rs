@@ -359,8 +359,16 @@ impl Connections {
                             }
                             Ok(Arc::from([]))
                         }
-                        Ok(Used::Puts(place, raw)) => {
-                            let done = self.use_on_case(state, i, account, place, raw).await;
+                        Ok(used @ (Used::Puts(..) | Used::Undresses(..))) => {
+                            let done = match used {
+                                Used::Puts(place, raw) => {
+                                    self.use_on_case(state, i, account, place, raw).await
+                                }
+                                Used::Undresses(place, case) => {
+                                    self.undress_one(state, i, account, place, case).await
+                                }
+                                _ => Ok(()),
+                            };
                             match done {
                                 Ok(()) => Ok(Arc::from([])),
                                 Err(e) if e.kind() == ErrorKind::Forbidden => {
@@ -619,6 +627,8 @@ enum Used {
     Reads(signs::Sign, signs::Words, bool),
     /// An item on a block that holds goods.
     Puts((signs::Sign, cases::Form), u32),
+    /// A punch on a mannequin that wears something.
+    Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
     Damaged(WorldId, [u8; cracks::FRAME], Option<String>),
 }
@@ -712,16 +722,27 @@ async fn use_tool(
         return Ok(hand.style.panel("Block inspector", &text, 32).into());
     }
     if let Some(blocks::Kind::Case(form)) = blocks::find(front).map(|b| b.kind) {
-        if tool != 18 {
-            let there = signs::Sign {
-                world: actor.world_id.clone(),
-                place,
-                raw: front,
-            };
+        let there = signs::Sign {
+            world: actor.world_id.clone(),
+            place,
+            raw: front,
+        };
+        let dresses = form == cases::Form::Mannequin;
+        // Walls go behind a mannequin like behind anything else.
+        if tool != 18 && (!dresses || blocks::cloth(tool).is_some()) {
             return Ok(Used::Puts((there, form), tool));
         }
-        if let Some(signs::Words::Case(case)) = ledger.words(&actor.world_id, place).await {
+        let words = match tool {
+            18 => ledger.words(&actor.world_id, place).await,
+            _ => None,
+        };
+        if let Some(signs::Words::Case(case)) = words {
             if !case.things.is_empty() {
+                let action = WorldAction::ManageSettings;
+                let may = ledger.may(account, &actor.world_id, action, place).await;
+                if dresses && may.is_ok() {
+                    return Ok(Used::Undresses(there, case));
+                }
                 let name = blocks::name(front).unwrap_or("block".into());
                 let text = format!("Empty the {name} before breaking it!");
                 return Ok(Used::Answered(logon::overlay(&text).into()));

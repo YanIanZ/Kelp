@@ -170,6 +170,17 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             let filled = !case.things.is_empty();
             (flag | if filled { ON } else { 0 }, bytes)
         }
+        Words::Case(case) if case.form == Form::Mannequin => {
+            let text = case.text.as_bytes();
+            let mut out = vec![14];
+            out.extend((text.len() as u16).to_le_bytes());
+            out.extend(text);
+            // Nothing special, and white.
+            out.push(0);
+            out.extend(u32::MAX.to_le_bytes());
+            out.extend(case.shown().flat_map(|raw| (raw as u16).to_le_bytes()));
+            (WRITTEN, out)
+        }
         Words::Case(case) => {
             let mut out = vec![if case.form == Form::Shelf { 43 } else { 23 }];
             out.extend(case.shown().flat_map(u32::to_le_bytes));

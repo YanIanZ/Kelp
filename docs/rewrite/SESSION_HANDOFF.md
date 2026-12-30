@@ -26,9 +26,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Dice and rock, paper, scissors](DICE.md) work, with contests and no stakes.
 
-[Display blocks, shelves and donation boxes](CASES.md) hold goods in containers of the ledger.
+[Display blocks, shelves, mannequins and donation boxes](CASES.md) hold goods in containers of the ledger.
 
-**Next:** the rest of R5 and R6, starting with mannequins and vending machines, which can use the containers of `ledger::cases`, by the
+**Next:** the rest of R5 and R6, starting with vending machines, which can use the containers of `ledger::cases`, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

@@ -1,6 +1,6 @@
 # Blocks that hold goods
 
-Part of features W10 and W12, written on 2026-12-31. State: verified by programs, not seen in a
+Part of features W10 and W12, written on 2026-12-31. [Mannequins](#mannequins) came last. State: verified by programs, not seen in a
 stock client.
 
 | | Display Block | Display Shelf | Donation Box, Holiday Gift Box |
@@ -20,6 +20,20 @@ stock client.
   can carry it along.
 - **Without an owner** a world keeps nothing, because everyone could take it.
 
+## Mannequins
+
+Action 49: the mannequin and four with faces. Players walk past them, and walls go behind them.
+
+| What | How |
+|---|---|
+| Dress | The owner or an admin uses clothes on it. It wears one thing in each of the nine places. What was there comes back to the bag |
+| Undress | A punch takes off what was put on last. The wrench takes off one thing or everything |
+| Sign | Up to 128 characters, with the wrench. It stays when the clothes go |
+| **Swap** | New in Kelp. One button exchanges everything the player wears with everything it wears |
+| Others | Read with the wrench what it wears and what its sign says |
+
+A swap is one journal entry. If one thing is missing or the bag has no room, nothing moves.
+
 ## Storage and packets
 
 The goods are in a container of the ledger (`Chest`), so they count in the totals that recovery
@@ -32,6 +46,7 @@ compares. The tile names it as long as something is in it. Bag, container and th
 |---|---|
 | Display Block | Kind 23, then the item as 4 bytes |
 | Display Shelf | Kind 43, then four items of 4 bytes |
+| Mannequin | Kind 14, the length of the sign as 2 bytes, its text, 0, the color as 4 bytes, then hair, shirt, pants, feet, face, hand, back, mask and neck with 2 bytes each |
 | Donation box | An empty sign. With gifts also the flag 0x00400000 |
 
 ## Different from Wureta, on purpose
@@ -42,7 +57,8 @@ compares. The tile names it as long as something is in it. Bag, container and th
 | Breaking a display block gives its item to whoever breaks it | Refused while something is in it | One rule for all of them |
 | One visitor can fill a box alone | 3 gifts each | Others could give nothing |
 | Everyone hears who took what | Only whoever took it | Nobody else is concerned |
+| A question before clothes go on a mannequin | None | One punch takes them off again |
 | The items of a shelf are chosen in a list | Used on it | Kelp's dialogs have no such list yet |
 
-Not built: mannequins, storage boxes, vending machines. An item that only moves on screen, as in
+Not built: storage boxes, colors of mannequins, vending machines. An item that only moves on screen, as in
 Wureta, is not sent.

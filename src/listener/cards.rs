@@ -676,7 +676,8 @@ impl Connections {
             }
             View::Case(place, case) => {
                 let shown = (place.clone(), case.clone());
-                let done = self.answer_case(state, slot, account, shown, &sent.action);
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_case(state, slot, account, shown, pressed);
                 Some(done.await)
             }
             View::Gift(place, raw) => {

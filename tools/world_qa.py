@@ -180,8 +180,13 @@ class Player:
 
     @staticmethod
     def case(b, at):
-        """The items that a display block or a shelf shows, if there is one."""
+        """The items that a display block or a shelf shows, or sign and clothes of a mannequin."""
         flags, kind = struct.unpack_from("<IB", b.ljust(at + 5, b"\0"), at)
+        if flags == 0x10000 and kind == 14:
+            length = struct.unpack_from("<H", b, at + 5)[0]
+            text, end = b[at + 7:at + 7 + length].decode(), at + 7 + length
+            require(b[end:end + 5] == b"\0" + b"\xff" * 4, "look of a mannequin")
+            return text, *struct.unpack_from("<9H", b, end + 5)
         places = {23: 1, 43: 4}.get(kind)
         return struct.unpack_from(f"<{places}I", b, at + 5) if flags == 0x10000 and places else None
 
@@ -225,6 +230,7 @@ class Player:
             case = self.cases[len(self.map) % width, len(self.map) // width] = self.case(b, at + 4)
             at += (14 if tree else 15 + len(sign.encode()) if sign is not None
                    else 12 + len(door[0].encode()) if door else 10 if die is not None
+                   else 34 + len(case[0].encode()) if case and len(case) == 10
                    else 9 + 4 * len(case) if case else 8)
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
@@ -950,7 +956,8 @@ def item_file():
               656: ("Mailbox", 33, 0, 0, 0), 658: ("Bulletin Board", 34, 0, 0, 0), 660: ("Letter", 34, 0, 0, 0),
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
               456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0),
-              1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
+              1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0),
+              1420: ("Mannequin", 49, 0, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
     items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
@@ -1749,6 +1756,88 @@ def doors(a, b):
     print("Doors: IDs, names, locks, two worlds, markers, refusals and breaking passed.")
 
 
+def dressing(a, b, c):
+    """Alpha dresses a mannequin and swaps clothes with it. Bravo watches, Charlie comes later."""
+    stand, jeans, pickaxe, wall, wrench = 1420, 48, 98, 14, 32
+    me = int(a.ids["Alpha"])
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    for item, name, count in ((stand, "mannequin", 10), (jeans, "jeans", 1), (pickaxe, "pickaxe", 1),
+                              (wall, "cave background", 10)):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == count, name)
+    b.ask("/find jeans", "1 items", panel=True)
+    b.press(f"buy.{jeans}")
+    b.wait(lambda: b.bag.get(jeans) == 1, "jeans")
+
+    def use(p, item):
+        time.sleep(0.4)
+        p.use(item, x, y)
+
+    def shows(*players, text="", pants=0, hand=0):
+        want = (text, 0, 0, pants, 0, 0, hand, 0, 0, 0)
+        for p in players:
+            p.wait(lambda: p.cases[x, y] == want, f"{want} for {p.name}, not {p.cases[x, y]}")
+
+    def wears(*players, pants=0, hand=0):
+        for p in players:
+            p.wait(lambda: p.worn.get(me) == [0, 0, pants, 0, 0, hand, 0, 0, 0], f"clothes for {p.name}")
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+    use(a, stand)
+    shows(a, b, c)
+    require("wears nothing" in look(b) and "swap" not in b.panels[-1], b.panels[-1])
+    b.over.clear()
+    use(b, jeans)
+    b.wait(lambda: any("Only the owner can place" in s for s in b.over), "a refusal")
+    # A wall goes behind it, and clothes go on it.
+    use(a, wall)
+    a.wait(lambda: a.layers[x, y] == (stand, wall), "a wall behind it")
+    use(a, jeans)
+    shows(a, b, c, pants=jeans)
+    a.wait(lambda: jeans not in a.bag, "jeans that left the bag")
+    look(a)
+    a.press("write", text="Summer look")
+    a.wait(lambda: a.cases[x, y][0].startswith("Summer"), "a sign")
+    text = a.cases[x, y][0]
+    shows(b, c, text=text, pants=jeans)
+    c.leave()
+    c.join("HARBOR")
+    shows(c, text=text, pants=jeans)
+    require("Pants: Jeans" in look(c) and "Summer" in c.panels[-1], c.panels[-1])
+    # Alpha holds a pickaxe and leaves with the jeans.
+    a.ask("/wardrobe", "Wear Pickaxe", panel=True)
+    a.press(f"wear.{pickaxe}")
+    wears(a, b, hand=pickaxe)
+    look(a)
+    page = a.panels[-1]
+    a.press("swap")
+    shows(a, b, c, text=text, hand=pickaxe)
+    wears(a, b, c, pants=jeans)
+    a.wait(lambda: a.bag.get(jeans) == 1 and pickaxe not in a.bag, "swapped clothes")
+    a.press("swap", page)
+    a.drain()
+    shows(a, text=text, hand=pickaxe)
+    # A punch of the owner takes it off, and one of others does nothing.
+    b.over.clear()
+    use(b, FIST)
+    b.wait(lambda: any("Empty the Mannequin" in s for s in b.over), "a refusal")
+    use(a, FIST)
+    shows(a, b, c, text=text)
+    a.wait(lambda: a.bag.get(pickaxe) == 1, "a pickaxe that came back")
+    time.sleep(0.4)
+    for _ in range(2):
+        a.crack(x, y)
+    use(a, FIST)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y] == (0, wall) and p.cases[x, y] is None, "only the wall")
+    print("Mannequins: dressing, sign, swapping, punches, rights, visitors and breaking passed.")
+
+
 @contextmanager
 def played(transport, binary, *names):
     """Players in a world of the first of them, on a server of their own."""
@@ -1798,6 +1887,11 @@ def posts(transport, binary):
 def cases(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         showing(*players)
+
+
+def stands(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        dressing(*players)
 
 
 def games(transport, binary):
@@ -2052,8 +2146,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

@@ -67,6 +67,7 @@ impl Ledger {
         }
         let found = find(state, account, id, at)?;
         let (what, count) = (item(thing.raw.into()), thing.count);
+        let back = found.case.in_the_way(&thing).map(|t| t.raw);
         let next = found.case.with(thing, found.manages)?;
         let bag = self.open_bag(state, account)?;
         if !state.economy.containers().get(bag)?.contains(what, count) {
@@ -79,8 +80,110 @@ impl Ledger {
         let all = state.economy.containers();
         let mut items = all.begin();
         items.transfer(all, &self.catalog, bag, into, what, count)?;
+        if let Some(raw) = back {
+            self.return_one(state, &mut items, (into, bag), raw)?;
+        }
         let (cell, ticket) = self.keep_case(state, id, &found, (&next, into), items)?;
         Ok((cell, ticket, next))
+    }
+
+    /// One thing goes from a block to a bag, if there is room.
+    fn return_one(
+        &self,
+        state: &State,
+        items: &mut InventoryTransaction,
+        (from, bag): (ContainerId, ContainerId),
+        raw: u32,
+    ) -> ComfortResult<()> {
+        let (all, what) = (state.economy.containers(), item(raw.into()));
+        let held = items.view(all, bag)?;
+        let full = held.count(what) >= u64::from(CAPACITY);
+        if full || !held.can_add(&self.catalog, &ItemStack::new(what, 1)) {
+            return Err(ComfortError::limit_exceeded(
+                "You don't have room to pick that up!",
+            ));
+        }
+        items.transfer(all, &self.catalog, from, bag, what, 1)
+    }
+
+    /// A mannequin gets exactly `give` from a bag, which gets all that it wore. Returns that.
+    pub async fn swap_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        at: At,
+        give: Vec<Thing>,
+    ) -> ComfortResult<(TileCell, u64, Case, Vec<Thing>)> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let found = find(state, account, id, at)?;
+        if !found.manages || found.case.form != Form::Mannequin {
+            return Err(ComfortError::forbidden("only the owner takes items"));
+        }
+        let mut next = found.case.clone();
+        let wore = std::mem::take(&mut next.things);
+        if wore.is_empty() && give.is_empty() {
+            return Err(ComfortError::conflict("Neither of you wears anything."));
+        }
+        let bag = self.open_bag(state, account)?;
+        let into = match found.container {
+            Some(container) => container,
+            None => self.empty_case(state)?,
+        };
+        let all = state.economy.containers();
+        let mut items = all.begin();
+        // The bag first loses what it gives, so that a full one can swap too. Places for
+        // both outfits exist, because a container has more of them than a body.
+        for thing in give {
+            let what = item(thing.raw.into());
+            if !items.view(all, bag)?.contains(what, 1) {
+                return Err(ComfortError::conflict("You don't have that to give!"));
+            }
+            items.transfer(all, &self.catalog, bag, into, what, 1)?;
+            next = next.with(thing, true)?;
+        }
+        for thing in &wore {
+            self.return_one(state, &mut items, (into, bag), thing.raw)?;
+        }
+        let (cell, ticket) = self.keep_case(state, id, &found, (&next, into), items)?;
+        Ok((cell, ticket, next, wore))
+    }
+
+    /// Writes on the sign of a mannequin.
+    pub async fn caption_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        at: At,
+        text: String,
+    ) -> ComfortResult<(TileCell, u64, Case)> {
+        super::super::signs::RULES.check(&text)?;
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let found = find(state, account, id, at)?;
+        if !found.manages || found.case.form != Form::Mannequin {
+            return Err(ComfortError::forbidden("only the owner writes here"));
+        }
+        let next = Case {
+            text,
+            ..found.case.clone()
+        };
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let detail = TileDetail {
+            container: found.container,
+            ..Words::Case(next.clone()).detail()
+        };
+        let mut tx = world.begin(1);
+        tx.set_detail(world, found.p, Some(detail))?;
+        let edit = world.stage(&tx, Authority::Server)?;
+        let items = state.economy.containers().begin();
+        let prepared = state.economy.prepare_terrain(items, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).ok_or_else(gone)?;
+        live.world.apply_edit(&edit)?;
+        Ok((comfort_world::cell(found.tile), ticket, next))
     }
 
     /// Moves what fits of `wanted` into a bag. Something that is not there any more is left out.
@@ -254,6 +357,62 @@ mod tests {
         let ledger = dir.open_with(Options::default()).await;
         assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (31, 11));
         assert!(ledger.words(&id, (0, 0)).await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_mannequin_swaps_all_or_nothing_and_keeps_its_sign() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open_with(Options::default()).await;
+        let id = start(&ledger, "DRESSED", Form::Mannequin).await?;
+        ledger.purchase(who(1), order(2, 0, 1, 1)).await?;
+        let on = |raw, slot| Thing {
+            slot: Some(slot),
+            ..thing(1, raw, 1)
+        };
+        let rocks = || async {
+            let (bag, _, _) = ledger.bag(who(1)).await.unwrap();
+            bag.iter().find(|(raw, _)| *raw == 10).map_or(0, |b| b.1)
+        };
+        // Dirt and rock stand for two shirts here.
+        ledger.put_later(who(1), &id, AT, on(2, 1)).await?;
+        let (_, _, case) = ledger.put_later(who(1), &id, AT, on(10, 1)).await?;
+        assert_eq!(
+            (case.things.as_slice(), rocks().await),
+            (&[on(10, 1)][..], 0)
+        );
+        assert_eq!(dirt(&ledger, 1).await, 20);
+        let text = "For sale".to_owned();
+        let stranger = ledger.caption_later(who(2), &id, AT, text.clone()).await;
+        assert!(stranger.is_err());
+        ledger.caption_later(who(1), &id, AT, text.clone()).await?;
+        // Nobody else swaps, and nothing moves if one part is missing.
+        let theirs = ledger.swap_later(who(2), &id, AT, vec![on(2, 1)]).await;
+        assert!(theirs.is_err());
+        let missing = vec![on(2, 1), on(10, 2)];
+        assert!(ledger.swap_later(who(1), &id, AT, missing).await.is_err());
+        assert_eq!((dirt(&ledger, 1).await, rocks().await), (20, 0));
+        let swapped = ledger.swap_later(who(1), &id, AT, vec![on(2, 3)]).await?;
+        assert_eq!(
+            (swapped.2.things, swapped.3),
+            (vec![on(2, 3)], vec![on(10, 1)])
+        );
+        assert_eq!((dirt(&ledger, 1).await, rocks().await), (19, 1));
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open_with(Options::default()).await;
+        let words = ledger.words(&id, (0, 0)).await;
+        let Some(Words::Case(case)) = words else {
+            panic!("{words:?}")
+        };
+        assert_eq!((case.text, case.things), (text, vec![on(2, 3)]));
+        // The bare mannequin keeps its sign, and two who wear nothing cannot swap.
+        ledger.swap_later(who(1), &id, AT, Vec::new()).await?;
+        assert!(ledger
+            .swap_later(who(1), &id, AT, Vec::new())
+            .await
+            .is_err());
+        assert_eq!(dirt(&ledger, 1).await, 20);
         Ok(())
     }
 
