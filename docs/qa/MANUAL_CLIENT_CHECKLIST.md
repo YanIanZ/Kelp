@@ -12,7 +12,7 @@ result, date and client version next to each item. The order is in the
    `www.growtopia2.com` and `growtopia2.com`. Remove them after testing.
 2. Start Nemo and then Kelp as described in [LISTENER.md](../LISTENER.md). Storage,
    terrain and dialogs need no switch.
-3. Use a disposable account. It starts with 100 credits, whatever it had before.
+3. Use a disposable account. It starts with 100 gems, whatever it had before.
 
 ## A. Dialog studio
 
@@ -42,14 +42,14 @@ result, date and client version next to each item. The order is in the
 
 | # | Do | Expect | Result |
 |---|---|---|---|
-| C1 | Open the store on first login | 100 test credits | |
-| C2 | Buy Rock | 85 credits, 5 Rock in the backpack, shown at once | |
+| C1 | Open the store on first login | 100 gems | |
+| C2 | Buy Rock | 85 gems, 5 Rock in the backpack, shown at once | |
 | C3 | Double-click a purchase quickly | One purchase | |
 | C4 | Buy the daily deal, reopen the store | The deal is gone until 00:00 WIB | |
-| C5 | Spend until a pack is too expensive, then try it | "Not enough test credits." Nothing changes | |
+| C5 | Spend until a pack is too expensive, then try it | "Not enough gems." Nothing changes | |
 | C6 | Fill the backpack with 200 Dirt, buy a bundle | "Not enough backpack space." Nothing changes | |
 | C7 | Dig a visible pattern, place blocks, leave and return | Pattern is still there | |
-| C8 | Restart Kelp with SIGINT, log in again | Pattern, bag, credits, `/receipts` and green own world are the same | |
+| C8 | Restart Kelp with SIGINT, log in again | Pattern, bag, gems, `/receipts` and green own world are the same | |
 | C9 | Dig, then stop Kelp with SIGKILL within five seconds, restart | As C8, including the last block | |
 | C10 | Second account enters your world | Sees your edits. The world stays yours | |
 
@@ -96,13 +96,14 @@ looks like.
 | F2 | Owner: `/world role NAME builder`, then `/world remove NAME` | The other player can build, then cannot, without re-entering | |
 | F3 | `/help`, `/help world`, `/world info`, `/world log` | Panels readable, lines not cut off | |
 | F4 | Speak, `/all`, `/msg` | Lines readable and in the right place. Is a speech bubble missing? | |
-| F5 | Auction, offer and trade with two accounts | Bag and credits change at once for both, also for the one who did nothing | |
+| F5 | Auction, offer and trade with two accounts | Bag and gems change at once for both, also for the one who did nothing | |
 | F6 | `/fill dirt` as operator | All blocks appear at once for everyone | |
 | F7 | New world with `KELP_QA_TERRAIN=features` | You arrive at the door. Islands and dungeons can be climbed | |
 | F8 | Fill the bag, then win an auction | The rest arrives after `/claim` | |
 | F9 | Drop dirt, step away, step back | The pile lies in front of you with its count, then goes into the bag | |
 | F10 | Break a block with a second player watching | Both see the goods at the block. When one takes them they vanish for both | |
 | F11 | Leave a pile, leave the world, enter again | The pile is there once and can be picked up | |
+| F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
 
 ## Checks without a stock client

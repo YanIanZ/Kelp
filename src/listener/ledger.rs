@@ -236,6 +236,9 @@ pub(super) enum Purchase {
 fn item(id: u64) -> ItemId {
     ItemId::new(id).expect("nonzero")
 }
+/// Most gems of one player.
+const MOST_GEMS: u64 = 1_000_000;
+/// Gems. The name is older than they are and stands in every database.
 fn credit() -> CurrencyId {
     CurrencyId::parse("credit").expect("valid slug")
 }
@@ -243,10 +246,10 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     let mut all = CurrencyRegistry::default();
     all.register(Currency {
         id: credit(),
-        name: "Test credit".into(),
-        symbol: "C".into(),
+        name: "Gems".into(),
+        symbol: "G".into(),
         decimals: 0,
-        max_balance: 1_000_000,
+        max_balance: MOST_GEMS,
         transferable,
     })?;
     Ok(all)
@@ -311,12 +314,20 @@ pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
         basics()?
             .into_iter()
             .chain(more.collect::<ComfortResult<Vec<_>>>()?)
+            .chain([gems()?])
             .chain(super::blocks::seeds().collect::<ComfortResult<Vec<_>>>()?),
     )
 }
 fn collect(items: impl IntoIterator<Item = ItemDefinition>) -> ComfortResult<ItemCatalog> {
     ItemCatalog::new(items)
         .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
+}
+/// Gems on the ground. Nobody has them in a bag.
+fn gems() -> ComfortResult<ItemDefinition> {
+    ItemBuilder::new(crate::entities::GEMS.get(), "gems", "Gems")
+        .stack(CAPACITY as u16)
+        .untradable()
+        .build()
 }
 /// The four items every server has.
 pub(crate) fn basic_catalog() -> ComfortResult<ItemCatalog> {
@@ -362,7 +373,6 @@ fn contents(container: &Container) -> ComfortResult<Bag> {
 /// Rebuilds the purchase list from receipts, so it cannot disagree with them.
 fn history(economy: &Economy, account: AccountId) -> History {
     let holder = Holder::Account(account);
-    let mut balance = economy.balance(account, &credit());
     let mut out = History::default();
     let mut rows = Vec::new();
     for receipt in economy.history(holder) {
@@ -374,11 +384,6 @@ fn history(economy: &Economy, account: AccountId) -> History {
                     amount,
                     ..
                 } if *h == holder => cost += amount,
-                Entry::Money {
-                    to: Some(h),
-                    amount,
-                    ..
-                } if *h == holder => balance = balance.saturating_sub(*amount),
                 Entry::Items {
                     to: Some(_),
                     item,
@@ -391,21 +396,17 @@ fn history(economy: &Economy, account: AccountId) -> History {
         if let Some(day) = receipt.reason.strip_prefix(DAILY) {
             out.last_daily = out.last_daily.max(day.parse().unwrap_or(0));
         }
-        // Other payments, such as bids, only matter for the running balance.
-        if !receipt.reason.starts_with("supply ") && !receipt.reason.starts_with(DAILY) {
-            balance += cost;
-        } else if cost > 0 {
+        let bought = receipt.reason.starts_with("supply ") || receipt.reason.starts_with(DAILY);
+        if bought && cost > 0 {
             let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
             let mut row = super::shop::Row {
                 cost: small(cost),
-                balance: small(balance),
                 ..Default::default()
             };
             for (place, (item, n)) in row.goods.iter_mut().zip(goods) {
                 *place = (u16::try_from(item).unwrap_or(0), small(n.into()));
             }
             rows.push(row);
-            balance += cost;
         }
     }
     for (row, value) in out.rows.iter_mut().zip(rows) {
@@ -1011,6 +1012,7 @@ impl Ledger {
         Ok(Moved {
             seen,
             count: 0,
+            purse: None,
             ticket,
         })
     }
@@ -1511,7 +1513,7 @@ async fn audit(ledger: &Ledger) -> ComfortResult<String> {
     let e = &state.economy;
     // Recovery has already failed if either total did not match.
     let mut out = format!(
-        "revision {}, credits issued {}, reconciled\n",
+        "revision {}, gems issued {}, reconciled\n",
         e.revision(),
         e.wallets().issued(&credit())
     );
@@ -1521,7 +1523,7 @@ async fn audit(ledger: &Ledger) -> ComfortResult<String> {
         let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
         let _ = writeln!(
             out,
-            "account {owner}: {credits} credits, bag {:?}",
+            "account {owner}: {credits} gems, bag {:?}",
             contents(c)?
         );
     }
@@ -1767,7 +1769,7 @@ pub(super) mod tests {
             panic!("{first:?}")
         };
         let row = history.rows[0];
-        assert_eq!((*credits, row.cost, row.balance), (85, 15, 85));
+        assert_eq!((*credits, row.cost), (85, 15));
         assert_eq!(row.goods, [(10, 5), (0, 0)]);
         assert_eq!(*bag, [(10, 5), (18, 1), (32, 1)]);
         // The same page again, as after a lost reply.

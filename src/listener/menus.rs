@@ -514,7 +514,7 @@ fn offered(world: &WorldId, from: &str) -> ComfortResult<Sheet> {
 
 fn market(credits: i32) -> ComfortResult<Sheet> {
     Ok(Sheet::new("market", "Market", WRENCH)?
-        .text(RichText::new("Test credits  ").colored(credits.to_string(), TextColor::Yellow))
+        .text(RichText::new("Gems  ").colored(credits.to_string(), TextColor::Yellow))
         .space()
         .go("offers", "Fixed prices", Place::Offers(0))
         .go("auctions", "Auctions", Place::Auctions(0))
@@ -541,7 +541,7 @@ fn auction(a: &Auctioned, credits: i32) -> ComfortResult<Sheet> {
     let (credits, least) = (i64::from(credits), a.next_bid as i64);
     let s = Sheet::new("auction", &format!("Auction {id}"), a.item.get() as u32)?
         .text(a.line())
-        .text(format!("You have {credits} test credits."))
+        .text(format!("You have {credits} gems."))
         .space();
     let s = match (a.yours, a.leading) {
         (true, _) if a.bids => s.text("Somebody has bid, so this runs to its end."),
@@ -549,18 +549,18 @@ fn auction(a: &Auctioned, credits: i32) -> ComfortResult<Sheet> {
             let line = format!("/auction cancel {id}");
             s.types("cancel", "Cancel this auction", Tone::Danger, line)
         }
-        (_, true) => s.text("You lead. Your credits are set aside until somebody bids more."),
+        (_, true) => s.text("You lead. Your gems are set aside until somebody bids more."),
         _ if credits < least => {
             let missing = least - credits;
-            s.text(format!("You need {missing} more test credits to bid."))
+            s.text(format!("You need {missing} more gems to bid."))
         }
         _ => s
-            .with(|d| d.number("credits", "Your bid", least, least, credits))
+            .with(|d| d.number("gems", "Your bid", least, least, credits))
             .submit(
                 "bid",
                 "Bid",
                 Tone::Primary,
-                format!("/auction bid {id} {{credits}}"),
+                format!("/auction bid {id} {{gems}}"),
             ),
     };
     Ok(s.back(Place::Auctions(0)))
@@ -586,7 +586,7 @@ fn selling(s: Sheet, own: (u32, u32), fields: impl FnOnce(Sheet) -> Sheet, line:
 fn new_auction(own: (u32, u32)) -> ComfortResult<Sheet> {
     let s = Sheet::new("newauction", "Start an auction", ROCK)?;
     let fields = |s: Sheet| {
-        s.number("minimum", "First bid in test credits", 10, 1_000_000)
+        s.number("minimum", "First bid in gems", 10, 1_000_000)
             .number("hours", "Hours", 1, 24)
     };
     let line = "/auction sell ITEM {count} {minimum} {hours}h";
@@ -619,7 +619,7 @@ fn offer(o: &Offered, credits: i32) -> ComfortResult<Sheet> {
     let most = (credits / o.price.max(1)).min(o.packs).min(200);
     let s = Sheet::new("offer", &format!("Offer {id}"), o.item.get() as u32)?
         .text(o.line())
-        .text(format!("You have {credits} test credits."))
+        .text(format!("You have {credits} gems."))
         .space();
     let s = if o.yours {
         s.number("price", "New price of one pack", o.price as i64, 1_000_000)
@@ -638,7 +638,7 @@ fn offer(o: &Offered, credits: i32) -> ComfortResult<Sheet> {
     } else if o.packs == 0 {
         s.text("Sold out.")
     } else if most == 0 {
-        s.text(format!("You need {} more test credits.", o.price - credits))
+        s.text(format!("You need {} more gems.", o.price - credits))
     } else {
         let line = format!("/offer buy {id} {} {{packs}}", o.version);
         s.number("packs", "How many packs", 1, most as i64).submit(
@@ -977,7 +977,7 @@ mod tests {
         assert!(send("").is_none());
         let bid = |n: &str| {
             let sheet = auction(&sale(false, false, true), 100).unwrap();
-            pressed(sheet, "bid", &format!("credits|{n}"))
+            pressed(sheet, "bid", &format!("gems|{n}"))
         };
         assert_eq!(bid("55").unwrap(), "/auction bid 3 55");
         // Too low, more than there is, and no number.

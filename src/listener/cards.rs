@@ -247,7 +247,7 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
         })
         .text(line(vec![
             gray("You have "),
-            (format!("{} test credits", own.credits), TextColor::Yellow),
+            (format!("{} gems", own.credits), TextColor::Yellow),
             gray(" and own "),
             white(p.worlds.to_string()),
             gray(" worlds."),
@@ -701,7 +701,7 @@ mod tests {
         let own = drawn(profile(&person(true, Some(false))));
         for shown in [
             "add_player_info|`wBravo``|1|0|150|",
-            "85 test credits",
+            "85 gems",
             "Friends",
             "0.00",
         ] {
@@ -719,7 +719,7 @@ mod tests {
         for hidden in [
             "backpack",
             "Home",
-            "credits",
+            "gems",
             "Friends",
             "Current world",
             "add_player_info",
@@ -744,7 +744,7 @@ mod tests {
             version: 3,
         };
         let shown = drawn(last(&deal));
-        for text in ["40 Dirt", "12 Rock", "5 test credits", "|confirm|"] {
+        for text in ["40 Dirt", "12 Rock", "5 gems", "|confirm|"] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
         assert!(!shown.contains("SCAM"));

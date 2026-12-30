@@ -7,6 +7,22 @@ use crate::items::ItemCatalog;
 use crate::worlds::{GroundEdit, Pile, TileGrid, World, WorldEdit, TILE};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Gems are items only while they lie somewhere. Whoever takes them gets money.
+pub const GEMS: ItemId = match ItemId::new(112) {
+    Some(id) => id,
+    None => unreachable!(),
+};
+
+/// The fewest piles for a number of gems, in the amounts that clients have a picture for.
+pub fn coins(mut gems: u32) -> Vec<u32> {
+    let mut out = Vec::new();
+    for coin in [100, 50, 10, 5, 1] {
+        out.extend(std::iter::repeat_n(coin, (gems / coin) as usize));
+        gems %= coin;
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroundRules {
     /// Most of an item in one pile, if the item itself allows that many.
@@ -48,6 +64,8 @@ pub enum Seen {
     /// Another number of items in a pile that was there before.
     Count(Lying),
     Gone(u64),
+    /// Its gems are in a bigger pile now. Nobody took it.
+    Merged(u64),
 }
 
 /// Commit `items` and `edit` together, see [`Economy::prepare_terrain`].
@@ -59,6 +77,9 @@ pub struct GroundMove {
     pub seen: Vec<Seen>,
     /// How many items were moved.
     pub count: u32,
+    /// How many gems were taken off the ground. The caller has to pay them out in the same
+    /// entry, see [`Economy::prepare_find`].
+    pub gems: u32,
 }
 
 /// Items that nobody had before, and where they appear in pixels.
@@ -134,29 +155,74 @@ impl<'a> Layout<'a> {
         }
         while left > 0 {
             let n = left.min(most);
-            let slot = self.free_slot(items)?;
-            put(items, slot, n)?;
+            self.start(items, (item, n), (x, y), now, &put)?;
             left -= n;
-            let (pile, slot_number) = (self.next, slot as u32);
-            self.next += 1;
-            self.taken[slot] = true;
-            self.slot_of.insert(pile, slot);
-            let place = Pile {
-                slot: slot_number,
-                x,
-                y,
-                at: now,
-            };
-            self.new.push((pile, Some(place)));
-            let lying = Lying {
-                pile,
-                item,
-                count: n,
-                x,
-                y,
-            };
-            self.lying.push(lying);
-            self.seen.push(Seen::New(lying));
+        }
+        Ok(())
+    }
+    /// Begins a new pile.
+    fn start(
+        &mut self,
+        items: &mut InventoryTransaction,
+        (item, count): (ItemId, u32),
+        (x, y): (u32, u32),
+        now: u64,
+        put: impl Fn(&mut InventoryTransaction, usize, u32) -> ComfortResult<()>,
+    ) -> ComfortResult<()> {
+        let slot = self.free_slot(items)?;
+        put(items, slot, count)?;
+        let (pile, slot_number) = (self.next, slot as u32);
+        self.next += 1;
+        self.taken[slot] = true;
+        self.slot_of.insert(pile, slot);
+        let place = Pile {
+            slot: slot_number,
+            x,
+            y,
+            at: now,
+        };
+        self.new.push((pile, Some(place)));
+        let lying = Lying {
+            pile,
+            item,
+            count,
+            x,
+            y,
+        };
+        self.lying.push(lying);
+        self.seen.push(Seen::New(lying));
+        Ok(())
+    }
+    /// Lays gems down and changes them, with those close by, into the fewest piles.
+    fn lay_gems(
+        &mut self,
+        items: &mut InventoryTransaction,
+        gems: u32,
+        spot: (u32, u32),
+        now: u64,
+    ) -> ComfortResult<()> {
+        let near = self.lying.iter().filter(|l| l.item == GEMS);
+        let near: Vec<_> = near.filter(|l| self.near(l, spot)).copied().collect();
+        let mut wanted = coins(near.iter().map(|l| l.count).sum::<u32>() + gems);
+        let all = self.economy.containers();
+        for old in near {
+            if let Some(same) = wanted.iter().position(|n| *n == old.count) {
+                wanted.swap_remove(same);
+                continue;
+            }
+            let slot = self.slot_of.remove(&old.pile);
+            let slot = slot.ok_or_else(|| ComfortError::internal("a pile without a slot"))?;
+            items.clear_slot(all, self.container, slot)?;
+            self.taken[slot] = false;
+            self.lying.retain(|l| l.pile != old.pile);
+            self.new.push((old.pile, None));
+            self.seen.push(Seen::Merged(old.pile));
+        }
+        let (catalog, ground) = (self.catalog, self.container);
+        for n in wanted {
+            self.start(items, (GEMS, n), spot, now, |items, slot, n| {
+                items.add_to_slot(all, catalog, (ground, slot), ItemStack::new(GEMS, n))
+            })?;
         }
         Ok(())
     }
@@ -262,6 +328,7 @@ impl GroundRules {
             edit: edit.map(|e| world.stage_ground(e)).transpose()?,
             seen,
             count,
+            gems: 0,
         })
     }
 
@@ -278,6 +345,10 @@ impl GroundRules {
         let mut layout = Layout::of(self, (world, economy, catalog), ground)?;
         for goods in goods.iter().filter(|g| g.count > 0) {
             let (item, spot) = (goods.item, (goods.x, goods.y));
+            if item == GEMS {
+                layout.lay_gems(items, goods.count, spot, now)?;
+                continue;
+            }
             layout.lay(items, (item, goods.count), spot, now, |items, slot, n| {
                 let stack = ItemStack::new(item, n);
                 items.add_to_slot(economy.containers(), catalog, (ground, slot), stack)
@@ -287,7 +358,8 @@ impl GroundRules {
     }
 
     /// Takes as much of a pile as fits. `from` is the middle of the player as the server
-    /// knows it, and `hold` the most a bag may have of one item.
+    /// knows it, `hold` the most a bag may have of one item, and `purse` how many more gems
+    /// the player may have. Gems are only taken as a whole pile.
     pub fn pick_up(
         &self,
         (world, economy, catalog): (&World, &Economy, &ItemCatalog),
@@ -295,6 +367,7 @@ impl GroundRules {
         pile: u64,
         from: Vec2,
         hold: u32,
+        purse: u64,
     ) -> ComfortResult<GroundMove> {
         let gone = || ComfortError::not_found("nothing here");
         let ground = world.ground().ok_or_else(gone)?;
@@ -305,9 +378,27 @@ impl GroundRules {
         }
         let all = economy.containers();
         let old = view(all.get(ground.container())?, pile, place)?;
+        let slot = place.slot as usize;
+        let taken = GroundEdit {
+            container: ground.container(),
+            piles: vec![(pile, None)],
+        };
+        if old.item == GEMS {
+            if u64::from(old.count) > purse {
+                return Err(ComfortError::limit_exceeded("You can't carry more gems."));
+            }
+            let mut items = all.begin();
+            items.clear_slot(all, ground.container(), slot)?;
+            return Ok(GroundMove {
+                items,
+                edit: Some(world.stage_ground(taken)?),
+                seen: vec![Seen::Gone(pile)],
+                count: old.count,
+                gems: old.count,
+            });
+        }
         let target = all.get(bag)?;
         let held = u32::try_from(target.count(old.item)).unwrap_or(u32::MAX);
-        let slot = place.slot as usize;
         let stack = all.get(ground.container())?.slots()[slot].clone();
         let stack = stack.ok_or_else(gone)?;
         let fits = |n: u32| {
@@ -331,13 +422,7 @@ impl GroundRules {
         items.move_item(all, catalog, (ground.container(), slot), bag, None, low)?;
         let rest = old.count - low;
         let (edit, seen) = match rest {
-            0 => {
-                let edit = GroundEdit {
-                    container: ground.container(),
-                    piles: vec![(pile, None)],
-                };
-                (Some(world.stage_ground(edit)?), Seen::Gone(pile))
-            }
+            0 => (Some(world.stage_ground(taken)?), Seen::Gone(pile)),
             count => (None, Seen::Count(Lying { count, ..old })),
         };
         Ok(GroundMove {
@@ -345,6 +430,7 @@ impl GroundRules {
             edit,
             seen: vec![seen],
             count: low,
+            gems: 0,
         })
     }
 

@@ -160,6 +160,7 @@ pub(super) fn name(raw: u32) -> Option<Cow<'static, str>> {
         10 => "Rock",
         18 => "Fist",
         32 => "Wrench",
+        112 => "Gems",
         _ => match cloth(raw) {
             Some(cloth) => cloth.name,
             None => find(raw)?.name,

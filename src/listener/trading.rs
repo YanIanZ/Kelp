@@ -45,7 +45,7 @@ pub(super) fn contents(bundle: &Bundle) -> Vec<(u32, String)> {
     });
     let money = bundle.money.values();
     items
-        .chain(money.map(|n| (112, format!("{n} test credits"))))
+        .chain(money.map(|n| (112, format!("{n} gems"))))
         .collect()
 }
 fn sentence(bundle: &Bundle) -> String {

@@ -68,7 +68,11 @@ pub(super) enum Change {
         by: u32,
         /// For whoever did it.
         text: Option<String>,
+        /// All gems of whoever took some.
+        purse: Option<i32>,
     },
+    /// All gems of a player.
+    Purse(i32),
     Trashed(String),
     /// Only an answer, for example to a command that changed many tiles.
     Answer(String),
@@ -380,6 +384,7 @@ impl Connections {
                     seen,
                     by,
                     text,
+                    purse,
                 } => {
                     if kept {
                         let packets = seen
@@ -389,6 +394,7 @@ impl Connections {
                         shown.extend(packets.into_iter().map(|p| (world.clone(), p)));
                         stored.insert(account);
                         answers.extend(text.map(|t| (account, Change::Answer(t))));
+                        answers.extend(purse.map(|n| (account, Change::Purse(n))));
                     }
                 }
                 Change::Trashed(text) if kept => {
@@ -407,7 +413,7 @@ impl Connections {
                         self.hub.push(1 << i, logon::purchase_result(text));
                     }
                 }
-                Change::Rights(_) | Change::Answer(_) | Change::Trashed(_) => {}
+                Change::Rights(_) | Change::Answer(_) | Change::Trashed(_) | Change::Purse(_) => {}
             }
             if !kept {
                 failed.insert(account);
@@ -462,6 +468,11 @@ impl Connections {
                         self.tell(other, &text);
                     }
                     self.tell(account, &r.answer);
+                }
+                Change::Purse(gems) => {
+                    if let Some(i) = self.slot_of(account) {
+                        self.hub.push(1 << i, logon::credits(gems));
+                    }
                 }
                 Change::Answer(text) => self.tell(account, &text),
             }

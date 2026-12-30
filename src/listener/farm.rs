@@ -2,6 +2,7 @@
 //! grows while the server is down. Every number comes from the item file or from Wureta.
 use super::ledger::{Extra, Left, Plant};
 use crate::base::{GameRng, Seed};
+use crate::entities::{coins, GEMS};
 use crate::worlds::TILE;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -25,6 +26,12 @@ pub(super) struct Farm {
 pub(crate) type Sprout = [u8; 6];
 /// Flag of a tile that has them.
 pub(crate) const SPROUT: u32 = 0x0010_0000;
+
+/// Most gems in a ripe tree. Wureta has a table that follows the rarity closely. Blocks leave
+/// none, because they are never lost: placing and breaking one would pay for ever.
+fn most_gems(rarity: u8) -> u64 {
+    u64::from(rarity / 4).max(1)
+}
 
 impl Farm {
     pub fn new(seeds: BTreeMap<u32, Kind>) -> Self {
@@ -92,6 +99,9 @@ impl Farm {
         if self.roll(21) {
             gains.push((seed, 1));
         }
+        let rarity = self.seeds.get(&seed).map_or(0, |k| k.rarity);
+        let gems = self.rng.below(most_gems(rarity) + 1) as u32;
+        gains.extend(coins(gems).into_iter().map(|n| (GEMS.get() as u32, n)));
         gains
     }
 
@@ -183,7 +193,7 @@ mod tests {
     fn rewards_stay_in_their_bounds_and_near_their_chance() {
         let mut f = farm();
         const N: u32 = 20_000;
-        let mut seeds = [0u32; 4];
+        let (mut seeds, mut found) = ([0u32; 4], [0u32; 2]);
         for _ in 0..N {
             for (n, block) in [(0, 2), (1, 186)] {
                 let gains = f.broken(block);
@@ -192,13 +202,23 @@ mod tests {
             }
             let ripe = f.harvested(3, PLANT);
             assert!(ripe[0].0 == 2 && (1..=5).contains(&ripe[0].1));
-            seeds[2] += ripe.len() as u32 - 1;
+            seeds[2] += u32::from(ripe.iter().any(|(raw, _)| *raw == 3));
+            let gems = |tree: &[(u32, u32)]| -> u32 {
+                let gems = tree.iter().filter(|(raw, _)| *raw == 112);
+                gems.map(|(_, n)| n).sum()
+            };
+            found[0] += gems(&ripe);
+            let rare = gems(&f.harvested(187, PLANT));
+            assert!(gems(&ripe) <= 1 && rare <= 50);
+            found[1] += rare;
             seeds[3] += f.uprooted(3).len() as u32;
         }
         for (got, percent) in seeds.into_iter().zip([38, 21, 21, 50]) {
             let wanted = N * percent / 100;
             assert!(got.abs_diff(wanted) < N / 50, "{got} instead of {wanted}");
         }
+        // Half a gem and 25 gems on average.
+        assert!(found[0].abs_diff(N / 2) < N / 50 && found[1].abs_diff(N * 25) < N);
         assert_eq!((f.experience(2), f.experience(186)), (1, 40));
         // Without an item file nothing is a seed.
         assert_eq!(Farm::new(BTreeMap::new()).broken(2), [(2, 1)]);

@@ -3,6 +3,7 @@ use kelp_server::base::*;
 use kelp_server::economy::*;
 use kelp_server::entities::*;
 use kelp_server::inventory::*;
+use kelp_server::items::{ItemBuilder, ItemCatalog};
 use kelp_server::testing::{account, currencies, item, items};
 use kelp_server::worlds::*;
 
@@ -47,7 +48,7 @@ impl Place {
     }
     fn try_take(&self, pile: u64, from: Vec2, hold: u32) -> ComfortResult<GroundMove> {
         let all = (&self.world, &self.e, &items());
-        self.rules.pick_up(all, self.bags[1], pile, from, hold)
+        self.rules.pick_up(all, self.bags[1], pile, from, hold, 0)
     }
     /// Stores a move the way a server does, and checks that nothing was made or lost.
     fn commit(&mut self, step: GroundMove) -> Vec<Seen> {
@@ -236,4 +237,50 @@ fn rewards_lie_down_together_or_not_at_all() {
     assert!(p.try_drop(1, (75, 64)).is_ok());
     p.rules.piles = 9;
     assert!(p.try_drop(1, (86, 64)).is_err());
+}
+
+#[test]
+fn gems_lie_in_few_piles_and_a_full_purse_leaves_them() {
+    for n in 0..400 {
+        assert_eq!(coins(n).iter().sum::<u32>(), n);
+    }
+    assert_eq!(coins(187), [100, 50, 10, 10, 10, 5, 1, 1]);
+    let catalog = ItemCatalog::new([ItemBuilder::new(GEMS.get(), "gems", "Gems")
+        .stack(200)
+        .untradable()
+        .build()
+        .unwrap()])
+    .unwrap();
+    let mut p = Place::new(GroundRules::default(), 1);
+    let gems = |x| Reward {
+        item: GEMS,
+        count: 25,
+        x,
+        y: 64,
+    };
+    let mut all = p.e.containers().begin();
+    let what = (&p.world, &p.e, &catalog);
+    // Two close together and one far away.
+    let goods = [gems(64), gems(70), gems(200)];
+    let laid = p.rules.lay_out(what, &mut all, p.ground, &goods, 0);
+    let edit = p.world.stage_ground(laid.unwrap().0.unwrap()).unwrap();
+    let prepared = p.e.prepare_terrain(all, edit.clone()).unwrap();
+    p.e.commit(prepared).unwrap();
+    p.world.apply_edit(&edit).unwrap();
+    check(&p.world, &p.e).unwrap();
+    let mut amounts: Vec<_> = p.piles().iter().map(|(_, n)| *n).collect();
+    amounts.sort_unstable();
+    assert_eq!(amounts, [5, 10, 10, 50]);
+    let fifty = p.piles().iter().find(|(_, n)| *n == 50).unwrap().0;
+    let what = (&p.world, &p.e, &catalog);
+    let take = |purse| {
+        let bag = p.bags[1];
+        p.rules.pick_up(what, bag, fifty, at(2, 2), 200, purse)
+    };
+    let refused = take(49).unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::LimitExceeded);
+    let step = take(50).unwrap();
+    assert_eq!((step.gems, step.count), (50, 50));
+    // They are destroyed, so moving them without paying is refused.
+    assert!(p.e.prepare_items(step.items).is_err());
 }

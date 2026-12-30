@@ -201,10 +201,10 @@ Use disposable test worlds. In a world with an owner, visitors need a role to bu
 
 ## Kelp Supply
 
-Open Store while inside a world. The local allowance is 100 test credits
-per account. It has no cash value and cannot be transferred or topped up.
+Open Store while inside a world. Every account starts with 100 gems.
+Ripe trees have more. Gems have no cash value and cannot be bought.
 
-| Pack | Test credits |
+| Pack | Gems |
 | --- | ---: |
 | 10 Dirt | 10 |
 | 5 Rock | 15 |
@@ -218,7 +218,7 @@ The page follows the store of Wureta: tabs, the deal of the day first on Home, t
 pack what you get and what it is for. Home rotates a daily deal at midnight WIB, once per account per day.
 Blocks includes bulk discounts. Bundles grants both materials together.
 History shows up to five recent purchases. Type `/receipts` to see the
-same quantities, prices and remaining balances in your personal theme.
+same quantities and prices in your personal theme.
 
 The balance is sent when opening Store and once a purchase is stored.
 Reopen Store after each attempt or after 60 simulation seconds.
@@ -236,7 +236,7 @@ the saved card. The Wrench inspector uses these same colors.
 
 There is one implementation of each and no switch.
 
-- Credits, bags and worlds are in one ledger, `database/kelp.redb`. Every account starts with 100 credits. See
+- Gems, bags and worlds are in one ledger, `database/kelp.redb`. Every account starts with 100 gems. See
   [persistence](engineering/PERSISTENCE_STATUS.md), also for upgrades and going back.
 - Worlds come from `kelp_server::worlds::generation`. `KELP_QA_TERRAIN=features` adds
   dungeons and islands to new ones. A stored world keeps the shape it was made with.

@@ -82,6 +82,11 @@ impl Grounds {
                 shown.objects.remove(&n);
                 object(by as i32, -1, None, n)
             }
+            Seen::Merged(pile) => {
+                let n = known(*pile)?;
+                shown.objects.remove(&n);
+                object(-2, -1, None, n)
+            }
         })
     }
     fn may_tell(&mut self, slot: usize, now: u64) -> bool {
@@ -197,12 +202,13 @@ impl Connections {
             let moved = self.ledger.drop_later(account, &world, (raw, count), at);
             let moved = moved.await?;
             let by = player.get() as u32;
-            let (seen, text) = (moved.seen, None);
+            let (seen, text, purse) = (moved.seen, None, None);
             let change = tools::Change::Ground {
                 world,
                 seen,
                 by,
                 text,
+                purse,
             };
             (moved.ticket, change)
         };
@@ -278,7 +284,9 @@ impl Connections {
                 world,
                 seen: moved.seen,
                 by: player.get() as u32,
-                text: Some(format!("Collected {} {name}.", moved.count)),
+                // The client shows gems by itself.
+                text: (moved.purse.is_none()).then(|| format!("Collected {} {name}.", moved.count)),
+                purse: moved.purse,
             },
         });
         self.sync(state, account).await?;

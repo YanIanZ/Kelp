@@ -36,6 +36,8 @@ pub(super) fn lay_out(
 pub(in crate::listener) struct Moved {
     pub seen: Vec<Seen>,
     pub count: u32,
+    /// All gems of a player who took some.
+    pub purse: Option<i32>,
     pub ticket: u64,
 }
 
@@ -64,7 +66,7 @@ impl Ledger {
         let all = (world, &state.economy, &self.catalog);
         let what = (item(raw.into()), count);
         let step = RULES.drop_items(all, (bag, ground), what, at, now_ms())?;
-        self.settle_ground(state, id, step)
+        self.settle_ground(state, account, id, step)
     }
 
     /// Takes what fits from a pile. `from` is where the server knows the player to be.
@@ -81,8 +83,9 @@ impl Ledger {
         let bag = self.open_bag(state, account)?;
         let world = &state.worlds.get(id).ok_or_else(missing)?.world;
         let all = (world, &state.economy, &self.catalog);
-        let step = RULES.pick_up(all, bag, pile, from, CAPACITY)?;
-        self.settle_ground(state, id, step)
+        let purse = MOST_GEMS.saturating_sub(state.economy.balance(account, &credit()));
+        let step = RULES.pick_up(all, bag, pile, from, CAPACITY, purse)?;
+        self.settle_ground(state, account, id, step)
     }
 
     /// Destroys items for good. The receipt says who did it.
@@ -110,10 +113,17 @@ impl Ledger {
     fn settle_ground(
         &self,
         state: &mut State,
+        account: AccountId,
         id: &WorldId,
         step: GroundMove,
     ) -> ComfortResult<Moved> {
         let prepared = match &step.edit {
+            Some(edit) if step.gems > 0 => {
+                let found = (account, &credit(), step.gems.into());
+                state
+                    .economy
+                    .prepare_find(step.items, edit.clone(), found)?
+            }
             Some(edit) => state.economy.prepare_terrain(step.items, edit.clone())?,
             None => state.economy.prepare_items(step.items)?,
         };
@@ -122,9 +132,16 @@ impl Ledger {
             let live = state.worlds.get_mut(id).ok_or_else(missing)?;
             live.world.apply_edit(edit)?;
         }
+        let purse = match step.gems {
+            0 => None,
+            _ => Some(crate::base::num::convert(
+                state.economy.balance(account, &credit()),
+            )?),
+        };
         Ok(Moved {
             seen: step.seen,
             count: step.count,
+            purse,
             ticket,
         })
     }
@@ -264,6 +281,87 @@ mod tests {
         // Recovery compares all totals.
         let ledger = dir.open_with(Options::default()).await;
         assert_eq!(dirt(&ledger, 1).await, 1);
+        Ok(())
+    }
+
+    /// Places dirt and breaks it again, which leaves gems.
+    async fn find(ledger: &Ledger, id: &WorldId, gems: u32) -> ComfortResult<Moved> {
+        let bag = |n: u16| vec![(2, n), (18, 1), (32, 1)];
+        let dirt = dirt(ledger, 1).await;
+        let cell = TileCell {
+            fg_raw: 2,
+            ..TileCell::AIR
+        };
+        let after = bag(dirt - 1);
+        ledger.edit_later(who(1), id, (0, 0), cell, &after).await?;
+        let left = Left {
+            raw: 112,
+            count: gems,
+            at: (8, 8),
+        };
+        let extra = Extra {
+            leaves: Some(vec![left]),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(who(1), id, (0, 0), TileCell::AIR, &after, extra)
+            .await
+    }
+    async fn amounts(ledger: &Ledger, id: &WorldId) -> Vec<(u64, u32)> {
+        let all = ledger.lying(id).await.unwrap();
+        all.iter().map(|l| (l.pile, l.count)).collect()
+    }
+
+    #[tokio::test]
+    async fn gems_become_money_once_even_after_a_crash() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open_with(Options::default()).await;
+        let id = world(&ledger, "GROUND5").await?;
+        ledger.purchase(who(1), order(1, 9, 0, 10)).await?;
+        find(&ledger, &id, 7).await?;
+        assert_eq!(amounts(&ledger, &id).await, [(1, 5), (2, 1), (3, 1)]);
+        // Eleven gems need a ten and only one of the small ones.
+        let more = find(&ledger, &id, 4).await?;
+        assert_eq!(amounts(&ledger, &id).await, [(2, 1), (4, 10)]);
+        let gone = [Seen::Merged(1), Seen::Merged(3)];
+        assert_eq!(more.seen[..2], gone);
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+
+        let ledger = dir.open_with(Options::default()).await;
+        let near = Vec2 { x: 0.5, y: 0.5 };
+        let got = ledger.pick_later(who(1), &id, 4, near).await?;
+        assert_eq!((got.count, got.purse), (10, Some(100)));
+        assert!(ledger.pick_later(who(2), &id, 4, near).await.is_err());
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        // Recovery compares the totals of money and items.
+        let ledger = dir.open_with(Options::default()).await;
+        let (bag, gems, _) = ledger.bag(who(1)).await?;
+        assert_eq!(gems, 100);
+        assert!(bag.iter().all(|(raw, _)| *raw != 112));
+        assert_eq!(amounts(&ledger, &id).await, [(2, 1)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gems_that_were_not_stored_lie_there_again() -> ComfortResult<()> {
+        let ledger = Ledger::unreliable(Options::default()).await?;
+        let id = world(&ledger, "GROUND6").await?;
+        ledger.purchase(who(1), order(1, 9, 0, 10)).await?;
+        find(&ledger, &id, 50).await?;
+        assert!(ledger.store_edits().await.is_empty());
+        let near = Vec2 { x: 0.5, y: 0.5 };
+        ledger.fault(1);
+        let taken = ledger.pick_later(who(1), &id, 1, near).await?;
+        assert_eq!(taken.purse, Some(140));
+        assert_eq!(ledger.store_edits().await, [taken.ticket]);
+        ledger.fault(0);
+        assert_eq!(ledger.bag(who(1)).await?.1, 90);
+        assert_eq!(amounts(&ledger, &id).await, [(1, 50)]);
+        ledger.pick_later(who(1), &id, 1, near).await?;
+        assert!(ledger.store_edits().await.is_empty());
+        assert_eq!(ledger.bag(who(1)).await?.1, 140);
         Ok(())
     }
 }

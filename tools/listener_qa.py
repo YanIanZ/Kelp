@@ -185,7 +185,7 @@ def move(binary, root, host, env):
     database = root / "database/kelp.redb"
     command = [binary, "dev", "ledger-migrate", "--root", root]
     tried = subprocess.check_output(command, text=True)
-    require("85 credits" in tried and not database.exists(), "the trial changed something")
+    require("85 gems" in tried and not database.exists(), "the trial changed something")
     subprocess.run([*command, "--apply"], check=True, stdout=subprocess.DEVNULL)
     require(database.exists(), "nothing was moved")
 
@@ -252,7 +252,9 @@ def run(transport):
         log = root / "ledger.wal"
         kept = log.read_bytes() if older else None
         report = audit(binary, log) if older else audit(binary, root / "database/kelp.redb")
-        require("reconciled" in report and "85 credits" in report, "ledger after SIGKILL")
+        # Older builds have another word for the same money.
+        left = "85 credits" if older else "85 gems"
+        require("reconciled" in report and left in report, f"ledger after SIGKILL: {report}")
         if older:
             move(newest, root, host, env)
         with listener(newest, root, host, env) as port:

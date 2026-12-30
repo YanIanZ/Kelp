@@ -6,14 +6,17 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
-- Credits, bags and worlds are in an embedded database, `database/kelp.redb`.
+- Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - `dev ledger-migrate` moves the ledger of an earlier build. It compares both first and
   leaves the old file as it was.
 - Items on the ground: drop, trash and pick up. They survive a crash.
+- Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
 ### Changed
 
+- Test credits are called gems. Balances and prices stay. `/receipts` no longer shows what was
+  left after each purchase. An older build cannot open a database with gems on the ground.
 - What blocks and trees leave lies on the ground instead of going into the bag, so a full
   bag no longer stops the last punch.
 - Comfort 1.7 at 30e76a9, which is not published yet.

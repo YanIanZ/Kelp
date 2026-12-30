@@ -646,6 +646,28 @@ impl Economy {
         })
     }
 
+    /// [`Self::prepare_terrain`] for an account that also finds money there, such as gems that
+    /// lay on the ground. The edit is the evidence for the money too.
+    pub fn prepare_find(
+        &self,
+        items: InventoryTransaction,
+        edit: WorldEdit,
+        (account, currency, amount): (AccountId, &CurrencyId, u64),
+    ) -> ComfortResult<Prepared> {
+        let mut prepared = self.prepare_terrain(items, edit)?;
+        let balance = num::add(self.balance(account, currency), amount)?;
+        if balance > self.currencies.0.get(currency)?.max_balance {
+            return Err(ComfortError::limit_exceeded("balance limit reached"));
+        }
+        let issued = num::add(self.wallets.issued(currency), amount)?;
+        let holder = Holder::Account(account);
+        prepared
+            .balances
+            .insert((holder, currency.clone()), balance);
+        prepared.issued.insert(currency.clone(), issued);
+        Ok(prepared)
+    }
+
     /// Publishes a prepared change and returns the receipt of a transaction.
     /// Fails without effect if anything changed since it was prepared.
     pub fn commit(&mut self, prepared: Prepared) -> ComfortResult<Option<Receipt>> {

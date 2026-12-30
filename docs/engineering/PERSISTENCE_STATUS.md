@@ -1,6 +1,6 @@
 # Persistence status
 
-State on 2026-12-30. There is one store and no switch for it. Credits, bags and worlds
+State on 2026-12-30. There is one store and no switch for it. Gems, bags and worlds
 are in the ledger. Accounts, checkpoints and dialog styles are records of their own.
 
 ## How it works
@@ -36,13 +36,13 @@ them afterwards. Writing begins after 10 ms or with the next step.
 - At most 256 changes wait. Further ones are refused with "Storage is busy".
 
 The store is `database/kelp.redb` in the account directory, opened through Comfort. A write
-is confirmed once it is synced to the disk. Every account starts with 100 credits.
+is confirmed once it is synced to the disk. Every account starts with 100 gems.
 
 ## Coverage
 
 | State | Stored | Live | Evidence |
 |---|---|---|---|
-| Credits, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py` |
+| Gems, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py` |
 | Foreground, background, flags | Yes | Yes | Same, plus `bags_and_tiles_agree_after_a_crash_at_every_log_position` |
 | World ownership and list of worlds | Yes | Yes | `worlds_owners_and_edits_survive_crash_autosave_and_shutdown` |
 | Spawn, settings, weather, access, regions | Yes | Stored, not used by the listener | `all_world_state_is_restored_exactly` |

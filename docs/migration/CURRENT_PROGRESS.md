@@ -33,14 +33,13 @@ no test client types a command that is listed as verified.
 | W04 Items | Look for and buy 573 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
-| W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Gems, edited drops |
-| W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks | Gems, farmable blocks, a tree that others see ripen without entering again |
+| W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks, with gems | Gems in blocks, farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 
-1. Gems from blocks and trees, in place of test credits.
-2. Auctions and fixed offers: goods are still dirt and rock only.
-3. W10, signs and doors that players place.
+1. Auctions and fixed offers: goods are still dirt and rock only.
+2. W10, signs and doors that players place.
 
 ## Files
 

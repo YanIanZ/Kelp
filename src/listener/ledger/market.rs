@@ -65,7 +65,7 @@ pub(in crate::listener) struct Offered {
 impl Offered {
     pub fn line(&self) -> String {
         format!(
-            "{} v{}: {} {} for {} credits, {} in stock{}",
+            "{} v{}: {} {} for {} gems, {} in stock{}",
             self.id,
             self.version,
             self.count,
@@ -605,11 +605,11 @@ impl Ledger {
                 Some((who, price)) => out.extend([
                     Notice {
                         account: who,
-                        text: format!("You won {goods} for {price} credits."),
+                        text: format!("You won {goods} for {price} gems."),
                     },
                     Notice {
                         account: terms.seller,
-                        text: format!("{goods} sold for {price} credits."),
+                        text: format!("{goods} sold for {price} gems."),
                     },
                 ]),
                 None => out.push(Notice {
@@ -666,7 +666,7 @@ mod tests {
         let held: u64 = running.filter_map(|a| a.leader()).map(|(_, n)| n).sum();
         let owned: i32 = credits.iter().sum();
         let issued = state.economy.wallets().issued(&credit());
-        assert_eq!(issued, owned as u64 + held, "stranded credits");
+        assert_eq!(issued, owned as u64 + held, "stranded gems");
     }
     async fn supply(ledger: &Ledger) {
         ledger.purchase(who(1), order(1, 50, 0, 10)).await.unwrap();

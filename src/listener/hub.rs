@@ -378,8 +378,8 @@ fn market_commands() -> Vec<Definitions> {
                     Ok(Ask::Auction(picked(c)?, small(c, "minimum")?, ms))
                 },
             ),
-            command("bid", "Bid credits", [id(), price("credits")], |c| {
-                Ok(Ask::Bid(c.text("id")?.into(), small(c, "credits")?))
+            command("bid", "Bid gems", [id(), price("gems")], |c| {
+                Ok(Ask::Bid(c.text("id")?.into(), small(c, "gems")?))
             }),
             command("cancel", "End an auction without bids", [id()], |c| {
                 Ok(Ask::CancelAuction(c.text("id")?.into()))
@@ -451,13 +451,13 @@ fn market_commands() -> Vec<Definitions> {
                 [
                     Argument::integer("dirt", 0, 200),
                     Argument::integer("rock", 0, 200),
-                    Argument::integer("credits", 0, 1_000_000),
+                    Argument::integer("gems", 0, 1_000_000),
                 ],
                 |c| {
                     Ok(Ask::Give(
                         small(c, "dirt")?,
                         small(c, "rock")?,
-                        small(c, "credits")?,
+                        small(c, "gems")?,
                     ))
                 },
             ),
@@ -1643,9 +1643,9 @@ impl Connections {
             }
             Ask::Bid(id, amount) => {
                 let before = ledger.auction_bid(account, &id, amount).await?;
-                let note = format!("You were outbid in auction {id}. Your credits are back.");
+                let note = format!("You were outbid in auction {id}. Your gems are back.");
                 (
-                    format!("You lead auction {id} with {amount} credits."),
+                    format!("You lead auction {id} with {amount} gems."),
                     before.map(|who| (who, note)),
                 )
             }
@@ -1667,7 +1667,7 @@ impl Connections {
             }
             Ask::Reprice(id, price) => {
                 ledger.offer_reprice(account, &id, price).await?;
-                (format!("Offer {id} now costs {price} credits."), None)
+                (format!("Offer {id} now costs {price} gems."), None)
             }
             Ask::CloseOffer(id) => {
                 ledger.offer_close(account, &id).await?;

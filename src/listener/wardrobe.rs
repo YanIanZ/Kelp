@@ -71,10 +71,7 @@ fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> Comfort
             let told = told.unwrap_or_default();
             s.text(RichText::default().colored(told, TextColor::Green))
         })
-        .text(
-            RichText::new("You have ")
-                .colored(format!("{credits} test credits"), TextColor::Yellow),
-        )
+        .text(RichText::new("You have ").colored(format!("{credits} gems"), TextColor::Yellow))
         .text(match find {
             "" => format!("{} items. Page {} of {pages}.", all.len(), page + 1),
             _ => format!(
@@ -85,7 +82,7 @@ fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> Comfort
         });
     for good in all.iter().skip(page * ROWS).take(ROWS) {
         let line = RichText::new(format!("{}  ", good.name)).colored(good.what, TextColor::Gray);
-        let buy = format!("Buy {} for {} credits", good.count, good.price);
+        let buy = format!("Buy {} for {} gems", good.count, good.price);
         let again = Place::Items(find.into(), page, Some(good.id));
         s = s.with(|d| item_line(d, good.id, line)).button(
             &format!("buy.{}", good.id),

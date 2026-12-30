@@ -19,6 +19,7 @@ import time
 from listener_qa import listener, request, require
 
 ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit"}
+GEMS = 112
 FIST, DIRT, ROCK = 18, 2, 10
 
 
@@ -586,9 +587,9 @@ def cards(a, b):
     me, you = int(a.ids["Alpha"]), int(a.ids["Bravo"])
     a.text(f"action|wrench\n|netid|{you}")
     other = a.sees("Bravo", "Worlds owned")
-    require("Dirt" not in other and "credits" not in other, "private things in a profile")
+    require("Dirt" not in other and "gems" not in other, "private things in a profile")
     b.type("/profile")
-    b.sees("add_player_info", "test credits", "gui_wrench_wardrobe")
+    b.sees("add_player_info", "gems", "gui_wrench_wardrobe")
     b.press("wardrobe")
     b.sees("Wardrobe", "not been brought")
     b.press("back")
@@ -766,7 +767,7 @@ def menus(a, b, c):
     # A bid and a purchase with the numbers of the page.
     number = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 5 1h", "started")).group(1)
     a.type("/market")
-    opens(a, "Market", "Test credits")
+    opens(a, "Market", "Gems")
     a.press("newoffer")
     opens(a, "Sell at a fixed price")
     a.press("dirt", count=1, price=3, packs=1)
@@ -774,7 +775,7 @@ def menus(a, b, c):
     # Clients hear of their balance when it changes. Everybody starts with 100.
     before = 100 if b.credits is None else b.credits
     b.type("/offer list")
-    row = re.search(r"button\|(row\.\d)\|[^\n]*1 Dirt for 3 credits", opens(b, "1 Dirt for 3 credits"))[1]
+    row = re.search(r"button\|(row\.\d)\|[^\n]*1 Dirt for 3 gems", opens(b, "1 Dirt for 3 gems"))[1]
     b.press(row)
     opens(b, "How many packs")
     b.press("buy", packs=2)
@@ -786,7 +787,7 @@ def menus(a, b, c):
     row = re.search(rf"button\|(row\.\d)\|[^\n]*{number}: 1 Dirt", opens(b, f"{number}: 1 Dirt"))[1]
     b.press(row)
     opens(b, "Your bid")
-    b.press("bid", credits=6)
+    b.press("bid", gems=6)
     b.hears(f"You lead auction {number} with 6")
     c.ask(f"/auction bid {number} 7", "You lead")
     b.wait(lambda: b.credits == before - 3, "returned bid")
@@ -873,7 +874,9 @@ def item_file():
         # Three punches, eight seconds until it heals, a rarity of one. Trees take four
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
         seed = action == 19
-        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, 1) + bytes(1 + 2 + 8 + 8 + 16)
+        # Grass is rare, so that its tree has up to 50 gems.
+        rarity = 200 if n == 17 else 1
+        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 8 + 8 + 16)
         out += struct.pack("<i", 4 * seed) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
@@ -1003,15 +1006,22 @@ def farming(a, b, c):
         a.hears("Three seeds", at)
     time.sleep(4.2)
     step(FIST, 0)
+    a.wait(lambda: a.at(x, y), "a harvest")
+    a.drain()
+    b.drain()
+    gems, had = sum(a.objects[n][1] for n in a.at(x, y) if a.objects[n][0] == GEMS), a.credits
     a.gather(x, y)
     a.wait(lambda: a.bag.get(grass, 0) >= 1, "grass")
+    a.wait(lambda: a.credits == had + gems, f"{gems} gems on top of {had}, not {a.credits}")
+    b.wait(lambda: not b.at(x, y), "an empty tile for others")
+    require(GEMS not in a.bag, f"gems in the bag {a.bag}")
     known = standing(a)
     step(DIRT, DIRT)
     step(FIST, 0, 3)
     a.gather(x, y)
     a.drain()
     require(standing(a) == known + 1, f"experience {standing(a)} after {known}")
-    print("Farming: seeds, trees, refusals, visitors, harvest and mixing passed.")
+    print(f"Farming: seeds, trees, refusals, visitors, harvest, mixing and {gems} gems passed.")
 
 
 def drops(a, b, c):

@@ -39,7 +39,7 @@ has the decision REUSE.
 | W13 | Machines and recipes | 8 | 9,466 | 48 | 7 | DEFER | `gameplay` recipes, not connected | W04, W07 | After 1.0 |
 | W14 | Trades | 2 | 2,616 | 23 | 2 | ALREADY_PRESENT | The client's own window, behind `KELP_QA_MARKET`. No world keys, no price check | - | 0.9.5 |
 | W15 | Auctions and marketplace | 3 | 4,728 | 35 | 3 | ALREADY_PRESENT | `/auction`, `/offer`, behind a flag | - | 0.9.5 |
-| W16 | Locks as currency, bank, gems | 4 | 3,481 | 23 | 4 | REWRITE | Test credits | W04. Decision about currencies | 0.9.5 |
+| W16 | Locks as currency, bank, gems | 4 | 3,481 | 23 | 4 | REWRITE | `GEMS`, gems from trees | W04. Decision about currencies | 0.9.5 |
 | W17 | Store and daily deals | 10 | 10,970 | 79 | 9 | ADAPT | Kelp Supply | W04 | 0.9.5 |
 | W18 | Real payments, supporter | 3 | 3,246 | 13 | 3 | DEFER | None | Legal and owner decision | After 1.0 |
 | W19 | Casino and number games | 1 | 451 | 2 | 1 | REMOVE_WITH_OWNER_APPROVAL | None | Owner decision | Not planned |

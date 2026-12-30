@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     unsigned char owner[4] = {0};
     uint32_t world_height = 0, spawn_x = 0, spawn_y = 0;
     int tab = 0;
-    int returned = 0, filtered = 0, welcomed = 0, looks = 0;
+    int returned = 0, filtered = 0, welcomed = 0, looks = 0, touched = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
     int persisted = create_world && getenv("KELP_QA_RESTORE");
     for (;;) {
@@ -136,6 +136,22 @@ int main(int argc, char **argv) {
             CHECK(id && id != UINT32_MAX && (step == NATIVE_MOVEMENT || step == AVATAR || step == CLOSING));
             if (b[4] == 20) CHECK(len == 61 && b[6] == 128 && b[7] == 128);
             ++looks;
+        } else if (step == BAG && !getenv("KELP_QA_RESTORE") && len >= 60 && b[0] == 4 && b[4] == 14) {
+            /* The dug block lies on the ground. Older servers put it into the bag. */
+            int32_t what;
+            memcpy(&what, b + 8, 4);
+            if (what == -1) {
+                CHECK(!touched && b[24] == 2);
+                unsigned char touch[61] = {4,0,0,0,11};
+                touch[24] = 1;
+                send_frame(peer, touch, sizeof touch);
+                touched = 1;
+            } else {
+                CHECK(touched && what > 0 && b[24] == 1);
+            }
+        } else if (step == BAG && !getenv("KELP_QA_RESTORE") && len >= 79 && b[4] == 9 && b[75] != 2) {
+            /* The bag before the block was picked up. */
+        } else if (touched && contains_text(b, len, "Collected 1 Dirt.")) {
         } else if (step != CHECKPOINT && step != INSPECT && step != SAVED && step != NATIVE_MOVEMENT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
             CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
@@ -379,7 +395,7 @@ int main(int argc, char **argv) {
                 tab=1;
                 step=WALLET;
             } else if (getenv("KELP_QA_RESTORE")) {
-                CHECK(contains_text(b,len,"85 test credits") && contains_text(b,len,"5 Rock - 15 credits"));
+                CHECK(contains_text(b,len,"85 gems") && contains_text(b,len,"5 Rock - 15 gems"));
                 static const unsigned char receipts[]="\002\0\0\0action|input\n|text|/receipts";
                 send_frame(peer,receipts,sizeof receipts);
                 step=HISTORY_PANEL;
@@ -400,7 +416,7 @@ int main(int argc, char **argv) {
                 step = GRANT;
             }
         } else if (step == HISTORY_PANEL) {
-            CHECK(contains_text(b,len,"OnDialogRequest") && contains_text(b,len,"5 Rock - 15 credits"));
+            CHECK(contains_text(b,len,"OnDialogRequest") && contains_text(b,len,"5 Rock - 15 gems"));
             CHECK(contains_text(b,len,"set_bg_color|16,32,48,255|"));
             send_frame(peer,save,sizeof save);
             step=CHECKPOINT;

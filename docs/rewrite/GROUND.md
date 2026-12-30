@@ -52,5 +52,23 @@ Somebody who enters in between sees what was announced so far.
 | A position that is missing is not checked | Out of reach | The same |
 | Item 1424 and 5816 cannot be dropped | Only what the item file calls untradable | Not decided |
 
-Not built: gems, trash for gems, drops edited by operators, fish by weight, events that take
+## Gems
+
+| | Rule |
+|---|---|
+| Source | Ripe trees: 0 up to a quarter of the rarity of the block, at least up to 1 |
+| Piles | 100, 50, 10, 5 or 1, for which clients have pictures. Gems within 16 pixels are changed into the fewest piles |
+| Taking | A whole pile. In one entry its items are destroyed and the money is made. There is no receipt, the change of the ground is the evidence |
+| Full | At 1,000,000 gems a pile stays where it is |
+| Bag | Gems are items only on the ground. No bag, trade or command holds them |
+
+Wureta has a table with the most gems for each item, which is not used here. For the blocks
+that were compared, it follows the rarity closely: 8 has 2, 16 has 4, 40 has 11, 100 has 26.
+
+**Blocks leave no gems, and that is for the owner to decide.** In Wureta most broken blocks are
+lost and leave gems instead. In Kelp a block always comes back, so placing and breaking one
+would pay for ever. Even if blocks were lost, a block of rarity 100 costs 2 gems in the store and
+would leave 12 on average. Both the loss of blocks and the prices have to change together.
+
+Not built: trash for gems, gems from events and pets, the bonus of a world, drops edited by operators, fish by weight, events that take
 drops. Every change writes the whole container of the ground, at most 512 stacks.

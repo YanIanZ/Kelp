@@ -7,17 +7,13 @@ the server, Nemo and how to play. Its limits on Comfort 1.6 and redb no longer a
 **Done:** R1 to R3 in 40a00ce. [Items on the ground](GROUND.md) with drop, pickup and trash.
 What blocks and trees leave lies on the ground now.
 
-**Next:** gems (R7, R9).
+Gems from trees replaced the test credits 1:1. The currency is still called `credit` in the
+database.
 
-1. Rules of Wureta (`/Volumes/Ext/DevCache/kelp-next/wureta-src/src/server/blocks`):
-   `tile_yield.rs` has `gems_` with the bonuses, `tile_yield_items.rs` has `gem_split`,
-   `gem_pile` and `max_gems3`, `tile_yield_drop.rs` has the joining of gem piles in
-   `world_drop` and picking them up in `pickup_in`. Write the behavior down first.
-2. Gems replace test credits 1:1. On the ground they are items, 112. Taking them destroys the
-   items and deposits money in one entry. Neither total may drift, and a full wallet leaves
-   the rest where it is.
-3. With gems, decide with the owner whether broken blocks are usually lost, as in Wureta.
-4. Then auctions and offers for all items, not only dirt and rock, then signs and doors.
+**Waits for the owner:** whether broken blocks are lost and leave gems, see
+[the ground](GROUND.md#gems). The prices have to change with it.
+
+**Next:** auctions and offers for all items, not only dirt and rock. Then signs and doors.
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of

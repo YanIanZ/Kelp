@@ -52,8 +52,6 @@ pub(super) struct History {
 pub(super) struct Row {
     pub(super) goods: Goods,
     pub(super) cost: u8,
-    /// Credits left after the purchase.
-    pub(super) balance: u8,
 }
 
 impl History {
@@ -61,8 +59,8 @@ impl History {
         let mut lines = Vec::new();
         for row in &self.rows {
             if row.cost != 0 {
-                let (what, cost, left) = (contents(&row.goods), row.cost, row.balance);
-                lines.push(format!("{what} - {cost} credits (balance {left})"));
+                let (what, cost) = (contents(&row.goods), row.cost);
+                lines.push(format!("{what} - {cost} gems"));
             }
         }
         if lines.is_empty() {
@@ -214,7 +212,7 @@ impl Shop {
             Tab::History => self.history.summary(),
         };
         let mut page = format!(
-            "set_description_text|Kelp Supply - {} test credits<CR>{info}\nenable_tabs|1|",
+            "set_description_text|Kelp Supply - {} gems<CR>{info}\nenable_tabs|1|",
             self.credits
         );
         for (index, (category, name, label)) in TABS.iter().enumerate() {
@@ -237,7 +235,7 @@ impl Shop {
             let save = single.saturating_sub(o.cost);
             let desc = contents(&o.goods);
             let note = if save > 0 {
-                format!("<CR><CR>Costs {save} credits less than the same blocks one by one.")
+                format!("<CR><CR>Costs {save} gems less than the same blocks one by one.")
             } else {
                 String::new()
             };
@@ -347,7 +345,7 @@ impl Shop {
     ) -> ComfortResult<Arc<[u8]>> {
         let cost = i32::from(o.cost);
         if self.credits < cost {
-            return Ok(result("Not enough test credits."));
+            return Ok(result("Not enough gems."));
         }
         let player = state
             .players
@@ -370,7 +368,7 @@ impl Shop {
         let expected = tools::snapshot(&next)?;
         let message = |credits: i32| {
             format!(
-                "Received {}. Balance: {credits} test credits. Reopen the store or use /receipts.",
+                "Received {}. Balance: {credits} gems. Reopen the store or use /receipts.",
                 contents(&o.goods)
             )
         };
@@ -415,7 +413,7 @@ impl Shop {
                         return Ok(Arc::from([]));
                     }
                 }
-                ledger::Purchase::Poor => return Ok(result("Not enough test credits.")),
+                ledger::Purchase::Poor => return Ok(result("Not enough gems.")),
                 ledger::Purchase::Full => return Ok(result("Not enough backpack space.")),
                 ledger::Purchase::Claimed => {
                     return Ok(result("Already purchased. Reopen the store."))

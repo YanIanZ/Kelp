@@ -13,7 +13,7 @@ Use a throwaway account. For research data start Kelp with `KELP_RETRO_DIR` and
 |---|---|---|
 | K1 | Enter three worlds with new names | Look of hills, rocks, caves, lava. Screenshots of what is wrong |
 | K2 | Walk, jump, climb and fall for five minutes | Does the player snap back? When? |
-| K3 | Dig 20 blocks, place 10, buy two packs | Are bag and credits right at once? |
+| K3 | Dig 20 blocks, place 10, buy two packs | Are bag and gems right at once? |
 | K4 | Stay in a world for 20 minutes without a key | Time of a disconnect, if there is one |
 | K5 | Leave, quit the client, start it again | Is a password asked? |
 
