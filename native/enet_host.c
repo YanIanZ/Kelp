@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <unistd.h>
 #include "sandbox.h"
@@ -108,6 +109,12 @@ static ENetPeer *deliver_late(ENetHost *host, const unsigned char *mask) {
     return peer;
 }
 
+// Kinds of game packets for several clients. src/listener/hub.rs has the same list.
+static int is_shared_kind(unsigned char kind) {
+    static const unsigned char kinds[] = {0, 1, 5, 8, 9, 20};
+    return memchr(kinds, kind, sizeof kinds) != NULL;
+}
+
 // Direct replies precede observer frames, so a joining client sees its map first.
 // The count is one byte, which bounds the work of one reply.
 static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *source) {
@@ -122,7 +129,7 @@ static int deliver_observers(ENetHost *host, unsigned count, const ENetPeer *sou
             continue;
         }
         if (length < 60 || length > sizeof body || fread(body, 1, length, stdin) != length ||
-            body[0] != 4 || (body[4] != 0 && body[4] != 1 && body[4] != 5 && body[4] != 9 && body[4] != 20)) return -1;
+            body[0] != 4 || !is_shared_kind(body[4])) return -1;
         for (unsigned i = 0; i < PEER_LIMIT; i++) {
             if (!(header[i/8] & (1u << (i%8)))) continue;
             ENetPeer *target = &host->peers[i];

@@ -31,6 +31,8 @@ class Player:
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
         self.ids, self.moves, self.puts, self.looks = {}, [], [], {}
         self.map, self.closed, self.buffer = None, False, b""
+        # Player, strength and place of every punch that did not break a block.
+        self.hits = []
         # Foreground and background of each changed tile, by place.
         self.layers = {}
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -41,6 +43,8 @@ class Player:
     hello = False
     # Number of dialogs before the last button or line.
     turned = 0
+    # Punches until a block breaks. More than one if the server read an item file.
+    punches = 1
 
     def send(self, data):
         self.process.stdin.write(data.hex().encode() + b"\n")
@@ -97,6 +101,9 @@ class Player:
                 self.failed += 1
             elif name == "OnSetBux":
                 self.credits = struct.unpack("<q", values[1])[0]
+        elif b[0] == 4 and b[4] == 8:
+            self.hits.append((str(struct.unpack_from("<I", b, 8)[0]), *struct.unpack_from("<I", b, 24),
+                              *struct.unpack_from("<II", b, 48)))
         elif b[0] == 4 and b[4] == 9:
             count = struct.unpack_from("<H", b, 65)[0]
             rows = [struct.unpack_from("<HB", b, 67 + 4 * i) for i in range(count)]
@@ -204,6 +211,9 @@ class Player:
         self.use(item, x, y, **kw)
         new = (x, y, 0 if item == FIST else item)
         if allowed:
+            for _ in range(self.punches - 1 if item == FIST else 0):
+                require(new not in self.tiles[tiles:], "a block that broke too soon")
+                self.use(item, x, y, **kw)
             self.wait(lambda: new in self.tiles[tiles:], f"tile {new}")
         else:
             self.hears("You may not do this in this world", lines)
@@ -707,16 +717,17 @@ def essentials(a, b, c):
 
 
 def item_file():
-    """An item file with nothing but the names that the server compares."""
+    """An item file with only the names and the strength of blocks."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
     rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)"', source.read_text(), re.M)
     require(len(rows) > 40, "block table")
     key, out = b"PBG892FXX982ABC*", bytearray(6)
-    for number, name in rows:
+    for number, name in [("2", "Dirt"), ("10", "Rock"), *rows]:
         n = int(number)
         out += struct.pack("<IIH", n, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
-        out += bytes(32)
+        # No texture, 14 bytes nobody reads, three punches, eight seconds until it heals.
+        out += bytes(16) + struct.pack("<Bi", 18, 8) + bytes(11)
     return bytes(out)
 
 
@@ -752,12 +763,34 @@ def blocks(a, b, c):
     c.leave()
     c.join("HARBOR")
     require(c.layers[x, y] == (wood, wall), f"map shows {c.layers[x, y]}")
-    step(FIST, 0, wall)
-    step(FIST, 0, 0)
+
+    def dig(*layers):
+        """Two punches only leave cracks that both see, the third one breaks."""
+        before = a.layers[x, y]
+        for p in (a, b):
+            p.drain()
+            p.hits = []
+        for n in (1, 2):
+            a.use(FIST, x, y)
+            for p in (a, b):
+                p.wait(lambda: len(p.hits) == n, f"crack {n}")
+        for p in (a, b):
+            require(p.hits == [(a.ids["Alpha"], 6, x, y)] * 2, f"cracks {p.hits}")
+            require(p.layers[x, y] == before, "a block that broke too soon")
+        step(FIST, *layers)
+        require(len(a.hits) == 2, "a crack in a broken block")
+    require(not b.hits, "a crack from someone without rights")
+    dig(0, wall)
+    dig(0, 0)
     step(platform, platform, 0)
-    step(FIST, 0, 0)
+    # Damage heals eight seconds after the last punch.
+    for _ in range(2):
+        a.use(FIST, x, y)
+    a.drain()
+    time.sleep(8.5)
+    dig(0, 0)
     a.wait(lambda: [a.bag.get(i) for i in (wood, wall, platform)] == [10] * 3, "everything back")
-    print("Blocks: store, both layers, refusals, rights, later visitors and return passed.")
+    print("Blocks: store, both layers, cracks, healing, refusals, rights, later visitors and return passed.")
 
 
 def pages(transport, binary):
@@ -775,6 +808,7 @@ def pages(transport, binary):
             for name in ("Alpha", "Bravo", "Charlie"):
                 require(request(root, 1, password, name.encode()) == 1, "registration")
                 players.append(Player(pipe, port, name, request(root, 2, password, name.encode())))
+                players[-1].punches = 3
                 players[-1].join("HARBOR")
             a, b, c = players
             a.buy("dirt")

@@ -207,7 +207,12 @@ impl Connections {
                         account,
                         id,
                         header,
-                        &self.dialogs[i].style,
+                        Hand {
+                            style: &self.dialogs[i].style,
+                            cracks: &mut self.cracks,
+                            now: tick.saturating_mul(1000)
+                                / u64::from(state.config.engine.tick_rate_hz.max(1)),
+                        },
                     )
                     .await;
                     // Only the ledger refuses with this kind, before any change.
@@ -217,7 +222,12 @@ impl Connections {
                             self.hub.counts.denied_edits += 1;
                             Ok(notice("You may not do this in this world."))
                         }
-                        other => other,
+                        Ok(Used::Damaged(world, frame)) => {
+                            self.show(state, &world, &frame);
+                            Ok(Arc::from([]))
+                        }
+                        Ok(Used::Answered(reply)) => Ok(reply),
+                        Err(e) => Err(e),
                     };
                 }
                 _ => {}
@@ -363,6 +373,25 @@ impl Connections {
     }
 }
 
+/// What a tool needs besides the player and the world.
+struct Hand<'a> {
+    style: &'a dialogs::Style,
+    cracks: &'a mut cracks::Cracks,
+    /// Milliseconds of the simulation.
+    now: u64,
+}
+
+enum Used {
+    Answered(Arc<[u8]>),
+    /// Everyone in the world sees another crack.
+    Damaged(WorldId, [u8; cracks::FRAME]),
+}
+impl From<Arc<[u8]>> for Used {
+    fn from(reply: Arc<[u8]>) -> Self {
+        Self::Answered(reply)
+    }
+}
+
 async fn use_tool(
     ledger: &ledger::Ledger,
     unconfirmed: &mut Vec<Unconfirmed>,
@@ -370,8 +399,8 @@ async fn use_tool(
     account: AccountId,
     id: PlayerId,
     h: &[u8],
-    style: &dialogs::Style,
-) -> ComfortResult<Arc<[u8]>> {
+    hand: Hand<'_>,
+) -> ComfortResult<Used> {
     let word = |n: usize| u32::from_le_bytes(h[n..n + 4].try_into().unwrap());
     let (tool, x, y) = (word(20), word(44), word(48));
     let actor = state.players.get(&id).ok_or_else(storage_error)?;
@@ -380,16 +409,16 @@ async fn use_tool(
         .get(&actor.world_id)
         .ok_or_else(storage_error)?;
     let Some(tile) = world.get_tile(x, y) else {
-        return Ok(Arc::from([]));
+        return Ok(Used::Answered(Arc::from([])));
     };
     if !building::within_reach(actor.body, x, y) {
-        return Ok(notice("Out of reach."));
+        return Ok(notice("Out of reach.").into());
     }
     let Some(item) = ItemId::new(tool.into()) else {
-        return Ok(Arc::from([]));
+        return Ok(Used::Answered(Arc::from([])));
     };
     if actor.inventory.count_of(item) == 0 {
-        return Ok(notice("Item unavailable."));
+        return Ok(notice("Item unavailable.").into());
     }
     if tool == 32 {
         let label = blocks::name(tile.fg_raw).unwrap_or("Block");
@@ -397,11 +426,14 @@ async fn use_tool(
             0 => "nothing",
             raw => blocks::name(raw.into()).unwrap_or("another block"),
         };
-        return Ok(style.panel(
-            "Block inspector",
-            &format!("{label} ({x}, {y}), behind it {behind}"),
-            32,
-        ));
+        return Ok(hand
+            .style
+            .panel(
+                "Block inspector",
+                &format!("{label} ({x}, {y}), behind it {behind}"),
+                32,
+            )
+            .into());
     }
     let mut next = actor.inventory.clone();
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
@@ -416,7 +448,7 @@ async fn use_tool(
             };
             let block = ItemId::new(raw.into()).ok_or_else(storage_error)?;
             if next.count_of(block) >= 200 || next.try_add(&state.items, block, 1).is_err() {
-                return Ok(notice("Inventory full."));
+                return Ok(notice("Inventory full.").into());
             }
             TileCell {
                 bg_raw: if front == 0 { 0 } else { tile.bg_raw },
@@ -432,7 +464,7 @@ async fn use_tool(
                 }),
             };
             let Some(placed) = placed else {
-                return Ok(notice("Something is already here."));
+                return Ok(notice("Something is already here.").into());
             };
             if !placed.is_solid() || tile.is_solid() {
                 // Nobody can get stuck in it.
@@ -441,12 +473,12 @@ async fn use_tool(
                 .values()
                 .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
             {
-                return Ok(notice("Tile occupied."));
+                return Ok(notice("Tile occupied.").into());
             }
             next.try_remove(item, 1)?;
             placed
         }
-        _ => return Ok(notice("Cannot edit this tile.")),
+        _ => return Ok(notice("Cannot edit this tile.").into()),
     };
     if tile.flags.0 & TileFlags::PROTECTED.0 != 0
         || (x == world.width_tiles() / 2
@@ -454,7 +486,18 @@ async fn use_tool(
                 .get_tile(x, y + 1)
                 .is_some_and(|t| t.fg_raw == terrain::EXIT))
     {
-        return Ok(notice("Protected tile."));
+        return Ok(notice("Protected tile.").into());
+    }
+    if tool == 18 {
+        ledger.may_break(account, &actor.world_id, (x, y)).await?;
+        let block = match tile.fg_raw {
+            0 => tile.bg_raw.into(),
+            front => front,
+        };
+        if !hand.cracks.strike(&actor.world_id, (x, y), block, hand.now) {
+            let frame = cracks::frame(id, (x, y));
+            return Ok(Used::Damaged(actor.world_id.clone(), frame));
+        }
     }
     let update = tile_frame(x, y, replacement);
     let mut bag = snapshot(&next)?;
@@ -462,6 +505,7 @@ async fn use_tool(
     let ticket = ledger
         .edit_later(account, &actor.world_id, (x, y), replacement, &bag)
         .await?;
+    hand.cracks.forget(&actor.world_id, (x, y));
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {
         ticket,
@@ -482,12 +526,17 @@ async fn use_tool(
         .get_mut(&id)
         .ok_or_else(storage_error)?
         .inventory = next;
-    Ok(Arc::from([]))
+    Ok(Used::Answered(Arc::from([])))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bare<'a>(style: &'a dialogs::Style, cracks: &'a mut cracks::Cracks) -> Hand<'a> {
+        let now = 0;
+        Hand { style, cracks, now }
+    }
 
     #[tokio::test]
     async fn rejected_edits_leave_world_and_inventory_unchanged() -> Result<()> {
@@ -518,6 +567,7 @@ mod tests {
             bag.try_add(items, dirt, 1)
         };
         let mut unconfirmed = Vec::new();
+        let mut cracks = cracks::Cracks::default();
         give(state)?;
         for h in [
             request(18, x, y),
@@ -527,11 +577,29 @@ mod tests {
             request(10, x + 1, y - 1),
             request(18, u32::MAX, y),
         ] {
-            use_tool(&ledger, &mut unconfirmed, state, account, id, &h, &style).await?;
+            use_tool(
+                &ledger,
+                &mut unconfirmed,
+                state,
+                account,
+                id,
+                &h,
+                bare(&style, &mut cracks),
+            )
+            .await?;
         }
         // The ledger knows of no dirt, so the engine's copy cannot spend it.
         let h = request(2, x + 1, y - 1);
-        let place = use_tool(&ledger, &mut unconfirmed, state, account, id, &h, &style).await;
+        let place = use_tool(
+            &ledger,
+            &mut unconfirmed,
+            state,
+            account,
+            id,
+            &h,
+            bare(&style, &mut cracks),
+        )
+        .await;
         assert!(place.is_err() && unconfirmed.is_empty());
         assert_eq!(state.players[&id].inventory.count_of(dirt), 1);
         let map = &state.worlds[&world];

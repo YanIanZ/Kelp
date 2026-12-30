@@ -28,6 +28,8 @@ const GLOBAL_SLOW_MS: u64 = 10_000;
 const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
+/// Kinds of game packets that the network helper passes on. It has the same list.
+const SHARED_KINDS: [u8; 6] = [0, 1, 5, 8, 9, 20];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -754,6 +756,12 @@ impl Hub {
     pub fn push(&mut self, slots: u64, packet: Vec<u8>) {
         // Longer packets would stop the helper. All of ours are far shorter.
         if slots == 0 || packet.len() < 60 || Self::is_long(&packet) {
+            return;
+        }
+        // The helper takes any other kind for damage and stops, and the server with it.
+        if !SHARED_KINDS.contains(&packet[4]) {
+            debug_assert!(false, "packet kind {}", packet[4]);
+            self.counts.dropped += 1;
             return;
         }
         if self.queue.len() >= MAX_QUEUE {
@@ -1819,6 +1827,15 @@ impl Connections {
 #[cfg(test)]
 mod tests {
     use super::super::ledger::tests::Dir;
+
+    #[test]
+    fn the_helper_knows_every_kind_that_is_sent_to_it() {
+        let helper = include_str!("../../native/enet_host.c");
+        let list = helper.split_once("kinds[] = {").unwrap().1;
+        let list = list.split_once('}').unwrap().0.split(", ");
+        let kinds: Vec<u8> = list.map(|k| k.parse().unwrap()).collect();
+        assert_eq!(kinds, SHARED_KINDS);
+    }
     use super::super::tests::connections;
     use super::*;
 

@@ -1,7 +1,8 @@
 //! Building blocks beyond dirt and rock. Numbers, names and kinds were read from the item
-//! file of client 5.63 (version 27). [`verify`] compares the names again at start.
+//! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -38,7 +39,7 @@ const fn b(id: u16, key: &'static str, name: &'static str, kind: Kind, price: u8
     }
 }
 
-/// In the order of the item file, which [`verify`] relies on.
+/// In the order of the item file, which [`read`] relies on.
 #[rustfmt::skip]
 pub(super) const BLOCKS: [Block; 47] = [
     b(14, "cave_background", "Cave Background", Wall, 3),
@@ -146,30 +147,61 @@ impl Block {
     }
 }
 
-/// Whether an item file calls every block by the name it has here. With another file the
-/// client would show something else than what the server means.
-pub(super) fn verify(file: &[u8]) -> ComfortResult<()> {
+/// How much one punch does, in the unit of the item file.
+pub(super) const PUNCH: u8 = 6;
+
+/// What an item file says about breaking a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Toughness {
+    pub punches: u8,
+    /// Seconds after the last punch until the block is whole again.
+    pub heals_after: u8,
+}
+
+/// Checks that an item file calls every block by the name it has here, and reads how tough
+/// they are. With another file the client would show something else than the server means.
+pub(super) fn read(file: &[u8]) -> ComfortResult<BTreeMap<u32, Toughness>> {
     const KEY: &[u8; 16] = b"PBG892FXX982ABC*";
+    let soil = [(2, "Dirt"), (10, "Rock")];
+    let all = soil
+        .into_iter()
+        .chain(BLOCKS.iter().map(|b| (b.id, b.name)));
     let mut rest = file;
-    for block in &BLOCKS {
+    let mut tough = BTreeMap::new();
+    for (number, label) in all {
         // Number, four bytes of properties, length and the scrambled name.
-        let name = block.name.bytes().enumerate();
-        let name: Vec<u8> = name
-            .map(|(i, c)| c ^ KEY[(i + usize::from(block.id)) % KEY.len()])
+        let name: Vec<u8> = label
+            .bytes()
+            .enumerate()
+            .map(|(i, c)| c ^ KEY[(i + usize::from(number)) % KEY.len()])
             .collect();
-        let (id, length) = (u32::from(block.id).to_le_bytes(), name.len());
+        let (id, length) = (u32::from(number).to_le_bytes(), name.len());
         let found = rest.windows(10 + length).position(|w| {
             w[..4] == id && w[8..10] == (length as u16).to_le_bytes() && w[10..] == name
         });
-        let Some(at) = found else {
-            return Err(ComfortError::config(format!(
-                "KELP_QA_BLOCKS: item {} is not {} in KELP_QA_ITEMS",
-                block.id, block.name
-            )));
+        let bad = |what: &str| {
+            ComfortError::config(format!(
+                "KELP_QA_BLOCKS: item {number} {what} {label} in KELP_QA_ITEMS"
+            ))
         };
-        rest = &rest[at + 10 + length..];
+        rest = &rest[found.ok_or_else(|| bad("is not"))? + 10 + length..];
+        // Texture, its hash, and ten bytes about its look and kind come before the damage.
+        let texture = rest.get(..2).map(|t| u16::from_le_bytes([t[0], t[1]]));
+        let at = 2 + usize::from(texture.unwrap_or(0)) + 14;
+        let fields = rest
+            .get(at..at + 5)
+            .ok_or_else(|| bad("is cut off after"))?;
+        let heals = i32::from_le_bytes([fields[1], fields[2], fields[3], fields[4]]);
+        if fields[0] < PUNCH || !(1..=60).contains(&heals) {
+            return Err(bad("has no usable strength as"));
+        }
+        let toughness = Toughness {
+            punches: fields[0] / PUNCH,
+            heals_after: heals as u8,
+        };
+        tough.insert(number.into(), toughness);
     }
-    Ok(())
+    Ok(tough)
 }
 
 #[cfg(test)]
@@ -197,6 +229,6 @@ mod tests {
 
     #[test]
     fn another_item_file_is_refused() {
-        assert!(verify(&[7; 4096]).is_err());
+        assert!(read(&[7; 4096]).is_err() && read(&[]).is_err());
     }
 }

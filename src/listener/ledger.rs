@@ -965,6 +965,21 @@ impl Ledger {
         live.world.apply_edit(&edit)?;
         Ok(ticket)
     }
+    /// Whether a player may break a tile, for punches that only damage it.
+    pub async fn may_break(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        (x, y): (u32, u32),
+    ) -> ComfortResult<()> {
+        let state = self.state.lock().await;
+        let live = state.worlds.get(id);
+        let world = &live
+            .ok_or_else(|| ComfortError::not_found("live world"))?
+            .world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        world.check_action(account, WorldAction::Break, Some(p))
+    }
     /// What is in a tile, for undoing an edit elsewhere.
     pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
         let state = self.state.lock().await;

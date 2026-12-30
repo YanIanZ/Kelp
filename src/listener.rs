@@ -3,6 +3,7 @@ mod arrivals;
 mod blocks;
 mod browsers;
 mod cards;
+mod cracks;
 mod dialogs;
 mod door;
 mod essentials;
@@ -386,6 +387,7 @@ struct Connections {
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
+    cracks: cracks::Cracks,
     directory: Directory,
     /// Where clients connect a second time, if they have to.
     redirect: Option<std::net::SocketAddrV4>,
@@ -1223,6 +1225,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
     }
     let blocks = on("KELP_QA_BLOCKS");
+    let mut cracks = cracks::Cracks::default();
     if blocks {
         // New items of a release are not activated, so these would contradict it.
         if std::env::var_os("KELP_QA_NEMO_COPY").is_some() {
@@ -1231,7 +1234,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         let file = catalog
             .as_ref()
             .ok_or("KELP_QA_BLOCKS needs KELP_QA_ITEMS")?;
-        blocks::verify(file.items())?;
+        cracks = cracks::Cracks::new(blocks::read(file.items())?);
     }
     let options = ledger::Options {
         blocks,
@@ -1279,6 +1282,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
+        cracks,
         directory: Directory::default(),
         redirect: None,
         door: door::Door::new(limits, local),
@@ -1437,6 +1441,7 @@ mod tests {
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],
+            cracks: cracks::Cracks::default(),
             directory: Directory::default(),
             redirect: None,
             door: door::Door::new(door::Limits::read(|_| None, true)?, true),

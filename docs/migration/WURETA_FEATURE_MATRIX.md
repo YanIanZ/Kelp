@@ -30,7 +30,7 @@ has the decision REUSE.
 | W04 | Item definitions and catalog files | 14 | 6,922 | 73 | 13 | REWRITE | Four fixed items | Catalog release from Nemo | 0.9.4 |
 | W05 | World state, snapshots, loops | 10 | 15,801 | 153 | 10 | ALREADY_PRESENT | `worlds`, `listener::arrivals` | - | Done |
 | W06 | World generation | 2 | 3,201 | 26 | 2 | ALREADY_PRESENT | `worlds::generation` | - | Done |
-| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | One hit, four items | W04 | 0.9.4 |
+| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 51 items, punches and healing from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
 | W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | `gameplay` growth rules, not connected | W04, W07 | 0.9.4 |
 | W09 | Drop and pickup | 6 | 3,349 | 24 | 6 | REWRITE | `entities`, not connected | W04 | 0.9.4 |
 | W10 | Doors, signs, portals | 6 | 3,788 | 21 | 5 | ADAPT | EXIT door only | W04, W07 | 0.9.3 |

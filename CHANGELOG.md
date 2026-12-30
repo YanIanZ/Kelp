@@ -255,3 +255,9 @@ the background, sold in Kelp Supply in packs of ten. Fist takes the front first 
 wall behind it. The server compares their names with the item file at start. Bags hold 36 kinds
 instead of four. The ledger has format 3: an older one is copied first, and older builds refuse
 the new one.
+
+With `KELP_QA_BLOCKS` a block takes as many punches as the item file says, for example 3 for
+dirt and 10 for rock, and heals when nobody hits it for the time given there. Everyone in the
+world sees the cracks. They are only in memory, and only the last punch is stored. Every punch
+is checked for rights. The server now drops packets of a kind that the network helper does not
+know, which had stopped both. Rebuild the helper.
