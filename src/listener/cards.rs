@@ -27,6 +27,11 @@ pub(super) enum View {
     Profile(String),
     /// How much of an item to put into the trade.
     Amount(u32),
+    /// How much of an item to drop, or to destroy.
+    Part {
+        raw: u32,
+        trash: bool,
+    },
     /// The last question of a trade, with the version whose content was shown.
     Final(u32),
     Menu(menus::Steps),
@@ -312,6 +317,36 @@ fn amount(raw: u32, most: u32) -> ComfortResult<Dialog> {
         .build()
 }
 
+/// How much of an item leaves the bag. `alone` is false where strangers could take it.
+fn part(raw: u32, most: u32, trash: bool) -> ComfortResult<Dialog> {
+    let name = blocks::name(raw).unwrap_or("this".into());
+    let (verb, tone) = match trash {
+        true => ("Trash", Tone::Danger),
+        false => ("Drop", Tone::Primary),
+    };
+    let most = i64::from(most);
+    let first = if trash { 1 } else { most };
+    card("card.part", &format!("{verb} {name}"), raw)?
+        .text(match trash {
+            true => format!("How many to destroy? You have {most}."),
+            false => "How many to drop?".into(),
+        })
+        .number("count", "Amount", first, 1, most)
+        .notice(
+            NoticeKind::Warning,
+            match trash {
+                true => "Nobody can bring them back.",
+                false => {
+                    "Anyone can take what lies on the ground. To give it to somebody, use your \
+                     wrench on them and trade."
+                }
+            },
+        )
+        .push_button(Button::new("part", verb, ButtonKind::Submit).tone(tone))
+        .close_button("Cancel")
+        .build()
+}
+
 /// The last question before anything moves.
 fn last(deal: &DealView) -> ComfortResult<Dialog> {
     let side = |d: DialogBuilder, bundle, color| -> ComfortResult<DialogBuilder> {
@@ -485,6 +520,9 @@ impl Connections {
         self.show_card(slot, amount(raw, most), View::Amount(raw));
         Ok(())
     }
+    pub(super) fn ask_to_part(&mut self, slot: usize, raw: u32, held: u32, trash: bool) {
+        self.show_card(slot, part(raw, held, trash), View::Part { raw, trash });
+    }
     pub(super) fn show_last(&mut self, slot: usize, account: AccountId) {
         if let Some(deal) = self.deal_of(account) {
             self.show_card(slot, last(&deal), View::Final(deal.version));
@@ -589,6 +627,18 @@ impl Connections {
         }
         if let (View::Profile(_), Some(label)) = (&view, tile(&sent.action)) {
             return Some(menus::later(label).and_then(|sheet| self.turn_to(slot, sheet)));
+        }
+        if let View::Part { raw, trash } = view {
+            let count = sent.values.number("count").unwrap_or(0);
+            let count = u32::try_from(count).unwrap_or(0);
+            let done = self.part(state, slot, account, (raw, count), trash).await;
+            return match done {
+                Ok(()) => nothing(),
+                Err(e) if matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
+                    Some(Err(e))
+                }
+                Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),
+            };
         }
         let line = match (&view, sent.action.as_str()) {
             (View::Profile(name), "pull") => format!("/pull {name}"),

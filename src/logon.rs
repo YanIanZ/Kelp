@@ -296,7 +296,11 @@ pub(crate) fn world_entry(
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
-    (sprouts, outfit): (&crate::listener::Sprouts, &crate::inventory::Outfit),
+    (sprouts, objects, outfit): (
+        &crate::listener::Sprouts,
+        &crate::listener::Objects,
+        &crate::inventory::Outfit,
+    ),
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
     let (width, height) = (world.width_tiles(), world.height_tiles());
@@ -335,7 +339,9 @@ pub(crate) fn world_entry(
             }
         }
     }
-    map.extend_from_slice(&[0; 32]);
+    map.extend_from_slice(&[0; 12]);
+    crate::listener::write_objects(objects, &mut map);
+    map.extend_from_slice(&[0; 12]);
     let length = (map.len() - 60) as u32;
     map[56..60].copy_from_slice(&length.to_le_bytes());
     let spawn = avatar(player, account_name, x, y, true);

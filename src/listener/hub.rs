@@ -28,7 +28,7 @@ const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
 /// Kinds of game packets that the network helper passes on. It has the same list.
-const SHARED_KINDS: [u8; 6] = [0, 1, 5, 8, 9, 20];
+const SHARED_KINDS: [u8; 7] = [0, 1, 5, 8, 9, 14, 20];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -919,7 +919,7 @@ impl Connections {
     }
     /// Makes only the engine's copy agree. Returns the slot and the packet with the
     /// bag, which the client may get once everything in it is stored.
-    async fn sync(
+    pub(super) async fn sync(
         &mut self,
         state: &mut EngineState,
         account: AccountId,
@@ -1427,6 +1427,7 @@ impl Connections {
                 place: (x, y),
                 frame: tools::tile_frame(x, y, cell, None),
                 experience: 0,
+                seen: Vec::new(),
             });
             let live = state.worlds.get_mut(world);
             live.ok_or_else(|| ComfortError::not_found("live world"))?

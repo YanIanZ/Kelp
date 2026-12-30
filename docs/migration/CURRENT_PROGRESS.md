@@ -6,9 +6,9 @@ Reference: Wureta a8616c1. Started on 2026-12-30. Begin here, then read the
 <!-- counts: begin -->
 | | Found | Eligible | Verified by programs | Partial | Not started | Share verified |
 |---|--:|--:|--:|--:|--:|--:|
-| Systems | 42 | 39 | 7 | 16 | 16 | 17.9 % |
+| Systems | 42 | 39 | 7 | 17 | 15 | 17.9 % |
 | Commands | 279 | 279 | 20 | 0 | 259 | 7.2 % |
-| Screens | 566 | 566 | 6 | 0 | 560 | 1.1 % |
+| Screens | 566 | 566 | 8 | 0 | 558 | 1.4 % |
 | Kinds of blocks | 78 | 78 | 3 | 7 | 68 | 3.8 % |
 <!-- counts: end -->
 
@@ -33,11 +33,12 @@ no test client types a command that is listed as verified.
 | W04 Items | Look for and buy 573 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
-| W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks | Gems, experience, farmable blocks, a tree that others see ripen without entering again |
+| W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Gems, edited drops |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks | Gems, farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 
-1. W09, drops: throw items away, pick them up. They must survive a crash without a new format.
+1. Gems from blocks and trees, in place of test credits.
 2. Auctions and fixed offers: goods are still dirt and rock only.
 3. W10, signs and doors that players place.
 

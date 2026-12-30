@@ -13,8 +13,8 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R3 | Formats | [`.kwrld`](KWRLD.md) done. The others wait until something needs them |
 | R4 | Players and accounts | Logins, levels, clothes. No profile, titles or settings |
 | R5 | Worlds and gameplay | Worlds, movement, blocks. No doors, portals or signs |
-| R6 | Items | Bag and store. **No drops yet, next** |
-| R7 | Farming | Seeds, trees, mixing. No gems |
+| R6 | Items | Bag, store, [the ground](GROUND.md), trash. No consumables |
+| R7 | Farming | Seeds, trees, mixing, harvests on the ground. **No gems, next** |
 | R8 | Ownership | Whole worlds. No locks, no areas |
 | R9 | Economy | Test credits. Gems replace them 1:1 |
 | R10 | Trade, store, vending | Trades and offers behind a switch. No vending |
@@ -22,7 +22,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R12 | Commands and blocks | 20 of 279 commands, 3 of 78 kinds of blocks |
 | R13 | Social | Friends and ignoring behind a switch. No guilds |
 | R14 to R16 | Quests, events, moderation | Bans, sanctions and reports only |
-| R17 | Dialogs | 6 of 566 |
+| R17 | Dialogs | 8 of 566 |
 | R18 to R20 | Security, performance, recovery | Not started for this phase |
 
 ## Where the inventory is
@@ -48,5 +48,6 @@ eligible again, except payments and custom items. Their targets have to be set a
 | Moving the ledger of a real build of 11b3ed0 | Passed, that build refuses afterwards |
 | Power failure in the middle of a commit | No state was lost or half stored |
 | Linux, CI | Not run. CI cannot fetch the unpublished Comfort |
+| Items on the ground after the server was killed | All there, `world_qa.py` |
 | Stock client | Not tested |
 | 100 to 5,000 players | Not tested |

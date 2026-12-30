@@ -38,6 +38,8 @@ class Player:
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
         self.layers, self.trees = {}, {}
+        # What lies around, by the number that clients give it: item, count, x, y.
+        self.objects, self.last = {}, 0
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
         self.wait(lambda: self.hello, "hello")
@@ -119,6 +121,16 @@ class Player:
         elif b[0] == 4 and b[4] == 8:
             self.hits.append((str(struct.unpack_from("<I", b, 8)[0]), *struct.unpack_from("<I", b, 24),
                               *struct.unpack_from("<II", b, 48)))
+        elif b[0] == 4 and b[4] == 14:
+            what, who = struct.unpack_from("<ii", b, 8)
+            count, value, x, y = struct.unpack_from("<fIff", b, 20)
+            if what == -1:
+                self.last += 1
+                self.objects[self.last] = value, int(count), int(x), int(y)
+            elif what == -3:
+                self.objects[who] = value, int(count), int(x), int(y)
+            else:
+                self.objects.pop(value, None)
         elif b[0] == 4 and b[4] == 9:
             count = struct.unpack_from("<H", b, 65)[0]
             rows = [struct.unpack_from("<HB", b, 67 + 4 * i) for i in range(count)]
@@ -150,6 +162,13 @@ class Player:
             at += 14 if tree else 16 if extra else 8
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
+        n, self.last = struct.unpack_from("<II", b, at + 12)
+        at, self.objects = at + 20, {}
+        for _ in range(n):
+            item, x, y, count, _, number = struct.unpack_from("<HffBBI", b, at)
+            self.objects[number] = item, count, int(x), int(y)
+            at += 16
+        require(len(b) == at + 12, f"{len(b) - at} bytes after the objects")
 
     def wait(self, done, what, seconds=6):
         deadline = time.monotonic() + seconds
@@ -196,6 +215,13 @@ class Player:
             raise RuntimeError(f"{error}; {self.panels[-1:]}") from None
         return self.panels[-1]
 
+    def sees_new(self, act):
+        """Waits for a dialog that opens because of `act`."""
+        self.drain()
+        shown = len(self.panels)
+        act()
+        self.wait(lambda: len(self.panels) > shown, "dialog")
+
     def press(self, button, panel=None, **fields):
         """Presses a button of the newest dialog, or of an older one."""
         panel = panel or self.panels[-1]
@@ -221,6 +247,44 @@ class Player:
         time.sleep(0.32)
         self.send(bytes(header))
 
+    def touch(self, number):
+        header = bytearray(60)
+        header[0], header[4] = 4, 11
+        header[24:28] = struct.pack("<I", number)
+        self.send(bytes(header))
+
+    def at(self, x, y):
+        """Numbers of everything that lies on a tile."""
+        return [n for n, (_, _, px, py) in self.objects.items() if ((px + 8) // 32, (py + 8) // 32) == (x, y)]
+
+    def gather(self, x, y):
+        """Picks up what lies on a tile, which the stock client does by walking over it."""
+        self.wait(lambda: self.at(x, y), f"something on {x}, {y}")
+        asked = set()
+
+        def done():
+            # A second thing may be announced after the first one.
+            for number in set(self.at(x, y)) - asked:
+                asked.add(number)
+                self.touch(number)
+            return not self.at(x, y)
+        self.wait(done, f"an empty tile {x}, {y}")
+        self.read(0.1)
+        self.wait(done, f"an empty tile {x}, {y}")
+
+    def crack(self, x, y):
+        """Punches until a crack shows. On a busy machine two punches can come so close
+        together that the server takes them for one."""
+        for _ in range(5):
+            seen = len(self.hits)
+            self.use(FIST, x, y)
+            deadline = time.monotonic() + 1
+            while len(self.hits) == seen and time.monotonic() < deadline:
+                self.read(0.1)
+            if len(self.hits) > seen:
+                return
+        raise RuntimeError(f"{self.name}: no crack at {x}, {y}")
+
     def drain(self):
         while self.read(0.1):
             pass
@@ -236,6 +300,8 @@ class Player:
                 require(new not in self.tiles[tiles:], "a block that broke too soon")
                 self.use(item, x, y, **kw)
             self.wait(lambda: new in self.tiles[tiles:], f"tile {new}")
+            if item == FIST:
+                self.gather(x, y)
         else:
             self.hears("You may not do this in this world", lines)
             require(len(self.tiles) == tiles, "refused edit changed a tile")
@@ -861,6 +927,7 @@ def blocks(a, b, c):
             require(p.layers[x, y] == before, "a block that broke too soon")
         step(FIST, *layers)
         require(len(a.hits) == 2, "a crack in a broken block")
+        a.gather(x, y)
     require(not b.hits, "a crack from someone without rights")
     dig(0, wall)
     dig(0, 0)
@@ -890,8 +957,9 @@ def farming(a, b, c):
     x, y = door % a.width + 2, door // a.width - 1
 
     def step(item, front, times=1):
-        for _ in range(times):
-            a.use(item, x, y)
+        for _ in range(times - 1):
+            a.crack(x, y)
+        a.use(item, x, y)
         for p in (a, b):
             p.wait(lambda: p.layers[x, y][0] == front, f"{front} after {item}")
     for _ in range(40):
@@ -899,6 +967,7 @@ def farming(a, b, c):
             break
         step(DIRT, DIRT)
         step(FIST, 0, 3)
+        a.gather(x, y)
         a.drain()
     seeds, dirt = a.bag.get(dirt_seed, 0), a.bag[DIRT]
     require(seeds >= 3, f"only {seeds} seeds")
@@ -921,6 +990,7 @@ def farming(a, b, c):
     a.hears("too big", at)
     # Ripe trees need one punch.
     step(FIST, 0)
+    a.gather(x, y)
     a.wait(lambda: 1 <= a.bag[DIRT] - dirt <= fruit + 1, "a harvest")
     a.drain()
     before = a.bag[dirt_seed]
@@ -933,13 +1003,65 @@ def farming(a, b, c):
         a.hears("Three seeds", at)
     time.sleep(4.2)
     step(FIST, 0)
+    a.gather(x, y)
     a.wait(lambda: a.bag.get(grass, 0) >= 1, "grass")
     known = standing(a)
     step(DIRT, DIRT)
     step(FIST, 0, 3)
+    a.gather(x, y)
     a.drain()
     require(standing(a) == known + 1, f"experience {standing(a)} after {known}")
     print("Farming: seeds, trees, refusals, visitors, harvest and mixing passed.")
+
+
+def drops(a, b, c):
+    """Alpha drops and trashes things, Bravo takes them, Charlie comes later and too late."""
+    def part(action, item, count):
+        a.sees_new(lambda: a.text(f"action|{action}\n|itemID|{item}"))
+        a.press("part", count=count)
+    for p in (a, b):
+        p.drain()
+    held, had, seen = a.bag[DIRT], b.bag.get(DIRT, 0), set(a.objects)
+    require(a.objects == b.objects and a.last == b.last, f"{a.objects}, {a.last} and {b.objects}, {b.last}")
+    part("drop", DIRT, 2)
+    for p in (a, b):
+        p.wait(lambda: len(p.objects) == len(seen) + 1, "something on the ground")
+    number = (set(a.objects) - seen).pop()
+    a.wait(lambda: a.bag[DIRT] == held - 2, "a bag without it")
+    # Equal items close by join. Where exactly they land is left to chance.
+    part("drop", DIRT, 1)
+    for p in (a, b):
+        p.wait(lambda: sum(n for i, n, *_ in p.objects.values() if i == DIRT) == 3, "three dirt")
+    c.leave()
+    c.join("HARBOR")
+    require(c.objects == a.objects and c.last == a.last, f"a visitor sees {c.objects}, not {a.objects}")
+    lying = [n for n, (item, *_) in b.objects.items() if item == DIRT]
+    for n in lying:
+        b.touch(n)
+        c.touch(n)
+        b.touch(n)
+    for p in (a, b, c):
+        p.wait(lambda: not set(lying) & set(p.objects), "an empty ground")
+    for p in (a, b, c):
+        p.drain()
+    taken = b.bag.get(DIRT, 0) - had, c.bag.get(DIRT, 0)
+    require(sum(taken) == 3, f"three were dropped, {taken} taken")
+    # Numbers that nobody gave out, tools, and more than there is.
+    for n in (number, 0, 0xFFFF_FFFF):
+        a.touch(n)
+    for action in ("drop", "trash"):
+        at = len(a.over)
+        a.text(f"action|{action}\n|itemID|{FIST}")
+        a.wait(lambda: "You'd be sorry if you lost that!" in a.over[at:], "refusal")
+    a.sees_new(lambda: a.text(f"action|drop\n|itemID|{DIRT}"))
+    a.press("part", count=held)
+    a.drain()
+    require(a.bag[DIRT] == held - 3 and not a.closed, "dropped more than there was")
+    at = len(a.lines)
+    part("trash", DIRT, 1)
+    a.hears("1 Dirt trashed", at)
+    a.wait(lambda: a.bag[DIRT] == held - 4, "a bag with less")
+    print("Ground: dropping, joining, taking once, later visitors, refusals and trash passed.")
 
 
 def clothing(a, b, c):
@@ -1014,6 +1136,7 @@ def pages(transport, binary):
             menus(a, b, c)
             blocks(a, b, c)
             farming(a, b, c)
+            drops(a, b, c)
             clothing(a, b, c)
             for p in players:
                 p.quit()
@@ -1087,6 +1210,12 @@ def run(transport, binary):
             c.edits(DIRT, *spot, True)
             a.edits(FIST, *spot, False)
             a.ask("/world role Alpha builder", "insufficient access|higher")
+            a.drain()
+            a.sees_new(lambda: a.text(f"action|drop\n|itemID|{DIRT}"))
+            lying = len(a.objects)
+            a.press("part", count=1)
+            a.wait(lambda: len(a.objects) == lying + 1, "something on the ground")
+            lying = sorted(a.objects.values())
             # Killed right after the answer, so the ban must already be stored.
             a.ask("/ban Bravo selling accounts", "banned for good")
             b.wait(lambda: b.closed, "closed connection")
@@ -1097,6 +1226,7 @@ def run(transport, binary):
             a, c = connect(port, "Alpha"), connect(port, "Charlie")
             a.join("HARBOR")
             c.join("HARBOR")
+            require(sorted(c.objects.values()) == lying, f"{c.objects} after a crash, not {lying}")
             a.edits(FIST, *spot, False)
             c.ask("/world info", "belongs to Charlie", panel=True)
             c.type("after the second restart")
@@ -1135,7 +1265,7 @@ def run(transport, binary):
                                  env=dict(env, KELP_QA_OPERATORS="Nobody"),
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         require(unknown.returncode != 0, "operator without an account accepted")
-        print(f"Restarts: rights, log, auction, friends and balances {balances} kept.")
+        print(f"Restarts: rights, log, auction, friends, the ground and balances {balances} kept.")
         print("Without switches: owned worlds stay protected.")
 
 

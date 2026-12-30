@@ -1,296 +1,404 @@
-//! Items lying in a world. They are stored in a container of kind
-//! [`World`](crate::inventory::ContainerKind::World), one per slot, so that
-//! dropping and picking up are ordinary item movements and totals always agree.
-use crate::base::{AccountId, ComfortError, ComfortResult, ContainerId, TileRect, Vec2};
+//! Rules for items lying in a world: where they may be dropped, which ones join, and who
+//! reaches them. Nothing here changes anything. The caller stores the result as one entry.
+use crate::base::{ComfortError, ComfortResult, ContainerId, ItemId, TilePos, Vec2};
 use crate::economy::Economy;
-use crate::inventory::InventoryTransaction;
+use crate::inventory::{Container, InventoryTransaction, ItemStack};
 use crate::items::ItemCatalog;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use crate::worlds::{GroundEdit, Pile, TileGrid, World, WorldEdit, TILE};
+use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroundItem {
-    pub at: Vec2,
-    /// Only this account may pick it up before `private_until`.
-    pub reserved_for: Option<AccountId>,
-    pub private_until: u64,
-    pub expires_at: u64,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroundRules {
-    pub lifetime_ms: u64,
-    /// How long only the player who dropped an item may take it.
-    pub private_ms: u64,
-    /// Drops this close to an equal stack join it.
-    pub merge_radius: f32,
-    pub pickup_radius: f32,
+    /// Most of an item in one pile, if the item itself allows that many.
+    pub stack: u32,
+    /// Most piles in a world. Every change stores the whole container.
+    pub piles: usize,
+    /// Most piles that may already lie where another one is dropped.
+    pub crowd: usize,
+    /// Distance in pixels, along each axis, at which equal items join.
+    pub near: u32,
+    /// Tiles between a player and a pile, along each axis.
+    pub reach: u32,
 }
 impl Default for GroundRules {
     fn default() -> Self {
         Self {
-            lifetime_ms: 600_000,
-            private_ms: 0,
-            merge_radius: 1.0,
-            pickup_radius: 1.5,
+            stack: 200,
+            piles: 512,
+            crowd: 20,
+            near: 16,
+            reach: 5,
         }
     }
 }
 
-/// Where the items of one world's ground container lie.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GroundItems {
-    container: ContainerId,
-    rules: GroundRules,
-    items: BTreeMap<usize, GroundItem>,
+/// A pile as players see it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lying {
+    pub pile: u64,
+    pub item: ItemId,
+    pub count: u32,
+    pub x: u32,
+    pub y: u32,
+}
+/// What becomes visible once a move is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    New(Lying),
+    /// Another number of items in a pile that was there before.
+    Count(Lying),
+    Gone(u64),
 }
 
-/// Item movement and the matching change of positions. Commit `items` with
-/// [`Economy::prepare_items`], then pass `change` to [`GroundItems::apply`].
+/// Commit `items` and `edit` together, see [`Economy::prepare_terrain`].
 #[derive(Debug)]
 pub struct GroundMove {
     pub items: InventoryTransaction,
-    pub change: GroundChange,
-}
-#[derive(Clone, Debug, PartialEq)]
-pub enum GroundChange {
-    Placed(usize, GroundItem),
-    /// The slot is now empty.
-    Taken(usize),
-    /// Part of the stack is still there.
-    Reduced(usize),
+    /// `None` if no pile appeared or went away.
+    pub edit: Option<WorldEdit>,
+    pub seen: Vec<Seen>,
+    /// How many items were moved.
+    pub count: u32,
 }
 
-impl GroundItems {
-    pub fn new(container: ContainerId, rules: GroundRules) -> ComfortResult<Self> {
-        let radii = [rules.merge_radius, rules.pickup_radius];
-        if !radii.iter().all(|r| (0.0..=16.0).contains(r)) || rules.lifetime_ms == 0 {
-            return Err(ComfortError::config("ground item rules out of range"));
-        }
+/// Items that nobody had before, and where they appear in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reward {
+    pub item: ItemId,
+    pub count: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+/// The ground while several things are laid on it.
+struct Layout<'a> {
+    rules: &'a GroundRules,
+    economy: &'a Economy,
+    catalog: &'a ItemCatalog,
+    container: ContainerId,
+    slot_of: BTreeMap<u64, usize>,
+    /// By slot, whether something is in it.
+    taken: Vec<bool>,
+    lying: Vec<Lying>,
+    next: u64,
+    new: Vec<(u64, Option<Pile>)>,
+    seen: Vec<Seen>,
+}
+impl<'a> Layout<'a> {
+    fn of(
+        rules: &'a GroundRules,
+        (world, economy, catalog): (&World, &'a Economy, &'a ItemCatalog),
+        container: ContainerId,
+    ) -> ComfortResult<Self> {
+        let slots = economy.containers().get(container)?.slots();
+        let piles = world.ground().into_iter().flat_map(|g| g.piles());
         Ok(Self {
-            container,
             rules,
-            items: BTreeMap::new(),
+            economy,
+            catalog,
+            container,
+            slot_of: piles.map(|(n, p)| (*n, p.slot as usize)).collect(),
+            taken: slots.iter().map(Option::is_some).collect(),
+            lying: lying(world, economy)?,
+            next: world.ground().map_or(1, |g| g.next()),
+            new: Vec::new(),
+            seen: Vec::new(),
         })
     }
-    pub fn container(&self) -> ContainerId {
-        self.container
-    }
-    pub fn iter(&self) -> impl Iterator<Item = (usize, &GroundItem)> {
-        self.items.iter().map(|(slot, i)| (*slot, i))
-    }
-    pub fn get(&self, slot: usize) -> Option<&GroundItem> {
-        self.items.get(&slot)
-    }
-    /// Items within reach of a player, nearest first.
-    pub fn within_reach(&self, account: AccountId, from: Vec2, now: u64) -> Vec<usize> {
-        let mut found: Vec<_> = self
-            .items
-            .iter()
-            .filter(|(_, i)| i.open_to(account, now))
-            .map(|(slot, i)| (i.at.distance(from), *slot))
-            .filter(|(d, _)| *d <= self.rules.pickup_radius)
-            .collect();
-        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        found.into_iter().map(|(_, slot)| slot).collect()
-    }
-    /// Items in an area of tiles, for replication.
-    pub fn in_area(&self, area: TileRect) -> impl Iterator<Item = (usize, &GroundItem)> {
-        self.iter().filter(move |(_, i)| area.contains(i.at.tile()))
+    fn near(&self, l: &Lying, (x, y): (u32, u32)) -> bool {
+        l.x.abs_diff(x) <= self.rules.near && l.y.abs_diff(y) <= self.rules.near
     }
 
-    /// Drops part of a slot at a position.
-    pub fn drop_item(
+    /// Fills up piles of the same item close by, then starts new ones. `put` moves or makes the
+    /// items for one slot.
+    fn lay(
+        &mut self,
+        items: &mut InventoryTransaction,
+        (item, count): (ItemId, u32),
+        (x, y): (u32, u32),
+        now: u64,
+        put: impl Fn(&mut InventoryTransaction, usize, u32) -> ComfortResult<()>,
+    ) -> ComfortResult<()> {
+        let most = u32::from(self.catalog.require(item)?.max_stack).min(self.rules.stack);
+        let mut left = count;
+        for i in 0..self.lying.len() {
+            let old = self.lying[i];
+            if left == 0 || old.item != item || old.count >= most || !self.near(&old, (x, y)) {
+                continue;
+            }
+            let n = left.min(most - old.count);
+            put(items, self.slot_of[&old.pile], n)?;
+            left -= n;
+            self.lying[i].count += n;
+            self.seen.push(Seen::Count(self.lying[i]));
+        }
+        while left > 0 {
+            let n = left.min(most);
+            let slot = self.free_slot(items)?;
+            put(items, slot, n)?;
+            left -= n;
+            let (pile, slot_number) = (self.next, slot as u32);
+            self.next += 1;
+            self.taken[slot] = true;
+            self.slot_of.insert(pile, slot);
+            let place = Pile {
+                slot: slot_number,
+                x,
+                y,
+                at: now,
+            };
+            self.new.push((pile, Some(place)));
+            let lying = Lying {
+                pile,
+                item,
+                count: n,
+                x,
+                y,
+            };
+            self.lying.push(lying);
+            self.seen.push(Seen::New(lying));
+        }
+        Ok(())
+    }
+    fn free_slot(&mut self, items: &mut InventoryTransaction) -> ComfortResult<usize> {
+        if let Some(slot) = self.taken.iter().position(|t| !t) {
+            return Ok(slot);
+        }
+        let slots = self.taken.len();
+        if slots >= self.rules.piles {
+            let text = "Too much lies around in this world.";
+            return Err(ComfortError::limit_exceeded(text));
+        }
+        let more = (slots * 2).min(self.rules.piles);
+        items.grow(self.economy.containers(), self.container, more)?;
+        self.taken.resize(more, false);
+        Ok(slots)
+    }
+    fn finish(self) -> (Option<GroundEdit>, Vec<Seen>) {
+        let edit = GroundEdit {
+            container: self.container,
+            piles: self.new,
+        };
+        ((!edit.piles.is_empty()).then_some(edit), self.seen)
+    }
+}
+
+/// Everything that lies in a world.
+pub fn lying(world: &World, economy: &Economy) -> ComfortResult<Vec<Lying>> {
+    let Some(ground) = world.ground() else {
+        return Ok(Vec::new());
+    };
+    let container = economy.containers().get(ground.container())?;
+    let piles = ground.piles().iter();
+    piles.map(|(n, pile)| view(container, *n, pile)).collect()
+}
+fn view(container: &Container, n: u64, pile: &Pile) -> ComfortResult<Lying> {
+    let stack = container.slots().get(pile.slot as usize);
+    let stack = stack
+        .and_then(Option::as_ref)
+        .ok_or_else(|| ComfortError::storage("a pile without items"))?;
+    Ok(Lying {
+        pile: n,
+        item: stack.item,
+        count: stack.count,
+        x: pile.x,
+        y: pile.y,
+    })
+}
+
+/// Whether piles and items belong together one to one. Both are stored as one entry, so
+/// anything else is damage.
+pub fn check(world: &World, economy: &Economy) -> ComfortResult<()> {
+    let Some(ground) = world.ground() else {
+        return Ok(());
+    };
+    let stacks = economy.containers().get(ground.container())?.stacks();
+    match lying(world, economy)?.len() == stacks.count() {
+        true => Ok(()),
+        false => Err(ComfortError::storage("items on the ground without a place")),
+    }
+}
+
+impl GroundRules {
+    /// Drops items from a bag. `ground` is the container of the world.
+    pub fn drop_items(
         &self,
-        economy: &Economy,
-        catalog: &ItemCatalog,
-        (account, bag, slot): (AccountId, ContainerId, usize),
-        count: u32,
-        at: Vec2,
+        (world, economy, catalog): (&World, &Economy, &ItemCatalog),
+        (bag, ground): (ContainerId, ContainerId),
+        (item, count): (ItemId, u32),
+        (x, y): (u32, u32),
         now: u64,
     ) -> ComfortResult<GroundMove> {
-        if !at.is_finite() {
-            return Err(ComfortError::validation("position must be finite"));
+        let kind = catalog.require(item)?;
+        if !kind.tradable {
+            return Err(ComfortError::forbidden("You can't drop that."));
         }
-        let all = economy.containers();
-        let source = all.get(bag)?;
-        if source.owner() != Some(account) {
-            return Err(ComfortError::forbidden("not your container"));
+        let most = self.stack.min(kind.max_stack.into());
+        if count == 0 || count > most {
+            return Err(ComfortError::validation("You can't drop that many."));
         }
-        let stack = source
-            .slots()
-            .get(slot)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| ComfortError::not_found("slot is empty"))?;
-        let ground = all.get(self.container)?.slots();
-        let private = self.rules.private_ms > 0;
-        let room = |target: usize| {
-            let there = ground.get(target).and_then(Option::as_ref)?;
-            let max = u32::from(catalog.get(there.item)?.max_stack);
-            (there.item == stack.item
-                && there.meta == stack.meta
-                && count <= max.saturating_sub(there.count))
-            .then_some(target)
-        };
-        // Joining a private drop to someone else's stack would change who may
-        // take it, so only public drops merge.
-        let near = self
-            .items
-            .iter()
-            .filter(|(_, i)| {
-                !private && now >= i.private_until && i.at.distance(at) <= self.rules.merge_radius
-            })
-            .find_map(|(target, i)| Some((room(*target)?, i.at)));
-        let (target, at) = match near {
-            Some(found) => found,
-            None => {
-                let empty = ground.iter().position(Option::is_none);
-                let empty = empty
-                    .ok_or_else(|| ComfortError::limit_exceeded("too many items on the ground"))?;
-                (empty, at)
-            }
-        };
+        // A pile is half a tile wide. What counts is where its middle is.
+        let middle = tile(x + TILE / 4, y + TILE / 4);
+        if world.tile(middle).is_none_or(|t| t.is_solid()) {
+            return Err(ComfortError::conflict(
+                "You can't drop that here, face somewhere with open space.",
+            ));
+        }
+        let mut layout = Layout::of(self, (world, economy, catalog), ground)?;
+        let joins = |l: &Lying| layout.near(l, (x, y)) && l.item == item && l.count + count <= most;
+        let around = layout.lying.iter().filter(|l| layout.near(l, (x, y)));
+        if around.count() > self.crowd && !layout.lying.iter().any(joins) {
+            return Err(ComfortError::limit_exceeded(
+                "You can't drop that here, find an emptier spot!",
+            ));
+        }
         let mut items = economy.containers().begin();
-        items.move_item(
-            all,
-            catalog,
-            (bag, slot),
-            self.container,
-            Some(target),
-            count,
-        )?;
+        layout.lay(&mut items, (item, count), (x, y), now, |items, slot, n| {
+            pour(items, economy, catalog, (bag, ground, slot), item, n)
+        })?;
+        let (edit, seen) = layout.finish();
         Ok(GroundMove {
             items,
-            change: GroundChange::Placed(
-                target,
-                GroundItem {
-                    at,
-                    reserved_for: private.then_some(account),
-                    private_until: now.saturating_add(self.rules.private_ms),
-                    expires_at: now.saturating_add(self.rules.lifetime_ms),
-                },
-            ),
+            edit: edit.map(|e| world.stage_ground(e)).transpose()?,
+            seen,
+            count,
         })
     }
 
-    /// Takes as much of a ground item as fits. `from` is the server's position
-    /// of the player, never one sent by a client.
+    /// Lays new items down, such as what a broken block leaves. The caller stores the edit of
+    /// the ground with the one of the tile, see [`World::join_ground`].
+    pub fn lay_out(
+        &self,
+        (world, economy, catalog): (&World, &Economy, &ItemCatalog),
+        items: &mut InventoryTransaction,
+        ground: ContainerId,
+        goods: &[Reward],
+        now: u64,
+    ) -> ComfortResult<(Option<GroundEdit>, Vec<Seen>)> {
+        let mut layout = Layout::of(self, (world, economy, catalog), ground)?;
+        for goods in goods.iter().filter(|g| g.count > 0) {
+            let (item, spot) = (goods.item, (goods.x, goods.y));
+            layout.lay(items, (item, goods.count), spot, now, |items, slot, n| {
+                let stack = ItemStack::new(item, n);
+                items.add_to_slot(economy.containers(), catalog, (ground, slot), stack)
+            })?;
+        }
+        Ok(layout.finish())
+    }
+
+    /// Takes as much of a pile as fits. `from` is the middle of the player as the server
+    /// knows it, and `hold` the most a bag may have of one item.
     pub fn pick_up(
         &self,
-        economy: &Economy,
-        catalog: &ItemCatalog,
-        (account, bag): (AccountId, ContainerId),
-        slot: usize,
+        (world, economy, catalog): (&World, &Economy, &ItemCatalog),
+        bag: ContainerId,
+        pile: u64,
         from: Vec2,
-        now: u64,
+        hold: u32,
     ) -> ComfortResult<GroundMove> {
-        let item = self
-            .items
-            .get(&slot)
-            .ok_or_else(|| ComfortError::not_found("nothing here"))?;
-        if !item.open_to(account, now) {
-            return Err(ComfortError::forbidden("this belongs to someone else"));
-        }
-        // Written so that a position that is not a number is out of reach.
-        let near = item.at.distance(from) <= self.rules.pickup_radius;
-        if !near {
+        let gone = || ComfortError::not_found("nothing here");
+        let ground = world.ground().ok_or_else(gone)?;
+        let place = ground.piles().get(&pile).ok_or_else(gone)?;
+        let there = tile(place.x + TILE / 4, place.y + TILE / 4);
+        if !from.is_finite() || !self.reaches(world.grid(), from.tile(), there) {
             return Err(ComfortError::forbidden("out of reach"));
         }
         let all = economy.containers();
+        let old = view(all.get(ground.container())?, pile, place)?;
         let target = all.get(bag)?;
-        if target.owner() != Some(account) {
-            return Err(ComfortError::forbidden("not your container"));
-        }
-        let stack = all
-            .get(self.container)?
-            .slots()
-            .get(slot)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| ComfortError::not_found("nothing here"))?;
+        let held = u32::try_from(target.count(old.item)).unwrap_or(u32::MAX);
+        let slot = place.slot as usize;
+        let stack = all.get(ground.container())?.slots()[slot].clone();
+        let stack = stack.ok_or_else(gone)?;
         let fits = |n: u32| {
             let mut part = stack.clone();
             part.count = n;
-            n == 0 || target.can_add(catalog, &part)
+            target.can_add(catalog, &part)
         };
-        // Largest amount that fits. Fitting is monotonic, so halving works.
-        let (mut low, mut high) = (0, stack.count);
+        // Largest number that fits. What fits less also fits, so halving works.
+        let (mut low, mut high) = (0, old.count.min(hold.saturating_sub(held)));
         while low < high {
             let middle = high - (high - low) / 2;
-            if fits(middle) {
-                low = middle;
-            } else {
-                high = middle - 1;
+            match fits(middle) {
+                true => low = middle,
+                false => high = middle - 1,
             }
         }
         if low == 0 {
-            return Err(ComfortError::limit_exceeded("not enough space"));
+            return Err(ComfortError::limit_exceeded("Your backpack is full."));
         }
         let mut items = all.begin();
-        items.move_item(all, catalog, (self.container, slot), bag, None, low)?;
+        items.move_item(all, catalog, (ground.container(), slot), bag, None, low)?;
+        let rest = old.count - low;
+        let (edit, seen) = match rest {
+            0 => {
+                let edit = GroundEdit {
+                    container: ground.container(),
+                    piles: vec![(pile, None)],
+                };
+                (Some(world.stage_ground(edit)?), Seen::Gone(pile))
+            }
+            count => (None, Seen::Count(Lying { count, ..old })),
+        };
         Ok(GroundMove {
             items,
-            change: if low == stack.count {
-                GroundChange::Taken(slot)
-            } else {
-                GroundChange::Reduced(slot)
-            },
+            edit,
+            seen: vec![seen],
+            count: low,
         })
     }
 
-    /// Records a committed movement.
-    pub fn apply(&mut self, change: GroundChange) {
-        match change {
-            GroundChange::Placed(slot, item) => {
-                self.items.insert(slot, item);
-            }
-            GroundChange::Taken(slot) => {
-                self.items.remove(&slot);
-            }
-            GroundChange::Reduced(_) => {}
+    /// Whether there is a way without walls that stays close to both ends. The last tile may
+    /// be solid, because somebody can build where an item lies.
+    fn reaches(&self, grid: &TileGrid, from: TilePos, to: TilePos) -> bool {
+        if from.chebyshev(to) > self.reach {
+            return false;
         }
-    }
-    /// Slots whose time is up. Pass at most 64 at once to
-    /// [`Economy::prepare_disposal`], then apply [`GroundChange::Taken`].
-    pub fn expired(&self, now: u64) -> Vec<usize> {
-        self.iter()
-            .filter(|(_, i)| now >= i.expires_at)
-            .map(|(slot, _)| slot)
-            .collect()
-    }
-    /// Call after loading. Positions are saved less often than items, so stacks
-    /// without a position are placed at `fallback` and positions without a stack
-    /// are forgotten. Returns how many were corrected.
-    pub fn reconcile(
-        &mut self,
-        economy: &Economy,
-        fallback: Vec2,
-        now: u64,
-    ) -> ComfortResult<usize> {
-        let slots = economy.containers().get(self.container)?.slots();
-        let before = self.items.len();
-        self.items
-            .retain(|slot, _| slots.get(*slot).is_some_and(Option::is_some));
-        let mut corrected = before - self.items.len();
-        for (slot, _) in slots.iter().enumerate().filter(|(_, s)| s.is_some()) {
-            self.items.entry(slot).or_insert_with(|| {
-                corrected += 1;
-                GroundItem {
-                    at: fallback,
-                    reserved_for: None,
-                    private_until: 0,
-                    expires_at: now.saturating_add(self.rules.lifetime_ms),
+        let mut seen = BTreeSet::from([from]);
+        let mut queue = vec![from];
+        let mut next = 0;
+        while next < queue.len() {
+            let p = queue[next];
+            next += 1;
+            if p == to {
+                return true;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let q = p.offset(dx, dy);
+                let open = q == to || grid.get(q).is_some_and(|t| !t.is_solid());
+                if open && from.chebyshev(q) <= self.reach && seen.insert(q) {
+                    queue.push(q);
                 }
-            });
+            }
         }
-        Ok(corrected)
+        false
     }
 }
 
-impl GroundItem {
-    fn open_to(&self, account: AccountId, now: u64) -> bool {
-        now >= self.private_until || self.reserved_for.is_none_or(|a| a == account)
+fn tile(x: u32, y: u32) -> TilePos {
+    TilePos::new((x / TILE) as i32, (y / TILE) as i32)
+}
+
+/// Moves items from any stacks of a bag to one slot.
+fn pour(
+    items: &mut InventoryTransaction,
+    economy: &Economy,
+    catalog: &ItemCatalog,
+    (bag, ground, slot): (ContainerId, ContainerId, usize),
+    item: ItemId,
+    count: u32,
+) -> ComfortResult<()> {
+    let all = economy.containers();
+    let mut left = count;
+    while left > 0 {
+        let stacks = items.view(all, bag)?.slots().iter().enumerate();
+        let found = stacks
+            .filter_map(|(i, s)| Some((i, s.as_ref()?)))
+            .find(|(_, s)| s.item == item)
+            .map(|(i, s)| (i, s.count.min(left)));
+        let (from, n) = found.ok_or_else(|| ComfortError::conflict("You don't have that many."))?;
+        items.move_item(all, catalog, (bag, from), ground, Some(slot), n)?;
+        left -= n;
     }
+    Ok(())
 }

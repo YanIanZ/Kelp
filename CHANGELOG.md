@@ -9,10 +9,13 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Credits, bags and worlds are in an embedded database, `database/kelp.redb`.
 - `dev ledger-migrate` moves the ledger of an earlier build. It compares both first and
   leaves the old file as it was.
+- Items on the ground: drop, trash and pick up. They survive a crash.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
 ### Changed
 
+- What blocks and trees leave lies on the ground instead of going into the bag, so a full
+  bag no longer stops the last punch.
 - Comfort 1.7 at 30e76a9, which is not published yet.
 - The server waits until its database is closed before it ends.
 
@@ -23,6 +26,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Upgrading
 
+- Rebuild the network helper together with the server. An older one stops at the new packets.
 - Stop the server, back up the account directory and run `dev ledger-migrate --root DIR`,
   then again with `--apply`. Earlier builds refuse to start afterwards.
 

@@ -11,6 +11,7 @@ mod exposure;
 mod farm;
 mod gauge;
 mod generated;
+mod ground;
 mod helper;
 mod hub;
 pub(crate) mod ledger;
@@ -56,6 +57,7 @@ use tokio::{
 };
 
 pub(crate) use farm::SPROUT;
+pub(crate) use ground::{write as write_objects, Objects};
 /// What clients have to know about the trees of a world.
 pub(crate) type Sprouts = std::collections::BTreeMap<(u32, u32), farm::Sprout>;
 
@@ -418,6 +420,9 @@ struct Connections {
     entering: store::Bag,
     /// Trees of the world that is being entered.
     sprouts: Sprouts,
+    /// What lies in that world.
+    objects: Objects,
+    grounds: ground::Grounds,
     dialogs: [dialogs::Editor; LIMIT],
     cards: cards::Cards,
     hub: hub::Hub,
@@ -756,7 +761,7 @@ impl Connections {
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
-                            (&self.sprouts, &self.worn[i]),
+                            (&self.sprouts, &self.objects, &self.worn[i]),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -793,7 +798,9 @@ impl Connections {
                         }
                         return Ok(Arc::from([]));
                     }
-                    crate::protocol::Payload::Update { header, .. } if header[0] == 0 => {}
+                    crate::protocol::Payload::Update { header, .. } if header[0] == 0 => {
+                        self.grounds.left[i] = header[12] & 0x10 != 0;
+                    }
                     crate::protocol::Payload::Text(_, text) => {
                         let mut actions =
                             text.lines().filter_map(|line| line.strip_prefix("action|"));
@@ -1365,6 +1372,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         sprouts: Sprouts::new(),
+        objects: Objects::default(),
+        grounds: ground::Grounds::default(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
         cards: cards::Cards::default(),
         hub: hub::Hub::new(features)?,
@@ -1540,6 +1549,8 @@ mod tests {
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             sprouts: Sprouts::new(),
+            objects: Objects::default(),
+            grounds: ground::Grounds::default(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
             cards: cards::Cards::default(),
             hub: hub::Hub::new(hub::Features::default())?,

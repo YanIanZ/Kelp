@@ -3,6 +3,8 @@ use super::*;
 use crate::{building, logon, protocol::Payload};
 use std::collections::BTreeSet;
 
+/// Instead of a player, for what a block or a tree leaves.
+const NOBODY: u32 = u32::MAX;
 pub(super) const TILE_SIZE: usize = 117;
 
 fn notice(text: &str) -> Arc<[u8]> {
@@ -49,6 +51,8 @@ pub(super) enum Change {
         frame: [u8; TILE_SIZE],
         /// For whoever broke something, once it is stored.
         experience: u64,
+        /// What it left on the ground.
+        seen: Vec<crate::entities::Seen>,
     },
     Purchase {
         credits: i32,
@@ -57,6 +61,15 @@ pub(super) enum Change {
         quiet: bool,
     },
     Rights(Rights),
+    /// Something was dropped or taken.
+    Ground {
+        world: WorldId,
+        seen: Vec<crate::entities::Seen>,
+        by: u32,
+        /// For whoever did it.
+        text: Option<String>,
+    },
+    Trashed(String),
     /// Only an answer, for example to a command that changed many tiles.
     Answer(String),
 }
@@ -133,6 +146,9 @@ impl Connections {
                     if let Some(reply) = self.window(state, i, account, text).await {
                         return Ok(reply);
                     }
+                    if let Some(reply) = self.asks_to_part(state, i, account, text) {
+                        return Ok(reply);
+                    }
                     if dialogs::field(text, "action") == Some("wrench") {
                         return Ok(self.wrenched(state, i, text).await);
                     }
@@ -201,13 +217,14 @@ impl Connections {
                     let sprouts = plants
                         .map(|(place, seed, plant)| (place, self.farm.sprout(seed, plant, now)))
                         .collect();
-                    self.directory.entered(id, account);
+                    self.directory.entered(id.clone(), account);
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
                     };
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
                     self.sprouts = sprouts;
+                    self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
@@ -217,6 +234,15 @@ impl Connections {
                         self.since[i] = Some(Instant::now());
                     }
                     return result;
+                }
+                // The player touches something on the ground.
+                Payload::Update { header, .. }
+                    if self.native_spawned[i]
+                        && header[0] == 11
+                        && self.writers[i] == Some(account) =>
+                {
+                    let n = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
+                    return self.touched(state, i, account, n).await;
                 }
                 // A double click in the bag.
                 Payload::Update { header, .. }
@@ -268,7 +294,14 @@ impl Connections {
                     .await;
                     // Only the ledger refuses with this kind, before any change.
                     return match result {
-                        Err(e) if e.kind() == ErrorKind::RateLimited => Ok(notice(e.message())),
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                ErrorKind::RateLimited | ErrorKind::LimitExceeded
+                            ) =>
+                        {
+                            Ok(notice(e.message()))
+                        }
                         Err(e) if e.kind() == ErrorKind::Forbidden => {
                             self.hub.counts.denied_edits += 1;
                             Ok(notice("You may not do this in this world."))
@@ -318,8 +351,14 @@ impl Connections {
                     place,
                     mut frame,
                     experience,
+                    seen,
                 } => {
+                    let mut left = Vec::new();
                     if kept {
+                        let packets = seen
+                            .iter()
+                            .filter_map(|s| self.grounds.announce(&world, s, NOBODY));
+                        left.extend(packets.map(|p| (world.clone(), p.to_vec())));
                         gained.push((account, experience));
                         stored.insert(account);
                     } else {
@@ -333,7 +372,28 @@ impl Connections {
                             frame = tile_frame(place.0, place.1, cell, sprout);
                         }
                     }
-                    shown.push((world, frame));
+                    shown.push((world, frame.to_vec()));
+                    shown.extend(left);
+                }
+                Change::Ground {
+                    world,
+                    seen,
+                    by,
+                    text,
+                } => {
+                    if kept {
+                        let packets = seen
+                            .iter()
+                            .filter_map(|s| self.grounds.announce(&world, s, by));
+                        let packets: Vec<_> = packets.map(|p| p.to_vec()).collect();
+                        shown.extend(packets.into_iter().map(|p| (world.clone(), p)));
+                        stored.insert(account);
+                        answers.extend(text.map(|t| (account, Change::Answer(t))));
+                    }
+                }
+                Change::Trashed(text) if kept => {
+                    stored.insert(account);
+                    answers.push((account, Change::Answer(text)));
                 }
                 change if kept => {
                     if matches!(change, Change::Purchase { .. }) {
@@ -347,7 +407,7 @@ impl Connections {
                         self.hub.push(1 << i, logon::purchase_result(text));
                     }
                 }
-                Change::Rights(_) | Change::Answer(_) => {}
+                Change::Rights(_) | Change::Answer(_) | Change::Trashed(_) => {}
             }
             if !kept {
                 failed.insert(account);
@@ -376,7 +436,7 @@ impl Connections {
         }
         for (account, change) in answers {
             match change {
-                Change::Tile { .. } => {}
+                Change::Tile { .. } | Change::Ground { .. } | Change::Trashed(_) => {}
                 Change::Purchase {
                     credits,
                     message,
@@ -553,11 +613,12 @@ async fn use_tool(
             let frame = cracks::frame(id, place);
             return Ok(Used::Damaged(actor.world_id.clone(), frame));
         }
-        extra.gains = Some(match tree {
+        let goods = match tree {
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
             Some(_) => hand.farm.uprooted(front),
             None => hand.farm.broken(target),
-        });
+        };
+        extra.leaves = Some(hand.farm.scatter(goods, place));
         TileCell {
             bg_raw: if front == 0 { 0 } else { tile.bg_raw },
             ..TileCell::AIR
@@ -612,14 +673,6 @@ async fn use_tool(
         placed
     };
     let mut next = actor.inventory.clone();
-    for &(raw, count) in extra.gains.iter().flatten() {
-        let one = ItemId::new(raw.into()).ok_or_else(storage_error)?;
-        if next.count_of(one) + count > ledger::CAPACITY
-            || next.try_add(&state.items, one, count as u16).is_err()
-        {
-            return Ok(notice("Inventory full.").into());
-        }
-    }
     if !breaks {
         next.try_remove(item, 1)?;
     }
@@ -629,19 +682,20 @@ async fn use_tool(
     let update = tile_frame(x, y, replacement, sprout);
     let mut bag = snapshot(&next)?;
     bag.sort_unstable();
-    let ticket = ledger
+    let moved = ledger
         .change_later(account, &actor.world_id, place, replacement, &bag, extra)
         .await?;
     hand.cracks.forget(&actor.world_id, (x, y));
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {
-        ticket,
+        ticket: moved.ticket,
         account,
         change: Change::Tile {
             world: actor.world_id.clone(),
             place: (x, y),
             frame: update,
             experience,
+            seen: moved.seen,
         },
     });
     state

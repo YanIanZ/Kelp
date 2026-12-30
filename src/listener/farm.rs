@@ -1,7 +1,8 @@
 //! Seeds and trees. A tree is a tile with the time it was planted, so it needs no timer and
 //! grows while the server is down. Every number comes from the item file or from Wureta.
-use super::ledger::{Extra, Plant};
+use super::ledger::{Extra, Left, Plant};
 use crate::base::{GameRng, Seed};
+use crate::worlds::TILE;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 
@@ -38,6 +39,11 @@ impl Farm {
         self.seeds.contains_key(&raw)
     }
 
+    /// A number that players cannot know, below `n`.
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.rng.below(n)
+    }
+
     fn roll(&mut self, percent: u64) -> bool {
         self.rng.below(100) < percent
     }
@@ -52,6 +58,17 @@ impl Farm {
             }
         }
         gains
+    }
+
+    /// Lets things fall where a tile was, not all on the same spot.
+    pub fn scatter(&mut self, goods: Vec<(u32, u32)>, (x, y): (u32, u32)) -> Vec<Left> {
+        let mut place = |tile: u32| tile * TILE + self.rng.below(17) as u32;
+        let fall = |(raw, count)| Left {
+            raw,
+            count,
+            at: (place(x), place(y)),
+        };
+        goods.into_iter().map(fall).collect()
     }
 
     /// Experience for a block that was broken or a fruit that was plucked.
@@ -80,7 +97,8 @@ impl Farm {
 
     pub fn planted(&mut self, seed: u32, now: u64) -> Extra {
         Extra {
-            gains: Some(vec![]),
+            // The tree that a seed is mixed with is used up.
+            leaves: Some(vec![]),
             spends: Some(seed),
             plant: Some(Plant {
                 at: now,

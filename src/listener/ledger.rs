@@ -6,11 +6,13 @@
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
 mod database;
+mod ground;
 mod land;
 #[cfg(test)]
 mod load;
 pub(super) mod market;
 pub(crate) use database::{export, import, inspect, migrate};
+use ground::Moved;
 pub(super) use land::Land;
 
 use super::{gauge, generated, records, shop::History, store::Bag};
@@ -281,11 +283,20 @@ impl Plant {
     }
 }
 
+/// Something that a broken block or a tree leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Left {
+    pub raw: u32,
+    pub count: u32,
+    /// Place in pixels.
+    pub at: (u32, u32),
+}
+
 /// How an edit differs from exchanging blocks one for one.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Extra {
-    /// Goes into the bag instead of the blocks that were taken away.
-    pub gains: Option<Vec<(u32, u32)>>,
+    /// Lies on the ground, instead of what was taken away going into the bag.
+    pub leaves: Option<Vec<Left>>,
     /// Leaves the bag instead of the blocks that were placed.
     pub spends: Option<u32>,
     pub plant: Option<Plant>,
@@ -910,8 +921,8 @@ impl Ledger {
         after: &Bag,
     ) -> ComfortResult<u64> {
         let extra = Extra::default();
-        self.change_later(account, id, (x, y), replacement, after, extra)
-            .await
+        let moved = self.change_later(account, id, (x, y), replacement, after, extra);
+        Ok(moved.await?.ticket)
     }
 
     /// Changes one tile together with a bag, block for block unless `extra` says otherwise.
@@ -927,11 +938,15 @@ impl Ledger {
         replacement: TileCell,
         after: &Bag,
         extra: Extra,
-    ) -> ComfortResult<u64> {
+    ) -> ComfortResult<Moved> {
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
         Self::room(state)?;
         let bag = self.open_bag(state, account)?;
+        let ground = match &extra.leaves {
+            Some(leaves) if !leaves.is_empty() => Some((self.ground_of(state, id)?, leaves)),
+            _ => None,
+        };
         let world = &state
             .worlds
             .get(id)
@@ -958,11 +973,8 @@ impl Ledger {
         }
         let containers = state.economy.containers();
         let mut items = containers.begin();
-        let gains = extra
-            .gains
-            .unwrap_or_else(|| taken.iter().map(|l| (l.0 .0.into(), 1)).collect());
-        for (block, count) in gains {
-            let stack = ItemStack::new(item(block.into()), count);
+        for layer in taken.iter().filter(|_| extra.leaves.is_none()) {
+            let stack = ItemStack::new(item(layer.0 .0.into()), 1);
             items.add(containers, &self.catalog, bag, stack)?;
         }
         let spends = match extra.spends {
@@ -982,12 +994,25 @@ impl Ledger {
             tx.set_detail(world, p, Some(detail))?;
         }
         // The caller has checked reach, protection and occupancy.
-        let edit = world.stage(&tx, Authority::Server)?;
+        let mut edit = world.stage(&tx, Authority::Server)?;
+        let mut seen = Vec::new();
+        if let Some((ground, leaves)) = ground {
+            let all = (world, &state.economy, &self.catalog);
+            let laid = ground::lay_out(all, &mut items, ground, leaves)?;
+            if let Some(places) = laid.0 {
+                world.join_ground(&mut edit, places)?;
+            }
+            seen = laid.1;
+        }
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
         let ticket = self.absorb(state, prepared)?;
         let live = state.worlds.get_mut(id).expect("checked above");
         live.world.apply_edit(&edit)?;
-        Ok(ticket)
+        Ok(Moved {
+            seen,
+            count: 0,
+            ticket,
+        })
     }
     /// Whether a player may break a tile, for punches that only damage it.
     pub async fn may_break(
@@ -1381,6 +1406,7 @@ async fn read(backend: &Backend, recovered: &Recovered, id: &WorldId) -> Comfort
         .ok_or_else(|| ComfortError::not_found("stored world"))?;
     let saved = world.revision();
     recovered.replay(&mut world)?;
+    crate::entities::check(&world, &recovered.economy)?;
     Ok(Live {
         world,
         version,
@@ -1489,7 +1515,8 @@ async fn audit(ledger: &Ledger) -> ComfortResult<String> {
         e.revision(),
         e.wallets().issued(&credit())
     );
-    for c in e.containers().iter() {
+    let grounds = |c: &&Container| c.kind() != ContainerKind::World;
+    for c in e.containers().iter().filter(grounds) {
         let owner = c.owner().map_or(0, AccountId::get);
         let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
         let _ = writeln!(
@@ -1506,6 +1533,17 @@ async fn audit(ledger: &Ledger) -> ComfortResult<String> {
             l.world.revision(),
             l.world.terrain_hash()
         );
+        for l in crate::entities::lying(&l.world, e)? {
+            let _ = writeln!(
+                out,
+                "  pile {} of {} items {} at {}, {}",
+                l.pile,
+                l.count,
+                l.item.get(),
+                l.x,
+                l.y
+            );
+        }
         for r in l.world.audit() {
             let _ = writeln!(
                 out,
@@ -1808,8 +1846,17 @@ pub(super) mod tests {
             fg_raw: raw,
             ..TileCell::AIR
         };
-        let extra = |gains: &[(u32, u32)]| Extra {
-            gains: Some(gains.to_vec()),
+        let leaves = |goods: &[(u32, u32)]| Extra {
+            leaves: Some(
+                goods
+                    .iter()
+                    .map(|(raw, count)| Left {
+                        raw: *raw,
+                        count: *count,
+                        at: (8, 8),
+                    })
+                    .collect(),
+            ),
             ..Extra::default()
         };
         let plant = Plant {
@@ -1820,12 +1867,19 @@ pub(super) mod tests {
         let sow = Extra {
             spends: Some(3),
             plant: Some(plant),
-            ..extra(&[])
+            ..Extra::default()
         };
+        let here = crate::base::Vec2::new(0.5, 0.5);
         ledger.edit(a, &id, at, cell(2), &bag(4, 0)).await?;
-        ledger
-            .change_later(a, &id, at, cell(0), &bag(5, 1), extra(&[(2, 1), (3, 1)]))
+        // A broken block goes to the ground and not into the bag.
+        let left = leaves(&[(2, 1), (3, 1)]);
+        let broken = ledger
+            .change_later(a, &id, at, cell(0), &bag(4, 0), left)
             .await?;
+        assert_eq!(broken.seen.len(), 2);
+        for pile in [1, 2] {
+            ledger.pick_later(a, &id, pile, here).await?;
+        }
         ledger
             .change_later(a, &id, at, cell(3), &bag(5, 0), sow.clone())
             .await?;
@@ -1840,20 +1894,23 @@ pub(super) mod tests {
         let ledger = dir.open().await;
         assert_eq!(ledger.plants(&id).await, [(at, 3, plant)]);
         assert_eq!(ledger.plant(&id, place).await, None);
-        // The bag has to be what the harvest makes of it.
-        let fruit = extra(&[(2, 3)]);
+        // The bag has to be what the caller thinks it is.
+        let fruit = leaves(&[(2, 3)]);
         assert!(ledger
-            .change_later(a, &id, at, cell(0), &bag(9, 0), fruit.clone())
+            .change_later(a, &id, at, cell(0), &bag(8, 0), fruit.clone())
             .await
             .is_err());
+        assert!(ledger.lying(&id).await?.is_empty());
         ledger
-            .change_later(a, &id, at, cell(0), &bag(8, 0), fruit)
+            .change_later(a, &id, at, cell(0), &bag(5, 0), fruit)
             .await?;
         ledger.store_edits().await;
         drop(ledger);
         let ledger = dir.open().await;
-        assert_eq!(ledger.bag(a).await?.0, bag(8, 0));
         assert!(ledger.plants(&id).await.is_empty());
+        assert_eq!(ledger.lying(&id).await?[0].count, 3);
+        ledger.pick_later(a, &id, 3, here).await?;
+        assert_eq!(ledger.bag(a).await?.0, bag(8, 0));
         Ok(())
     }
 

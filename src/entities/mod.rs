@@ -4,7 +4,7 @@ mod physics;
 mod store;
 mod triggers;
 mod vitals;
-pub use ground::{GroundChange, GroundItem, GroundItems, GroundMove, GroundRules};
+pub use ground::{check, lying, GroundMove, GroundRules, Lying, Reward, Seen};
 pub use physics::{step, Contact, MoveInput, PhysicsConfig};
 pub use store::{Entities, Entity};
 pub use triggers::{Crossing, Triggers};

@@ -344,6 +344,8 @@ impl<R: Read + Seek> WorldFile<R> {
                 revision: self.head.revision,
                 details,
                 audit,
+                // What lies around has an owner's value and would exist twice.
+                ground: None,
             },
             grid,
         )?;

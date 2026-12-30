@@ -1,4 +1,4 @@
-use super::{Tile, TileDetail, TileFlags, TileGrid};
+use super::{Ground, Tile, TileDetail, TileFlags, TileGrid};
 use crate::base::{
     AccountId, ComfortError, ComfortResult, DefId, Dimensions, Seed, TilePos, TileRect, WorldId,
 };
@@ -90,6 +90,8 @@ pub(crate) struct Header {
     pub(crate) details: Vec<(TilePos, TileDetail)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) audit: Vec<PolicyRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ground: Option<Ground>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +106,7 @@ pub struct World {
     pub(super) origin: Option<(Seed, u32)>,
     pub(super) revision: u64,
     pub(super) details: BTreeMap<TilePos, TileDetail>,
+    pub(super) ground: Option<Ground>,
     pub(super) grid: TileGrid,
 }
 
@@ -132,6 +135,7 @@ impl World {
             origin,
             revision: 1,
             details: BTreeMap::new(),
+            ground: None,
             grid,
         }
     }
@@ -148,6 +152,7 @@ impl World {
             revision: self.revision,
             details: self.details.iter().map(|(p, d)| (*p, d.clone())).collect(),
             audit: self.audit.clone(),
+            ground: self.ground.clone(),
         }
     }
     pub(crate) fn from_header(h: Header, grid: TileGrid) -> ComfortResult<Self> {
@@ -162,6 +167,7 @@ impl World {
             revision: h.revision,
             details: h.details.into_iter().collect(),
             audit: h.audit,
+            ground: h.ground,
             grid,
         };
         world.validate()?;
@@ -181,6 +187,7 @@ impl World {
         if self.audit.len() > Self::MAX_AUDIT {
             return Err(ComfortError::limit_exceeded("audit log too long"));
         }
+        self.ground.as_ref().map_or(Ok(()), |g| g.validate(d))?;
         self.regions.values().try_for_each(|r| self.check_region(r))
     }
     fn check_region(&self, r: &WorldRegion) -> ComfortResult<()> {

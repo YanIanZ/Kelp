@@ -216,7 +216,7 @@ impl Connections {
         Some(Arc::from([]))
     }
 
-    fn held(&self, state: &EngineState, slot: usize, raw: u32) -> u32 {
+    pub(super) fn held(&self, state: &EngineState, slot: usize, raw: u32) -> u32 {
         let player = self.here(state, slot);
         let player = player.and_then(|(id, _)| state.players.get(&id));
         let item = ItemId::new(raw.into());

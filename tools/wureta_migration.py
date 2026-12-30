@@ -40,7 +40,7 @@ COMMANDS = {
 # Systems whose place in the inventory differs from the decision of the feature matrix.
 SYSTEMS = {
     "W01": VERIFIED, "W02": PARTIAL, "W03": VERIFIED, "W04": PARTIAL, "W05": VERIFIED,
-    "W06": VERIFIED, "W07": PARTIAL, "W08": PARTIAL, "W10": PARTIAL, "W11": PARTIAL, "W14": PARTIAL,
+    "W06": VERIFIED, "W07": PARTIAL, "W08": PARTIAL, "W09": PARTIAL, "W10": PARTIAL, "W11": PARTIAL, "W14": PARTIAL,
     "W15": VERIFIED, "W16": PARTIAL, "W17": PARTIAL, "W18": OWNER, "W19": OWNER,
     "W20": PARTIAL, "W22": VERIFIED, "W25": PARTIAL, "W26": PARTIAL, "W27": PARTIAL, "W28": PARTIAL,
     "W29": PARTIAL, "W30": PARTIAL, "W41": OUTSIDE, "W42": VERIFIED,
@@ -50,8 +50,9 @@ KINDS = {
     "Platform": PARTIAL, "Bedrock": VERIFIED, "Main_Door": VERIFIED, "Fist": VERIFIED,
     "Wrench": PARTIAL, "Seed": PARTIAL, "Clothing": PARTIAL,
 }
-# Screens of the first families that were built again, counted in the redesign tracker.
-SCREENS_DONE = 6
+# Screens of the first families that were built again, counted in the redesign tracker, and the
+# questions for dropping and for trashing something.
+SCREENS_DONE = 8
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 
