@@ -12,6 +12,7 @@ mod door;
 mod essentials;
 mod exposure;
 mod farm;
+mod forging;
 mod gauge;
 mod generated;
 mod ground;

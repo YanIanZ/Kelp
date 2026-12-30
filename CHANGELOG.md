@@ -38,6 +38,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Sewing machines with a pattern book: 104 patterns for clothes, bunting and awnings.
 - Laboratories that mix what is dropped into them, with a book of recipes, and Chemsynth: a
   puzzle of ten tanks and five tools.
+- Rare finds in eight kinds of blocks, and a forge with an anvil that makes blades and jewelry of them.
 - Small, Big, Huge and Builder's Locks protect a part of a world, with a list of players.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.

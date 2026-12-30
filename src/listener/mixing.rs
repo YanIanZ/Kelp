@@ -21,6 +21,8 @@ const SEAWEED: u16 = 846;
 const BREAD: u16 = 950;
 const STEEL: u16 = 186;
 const REDWOOD: u16 = 888;
+const GOLD: u16 = 260;
+const CRYSTAL: u16 = 262;
 const RED: u16 = 916;
 const YELLOW: u16 = 924;
 const GREEN: u16 = 914;
@@ -29,9 +31,9 @@ const PINK: u16 = 918;
 const SYNTHETIC: u16 = synth::SYNTHETIC;
 
 /// Those that need only what players can get, sorted by result. The ones with a synthetic
-/// chemical are Kelp's own, because Wureta wants hundreds of chemicals that nobody finds here.
+/// chemical or something forged are Kelp's own, because Wureta wants things that nobody finds.
 #[rustfmt::skip]
-const MIXTURES: [Mixture; 24] = [
+const MIXTURES: [Mixture; 29] = [
     ([(EGG, 1), (868, 1), (DOUGH, 4)], (BREAD, 1)),
     ([(EGG, 1), (CANE, 1), (WHEAT, 4)], (DOUGH, 1)),
     ([(CANE, 2), (DOUGH, 2), (196, 6)], (958, 1)),
@@ -40,7 +42,10 @@ const MIXTURES: [Mixture; 24] = [
     ([(CHEESE, 1), (866, 1), (BREAD, 2)], (968, 1)),
     ([(342, 1), (DOUGH, 4), (CANE, 4)], (1036, 1)),
     ([(BLUE, 12), (RED, 10), (YELLOW, 4)], (1384, 1)),
+    ([(3192, 1), (3190, 1), (GOLD, 5)], (3160, 1)),
+    ([(3190, 2), (GOLD, 10), (CRYSTAL, 5)], (3162, 1)),
     ([(SEAWEED, 1), (FISH, 3), (RICE, 10)], (3474, 1)),
+    ([(3614, 2), (STEEL, 10), (100, 10)], (3588, 1)),
     ([(CHEESE, 1), (WHEAT, 2), (FISH, 3)], (3600, 1)),
     ([(SEAWEED, 1), (EGG, 3), (RICE, 10)], (3816, 1)),
     ([(822, 1), (RICE, 2), (WHEAT, 2)], (4410, 1)),
@@ -53,9 +58,11 @@ const MIXTURES: [Mixture; 24] = [
     ([(STEEL, 7), (REDWOOD, 20), (3932, 2)], (6236, 1)),
     ([(STEEL, 7), (REDWOOD, 20), (894, 2)], (6242, 1)),
     ([(STEEL, 20), (REDWOOD, 40), (2912, 2)], (6254, 1)),
+    ([(6332, 2), (GOLD, 10), (SYNTHETIC, 3)], (6334, 1)),
     ([(STEEL, 7), (REDWOOD, 20), (1708, 2)], (6826, 1)),
     ([(STEEL, 7), (REDWOOD, 20), (3934, 2)], (6832, 1)),
     ([(STEEL, 7), (REDWOOD, 20), (904, 2)], (6938, 1)),
+    ([(11236, 1), (CRYSTAL, 10), (324, 10)], (11118, 1)),
 ];
 
 fn mixtures() -> impl Iterator<Item = &'static Mixture> {

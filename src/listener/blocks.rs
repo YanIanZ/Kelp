@@ -4,6 +4,7 @@
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
 use super::farm;
+use super::forging;
 use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::locks::LOCKS;
@@ -76,6 +77,10 @@ pub(super) enum Kind {
     Synth,
     /// Stops players. Clients draw the chemical in it.
     Tank,
+    /// Stands in front like [`Decor`]. Fuel heats it.
+    Forge,
+    /// The same, to the left of a forge. Players work on it.
+    Anvil,
 }
 use Kind::*;
 
@@ -289,7 +294,7 @@ impl Block {
     pub fn pack(&self) -> u8 {
         match self.kind {
             Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing | Mixer
-            | Synth => 1,
+            | Synth | Forge | Anvil => 1,
             _ => PACK,
         }
     }
@@ -605,6 +610,7 @@ impl Record {
             (73, 0) if raw == u32::from(sewing::MACHINE) => Some(Sewing),
             (39, 4) => Some(Mixer),
             (96, 1) if raw == u32::from(synth::TANK) => Some(Tank),
+            (66, 0) if raw == u32::from(forging::FORGE) => Some(Forge),
             (47, 1) => Some(Case(Form::Gifts)),
             (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
@@ -733,7 +739,15 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     let machines = MACHINES.map(|(id, price)| (id, price, Vending, (62, 0)));
     let boxes = BOXES.map(|(id, price, _, action)| (id, price, Locker, (action, 1)));
     let locks = LOCKS.map(|(id, price, _)| (id, price, Lock, (3, 1)));
-    let processor = [(synth::PROCESSOR, synth::PRICE, Synth, (95, 1))];
+    let processor = [
+        (synth::PROCESSOR, synth::PRICE, Synth, (95, 1)),
+        (
+            forging::ANVIL,
+            forging::ANVIL_PRICE,
+            Anvil,
+            (Record::BLOCK, 0),
+        ),
+    ];
     let machines = machines.into_iter().chain(processor);
     for (id, price, kind, acts) in machines.chain(boxes).chain(locks) {
         let item = all
@@ -800,10 +814,15 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         });
         block.price = price;
     }
-    if let Some(machine) = blocks.get_mut(&sewing::MACHINE) {
-        machine.price = sewing::PRICE;
+    for (id, price) in [
+        (sewing::MACHINE, sewing::PRICE),
+        (forging::FORGE, forging::FORGE_PRICE),
+    ] {
+        if let Some(machine) = blocks.get_mut(&id) {
+            machine.price = price;
+        }
     }
-    for id in sewing::made().chain(mixing::made()) {
+    for id in sewing::made().chain(mixing::made()).chain(forging::made()) {
         let item = all.get(&id.into());
         let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
@@ -830,16 +849,19 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         if mixing::made().any(|id| id == cloth.id) {
             cloth.price = 0;
         }
+        if cloth.id == forging::APRON {
+            cloth.price = forging::APRON_PRICE;
+        }
     }
     // Results that nobody wears or places are only held.
-    let held = mixing::made().filter(|id| {
+    let held = mixing::made().chain(forging::made()).filter(|id| {
         let item = all.get(&u32::from(*id));
         item.is_some_and(|i| i.action != Record::CLOTHES && i.is_named())
     });
     let shelves = kitchen::goods()
         .chain(sewing::goods())
         .chain(synth::goods());
-    let shelves = shelves.chain(held);
+    let shelves = shelves.chain(forging::goods()).chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
         if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
@@ -1036,6 +1058,7 @@ mod tests {
         }
         check(73, Sewing, sewing::MACHINE.into());
         check(96, Tank, synth::TANK.into());
+        check(66, Forge, forging::FORGE.into());
         for (id, ..) in LOCKS {
             check(3, Lock, id.into());
         }

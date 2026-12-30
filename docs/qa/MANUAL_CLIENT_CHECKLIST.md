@@ -119,6 +119,7 @@ looks like.
 | F32 | Place a Sewing Machine, follow a pattern of its book with stitches of your level, enter the world again between two pieces, and wear the result | The machine shows the bolts, also after entering. The clothes are drawn |  |
 | F33 | Place a Laboratory beside the entrance. Punch it, drop 10 Candy Cane, 10 Chocolate Swirl and 25 Sugar Cane into it, punch it again | It opens and closes. The ingredients vanish and a sprinkles block lies there, which you can pick up |  |
 | F34 | Place a Chemsynth Processor with ten tanks to its right. Have 5 of each chemical, start it with the wrench, and use a tool on a tank. Let another player enter | Each tank is filled with its color, and its small square has the wanted one. Both players see every change |  |
+| F35 | Place an Anvil with a Forge on its right. Use Nuclear Fuel on the forge eleven times, then the wrench on both | The client writes the degrees over the forge. The page of the anvil lists the works and what you have |  |
 | F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |
 | F16 | Let a door lead to another world of yours with `WORLD:ID`, then lock it with the checkbox | You arrive at the door or marker with that ID. A visitor reads that the door is locked and can move on | |
 | F17 | Place a torch and a dragon gate, punch each once | The torch changes for everyone. You can walk through the gate until you punch it again | |

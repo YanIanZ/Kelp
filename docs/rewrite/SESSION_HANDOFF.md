@@ -46,7 +46,9 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Chemistry](CHEMISTRY.md): a laboratory that mixes what lies in it, and Chemsynth, whose tanks clients draw.
 
-**Next:** the forge, then silkworms, which make silk. The rest is in the
+[The forge](FORGE.md) uses what some blocks hide.
+
+**Next:** silkworms, which make silk. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

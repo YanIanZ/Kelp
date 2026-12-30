@@ -131,6 +131,8 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Lock => "Protects the tiles around it. The wrench says who may build there.",
             Kind::Sewing => "Makes clothes of cloth. The wrench opens the pattern book.",
             Kind::Mixer => "Mixes what you drop into it. The wrench shows its recipes.",
+            Kind::Forge => "Heat it with Nuclear Fuel. An anvil belongs to its left.",
+            Kind::Anvil => "Makes blades and jewelry beside a hot forge. The wrench shows how.",
             Kind::Synth => "Makes synthetic chemicals, with ten tanks to its right.",
             Kind::Tank => "Ten of them belong to the right of a Chemsynth Processor.",
             Kind::Sky(_) => "Set its weather up with the wrench, then punch it.",

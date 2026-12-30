@@ -8,6 +8,7 @@
 mod cases;
 mod chemistry;
 mod database;
+mod forging;
 mod ground;
 mod kitchen;
 mod land;
@@ -1111,7 +1112,8 @@ impl Ledger {
                 | Words::Oven(_)
                 | Words::Lock(_)
                 | Words::Sewing(_)
-                | Words::Tank(_) => "It is gone.",
+                | Words::Tank(_)
+                | Words::Forge(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1130,6 +1132,7 @@ impl Ledger {
                 | Words::Lock(_)
                 | Words::Sewing(_)
                 | Words::Tank(_)
+                | Words::Forge(_)
         ) {
             return Err(gone());
         }

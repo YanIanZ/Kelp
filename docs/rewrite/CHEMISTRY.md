@@ -14,7 +14,7 @@ The Laboratory (912), the E-Z Cook Oven (952) and the Microwave (1472) do the sa
 2. The next punch closes it and mixes as often as the ingredients allow. What is left over stays.
 3. The result lies inside. It can be picked up from beside it.
 
-The wrench shows the recipes to everyone, and how much of each ingredient the reader has. 24 are in the
+The wrench shows the recipes to everyone, and how much of each ingredient the reader has. 29 are in the
 table, and those whose items the item file has are shown. Food from it is a small meal, for 5 to 15 minutes.
 
 | Result | Needs |
@@ -27,7 +27,7 @@ table, and those whose items the item file has are shown. Food from it is a smal
 | Haunted Synthoid | 5 Synthetic Chemical, 20 G, 20 B |
 | Synthetic Oculum | 3 Synthetic Chemical, 10 R, 10 B |
 
-The store does not sell clothes that a recipe makes.
+Five more need something from the [forge](FORGE.md). The store does not sell clothes that a recipe makes.
 
 ## Chemsynth
 

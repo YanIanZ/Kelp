@@ -218,6 +218,8 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags == 0x10000 and kind == 27:
+            return "forge", struct.unpack_from("<I", b, at + 5)[0]
         if flags == 0x10000 and kind == 53:
             return "tank", *struct.unpack_from("<II", b, at + 5)
         if flags == 0x10000 and kind == 32:
@@ -277,7 +279,7 @@ class Player:
                    else 12 + len(door[0].encode()) if door else 10 if die is not None
                    else 34 + len(case[0].encode()) if case and len(case) == 10
                    else 17 if case and case[0] == "machine"
-                   else 13 if case and case[0] == "provider"
+                   else 13 if case and case[0] in ("provider", "forge")
                    else 29 if case == ("oven",)
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + len(case[2]) if case and case[0] == "sky"
@@ -376,6 +378,14 @@ class Player:
             header[offset:offset + 4] = struct.pack("<I", value)
         # One edit per five simulation steps.
         time.sleep(0.32)
+        self.send(bytes(header))
+
+    def wear(self, item):
+        """Puts clothes on or takes them off, as a click in the bag does."""
+        header = bytearray(60)
+        header[0], header[4] = 4, 10
+        header[24:28] = struct.pack("<I", item)
+        time.sleep(0.4)
         self.send(bytes(header))
 
     def touch(self, number):
@@ -1032,6 +1042,10 @@ def item_file():
               4430: ("Chemsynth Processor", 95, 1, 0, 0), 4432: ("Chemsynth Tank", 96, 1, 0, 0), 4440: ("Chemsynth Solvent", 8, 0, 0, 0), 4444: ("Synthetic Chemical", 37, 0, 0, 0),
               # Blocks here, so that the store has them and the test needs no stations.
               914: ("Chemical G", 17, 0, 0, 0), 916: ("Chemical R", 17, 0, 0, 0), 918: ("Chemical P", 17, 0, 0, 0), 920: ("Chemical B", 17, 0, 0, 0), 924: ("Chemical Y", 17, 0, 0, 0),
+              3194: ("Forge", 66, 0, 0, 0), 3176: ("Anvil", 17, 0, 0, 0), 3178: ("Blacksmith's Apron", 20, 1, 8, 0),
+              3196: ("Nuclear Fuel", 8, 1, 0, 0), 3180: ("Crystal Smithing Tools", 37, 1, 0, 0), 3744: ("Shark-Tooth Necklace", 20, 1, 8, 0),
+              # A block here as well, because it is hidden in sand and nobody can wait for that.
+              3762: ("Shark Tooth", 17, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1050,7 +1064,7 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360) else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
@@ -2293,8 +2307,17 @@ def synthesizing(a, b, *others):
             if not a.bag.get(had):
                 order(a, had, colors[had])
             held, uses = a.bag[had], uses + 1
+            a.over.clear()
             a.use(solvent, *at)
-            a.wait(lambda: a.bag.get(had, 0) == held - 1, "a chemical less")
+
+            def same():
+                return any("does nothing on this tank" in s for s in a.over)
+            a.wait(lambda: a.bag.get(had, 0) == held - 1 or same(), "a chemical less")
+            if same():
+                # The random chemical was the old one. That costs nothing.
+                require(a.bag[had] == held and [c[1] for c in cells(a)] == old, "a refusal that costs something")
+                require(uses < 150, "luck")
+                continue
             if a.bag.get(made):
                 break
             a.wait(lambda: [c[1] for c in cells(a)][:9] == old[:n] + old[n + 1:], "tanks that moved left")
@@ -2305,6 +2328,59 @@ def synthesizing(a, b, *others):
         p.wait(lambda: cells(p) == [("tank", 0, 0)] * 10, "empty tanks")
     require(a.bag.get(made) == 1 and a.bag.get(solvent) == 1, f"bag {a.bag}")
     print(f"Chemsynth: refusals, tanks, a visitor and a solution with {uses} uses passed.")
+
+
+def forging(a, b, *others):
+    """Alpha heats a forge and makes a necklace on the anvil. Bravo watches and may not."""
+    forge, anvil, apron, fuel, tools, tooth, made, wrench = 3194, 3176, 3178, 3196, 3180, 3762, 3744, 32
+    purse(a, (b, *others))
+    names = {forge: "forge", anvil: "anvil", apron: "apron", fuel: "nuclear", tools: "smithing", tooth: "shark tooth"}
+    for item, name in names.items():
+        order(a, item, name)
+    order(a, fuel, "nuclear")
+    a.ask("/find necklace", "0 items", panel=True)
+    door = a.map.index(6)
+    x, y = door % a.width - 2, door // a.width - 1
+    left, right = (x, y), (x + 1, y)
+    require(a.layers[left] == a.layers[right] == (0, 0), "no free tiles")
+    a.use(anvil, *left)
+    a.wait(lambda: a.layers[left][0] == anvil, "an anvil")
+    a.sees_new(lambda: a.use(tooth, *left))
+    a.sees("Place a Forge right beside", "10 Shark Tooth, you have 10")
+    a.use(forge, *right)
+    for p in (a, b):
+        p.wait(lambda: p.layers[right][0] == forge and p.cases[right] == ("forge", 0), "a cold forge")
+
+    def told(p, text, act):
+        p.over.clear()
+        at = len(p.lines)
+        act()
+        p.wait(lambda: any(text in s for s in p.over + p.lines[at:]), f"{text!r} in {p.over + p.lines[at:]}")
+
+    def work(p):
+        p.sees_new(lambda: p.use(wrench, *left))
+        p.press(f"forge.{made}")
+    told(a, "need to wear", lambda: work(a))
+    a.wear(apron)
+    told(a, "hot enough", lambda: work(a))
+    for n in range(1, 11):
+        a.use(fuel, *right)
+        # It may lose a degree or two while others are busy.
+        for p in (a, b):
+            p.wait(lambda: 100 * n - 10 <= p.cases[right][1] <= 100 * n, f"{100 * n} degrees, not {p.cases[right]}")
+    order(a, fuel, "nuclear")
+    a.use(fuel, *right)
+    a.wait(lambda: a.cases[right][1] > 1050, "more than enough")
+    b.leave(), b.join("HARBOR")
+    require(1050 < b.cases[right][1] <= 1100, f"a visitor sees {b.cases[right]}")
+    b.sees_new(lambda: b.use(wrench, *right))
+    b.sees("Hot enough to work")
+    told(b, "need to wear", lambda: work(b))
+    told(a, "You forged a Shark-Tooth Necklace", lambda: work(a))
+    a.wait(lambda: a.bag.get(made) == 1 and tooth not in a.bag and a.bag[tools] == 4, f"a necklace, not {a.bag}")
+    for p in (a, b):
+        p.wait(lambda: 950 < p.cases[right][1] <= 1000, f"a cooler forge, not {p.cases[right]}")
+    print("Forge: heat, cooling, the apron, a missing forge, visitors and a necklace passed.")
 
 
 def asking(a, b, c):
@@ -2994,6 +3070,11 @@ def synths(transport, binary):
         synthesizing(*players)
 
 
+def forges(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        forging(*players)
+
+
 def gates(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         asking(*players)
@@ -3251,8 +3332,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

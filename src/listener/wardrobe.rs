@@ -16,7 +16,10 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
     if let Some(soil) = SOIL.iter().find(|s| u32::from(s.0) == raw) {
         return Some((blocks::PACK, soil.2));
     }
-    let mut shelf = kitchen::PANTRY.iter().chain(&sewing::BOLTS);
+    let mut shelf = kitchen::PANTRY
+        .iter()
+        .chain(&sewing::BOLTS)
+        .chain(&forging::SUPPLIES);
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
@@ -70,6 +73,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Provides => "Provider",
             blocks::Kind::Oven => "Oven",
             blocks::Kind::Sewing | blocks::Kind::Mixer => "Machine",
+            blocks::Kind::Forge | blocks::Kind::Anvil => "Forging",
             blocks::Kind::Synth | blocks::Kind::Tank => "Chemsynth",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
@@ -92,7 +96,8 @@ fn goods(find: &str) -> Vec<Good> {
     let food = kitchen::PANTRY.iter().map(|p| several(p, "Ingredient"));
     let cloth = sewing::BOLTS.iter().map(|b| several(b, "Cloth"));
     let tools = synth::TOOLS.iter().map(|t| (t.0, t.1, 1, "Chemsynth"));
-    let shelf = food.chain(cloth).chain(tools);
+    let supplies = forging::SUPPLIES.iter().map(|s| several(s, "Forging"));
+    let shelf = food.chain(cloth).chain(tools).chain(supplies);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {

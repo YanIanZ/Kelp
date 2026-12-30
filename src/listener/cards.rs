@@ -61,6 +61,8 @@ pub(super) enum View {
     Stitch(signs::Sign, u16),
     /// The recipes of a machine that mixes, at a page.
     Mixer(signs::Sign, usize),
+    /// The page of an anvil or a forge.
+    Anvil(signs::Sign),
     /// The page of a Chemsynth Processor.
     Synth(signs::Sign),
     /// A lock as it was shown, and the players who could be added.
@@ -782,6 +784,10 @@ impl Connections {
             View::Mixer(place, page) => {
                 let shown = (place.clone(), *page);
                 Some(self.answer_mixer(slot, account, shown, &sent.action).await)
+            }
+            View::Anvil(place) => {
+                let act = forging::Act::Make(forging::chosen(&sent.action)?);
+                Some(self.forge(state, slot, account, place.clone(), act).await)
             }
             View::Synth(place) => {
                 let act = match sent.action.as_str() {

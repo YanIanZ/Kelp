@@ -374,11 +374,14 @@ impl Connections {
                             | Used::Cooks(..)
                             | Used::Sews(..)
                             | Used::Synthesizes(..)
+                            | Used::Fuels(_)
+                            | Used::Forges(_)
                             | Used::Eats(_)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
                                 Used::Sews(..) => "That sewing machine isn't yours!",
+                                Used::Fuels(_) | Used::Forges(_) => "That Forge isn't yours!",
                                 Used::Synthesizes(..) => "That Chemsynth Processor isn't yours!",
                                 _ => "This storage belongs to the owner of the world.",
                             };
@@ -395,6 +398,11 @@ impl Connections {
                                 Used::Sews(place, act) => {
                                     self.sew(state, i, account, place, act).await
                                 }
+                                Used::Fuels(place) => {
+                                    let act = forging::Act::Fuel;
+                                    self.forge(state, i, account, place, act).await
+                                }
+                                Used::Forges(place) => self.show_forge(i, account, place).await,
                                 Used::Synthesizes(place, act) => {
                                     self.synthesize(state, i, account, place, act).await
                                 }
@@ -750,6 +758,10 @@ enum Used {
     Tanks(signs::Sign),
     /// A tool on a tank.
     Synthesizes(signs::Sign, synth::Act),
+    /// Fuel on a forge.
+    Fuels(signs::Sign),
+    /// The wrench on a forge or an anvil, and a material on an anvil.
+    Forges(signs::Sign),
     Eats(u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
@@ -809,7 +821,8 @@ async fn use_tool(
             _ => Used::Stores(there, tool),
         });
     }
-    if tool == 32 || synth::is_tool(tool) {
+    let fuel = tool == u32::from(forging::FUEL);
+    if tool == 32 || fuel || synth::is_tool(tool) || forging::is_material(tool) {
         let there = || signs::Sign {
             world: actor.world_id.clone(),
             place,
@@ -820,7 +833,14 @@ async fn use_tool(
             (Some(blocks::Kind::Synth | blocks::Kind::Tank), 32) => {
                 return Ok(Used::Tanks(there()))
             }
-            (Some(blocks::Kind::Tank), tool) => {
+            (Some(blocks::Kind::Forge | blocks::Kind::Anvil), 32) => {
+                return Ok(Used::Forges(there()))
+            }
+            (Some(blocks::Kind::Forge), _) if fuel => return Ok(Used::Fuels(there())),
+            (Some(blocks::Kind::Anvil), raw) if forging::is_material(raw) => {
+                return Ok(Used::Forges(there()))
+            }
+            (Some(blocks::Kind::Tank), tool) if synth::is_tool(tool) => {
                 let act = synth::Act::Use(tool as u16);
                 return Ok(Used::Synthesizes(there(), act));
             }
@@ -1104,6 +1124,9 @@ async fn use_tool(
         let lost = tree.is_none() && goods.iter().all(|g| g.0 != target);
         if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
             goods.push((crate::entities::GEMS.get() as u32, 1));
+        }
+        if let Some(raw) = forging::hidden(target, |n| hand.farm.below(n)).filter(|_| lost) {
+            goods.push((raw, 1));
         }
         let ripe = tree.is_some() && !provides && ripens == Some(0);
         if ripe && fed(kitchen::Boost::Harvest) && hand.farm.below(4) == 0 {
