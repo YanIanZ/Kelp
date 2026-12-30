@@ -146,6 +146,7 @@ pub(super) struct Hub {
     chat: Chat,
     pub(super) relations: Document<Relations>,
     moderation: Document<Moderation>,
+    pub(super) looks: Document<crate::inventory::Looks>,
     next_purge: u64,
     groups: Groups,
     /// Operators named in the server's environment. Not changeable by players.
@@ -671,6 +672,21 @@ impl Hub {
             [Argument::word("player").optional()],
             |c| Ok(Ask::Profile(c.try_text("player").unwrap_or("").into())),
         ))?;
+        commands.register(command(
+            "find",
+            "Look for items and buy them",
+            [Argument::text("name").optional()],
+            |c| {
+                let name = c.try_text("name").unwrap_or("").to_owned();
+                Ok(Ask::Show(Place::Items(name, 0, None)))
+            },
+        ))?;
+        commands.register(
+            command("wardrobe", "Clothes to wear", [], |_| {
+                Ok(Ask::Show(Place::Wardrobe(0, None)))
+            })
+            .alias("clothes"),
+        )?;
         essential_commands()
             .into_iter()
             .try_for_each(|c| commands.register(c))?;
@@ -703,6 +719,7 @@ impl Hub {
             chat,
             relations: Document::default(),
             moderation: Document::default(),
+            looks: Document::default(),
             next_purge: 0,
             groups: Groups::default(),
             permissions,
@@ -715,6 +732,7 @@ impl Hub {
     }
     pub(super) fn sight(&self, account: AccountId, now: u64) -> Sight {
         Sight {
+            items: false,
             social: self.features.social,
             market: self.features.market,
             staff: self.reports(account, now).is_ok() && self.features.social,
@@ -742,6 +760,8 @@ impl Hub {
         self.relations = Document::new(relations, version);
         let (moderation, version) = ledger.moderation().await?;
         self.moderation = Document::new(moderation, version);
+        let (looks, version) = ledger.looks().await?;
+        self.looks = Document::new(looks, version);
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
@@ -1189,6 +1209,9 @@ impl Connections {
                 Ok(Reply::Page(Box::new(sheet.await?)))
             }
             Show(place) => {
+                if let Some(sheet) = self.wares(state, slot, account, &place).await? {
+                    return Ok(Reply::Page(Box::new(sheet)));
+                }
                 let sheet = self.sheet(names, state, slot, account, &place, now);
                 Ok(Reply::Page(Box::new(sheet.await?)))
             }
@@ -1491,10 +1514,12 @@ impl Connections {
             let (hub, ledger) = (&mut self.hub, &self.ledger);
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
+            done.extend(hub.looks.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
             }
-            if !wait || self.hub.moderation.idle() && self.hub.relations.idle() {
+            let hub = &self.hub;
+            if !wait || hub.moderation.idle() && hub.relations.idle() && hub.looks.idle() {
                 return;
             }
         }
@@ -1516,7 +1541,9 @@ impl Connections {
         if let Some((other, text)) = then.notice {
             self.tell(other, &text);
         }
-        self.tell(account, &then.answer);
+        if !then.answer.is_empty() {
+            self.tell(account, &then.answer);
+        }
     }
 
     pub(super) async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {

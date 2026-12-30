@@ -1,10 +1,13 @@
-//! Building blocks beyond dirt and rock. Numbers, names and kinds were read from the item
+//! Items beyond dirt and rock. The table below is what Kelp always knows. With an item file
+//! every plain block that has a seed joins it, and all clothes that can be traded.
+//! Numbers, names and kinds were read from the item
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::farm;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -19,7 +22,7 @@ pub(super) enum Kind {
 }
 use Kind::*;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Block {
     pub id: u16,
     pub key: &'static str,
@@ -93,9 +96,54 @@ pub(super) const BLOCKS: [Block; 47] = [
     b(442, "sand", "Sand", Solid, 5),
 ];
 
+/// Something to wear.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Cloth {
+    pub id: u16,
+    pub name: &'static str,
+    /// Place on the body, as the item file counts them.
+    pub slot: u8,
+    pub price: u8,
+}
+pub(super) const SLOTS: [&str; 9] = [
+    "Hair", "Shirt", "Pants", "Feet", "Face", "Hand", "Back", "Mask", "Neck",
+];
+
+/// Sorted by number.
+#[derive(Debug, Default)]
+pub(super) struct Table {
+    blocks: Vec<Block>,
+    clothes: Vec<Cloth>,
+}
+/// Set once at start, before anything asks for an item, and never changed.
+static TABLE: OnceLock<Table> = OnceLock::new();
+
+pub(super) fn install(table: Table) {
+    let _ = TABLE.set(table);
+}
+pub(super) fn all() -> &'static [Block] {
+    TABLE.get().map_or(&BLOCKS, |t| &t.blocks)
+}
+pub(super) fn clothes() -> &'static [Cloth] {
+    TABLE.get().map_or(&[], |t| &t.clothes)
+}
 pub(super) fn find(raw: u32) -> Option<&'static Block> {
-    let at = BLOCKS.binary_search_by_key(&raw, |b| b.id.into()).ok()?;
-    Some(&BLOCKS[at])
+    let all = all();
+    let at = all.binary_search_by_key(&raw, |b| b.id.into()).ok()?;
+    Some(&all[at])
+}
+pub(super) fn cloth(raw: u32) -> Option<&'static Cloth> {
+    let all = clothes();
+    let at = all.binary_search_by_key(&raw, |c| c.id.into()).ok()?;
+    Some(&all[at])
+}
+impl Cloth {
+    pub fn definition(&self) -> ComfortResult<ItemDefinition> {
+        ItemBuilder::new(self.id.into(), &format!("cloth{}", self.id), self.name)
+            .tag("clothing")
+            .stack(super::ledger::CAPACITY as u16)
+            .build()
+    }
 }
 
 /// Name of anything a player can hold or meet in a world.
@@ -112,7 +160,10 @@ pub(super) fn name(raw: u32) -> Option<Cow<'static, str>> {
         10 => "Rock",
         18 => "Fist",
         32 => "Wrench",
-        _ => find(raw)?.name,
+        _ => match cloth(raw) {
+            Some(cloth) => cloth.name,
+            None => find(raw)?.name,
+        },
     };
     Some(name.into())
 }
@@ -169,18 +220,19 @@ pub(super) struct Toughness {
 pub(super) struct Facts {
     pub tough: BTreeMap<u32, Toughness>,
     pub seeds: BTreeMap<u32, farm::Kind>,
+    pub table: Table,
 }
 
 /// Blocks with a seed whose number follows theirs, in the order of the item file.
-fn sown() -> impl Iterator<Item = (u16, &'static str)> {
+fn sown(blocks: &'static [Block]) -> impl Iterator<Item = (u16, &'static str)> {
     let soil = [(2, "Dirt"), (10, "Rock")];
     soil.into_iter()
-        .chain(BLOCKS.iter().map(|b| (b.id, b.name)))
+        .chain(blocks.iter().map(|b| (b.id, b.name)))
 }
 
 /// The items for the seeds of all blocks.
 pub(super) fn seeds() -> impl Iterator<Item = ComfortResult<ItemDefinition>> {
-    sown().map(|(id, block)| {
+    sown(all()).map(|(id, block)| {
         let key = match find(id.into()) {
             Some(block) => block.key.to_owned(),
             None => block.to_lowercase(),
@@ -201,7 +253,7 @@ pub(super) fn seeds() -> impl Iterator<Item = ComfortResult<ItemDefinition>> {
 
 /// Whether players can hold it.
 pub(super) fn exists(raw: u32) -> bool {
-    matches!(raw, 2 | 10 | 18 | 32) || find(raw).is_some() || is_seed(raw)
+    matches!(raw, 2 | 10 | 18 | 32) || find(raw).is_some() || is_seed(raw) || cloth(raw).is_some()
 }
 fn is_seed(raw: u32) -> bool {
     matches!(raw, 3 | 11) || raw.checked_sub(1).is_some_and(|b| find(b).is_some())
@@ -232,22 +284,36 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// Numbers of one item, from the place after its name.
+/// What is used of one item.
 struct Record {
+    name: String,
+    /// Properties, such as whether players may trade it.
+    property: u8,
+    action: u8,
+    collision: u8,
     damage: u8,
     heals: i32,
+    slot: u8,
     rarity: i16,
     seconds: i32,
     parents: (i16, i16),
 }
-fn record(r: &mut Reader) -> Option<Record> {
+/// One record of version 27.
+fn record(r: &mut Reader) -> Option<(u32, Record)> {
+    const KEY: &[u8; 16] = b"PBG892FXX982ABC*";
+    let id = u32::try_from(r.long()?).ok()?;
+    let bits = r.take(4)?;
+    let length = r.short()? as u16;
+    let name = r.take(length.into())?.iter().enumerate();
+    let name: Vec<u8> = name
+        .map(|(i, c)| c ^ KEY[(i + id as usize) % KEY.len()])
+        .collect();
     // Texture, its hash, and nine bytes about its look and kind.
     r.texts(1)?;
     r.take(4 + 9)?;
-    r.take(1)?;
-    let damage = r.take(1)?[0];
+    let hit = r.take(2)?;
     let heals = r.long()?;
-    r.take(1)?;
+    let slot = r.take(1)?[0];
     let rarity = r.short()?;
     r.take(1)?;
     r.texts(1)?;
@@ -264,67 +330,157 @@ fn record(r: &mut Reader) -> Option<Record> {
     r.texts(2)?;
     r.take(4 + 4 + 9 + 2)?;
     r.texts(1)?;
-    Some(Record {
-        damage,
+    let parents = (r.short()?, r.short()?);
+    r.take(1)?;
+    r.texts(1)?;
+    r.take(5)?;
+    r.texts(1)?;
+    let record = Record {
+        name: String::from_utf8_lossy(&name).into_owned(),
+        property: bits[1],
+        action: bits[2],
+        collision: hit[0],
+        damage: hit[1],
         heals,
+        slot,
         rarity,
         seconds,
-        parents: (r.short()?, r.short()?),
-    })
+        parents,
+    };
+    Some((id, record))
+}
+fn records(file: &[u8]) -> Option<BTreeMap<u32, Record>> {
+    let mut r = Reader(file);
+    let (version, count) = (r.short()?, r.long()?);
+    if version != 27 {
+        return None;
+    }
+    let all: Option<BTreeMap<_, _>> = (0..count).map(|_| record(&mut r)).collect();
+    all.filter(|_| r.0.is_empty())
 }
 
-/// Checks that an item file calls every block and seed by the name it has here, and reads
-/// how tough they are and how they grow. With another file the client would show something
-/// else than the server means.
-pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
-    const KEY: &[u8; 16] = b"PBG892FXX982ABC*";
-    let mut rest = Reader(file);
-    let mut facts = Facts::default();
-    let both = |(id, name): (u16, &str)| [(id, name.to_owned()), (id + 1, format!("{name} Seed"))];
-    for (number, label) in sown().flat_map(both) {
-        let bad = |what: &str| {
-            ComfortError::config(format!(
-                "KELP_QA_BLOCKS: item {number} {what} {label} in KELP_QA_ITEMS"
-            ))
+impl Record {
+    const BLOCK: u8 = 17;
+    const WALL: u8 = 18;
+    const PLATFORM: u8 = 14;
+    const SEED: u8 = 19;
+    const CLOTHES: u8 = 20;
+
+    /// Not for staff, tests or one player only, not without a rarity, and not made up by
+    /// another server, which shows in codes for colors.
+    fn is_ordinary(&self) -> bool {
+        const HIDDEN: u8 = 0x80 | 0x04 | 0x01;
+        self.property & HIDDEN == 0
+            && (1..999).contains(&self.rarity)
+            && (1..=64).contains(&self.name.len())
+            && self
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" -_'.,:&!()/#+".contains(&b))
+            && !self.name.to_ascii_lowercase().contains("null")
+    }
+    fn toughness(&self) -> Option<Toughness> {
+        let usable = self.damage >= PUNCH && (1..=60).contains(&self.heals);
+        usable.then_some(Toughness {
+            punches: self.damage / PUNCH,
+            heals_after: self.heals as u8,
+        })
+    }
+    fn growth(&self) -> Option<farm::Kind> {
+        let (Ok(seconds @ 1..), 1..) = (u32::try_from(self.seconds), self.rarity) else {
+            return None;
         };
-        // Number, four bytes of properties, length and the scrambled name.
-        let name: Vec<u8> = label
-            .bytes()
-            .enumerate()
-            .map(|(i, c)| c ^ KEY[(i + usize::from(number)) % KEY.len()])
-            .collect();
-        let (id, length) = (u32::from(number).to_le_bytes(), name.len());
-        let found = rest.0.windows(10 + length).position(|w| {
-            w[..4] == id && w[8..10] == (length as u16).to_le_bytes() && w[10..] == name
-        });
-        rest.take(found.ok_or_else(|| bad("is not"))? + 10 + length);
-        let item = record(&mut rest).ok_or_else(|| bad("is cut off after"))?;
-        let raw = u32::from(number);
-        if item.damage < PUNCH || !(1..=60).contains(&item.heals) {
-            return Err(bad("has no usable strength as"));
-        }
-        let toughness = Toughness {
-            punches: item.damage / PUNCH,
-            heals_after: item.heals as u8,
-        };
-        facts.tough.insert(raw, toughness);
-        if number % 2 == 1 {
-            let (seconds, rarity) = (u32::try_from(item.seconds), u8::try_from(item.rarity));
-            let (Ok(seconds @ 1..), Ok(rarity)) = (seconds, rarity) else {
-                return Err(bad("does not grow as"));
-            };
-            let parents = match item.parents {
+        Some(farm::Kind {
+            seconds,
+            rarity: u8::try_from(self.rarity).unwrap_or(u8::MAX),
+            parents: match self.parents {
                 (a @ 1.., b @ 1..) => Some((a as u32, b as u32)),
                 _ => None,
-            };
-            let kind = farm::Kind {
-                seconds,
-                rarity,
-                parents,
-            };
-            facts.seeds.insert(raw, kind);
+            },
+        })
+    }
+    fn kind(&self) -> Option<Kind> {
+        match (self.action, self.collision) {
+            (Self::WALL, _) => Some(Wall),
+            (Self::PLATFORM, _) | (Self::BLOCK, 2) => Some(Platform),
+            (Self::BLOCK, 1) => Some(Solid),
+            (Self::BLOCK, 0) => Some(Decor),
+            // Anything else moves, hurts or carries players in its own way.
+            _ => None,
         }
     }
+    /// Rare things cost more, and nothing more than most players can ever pay.
+    fn price(&self, least: i16) -> u8 {
+        (least + self.rarity / 8).clamp(least, 60) as u8
+    }
+}
+
+/// Reads an item file of client 5.63. It has to call every block of [`BLOCKS`] and its seed
+/// by the name it has here, or the client would show something else than the server means.
+pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
+    let all = records(file).ok_or_else(|| {
+        ComfortError::config("KELP_QA_BLOCKS: KELP_QA_ITEMS is no item file of version 27")
+    })?;
+    let mut facts = Facts::default();
+    let mut add = |id: u16, name: &str| -> Option<()> {
+        let (block, seed) = (all.get(&id.into())?, all.get(&(u32::from(id) + 1))?);
+        if block.name != name || seed.name != format!("{name} Seed") || seed.action != Record::SEED
+        {
+            return None;
+        }
+        let growth = seed.growth()?;
+        let (tough, seedling) = (block.toughness()?, seed.toughness()?);
+        facts.tough.insert(id.into(), tough);
+        facts.tough.insert(u32::from(id) + 1, seedling);
+        facts.seeds.insert(u32::from(id) + 1, growth);
+        Some(())
+    };
+    for (id, name) in sown(&BLOCKS) {
+        add(id, name).ok_or_else(|| {
+            ComfortError::config(format!(
+                "KELP_QA_BLOCKS: item {id} is not a usable {name} in KELP_QA_ITEMS"
+            ))
+        })?;
+    }
+    let mut blocks = BTreeMap::new();
+    for known in BLOCKS {
+        blocks.insert(known.id, known);
+    }
+    let mut clothes = Vec::new();
+    // Names live as long as the process, like those of the table above.
+    let forever = |name: &str| -> &'static str { Box::leak(name.to_owned().into_boxed_str()) };
+    for (raw, item) in &all {
+        let Ok(id) = u16::try_from(*raw) else {
+            continue;
+        };
+        if !item.is_ordinary() || id % 2 == 1 || matches!(id, 2 | 10) || blocks.contains_key(&id) {
+            continue;
+        }
+        if item.action == Record::CLOTHES && usize::from(item.slot) < SLOTS.len() {
+            clothes.push(Cloth {
+                id,
+                name: forever(&item.name),
+                slot: item.slot,
+                price: item.price(8),
+            });
+        } else if let Some(kind) = item.kind() {
+            if add(id, &item.name).is_some() {
+                let least = if kind == Solid { 5 } else { 3 };
+                let block = b(
+                    id,
+                    forever(&format!("block{id}")),
+                    forever(&item.name),
+                    kind,
+                    item.price(least),
+                );
+                blocks.insert(id, block);
+            }
+        }
+    }
+    facts.table = Table {
+        blocks: blocks.into_values().collect(),
+        clothes,
+    };
     Ok(facts)
 }
 

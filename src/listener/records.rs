@@ -3,6 +3,7 @@
 //! Until then it is a draft, and later changes are made on top of it.
 use super::ledger::{outcome, Ledger, Task};
 use crate::base::{AccountId, ComfortError, ComfortResult};
+use crate::inventory::Looks;
 use crate::social::{Moderation, Relations};
 use crate::storage::{Repository, Version};
 use std::time::{Duration, Instant};
@@ -21,6 +22,14 @@ impl Record for Moderation {
     }
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_moderation(self, version).await
+    }
+}
+impl Record for Looks {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_looks().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_looks(self, version).await
     }
 }
 impl Record for Relations {

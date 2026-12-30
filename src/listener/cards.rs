@@ -643,6 +643,7 @@ impl Connections {
                 "menu" => Some(Place::Home),
                 "friends" => Some(Place::Friends(0)),
                 "worlds" => Some(Place::Worlds(0)),
+                "wardrobe" if self.ledger.sells_blocks() => Some(Place::Wardrobe(0, None)),
                 "market" if self.hub.features.market => Some(Place::Market),
                 _ => None,
             };

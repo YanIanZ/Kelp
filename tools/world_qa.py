@@ -33,6 +33,8 @@ class Player:
         self.map, self.closed, self.buffer = None, False, b""
         # Player, strength and place of every punch that did not break a block.
         self.hits = []
+        # Clothes of every player in sight, by place on the body.
+        self.worn = {}
         # Foreground and background of each changed tile, by place.
         self.layers, self.trees = {}, {}
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -86,6 +88,9 @@ class Player:
                     values.append(b[at:at + size[kind]])
                     at += size[kind]
             name = values[0]
+            if name == "OnSetClothing":
+                worn = [round(n) for v in values[1:4] for n in struct.unpack("<fff", v)]
+                self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
             if name == "OnConsoleMessage":
                 self.lines.append(values[1])
             elif name == "OnSetPos":
@@ -733,20 +738,27 @@ def essentials(a, b, c):
 
 
 def item_file():
-    """An item file with only the names, strength and growth of blocks and their seeds."""
+    """A small item file of version 27: blocks with seeds, clothes and things to leave out."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
-    rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)"', source.read_text(), re.M)
+    rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)", (\w+)', source.read_text(), re.M)
     require(len(rows) > 40, "block table")
-    key, out = b"PBG892FXX982ABC*", bytearray(6)
-    rows = [(int(n), name) for n, name in [("2", "Dirt"), ("10", "Rock"), *rows]]
-    for n, name in (one for n, name in rows for one in ((n, name), (n + 1, f"{name} Seed"))):
-        out += struct.pack("<IIH", n, 0, len(name))
+    # Action and collision. More blocks than the table has, one of them not for players.
+    kinds = {"Solid": (17, 1), "Decor": (17, 0), "Platform": (14, 2), "Wall": (18, 0)}
+    items = {int(n): (name, *kinds[kind], 0, 0) for n, name, kind in rows}
+    items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
+              600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
+    items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
+    items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
+    key, out = b"PBG892FXX982ABC*", bytearray(struct.pack("<hi", 27, len(items)))
+    for n, (name, action, collision, slot, bits) in sorted(items.items()):
+        out += struct.pack("<iBBBBH", n, 0, bits, action, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
         # Three punches, eight seconds until it heals, a rarity of one. Trees take four
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
-        out += bytes(16) + struct.pack("<BiBh", 18, 8, 0, 1) + bytes(1 + 2 + 8 + 8 + 16)
-        out += struct.pack("<i", 4 * (n % 2)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
-        out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0)))
+        seed = action == 19
+        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, 1) + bytes(1 + 2 + 8 + 8 + 16)
+        out += struct.pack("<i", 4 * seed) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
 
@@ -866,6 +878,54 @@ def farming(a, b, c):
     print("Farming: seeds, trees, refusals, visitors, harvest and mixing passed.")
 
 
+def clothing(a, b, c):
+    """Finds, buys and wears things. Bravo watches, Charlie comes later."""
+    jeans, pickaxe, arrow = 48, 98, 482
+    me = int(a.ids["Alpha"])
+    a.ask("/find made up", "0 items", panel=True)
+    a.ask("/find private hat", "0 items", panel=True)
+    a.ask("/find staff block", "0 items", panel=True)
+    a.ask("/find big arrow", "1 items", panel=True)
+    a.press(f"buy.{arrow}")
+    a.wait(lambda: a.bag.get(arrow) == 10, "a block that is only in the item file")
+    a.sees("You bought 10 Big Arrow")
+    for name, item in (("jeans", jeans), ("pickaxe", pickaxe)):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 1, name)
+        a.sees("You bought 1")
+
+    def wears(*players, **places):
+        outfit = [places.get(k, 0) for k in ("hair", "shirt", "pants", "feet", "face", "hand", "back", "mask", "neck")]
+        for p in players:
+            p.wait(lambda: p.worn.get(me) == outfit, f"{outfit}, not {p.worn.get(me)}")
+
+    def click(item):
+        header = bytearray(60)
+        header[0], header[4] = 4, 10
+        header[24:28] = struct.pack("<I", item)
+        time.sleep(0.32)
+        a.send(bytes(header))
+    click(jeans)
+    wears(a, b, pants=jeans)
+    a.ask("/wardrobe", "Pants.*Jeans", panel=True)
+    a.press(f"wear.{pickaxe}")
+    wears(a, b, pants=jeans, hand=pickaxe)
+    # Not hers, and not something to wear.
+    click(700)
+    click(DIRT)
+    c.leave()
+    c.join("HARBOR")
+    wears(c, pants=jeans, hand=pickaxe)
+    click(jeans)
+    wears(a, b, c, hand=pickaxe)
+    a.leave()
+    a.join("HARBOR")
+    me = int(a.ids["Alpha"])
+    wears(a, b, hand=pickaxe)
+    print("Clothes: search, purchase, wearing, others, later visitors and return passed.")
+
+
 def pages(transport, binary):
     """The menus on a server of their own, at the same time as everything else."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
@@ -890,6 +950,7 @@ def pages(transport, binary):
             menus(a, b, c)
             blocks(a, b, c)
             farming(a, b, c)
+            clothing(a, b, c)
             for p in players:
                 p.quit()
 

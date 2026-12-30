@@ -298,7 +298,9 @@ pub(super) struct Extra {
 
 /// Everything the live listener knows.
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
-    let more = super::blocks::BLOCKS.iter().map(|b| b.definition());
+    let more = super::blocks::all().iter().map(|b| b.definition());
+    let clothes = super::blocks::clothes().iter().map(|c| c.definition());
+    let more = more.chain(clothes);
     collect(
         basics()?
             .into_iter()
@@ -1184,6 +1186,9 @@ impl Ledger {
 
     pub async fn relations(&self) -> ComfortResult<(Relations, Version)> {
         self.repo().load_relations().await
+    }
+    pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
+        self.repo().load_looks().await
     }
     pub async fn moderation(&self) -> ComfortResult<(Moderation, Version)> {
         self.repo().load_moderation().await

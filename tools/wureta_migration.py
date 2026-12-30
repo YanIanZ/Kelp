@@ -35,20 +35,20 @@ COMMANDS = {
     "/pull": "/pull", "/ban": "/world ban", "/home": "/home", "/sethome": "/sethome",
     "/respawn": "/respawn", "/stats": "/stats", "/msg": "/msg", "/r": "/r", "/me": "/me",
     "/trade": "/trade", "/warp": "/warp", "/time": "/time",
-    "/unaccess": "/world remove", "/report": "/report", "/sb": "/all",
+    "/unaccess": "/world remove", "/report": "/report", "/sb": "/all", "/find": "/find", "/wardrobe": "/wardrobe",
 }
 # Systems whose place in the inventory differs from the decision of the feature matrix.
 SYSTEMS = {
     "W01": VERIFIED, "W02": PARTIAL, "W03": VERIFIED, "W04": PARTIAL, "W05": VERIFIED,
     "W06": VERIFIED, "W07": PARTIAL, "W08": PARTIAL, "W10": PARTIAL, "W11": PARTIAL, "W14": PARTIAL,
     "W15": VERIFIED, "W16": PARTIAL, "W17": PARTIAL, "W18": OWNER, "W19": OWNER,
-    "W22": VERIFIED, "W25": PARTIAL, "W26": PARTIAL, "W27": PARTIAL, "W28": PARTIAL,
+    "W20": PARTIAL, "W22": VERIFIED, "W25": PARTIAL, "W26": PARTIAL, "W27": PARTIAL, "W28": PARTIAL,
     "W29": PARTIAL, "W30": PARTIAL, "W41": OUTSIDE, "W42": VERIFIED,
 }
 KINDS = {
     "Foreground_Block": PARTIAL, "Background_Block": PARTIAL, "Back": PARTIAL,
     "Platform": PARTIAL, "Bedrock": VERIFIED, "Main_Door": VERIFIED, "Fist": VERIFIED,
-    "Wrench": PARTIAL, "Seed": PARTIAL,
+    "Wrench": PARTIAL, "Seed": PARTIAL, "Clothing": PARTIAL,
 }
 # Screens of the first families that were built again, counted in the redesign tracker.
 SCREENS_DONE = 6

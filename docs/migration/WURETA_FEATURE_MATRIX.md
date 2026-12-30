@@ -27,11 +27,11 @@ has the decision REUSE.
 | W01 | Transport, framing, relay | 16 | 10,909 | 125 | 15 | REPLACE | `native/enet_host.c`, `protocol` | - | Done |
 | W02 | Login, guest, rename, passwords | 7 | 1,713 | 24 | 7 | REPLACE | Login and sessions. No guests, no rename | - | 0.9.7 |
 | W03 | Account storage | 4 | 3,688 | 35 | 4 | REPLACE | `listener::ledger`, `accounts` | - | Done |
-| W04 | Item definitions and catalog files | 14 | 6,922 | 73 | 13 | REWRITE | Four fixed items | Catalog release from Nemo | 0.9.4 |
+| W04 | Item definitions and catalog files | 14 | 6,922 | 73 | 13 | REWRITE | Blocks, seeds and clothes from the item file, behind `KELP_QA_BLOCKS` | Catalog release from Nemo | 0.9.4 |
 | W05 | World state, snapshots, loops | 10 | 15,801 | 153 | 10 | ALREADY_PRESENT | `worlds`, `listener::arrivals` | - | Done |
 | W06 | World generation | 2 | 3,201 | 26 | 2 | ALREADY_PRESENT | `worlds::generation` | - | Done |
-| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 51 items, punches and healing from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
-| W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | Seeds of 49 blocks, growth, mixing and harvest, behind `KELP_QA_BLOCKS` | W04, W07 | 0.9.4 |
+| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 573 blocks, punches and healing from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
+| W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | Seeds of 573 blocks, growth, mixing and harvest, behind `KELP_QA_BLOCKS` | W04, W07 | 0.9.4 |
 | W09 | Drop and pickup | 6 | 3,349 | 24 | 6 | REWRITE | `entities`, not connected | W04 | 0.9.4 |
 | W10 | Doors, signs, portals | 6 | 3,788 | 21 | 5 | ADAPT | EXIT door only | W04, W07 | 0.9.3 |
 | W11 | Locks, access, VIP | 3 | 3,726 | 15 | 3 | ADAPT | Rights for a whole world | W04. Areas inside a world | 0.9.5 |
@@ -43,7 +43,7 @@ has the decision REUSE.
 | W17 | Store and daily deals | 10 | 10,970 | 79 | 9 | ADAPT | Kelp Supply | W04 | 0.9.5 |
 | W18 | Real payments, supporter | 3 | 3,246 | 13 | 3 | DEFER | None | Legal and owner decision | After 1.0 |
 | W19 | Casino and number games | 1 | 451 | 2 | 1 | REMOVE_WITH_OWNER_APPROVAL | None | Owner decision | Not planned |
-| W20 | Clothing, wardrobe, equipment | 6 | 4,500 | 34 | 6 | REWRITE | `inventory` equipment, not connected | W04. Authorized looks | 0.9.4 |
+| W20 | Clothing, wardrobe, equipment | 6 | 4,500 | 34 | 6 | REWRITE | 491 clothes to buy and wear. No effects, skins or colors | W04. Authorized looks | 0.9.4 |
 | W21 | Consumables, effects | 6 | 10,662 | 47 | 6 | DEFER | `effects`, not connected | W04, W09 | After 1.0 |
 | W22 | Chat, friends, messages, blocking | 3 | 2,830 | 11 | 3 | ALREADY_PRESENT | `KELP_QA_SOCIAL` | - | 0.9.6 |
 | W23 | Guilds | 6 | 15,902 | 33 | 6 | DEFER | `social` groups, not connected | W22 | After 1.0 |

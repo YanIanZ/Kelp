@@ -23,6 +23,7 @@ mod records;
 mod research;
 mod shop;
 mod tools;
+mod wardrobe;
 use player::Checkpoint;
 mod store;
 mod studio;
@@ -428,6 +429,8 @@ struct Connections {
     tool_after: [u64; LIMIT],
     cracks: cracks::Cracks,
     farm: farm::Farm,
+    /// What the players in worlds wear.
+    worn: [crate::inventory::Outfit; LIMIT],
     /// When a client gets its menu although it has not asked for it. Zero if it has one.
     menu_due: [u64; LIMIT],
     directory: Directory,
@@ -748,7 +751,7 @@ impl Connections {
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
-                            &self.sprouts,
+                            (&self.sprouts, &self.worn[i]),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -1308,6 +1311,17 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             .as_ref()
             .ok_or("KELP_QA_BLOCKS needs KELP_QA_ITEMS")?;
         facts = blocks::read(file.items())?;
+        blocks::install(std::mem::take(&mut facts.table));
+        let (all, clothes) = (blocks::all().len(), blocks::clothes().len());
+        eprintln!("qa items blocks={all} clothes={clothes}");
+    }
+    // What players own already stays known when nothing more is sold.
+    if let Some(Ok(read)) = catalog
+        .as_ref()
+        .filter(|_| !blocks)
+        .map(|f| blocks::read(f.items()))
+    {
+        blocks::install(read.table);
     }
     let options = ledger::Options {
         blocks,
@@ -1359,6 +1373,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         cracks: cracks::Cracks::new(facts.tough),
         farm: farm::Farm::new(facts.seeds),
         menu_due: [0; LIMIT],
+        worn: std::array::from_fn(|_| Default::default()),
         directory: Directory::default(),
         redirect: None,
         door: door::Door::new(limits, local),
@@ -1529,6 +1544,7 @@ mod tests {
             cracks: cracks::Cracks::default(),
             farm: farm::Farm::new(Default::default()),
             menu_due: [0; LIMIT],
+            worn: std::array::from_fn(|_| Default::default()),
             directory: Directory::default(),
             redirect: None,
             door: door::Door::new(door::Limits::read(|_| None, true)?, true),

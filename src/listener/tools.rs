@@ -51,6 +51,8 @@ pub(super) enum Change {
     Purchase {
         credits: i32,
         message: String,
+        /// Bought in a dialog, where the box of the store would be in the way.
+        quiet: bool,
     },
     Rights(Rights),
     /// Only an answer, for example to a command that changed many tiles.
@@ -201,6 +203,7 @@ impl Connections {
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
                     self.sprouts = sprouts;
+                    self.worn[i] = self.outfit_of(account, &self.entering);
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
                     self.sprouts.clear();
@@ -208,6 +211,23 @@ impl Connections {
                         self.writers[i] = Some(account);
                     }
                     return result;
+                }
+                // A double click in the bag.
+                Payload::Update { header, .. }
+                    if self.native_spawned[i]
+                        && header[0] == 10
+                        && self.writers[i] == Some(account) =>
+                {
+                    let raw = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
+                    if tick < self.tool_after[i] || blocks::cloth(raw).is_none() {
+                        return Ok(Arc::from([]));
+                    }
+                    let hz = u64::from(state.config.engine.tick_rate_hz);
+                    self.tool_after[i] = tick.saturating_add(hz.div_ceil(6).max(1));
+                    return Ok(match self.wear(state, i, raw) {
+                        Ok(()) => Arc::from([]),
+                        Err(e) => notice(e.message()),
+                    });
                 }
                 Payload::Update { header, extra } if self.native_spawned[i] && header[0] == 3 => {
                     if !extra.is_empty()
@@ -345,10 +365,18 @@ impl Connections {
         for (account, change) in answers {
             match change {
                 Change::Tile { .. } => {}
-                Change::Purchase { credits, message } => {
+                Change::Purchase {
+                    credits,
+                    message,
+                    quiet,
+                } => {
                     if let Some(i) = self.slot_of(account) {
                         self.hub.push(1 << i, logon::credits(credits));
-                        self.hub.push(1 << i, logon::purchase_result(&message));
+                        let packet = match quiet {
+                            true => logon::console(&message),
+                            false => logon::purchase_result(&message),
+                        };
+                        self.hub.push(1 << i, packet);
                     }
                 }
                 Change::Rights(r) => {

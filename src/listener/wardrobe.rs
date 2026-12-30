@@ -1,0 +1,298 @@
+//! Finding and buying items, and wearing clothes. What a player wears stays in the bag, so
+//! putting it on moves nothing of value.
+use super::menus::{Place, Sheet, Step};
+use super::records::Follow;
+use super::*;
+use crate::dialogs::Tone;
+use crate::inventory::Outfit;
+use crate::text::{RichText, TextColor};
+
+const ROWS: usize = 6;
+
+/// One line of the list of items.
+struct Good {
+    id: u16,
+    name: &'static str,
+    what: &'static str,
+    count: u8,
+    price: u8,
+}
+
+/// Everything for sale whose name has all the words, in the order of the item file.
+fn goods(find: &str) -> Vec<Good> {
+    let words: Vec<_> = find.split_whitespace().map(str::to_lowercase).collect();
+    let soil = [(2, "Dirt", 10), (10, "Rock", 30)].map(|(id, name, price)| Good {
+        id,
+        name,
+        what: "Block",
+        count: blocks::PACK,
+        price,
+    });
+    let blocks = blocks::all().iter().map(|b| Good {
+        id: b.id,
+        name: b.name,
+        what: match b.kind {
+            blocks::Kind::Solid => "Block",
+            blocks::Kind::Decor => "Decoration",
+            blocks::Kind::Platform => "Platform",
+            blocks::Kind::Wall => "Background",
+        },
+        count: blocks::PACK,
+        price: b.price,
+    });
+    let clothes = blocks::clothes().iter().map(|c| Good {
+        id: c.id,
+        name: c.name,
+        what: blocks::SLOTS[usize::from(c.slot)],
+        count: 1,
+        price: c.price,
+    });
+    soil.into_iter()
+        .chain(blocks)
+        .chain(clothes)
+        .filter(|g| {
+            let text = format!("{} {}", g.name, g.what).to_lowercase();
+            words.iter().all(|w| text.contains(w.as_str()))
+        })
+        .collect()
+}
+fn item(raw: u16) -> ComfortResult<ItemId> {
+    ItemId::new(raw.into()).ok_or_else(|| ComfortError::internal("item of a page"))
+}
+
+/// A page of the list. `told` is what became of the purchase before it.
+fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> ComfortResult<Sheet> {
+    let all = goods(find);
+    let pages = all.len().div_ceil(ROWS).max(1);
+    let page = page.min(pages - 1);
+    let to = |page| Place::Items(find.into(), page, None);
+    let mut s = Sheet::new("items", "Items", 18)?
+        .when(told.is_some(), |s| {
+            let told = told.unwrap_or_default();
+            s.text(RichText::default().colored(told, TextColor::Green))
+        })
+        .text(
+            RichText::new("You have ")
+                .colored(format!("{credits} test credits"), TextColor::Yellow),
+        )
+        .text(match find {
+            "" => format!("{} items. Page {} of {pages}.", all.len(), page + 1),
+            _ => format!(
+                "{} items with \"{find}\". Page {} of {pages}.",
+                all.len(),
+                page + 1
+            ),
+        });
+    for good in all.iter().skip(page * ROWS).take(ROWS) {
+        let line = RichText::new(format!("{}  ", good.name)).colored(good.what, TextColor::Gray);
+        let buy = format!("Buy {} for {} credits", good.count, good.price);
+        let again = Place::Items(find.into(), page, Some(good.id));
+        s = s.with(|d| item_line(d, good.id, line)).button(
+            &format!("buy.{}", good.id),
+            &buy,
+            Tone::Primary,
+            Step::Go(again),
+        );
+    }
+    let s = s
+        .space()
+        .when(page + 1 < pages, |s| {
+            s.go("next", "Next page", to(page + 1))
+        })
+        .when(page > 0, |s| {
+            s.go("previous", "Previous page", to(page - 1))
+        })
+        .write("find", "Name, or a word such as Shirt", 1, 30)
+        .submit("search", "Search", Tone::Plain, "/find {find}")
+        .when(!find.is_empty(), |s| {
+            s.go("all", "All items", Place::Items(String::new(), 0, None))
+        });
+    Ok(s.back(Place::Home))
+}
+fn item_line(
+    d: crate::dialogs::DialogBuilder,
+    raw: u16,
+    line: RichText,
+) -> crate::dialogs::DialogBuilder {
+    match item(raw) {
+        Ok(item) => d.entry(item, line),
+        Err(_) => d.text(line),
+    }
+}
+
+/// What a player wears and could wear.
+fn wardrobe(outfit: Outfit, owned: &[u16], page: usize) -> ComfortResult<Sheet> {
+    let pages = owned.len().div_ceil(ROWS).max(1);
+    let page = page.min(pages - 1);
+    let mut s = Sheet::new("wardrobe", "Wardrobe", 32)?;
+    for (slot, name) in blocks::SLOTS.iter().enumerate() {
+        if let Some(cloth) = blocks::cloth(outfit[slot].into()) {
+            let line = RichText::new(format!("{name}  ")).colored(cloth.name, TextColor::Green);
+            s = s.with(|d| item_line(d, cloth.id, line));
+        }
+    }
+    s = s
+        .when(outfit == Outfit::default(), |s| {
+            s.text("You wear nothing special.")
+        })
+        .space()
+        .when(owned.is_empty(), |s| {
+            s.text("There are no clothes in your bag.")
+        });
+    for raw in owned.iter().skip(page * ROWS).take(ROWS) {
+        let worn = outfit.contains(raw);
+        let name = blocks::name((*raw).into()).unwrap_or_default();
+        let (label, tone) = match worn {
+            true => (format!("Take off {name}"), Tone::Plain),
+            false => (format!("Wear {name}"), Tone::Primary),
+        };
+        let step = Step::Go(Place::Wardrobe(page, Some(*raw)));
+        s = s.button(&format!("wear.{raw}"), &label, tone, step);
+    }
+    let s = s
+        .space()
+        .when(page + 1 < pages, |s| {
+            s.go("next", "Next page", Place::Wardrobe(page + 1, None))
+        })
+        .when(page > 0, |s| {
+            s.go("previous", "Previous page", Place::Wardrobe(page - 1, None))
+        })
+        .go("shop", "Find clothes", Place::Items(String::new(), 0, None));
+    Ok(s.types("back", "Back", Tone::Plain, "/profile"))
+}
+
+impl Connections {
+    fn owned_clothes(&self, state: &EngineState, slot: usize) -> Vec<u16> {
+        let player = self
+            .here(state, slot)
+            .and_then(|(id, _)| state.players.get(&id));
+        let Some(player) = player else {
+            return Vec::new();
+        };
+        let held = player.inventory.slots().iter().flatten();
+        let raw = held.filter_map(|s| u16::try_from(s.item_id.get()).ok());
+        raw.filter(|raw| blocks::cloth((*raw).into()).is_some())
+            .collect()
+    }
+
+    /// Clothes that were stored and are still in the bag.
+    pub(super) fn outfit_of(&self, account: AccountId, bag: &store::Bag) -> Outfit {
+        let owned = |raw: u16| bag.iter().any(|(id, _)| *id == raw);
+        let mut outfit = self.hub.looks.newest().of(account);
+        for (slot, raw) in outfit.iter_mut().enumerate() {
+            let fits = blocks::cloth((*raw).into()).is_some_and(|c| usize::from(c.slot) == slot);
+            if !fits || !owned(*raw) {
+                *raw = 0;
+            }
+        }
+        outfit
+    }
+
+    /// Puts something on, or takes it off if it is worn. Everyone sees it at once.
+    pub(super) fn wear(&mut self, state: &EngineState, slot: usize, raw: u32) -> ComfortResult<()> {
+        let cloth = blocks::cloth(raw).filter(|_| self.ledger.sells_blocks());
+        let cloth = cloth.ok_or_else(|| ComfortError::validation("nobody can wear that"))?;
+        if !self.owned_clothes(state, slot).contains(&cloth.id) {
+            return Err(ComfortError::not_found("you do not have that"));
+        }
+        let missing = || ComfortError::not_found("player");
+        let account = self.writers[slot].ok_or_else(missing)?;
+        let (player, world) = self.here(state, slot).ok_or_else(missing)?;
+        let place = &mut self.worn[slot][usize::from(cloth.slot)];
+        *place = if *place == cloth.id { 0 } else { cloth.id };
+        let outfit = self.worn[slot];
+        let mut next = self.hub.looks.newest().clone();
+        next.set(account, outfit);
+        let then = Follow {
+            account: Some(account),
+            ..Follow::default()
+        };
+        self.hub.looks.change(next, then)?;
+        let look = crate::logon::clothes(player.get() as u32, &outfit);
+        self.show(state, &world, &look);
+        Ok(())
+    }
+
+    /// Does what a page of this module asks for, then draws it as it is now.
+    pub(super) async fn wares(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        place: &Place,
+    ) -> ComfortResult<Option<Sheet>> {
+        if !matches!(place, Place::Items(..) | Place::Wardrobe(..)) {
+            return Ok(None);
+        }
+        if !self.ledger.sells_blocks() {
+            return Err(ComfortError::not_found("this is switched off"));
+        }
+        if let Place::Wardrobe(page, change) = place {
+            if let Some(raw) = change {
+                self.wear(state, slot, (*raw).into())?;
+            }
+            let owned = self.owned_clothes(state, slot);
+            return wardrobe(self.worn[slot], &owned, *page).map(Some);
+        }
+        let Place::Items(find, page, bought) = place else {
+            return Ok(None);
+        };
+        let mut told = None;
+        if let Some(raw) = bought {
+            let good = goods("").into_iter().find(|g| g.id == *raw);
+            let good = good.ok_or_else(|| ComfortError::not_found("this is not for sale"))?;
+            let (player, _) = self
+                .here(state, slot)
+                .ok_or_else(|| ComfortError::not_found("player"))?;
+            let order = (good.name, (good.id, good.count), good.price);
+            let shop = &mut self.shops[slot];
+            told = Some(
+                shop.buy(
+                    &self.ledger,
+                    &mut self.unconfirmed,
+                    state,
+                    (account, player),
+                    order,
+                )
+                .await?,
+            );
+        }
+        items(find, *page, self.shops[slot].credits, told).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searching_takes_every_word_and_kind() {
+        let names = |find| goods(find).iter().map(|g| g.name).collect::<Vec<_>>();
+        assert_eq!(
+            names("wooden background"),
+            ["Wooden Background", "Wooden Window"]
+        );
+        assert_eq!(names("DIRT"), ["Dirt"]);
+        assert!(names("nothing like this").is_empty());
+        assert_eq!(goods("").len(), blocks::all().len() + 2);
+    }
+
+    #[test]
+    fn pages_fit_and_do_not_run_past_the_end() {
+        for page in [0, 3, 999] {
+            let sheet = items("", page, 85, Some("Bought".into())).unwrap();
+            let (dialog, _) = sheet.finish().unwrap();
+            let bought = dialog
+                .buttons()
+                .filter(|b| b.action.starts_with("buy."))
+                .count();
+            assert!((1..=ROWS).contains(&bought), "{bought}");
+        }
+        let (dialog, _) = items("zzz", 0, 0, None).unwrap().finish().unwrap();
+        assert!(dialog.buttons().any(|b| b.action == "all"));
+        assert!(wardrobe(Outfit::default(), &[], 5)
+            .unwrap()
+            .finish()
+            .is_ok());
+    }
+}

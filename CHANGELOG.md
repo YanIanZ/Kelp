@@ -280,6 +280,13 @@ backpack and credits. My worlds and trades work. The others say that their part 
 The menu of another player follows the order of Wureta. All dialogs share the colors of Kelp UI
 unless a player has chosen their own.
 
+With `KELP_QA_BLOCKS` the items come from the item file: every plain block that has a seed, and
+all clothes that players may trade. The file of client 5.63 gives 571 blocks and 491 clothes.
+Items for staff, items nobody may trade and items made up by another server are left out. `/find`
+looks for them by name or kind and sells them, `/wardrobe` and a double click in the bag put
+clothes on. Everyone sees them, and they are still worn after a restart. The ledger got a record
+`kelp-looks`. Once somebody owns such an item, the server needs that item file to start.
+
 With `KELP_QA_REMEMBER_DAYS` browser logins last for days and survive a restart.
 
 Added control operation 7, a login that says why it was refused. Nemo uses it to tell a missing

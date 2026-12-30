@@ -141,6 +141,11 @@ pub(super) fn handles(text: &str) -> bool {
     text.lines()
         .any(|l| matches!(l, "action|store" | "action|buy"))
 }
+/// The text of an answer made by [`result`].
+fn refusal(reply: &[u8]) -> Option<&str> {
+    let start = 67 + "OnStorePurchaseResult".len() + 6;
+    std::str::from_utf8(reply.get(start..)?).ok()
+}
 fn result(message: &str) -> Arc<[u8]> {
     logon::purchase_result(message).into()
 }
@@ -291,6 +296,55 @@ impl Shop {
         if daily.is_some() && self.day != today()? {
             return Ok(result("Daily deal changed. Reopen the store."));
         }
+        let who = (account, id);
+        self.settle(
+            ledger,
+            unconfirmed_changes,
+            state,
+            who,
+            o,
+            (page, daily, false),
+        )
+        .await
+    }
+
+    /// Buys one kind of item from a dialog. Returns what to tell the player.
+    pub(super) async fn buy(
+        &mut self,
+        ledger: &ledger::Ledger,
+        changes: &mut Vec<tools::Unconfirmed>,
+        state: &mut EngineState,
+        who: (AccountId, PlayerId),
+        (label, goods, cost): (&'static str, (u16, u8), u8),
+    ) -> ComfortResult<String> {
+        let o = Offer {
+            key: "item",
+            label,
+            goods: [goods, (0, 0)],
+            cost,
+        };
+        let page = accounts::random_id()?.get();
+        let before = self.credits;
+        let reply = self
+            .settle(ledger, changes, state, who, o, (page, None, true))
+            .await?;
+        Ok(match self.credits < before {
+            true => format!("You bought {}.", contents(&o.goods)),
+            // The only other answer is a refusal with its reason.
+            false => refusal(&reply).unwrap_or("That did not work.").to_owned(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn settle(
+        &mut self,
+        ledger: &ledger::Ledger,
+        unconfirmed_changes: &mut Vec<tools::Unconfirmed>,
+        state: &mut EngineState,
+        (account, id): (AccountId, PlayerId),
+        o: Offer,
+        (page, daily, quiet): (u64, Option<u32>, bool),
+    ) -> ComfortResult<Arc<[u8]>> {
         let cost = i32::from(o.cost);
         if self.credits < cost {
             return Ok(result("Not enough test credits."));
@@ -352,7 +406,11 @@ impl Shop {
                         unconfirmed_changes.push(tools::Unconfirmed {
                             ticket,
                             account,
-                            change: tools::Change::Purchase { credits, message },
+                            change: tools::Change::Purchase {
+                                credits,
+                                message,
+                                quiet,
+                            },
                         });
                         return Ok(Arc::from([]));
                     }

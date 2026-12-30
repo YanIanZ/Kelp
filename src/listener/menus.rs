@@ -28,6 +28,10 @@ pub(super) enum Place {
     Message(String),
     Report(String),
     Worlds(usize),
+    /// Words to look for, a page, and what to buy first.
+    Items(String, usize, Option<u16>),
+    /// A page, and what to put on or take off first.
+    Wardrobe(usize, Option<u16>),
     World,
     Settings,
     Members(usize),
@@ -81,44 +85,50 @@ pub(super) struct Sheet {
 }
 
 impl Sheet {
-    fn new(id: &str, title: &str, icon: u32) -> ComfortResult<Self> {
+    pub(super) fn new(id: &str, title: &str, icon: u32) -> ComfortResult<Self> {
         Ok(Self {
             dialog: card(&format!("menu.{id}"), title, icon)?,
             steps: Steps::new(),
         })
     }
-    fn with(mut self, change: impl FnOnce(DialogBuilder) -> DialogBuilder) -> Self {
+    pub(super) fn with(mut self, change: impl FnOnce(DialogBuilder) -> DialogBuilder) -> Self {
         self.dialog = change(self.dialog);
         self
     }
-    fn text(self, text: impl Into<RichText>) -> Self {
+    pub(super) fn text(self, text: impl Into<RichText>) -> Self {
         self.with(|d| d.text(text))
     }
-    fn space(self) -> Self {
+    pub(super) fn space(self) -> Self {
         self.with(DialogBuilder::spacer)
     }
-    fn when(self, condition: bool, change: impl FnOnce(Self) -> Self) -> Self {
+    pub(super) fn when(self, condition: bool, change: impl FnOnce(Self) -> Self) -> Self {
         match condition {
             true => change(self),
             false => self,
         }
     }
-    fn button(mut self, key: &str, label: &str, tone: Tone, step: Step) -> Self {
+    pub(super) fn button(mut self, key: &str, label: &str, tone: Tone, step: Step) -> Self {
         self.steps.insert(key.into(), step);
         self.with(|d| d.push_button(act(key, label, tone)))
     }
-    fn go(self, key: &str, label: &str, to: Place) -> Self {
+    pub(super) fn go(self, key: &str, label: &str, to: Place) -> Self {
         self.button(key, label, Tone::Plain, Step::Go(to))
     }
-    fn types(self, key: &str, label: &str, tone: Tone, line: impl Into<String>) -> Self {
+    pub(super) fn types(self, key: &str, label: &str, tone: Tone, line: impl Into<String>) -> Self {
         self.button(key, label, tone, Step::Type(line.into()))
     }
     /// A command with fields, which are checked first.
-    fn submit(mut self, key: &str, label: &str, tone: Tone, line: impl Into<String>) -> Self {
+    pub(super) fn submit(
+        mut self,
+        key: &str,
+        label: &str,
+        tone: Tone,
+        line: impl Into<String>,
+    ) -> Self {
         self.steps.insert(key.into(), Step::Type(line.into()));
         self.with(|d| d.push_button(Button::new(key, label, ButtonKind::Submit).tone(tone)))
     }
-    fn write(self, name: &str, label: &str, least: u16, most: u16) -> Self {
+    pub(super) fn write(self, name: &str, label: &str, least: u16, most: u16) -> Self {
         self.with(|d| d.field(Input::text(name, label, TextRules::line(least, most))))
     }
     fn number(self, name: &str, label: &str, value: i64, most: i64) -> Self {
@@ -151,7 +161,7 @@ impl Sheet {
                 })
         })
     }
-    fn back(self, to: Place) -> Self {
+    pub(super) fn back(self, to: Place) -> Self {
         self.space().go("back", "Back", to)
     }
     pub(super) fn finish(self) -> ComfortResult<(Dialog, View)> {
@@ -162,6 +172,7 @@ impl Sheet {
 
 /// Decides which buttons are worth showing. The commands check again.
 pub(super) struct Sight {
+    pub items: bool,
     pub social: bool,
     pub market: bool,
     pub staff: bool,
@@ -178,6 +189,14 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
         .space()
         .go("worlds", "Worlds", Place::Worlds(0))
         .go("people", "Players here", Place::People(0))
+        .when(sight.items, |s| {
+            s.go(
+                "items",
+                "Items and clothes",
+                Place::Items(String::new(), 0, None),
+            )
+            .go("wardrobe", "Wardrobe", Place::Wardrobe(0, None))
+        })
         .types("profile", "My profile", Tone::Plain, "/profile")
         .when(sight.social, |s| {
             s.go("friends", "Friends", Place::Friends(0))
@@ -677,7 +696,8 @@ impl Connections {
     ) -> ComfortResult<Sheet> {
         let gone = || ComfortError::not_found("this is not there any more");
         let (_, here) = self.here(state, slot).ok_or_else(gone)?;
-        let sight = self.hub.sight(account, now);
+        let mut sight = self.hub.sight(account, now);
+        sight.items = self.ledger.sells_blocks();
         let bag = || self.own(state, slot).map_or((0, 0), |o| (o.dirt, o.rock));
         let credits = self.shops[slot].credits;
         let ledger = &self.ledger;
@@ -694,6 +714,8 @@ impl Connections {
         match place {
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
             Place::Commands(_) | Place::Offered(..) => plain(place),
+            // These change something, so `wares` draws them.
+            Place::Items(..) | Place::Wardrobe(..) => Err(gone()),
             Place::People(page) => {
                 let all = self.inside(state, &here);
                 let s = Sheet::new("people", "Players here", FIST)?;
@@ -981,6 +1003,7 @@ mod tests {
         assert!(!has(new_auction((7, 0)), "rock") && has(new_auction((7, 0)), "dirt"));
         assert!(!has(new_offer((0, 0)), "dirt"));
         let plain = Sight {
+            items: false,
             social: false,
             market: false,
             staff: false,

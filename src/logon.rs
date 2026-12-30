@@ -246,7 +246,7 @@ pub(crate) fn world_entry(
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
-    sprouts: &crate::listener::Sprouts,
+    (sprouts, outfit): (&crate::listener::Sprouts, &crate::inventory::Outfit),
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
     let (width, height) = (world.width_tiles(), world.height_tiles());
@@ -294,7 +294,7 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
-    let look = look(player);
+    let look = look(player, outfit);
     let flags = features();
     let bag = inventory_frame(inventory)?;
     // The bag comes before the map. After it, the stock client showed empty slots.
@@ -313,19 +313,26 @@ pub(crate) fn features() -> Vec<u8> {
     ])
 }
 
-/// Country, badges, skin and abilities of an avatar. Without them clients draw it gray.
-pub(crate) fn look(player: u32) -> [Vec<u8>; 5] {
-    const NONE: [f32; 3] = [0.; 3];
+/// Skin and everything that is worn.
+pub(crate) fn clothes(player: u32, outfit: &crate::inventory::Outfit) -> Vec<u8> {
     const SKIN: u32 = 0x8295_c3ff;
+    let three =
+        |at: usize| Argument::Vector([outfit[at], outfit[at + 1], outfit[at + 2]].map(f32::from));
     let mut clothes = variant(&[
         Argument::Text("OnSetClothing"),
-        Argument::Vector(NONE),
-        Argument::Vector(NONE),
-        Argument::Vector(NONE),
+        three(0),
+        three(3),
+        three(6),
         Argument::Unsigned(SKIN),
-        Argument::Vector(NONE),
+        Argument::Vector([0.; 3]),
     ]);
     clothes[8..12].copy_from_slice(&player.to_le_bytes());
+    clothes
+}
+
+/// Country, badges, skin and abilities of an avatar. Without them clients draw it gray.
+pub(crate) fn look(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8>; 5] {
+    let clothes = clothes(player, outfit);
     let mut state = vec![0; 61];
     // Reach for building and for punching, without a bonus.
     (state[0], state[4], state[6], state[7]) = (4, 20, 128, 128);

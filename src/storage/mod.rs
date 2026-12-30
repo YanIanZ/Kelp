@@ -6,6 +6,7 @@
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
 use crate::gameplay::{Auction, AuctionStep, Offer};
+use crate::inventory::Looks;
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
 use crate::players::PlayerSnapshot;
@@ -56,6 +57,11 @@ const OFFERS: Schema = Schema {
 };
 const RELATIONS: Schema = Schema {
     kind: "kelp-relations",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const LOOKS: Schema = Schema {
+    kind: "kelp-looks",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -597,6 +603,13 @@ impl<'a> Repository<'a> {
     pub async fn load_relations(&self) -> ComfortResult<(Relations, Version)> {
         let found = self.load_document(&RELATIONS, "all").await?;
         Ok(found.unwrap_or((Relations::default(), Version::NEW)))
+    }
+    pub async fn save_looks(&self, looks: &Looks, expected: Version) -> ComfortResult<Version> {
+        self.save_document(&LOOKS, "all", looks, expected).await
+    }
+    pub async fn load_looks(&self) -> ComfortResult<(Looks, Version)> {
+        let found = self.load_document(&LOOKS, "all").await?;
+        Ok(found.unwrap_or((Looks::default(), Version::NEW)))
     }
     pub async fn save_moderation(
         &self,
