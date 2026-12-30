@@ -22,6 +22,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   sounds. A punch turns a switch or opens a gate, for those who may build.
 - Dice, and a block for rock, paper, scissors. Everyone can throw, the wrench shows the last ten
   throws, and the owner of a world can hold a contest.
+- Display blocks and shelves show items of the owner. Everyone can leave gifts with a note in
+  donation boxes. Blocks with something in them cannot be broken.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 

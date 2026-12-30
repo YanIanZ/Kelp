@@ -354,9 +354,29 @@ impl Connections {
                                     self.show_board(i, account, sign, board, manages)
                                 }
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
+                                signs::Words::Case(case) => self.show_case(i, sign, case, manages),
                                 words => self.ask_to_write(i, sign, &words),
                             }
                             Ok(Arc::from([]))
+                        }
+                        Ok(Used::Puts(place, raw)) => {
+                            let done = self.use_on_case(state, i, account, place, raw).await;
+                            match done {
+                                Ok(()) => Ok(Arc::from([])),
+                                Err(e) if e.kind() == ErrorKind::Forbidden => {
+                                    Ok(logon::overlay("Only the owner can place items in it.")
+                                        .into())
+                                }
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        ErrorKind::Storage | ErrorKind::Internal
+                                    ) =>
+                                {
+                                    Err(e)
+                                }
+                                Err(e) => Ok(logon::overlay(e.message()).into()),
+                            }
                         }
                         Err(e) => Err(e),
                     };
@@ -597,6 +617,8 @@ enum Used {
     /// The wrench on a sign by somebody who may write on it, or on a board by anyone. The
     /// last part tells whether they may change objects.
     Reads(signs::Sign, signs::Words, bool),
+    /// An item on a block that holds goods.
+    Puts((signs::Sign, cases::Form), u32),
     /// Everyone in the world sees another crack, and whoever punched may read something.
     Damaged(WorldId, [u8; cracks::FRAME], Option<String>),
 }
@@ -652,8 +674,19 @@ async fn use_tool(
         };
         if let Some(words) = words.filter(|w| !matches!(w, signs::Words::Switch(_))) {
             let action = WorldAction::ModifyObjects;
-            let may = ledger.may(account, &actor.world_id, action, place).await;
-            if may.is_ok() || matches!(words, signs::Words::Board(_) | signs::Words::Dice(_)) {
+            let may = match words {
+                // Builders may not take what others put there.
+                signs::Words::Case(_) => {
+                    let action = WorldAction::ManageSettings;
+                    ledger.may(account, &actor.world_id, action, place).await
+                }
+                _ => ledger.may(account, &actor.world_id, action, place).await,
+            };
+            let public = matches!(
+                words,
+                signs::Words::Board(_) | signs::Words::Dice(_) | signs::Words::Case(_)
+            );
+            if may.is_ok() || public {
                 let sign = signs::Sign {
                     world: actor.world_id.clone(),
                     place,
@@ -677,6 +710,23 @@ async fn use_tool(
         };
         let text = format!("{label} ({x}, {y}), behind it {behind}{growth}{state}");
         return Ok(hand.style.panel("Block inspector", &text, 32).into());
+    }
+    if let Some(blocks::Kind::Case(form)) = blocks::find(front).map(|b| b.kind) {
+        if tool != 18 {
+            let there = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Puts((there, form), tool));
+        }
+        if let Some(signs::Words::Case(case)) = ledger.words(&actor.world_id, place).await {
+            if !case.things.is_empty() {
+                let name = blocks::name(front).unwrap_or("block".into());
+                let text = format!("Empty the {name} before breaking it!");
+                return Ok(Used::Answered(logon::overlay(&text).into()));
+            }
+        }
     }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
     let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();

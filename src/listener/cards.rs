@@ -38,6 +38,10 @@ pub(super) enum View {
     /// A board or mailbox, as it was shown.
     Board(signs::Sign, boards::Board),
     Dice(signs::Sign),
+    /// Something with goods in it, as it was shown.
+    Case(signs::Sign, cases::Case),
+    /// How much of an item to give.
+    Gift(signs::Sign, u32),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -668,6 +672,16 @@ impl Connections {
                 let shown = (place.clone(), board.clone());
                 let pressed = (sent.action.as_str(), &sent.values);
                 let done = self.answer_board(state, slot, account, shown, pressed);
+                Some(done.await)
+            }
+            View::Case(place, case) => {
+                let shown = (place.clone(), case.clone());
+                let done = self.answer_case(state, slot, account, shown, &sent.action);
+                Some(done.await)
+            }
+            View::Gift(place, raw) => {
+                let gift = (place.clone(), *raw);
+                let done = self.answer_gift(state, slot, account, gift, &sent.values);
                 Some(done.await)
             }
             View::Dice(place) => {

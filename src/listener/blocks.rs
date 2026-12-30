@@ -2,6 +2,7 @@
 //! every plain block that has a seed joins it, and all clothes that can be traded.
 //! Numbers, names and kinds were read from the item
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
+use super::cases::Form;
 use super::farm;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
@@ -33,6 +34,8 @@ pub(super) enum Kind {
     SolidMailbox,
     /// Stops players. A punch throws it.
     Dice,
+    /// Holds goods. Players stand on a shelf, and the others stop them.
+    Case(Form),
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -52,7 +55,8 @@ impl Kind {
         match self {
             Solid | Hurts | SolidSwitch | SolidMailbox | Dice => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
-            Platform => TileFlags::PLATFORM,
+            Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
+            Case(_) => TileFlags::SOLID,
             _ => TileFlags::NONE,
         }
     }
@@ -499,6 +503,9 @@ impl Record {
             (33, 1) => Some(SolidMailbox),
             (34, 0) if raw != Self::LETTER => Some(Board),
             (36, 1) => Some(Dice),
+            (47, 1) => Some(Case(Form::Gifts)),
+            (61, 1) => Some(Case(Form::Display)),
+            (83, 2) => Some(Case(Form::Shelf)),
             // Spikes and everything like lava.
             (6 | 16 | 25, 1) if Self::HARMLESS.contains(&raw) => Some(Solid),
             (6 | 16 | 25, 1) => Some(Hurts),
@@ -675,6 +682,12 @@ mod tests {
         assert_eq!(kind(658, "Bulletin Board", 34, 0), Some(Board));
         assert_eq!(kind(660, "Letter", 34, 0), None);
         assert_eq!(kind(456, "Dice Block", 36, 1), Some(Dice));
+        assert_eq!(kind(1452, "Donation Box", 47, 1), Some(Case(Form::Gifts)));
+        assert_eq!(
+            kind(2946, "Display Block", 61, 1),
+            Some(Case(Form::Display))
+        );
+        assert_eq!(kind(3794, "Display Shelf", 83, 2), Some(Case(Form::Shelf)));
         let solid = |kind: Kind, on| kind.flags(on).contains(TileFlags::SOLID);
         assert!(solid(Gate, false) && !solid(Gate, true));
         assert!(solid(SolidSwitch, true) && !solid(Switch, false) && solid(Hurts, false));

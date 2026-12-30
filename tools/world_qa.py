@@ -152,7 +152,7 @@ class Player:
             self.layers[place] = layers
             self.trees[place], self.signs[place] = self.tree(b, 64), self.sign(b, 64)
             self.doors[place] = self.door(b, 64)
-            self.dice[place] = self.die(b, 64)
+            self.dice[place], self.cases[place] = self.die(b, 64), self.case(b, 64)
             self.turn(place, b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
@@ -177,6 +177,13 @@ class Player:
             return None
         require(b[at + 7 + length:at + 11 + length] == b"\xff" * 4, "end of a sign")
         return b[at + 7:at + 7 + length].decode()
+
+    @staticmethod
+    def case(b, at):
+        """The items that a display block or a shelf shows, if there is one."""
+        flags, kind = struct.unpack_from("<IB", b.ljust(at + 5, b"\0"), at)
+        places = {23: 1, 43: 4}.get(kind)
+        return struct.unpack_from(f"<{places}I", b, at + 5) if flags == 0x10000 and places else None
 
     @staticmethod
     def die(b, at):
@@ -205,7 +212,7 @@ class Player:
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.on, self.dice = set(), {}
+        self.on, self.dice, self.cases = set(), {}, {}
         self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
@@ -215,8 +222,10 @@ class Player:
             self.turn((len(self.map) % width, len(self.map) // width), b, at + 4)
             door = self.doors[len(self.map) % width, len(self.map) // width] = self.door(b, at + 4)
             die = self.dice[len(self.map) % width, len(self.map) // width] = self.die(b, at + 4)
+            case = self.cases[len(self.map) % width, len(self.map) // width] = self.case(b, at + 4)
             at += (14 if tree else 15 + len(sign.encode()) if sign is not None
-                   else 12 + len(door[0].encode()) if door else 10 if die is not None else 8)
+                   else 12 + len(door[0].encode()) if door else 10 if die is not None
+                   else 9 + 4 * len(case) if case else 8)
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -940,7 +949,8 @@ def item_file():
               12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
               656: ("Mailbox", 33, 0, 0, 0), 658: ("Bulletin Board", 34, 0, 0, 0), 660: ("Letter", 34, 0, 0, 0),
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
-              456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
+              456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0),
+              1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
     items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
@@ -1506,6 +1516,110 @@ def dicing(a, b, c):
     print("Dice: throws, history, visitors, a contest, rights, hands and breaking passed.")
 
 
+def showing(a, b, c):
+    """Alpha, who owns the world, shows items. Bravo and Charlie leave gifts."""
+    box, display, shelf, hat, wrench = 1452, 2946, 3794, 48, 32
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    everyone = (a, b, c)
+    for item, name in ((box, "donation box"), (display, "display block"), (shelf, "display shelf")):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+    for p in (a, b):
+        p.ask("/find jeans", "1 items", panel=True)
+        p.press(f"buy.{hat}")
+        p.wait(lambda: p.bag.get(hat) == 1, "jeans")
+
+    def put(item, there):
+        time.sleep(0.4)
+        a.use(item, x, y)
+        for p in everyone:
+            p.wait(lambda: p.layers[x, y][0] == item and p.cases[x, y] == there, f"{item} at {x}, {y}")
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+
+    def refused(p, item, why):
+        p.over.clear()
+        time.sleep(0.4)
+        p.use(item, x, y)
+        p.wait(lambda: any(why in s for s in p.over), why)
+
+    def shows(*items):
+        for p in everyone:
+            p.wait(lambda: p.cases[x, y] == items, f"{items} for {p.name}")
+
+    def dig():
+        time.sleep(0.4)
+        for _ in range(2):
+            a.crack(x, y)
+        time.sleep(0.4)
+        a.use(FIST, x, y)
+        for p in everyone:
+            p.wait(lambda: p.layers[x, y][0] == 0 and p.cases[x, y] is None, "nothing there")
+        a.gather(x, y)
+    put(display, (0,))
+    refused(b, hat, "Only the owner can place")
+    a.use(hat, x, y)
+    shows(hat)
+    a.wait(lambda: hat not in a.bag, "jeans that left the bag")
+    refused(a, box, "Remove what's in there first")
+    refused(a, FIST, "Empty the Display Block")
+    require("Jeans" in look(b) and "take.0" not in b.panels[-1], b.panels[-1])
+    # Whoever comes later sees it too.
+    c.leave()
+    c.join("HARBOR")
+    require(c.cases[x, y] == (hat,), "an empty block for a visitor")
+    look(a)
+    page = a.panels[-1]
+    a.press("take.0")
+    shows(0)
+    a.wait(lambda: a.bag.get(hat) == 1, "jeans that came back")
+    a.press("take.0", page)
+    a.drain()
+    require(a.bag.get(hat) == 1, "jeans taken twice")
+    dig()
+    put(shelf, (0, 0, 0, 0))
+    for item in (hat, box, display):
+        time.sleep(0.4)
+        a.use(item, x, y)
+        a.wait(lambda: item in a.cases[x, y], f"{item} on the shelf")
+    shows(hat, box, display, 0)
+    look(a)
+    a.press("take.1")
+    shows(hat, display, 0, 0)
+    look(a)
+    a.press("all")
+    shows(0, 0, 0, 0)
+    a.wait(lambda: (a.bag.get(hat), a.bag.get(box), a.bag.get(display)) == (1, 10, 10), "everything back")
+    dig()
+    put(box, None)
+    require("currently empty" in look(b), b.panels[-1])
+    refused(a, box, "rarity 2 or more")
+    at = [len(p.lines) for p in everyone]
+    time.sleep(0.4)
+    b.sees_new(lambda: b.use(hat, x, y))
+    b.sees("Give Jeans", "You will lose")
+    b.press("give", count=1, note="wear it well")
+    for p, seen in zip(everyone, at):
+        p.hears("Bravo puts Jeans into the Donation Box", seen)
+        p.wait(lambda: (x, y) in p.on, "a box with a gift")
+    b.wait(lambda: hat not in b.bag, "a gift that left the bag")
+    require("1 gifts in the box" in look(c) and "wear it" not in c.panels[-1], c.panels[-1])
+    refused(a, FIST, "Empty the Donation Box")
+    require("wear it well" in look(a), a.panels[-1])
+    a.press("take.0")
+    for p in everyone:
+        p.wait(lambda: (x, y) not in p.on, "an empty box")
+    a.wait(lambda: a.bag.get(hat) == 2, "a gift that arrived")
+    require("Bravo: Jeans" in look(c), c.panels[-1])
+    dig()
+    print("Goods in blocks: display, shelf, gifts, notes, rights, visitors and breaking passed.")
+
+
 def doors(a, b):
     """Doors within a world and between two, locked ones, and destinations that do not work."""
     door, marker, wrench = 12, 1684, 32
@@ -1679,6 +1793,11 @@ def goods(transport, binary):
 def posts(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         boards(*players)
+
+
+def cases(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        showing(*players)
 
 
 def games(transport, binary):
@@ -1933,8 +2052,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

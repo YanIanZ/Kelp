@@ -4,6 +4,7 @@ mod blocks;
 mod boards;
 mod browsers;
 mod cards;
+mod cases;
 mod cracks;
 mod dialogs;
 mod dice;

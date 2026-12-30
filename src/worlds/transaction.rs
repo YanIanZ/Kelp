@@ -2,7 +2,7 @@ use super::{GroundEdit, Policy, PolicyRecord, Tile, TileDetail, World, WorldSett
 use crate::base::{AccountId, ComfortError, ComfortResult, TilePos, WorldId};
 use crate::permissions::{AccessList, WorldAction};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// On whose behalf a change is committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +88,7 @@ pub struct WorldTransaction {
     limit: usize,
     tiles: BTreeMap<TilePos, Tile>,
     details: BTreeMap<TilePos, Option<TileDetail>>,
+    emptied: BTreeSet<TilePos>,
 }
 
 impl World {
@@ -99,6 +100,7 @@ impl World {
             limit,
             tiles: BTreeMap::new(),
             details: BTreeMap::new(),
+            emptied: BTreeSet::new(),
         }
     }
 
@@ -122,6 +124,15 @@ impl World {
                 .filter(|d| d.as_ref() != self.detail(*pos));
             if before == *after && detail.is_none() {
                 continue;
+            }
+            // Goods in a container that no tile names would be lost. It may move to another tile.
+            if let Some(held) = self.detail(*pos).and_then(|d| d.container) {
+                let names =
+                    |d: &Option<TileDetail>| d.as_ref().is_some_and(|d| d.container == Some(held));
+                let dropped = detail.is_some() && !tx.details.values().any(names);
+                if dropped && !tx.emptied.contains(pos) {
+                    return Err(ComfortError::conflict("Empty it before you break it."));
+                }
             }
             if let Authority::Player(account) = authority {
                 self.check_build(account, *pos)?;
@@ -263,6 +274,10 @@ impl WorldTransaction {
     }
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
+    }
+    /// Allows a tile to let go of its container. Whoever calls this moves the goods.
+    pub fn empties(&mut self, p: TilePos) {
+        self.emptied.insert(p);
     }
     /// Replacing the foreground discards the tile's detail.
     pub fn set(&mut self, world: &World, p: TilePos, tile: Tile) -> ComfortResult<()> {

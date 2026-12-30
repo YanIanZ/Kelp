@@ -1,0 +1,401 @@
+//! Blocks that hold goods: display blocks, shelves and donation boxes. The goods are in a
+//! container of their own, which `ledger::cases` changes together with the list on the tile.
+use super::cards::{act, card, item, View};
+use super::signs::{Sign, Words};
+use super::*;
+use crate::building;
+use crate::dialogs::{Button, ButtonKind, Dialog, Input, NoticeKind, Tone, Values};
+use crate::text::TextRules;
+use serde::{Deserialize, Serialize};
+
+/// Gifts of one visitor that wait at the same time.
+const EACH: usize = 3;
+/// Names on the list of thanks.
+const THANKS: usize = 10;
+const NOTE: TextRules = TextRules::line(0, 99);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Form {
+    /// Shows one item.
+    Display,
+    /// Shows four.
+    Shelf,
+    /// Everyone puts something in, and the owner takes it out.
+    Gifts,
+}
+impl Form {
+    pub const fn places(self) -> usize {
+        match self {
+            Self::Display => 1,
+            Self::Shelf => 4,
+            Self::Gifts => 20,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Thing {
+    pub raw: u32,
+    pub count: u32,
+    pub by: AccountId,
+    /// At the time of giving.
+    pub name: String,
+    pub note: String,
+}
+impl Thing {
+    fn called(&self) -> String {
+        let name = blocks::name(self.raw).unwrap_or("item".into());
+        match self.count {
+            1 => name.into(),
+            n => format!("{n} {name}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Case {
+    pub form: Form,
+    /// The oldest first.
+    pub things: Vec<Thing>,
+    /// Who gave something, and what, also after it was taken out.
+    pub thanks: Vec<(String, String)>,
+}
+
+impl Case {
+    pub fn new(form: Form) -> Self {
+        Self {
+            form,
+            things: Vec::new(),
+            thanks: Vec::new(),
+        }
+    }
+    /// After somebody put something in. `manages` is true for the owner and admins.
+    pub fn with(&self, thing: Thing, manages: bool) -> ComfortResult<Self> {
+        let refuse = |why: &str| Err(ComfortError::conflict(why));
+        NOTE.check(&thing.note)?;
+        let gifts = self.form == Form::Gifts;
+        if !gifts && !manages {
+            return Err(ComfortError::forbidden("only the owner puts items here"));
+        }
+        if self.things.len() >= self.form.places() {
+            return refuse(match self.form {
+                Form::Display => "Remove what's in there first!",
+                Form::Shelf => "The shelf is full.",
+                Form::Gifts => "You aren't able to fit another gift inside, it's jammed full.",
+            });
+        }
+        let mine = self.things.iter().filter(|t| t.by == thing.by).count();
+        if gifts && !manages && mine >= EACH {
+            return refuse(
+                "Three of your gifts are waiting already. Let the owner open them first.",
+            );
+        }
+        let mut next = self.clone();
+        if gifts {
+            next.thanks.push((thing.name.clone(), thing.called()));
+            let more = next.thanks.len().saturating_sub(THANKS);
+            next.thanks.drain(..more);
+        }
+        next.things.push(thing);
+        Ok(next)
+    }
+    /// What clients draw, by place.
+    pub fn shown(&self) -> impl Iterator<Item = u32> + '_ {
+        (0..self.form.places()).map(|n| self.things.get(n).map_or(0, |t| t.raw))
+    }
+}
+
+fn page(raw: u32, case: &Case, manages: bool) -> ComfortResult<Dialog> {
+    let name = blocks::name(raw).unwrap_or("Box".into());
+    let gifts = case.form == Form::Gifts;
+    let n = case.things.len();
+    let mut new = card("card.case", &name, raw)?;
+    new = match (gifts, n) {
+        (true, 0) => new.text("The box is currently empty."),
+        (true, _) if manages => new.text(format!("You have {n} gifts waiting:")),
+        (true, _) => new.text(format!("You see {n} gifts in the box!")),
+        (false, 0) => new.text("Nothing is on display here."),
+        (false, _) => new.text("On display here:"),
+    };
+    for (i, thing) in case.things.iter().enumerate() {
+        let mut line = thing.called();
+        if gifts {
+            line += &format!(" from {}", thing.name);
+            if !thing.note.is_empty() {
+                line += &format!(" - \"{}\"", thing.note);
+            }
+        }
+        let icon = item(thing.raw)?;
+        new = match (manages, gifts) {
+            (true, _) => {
+                let key = format!("take.{i}");
+                new.push_button(Button::new(&key, line, ButtonKind::Action).icon(icon))
+            }
+            // What is in a box is between the giver and the owner.
+            (false, true) => new,
+            (false, false) => new.entry(icon, line),
+        };
+    }
+    if manages && n > 0 {
+        new = new
+            .text("Press a picture to take that back.")
+            .push_button(act("all", "Take everything", Tone::Primary));
+    }
+    if gifts {
+        new = new
+            .spacer()
+            .text("Want to leave a gift? Select an item in your backpack and use it on the box.");
+        if !case.thanks.is_empty() {
+            let row = |(who, what): &(String, String)| format!("{who}: {what}");
+            new = new
+                .spacer()
+                .header("Thanks to")
+                .list(case.thanks.iter().rev().map(row));
+        }
+    } else if manages && n < case.form.places() {
+        new = new.text("Use an item from your backpack on it to display that item.");
+    }
+    new.close_button("Close").build()
+}
+
+fn question(raw: u32, held: u32) -> ComfortResult<Dialog> {
+    let name = blocks::name(raw).unwrap_or("this".into());
+    card("card.gift", &format!("Give {name}"), raw)?
+        .number("count", "How many?", 1, 1, i64::from(held))
+        .field(Input::text("note", "Note for the owner", NOTE))
+        .notice(NoticeKind::Warning, "You will lose the items you give.")
+        .push_button(Button::new("give", "Give", ButtonKind::Submit).tone(Tone::Primary))
+        .close_button("Cancel")
+        .build()
+}
+
+impl Connections {
+    pub(super) fn show_case(&mut self, slot: usize, place: Sign, case: Case, manages: bool) {
+        let dialog = page(place.raw, &case, manages);
+        self.show_card(slot, dialog, View::Case(place, case));
+    }
+
+    /// Somebody uses an item on such a block.
+    pub(super) async fn use_on_case(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        (place, form): (Sign, Form),
+        raw: u32,
+    ) -> ComfortResult<()> {
+        if form != Form::Gifts {
+            let give = (raw, 1, String::new());
+            return self.put_in(state, slot, account, place, give).await;
+        }
+        if self.farm.rarity(raw) == Some(1) {
+            return Err(ComfortError::conflict(
+                "This box only accepts items of rarity 2 or more.",
+            ));
+        }
+        let held = self.held(state, slot, raw);
+        self.show_card(slot, question(raw, held), View::Gift(place, raw));
+        Ok(())
+    }
+
+    /// The answer to the question for a gift.
+    pub(super) async fn answer_gift(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        (place, raw): (Sign, u32),
+        values: &Values,
+    ) -> ComfortResult<()> {
+        let count = u32::try_from(values.number("count").unwrap_or(0)).unwrap_or(0);
+        let note = values.text("note").unwrap_or("").trim().to_owned();
+        // Everyone in the world hears of a gift, and the owner reads the note.
+        self.hub.may_write(account, ledger::now_ms())?;
+        self.put_in(state, slot, account, place, (raw, count, note))
+            .await
+    }
+
+    async fn put_in(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        place: Sign,
+        (raw, count, note): (u32, u32, String),
+    ) -> ComfortResult<()> {
+        self.near(state, slot, &place)?;
+        // What was offered in a trade must not vanish from the bag meanwhile.
+        if self.deal_of(account).is_some() {
+            return Err(ComfortError::conflict("Finish your trade first."));
+        }
+        let thing = Thing {
+            raw,
+            count,
+            by: account,
+            name: self.name_of(slot),
+            note,
+        };
+        let told = format!("{} puts {} into the", thing.name, thing.called());
+        let at = (place.place, place.raw);
+        let put = self.ledger.put_later(account, &place.world, at, thing);
+        let (cell, ticket, case) = put.await?;
+        let name = blocks::name(place.raw).unwrap_or("Box".into());
+        let news = (case.form == Form::Gifts).then(|| tools::Change::News {
+            world: place.world.clone(),
+            text: format!("{told} {name}."),
+        });
+        self.changed_case(state, account, place, (cell, ticket, case), news)
+            .await
+    }
+
+    /// A button on the page of such a block. Only what the page showed is taken.
+    pub(super) async fn answer_case(
+        &mut self,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        (place, case): (Sign, Case),
+        action: &str,
+    ) -> ComfortResult<()> {
+        let n = action.strip_prefix("take.").and_then(|n| n.parse().ok());
+        let wanted = match n.and_then(|n: usize| case.things.get(n)) {
+            Some(thing) => vec![thing.clone()],
+            None if action == "all" => case.things,
+            None => return Ok(()),
+        };
+        self.near(state, slot, &place)?;
+        let at = (place.place, place.raw);
+        let took = self.ledger.take_later(account, &place.world, at, &wanted);
+        let (cell, ticket, case, taken) = took.await?;
+        let what: Vec<_> = taken.iter().map(Thing::called).collect();
+        let mut text = format!("You take {}.", what.join(", "));
+        if taken.len() < wanted.len() {
+            text += " There is no room for the rest, or it is gone.";
+        }
+        let answer = Some(tools::Change::Answer(text));
+        self.changed_case(state, account, place, (cell, ticket, case), answer)
+            .await
+    }
+
+    fn near(&self, state: &EngineState, slot: usize, place: &Sign) -> ComfortResult<()> {
+        let away = || ComfortError::conflict("You are too far away.");
+        let (player, here) = self.here(state, slot).ok_or_else(away)?;
+        let body = state.players.get(&player).ok_or_else(away)?.body;
+        match here == place.world && building::within_reach(body, place.place.0, place.place.1) {
+            true => Ok(()),
+            false => Err(away()),
+        }
+    }
+
+    async fn changed_case(
+        &mut self,
+        state: &mut EngineState,
+        account: AccountId,
+        Sign { world, place, raw }: Sign,
+        (cell, ticket, case): (TileCell, u64, Case),
+        more: Option<tools::Change>,
+    ) -> ComfortResult<()> {
+        let there = signs::attachment(raw, &Words::Case(case));
+        let tile = tools::Change::Tile {
+            world,
+            place,
+            frame: tools::tile_frame(place.0, place.1, cell, Some(&there)),
+            experience: 0,
+            seen: Vec::new(),
+        };
+        let all = std::iter::once(tile).chain(more);
+        self.unconfirmed
+            .extend(all.map(|change| tools::Unconfirmed {
+                ticket,
+                account,
+                change,
+            }));
+        self.sync(state, account).await.map(drop)
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::dialogs::render::{NativeRenderer, Renderer};
+
+    pub fn thing(by: u64, raw: u32, count: u32) -> Thing {
+        Thing {
+            raw,
+            count,
+            by: AccountId::new(by).unwrap(),
+            name: format!("P{by}"),
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn each_form_has_its_places_and_its_givers() {
+        for form in [Form::Display, Form::Shelf] {
+            let mut case = Case::new(form);
+            let stranger = case.with(thing(2, 2, 1), false).unwrap_err();
+            assert_eq!(stranger.kind(), ErrorKind::Forbidden);
+            for _ in 0..form.places() {
+                case = case.with(thing(1, 2, 1), true).unwrap();
+            }
+            assert!(case.with(thing(1, 2, 1), true).is_err() && case.thanks.is_empty());
+        }
+        let mut case = Case::new(Form::Gifts);
+        for by in 2..8 {
+            for _ in 0..EACH {
+                case = case.with(thing(by, 2, 1), false).unwrap();
+            }
+            assert!(case.with(thing(by, 2, 1), false).is_err());
+        }
+        assert_eq!((case.things.len(), case.thanks.len()), (18, THANKS));
+        case = case.with(thing(9, 2, 1), false).unwrap();
+        case = case.with(thing(9, 2, 1), false).unwrap();
+        assert!(case.with(thing(1, 2, 1), true).is_err());
+        let long = Thing {
+            note: "x".repeat(100),
+            ..thing(3, 2, 1)
+        };
+        assert!(Case::new(Form::Gifts).with(long, false).is_err());
+    }
+
+    #[test]
+    fn clients_get_the_items_and_only_the_owner_sees_gifts() {
+        let shelf = Case::new(Form::Shelf);
+        let shelf = shelf.with(thing(1, 2, 1), true).unwrap();
+        let shelf = shelf.with(thing(1, 10, 1), true).unwrap();
+        let (flag, bytes) = signs::attachment(3794, &Words::Case(shelf.clone()));
+        let want = [43, 2, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!((flag, &bytes[..]), (0x0001_0000, &want[..]));
+        let one = Words::Case(Case::new(Form::Display));
+        assert_eq!(signs::attachment(2946, &one).1, [23, 0, 0, 0, 0]);
+        // Without its container the list means nothing, for example in a copied world.
+        let mut detail = Words::Case(shelf.clone()).detail();
+        assert_eq!(
+            Words::read(&detail),
+            Some(Words::Case(Case::new(Form::Shelf)))
+        );
+        detail.container = crate::base::ContainerId::new(5);
+        assert_eq!(Words::read(&detail), Some(Words::Case(shelf)));
+
+        let secret = Thing {
+            note: "for you|x".into(),
+            ..thing(2, 10, 3)
+        };
+        let gifts = Case::new(Form::Gifts).with(secret, false).unwrap();
+        let shown = |manages| {
+            let dialog = page(1452, &gifts, manages).unwrap();
+            NativeRenderer.render(&dialog, "t").unwrap()
+        };
+        let (own, other) = (shown(true), shown(false));
+        assert!(own.contains("3 Rock from P2 - \"for you/x\"") && own.contains("take.0"));
+        assert!(
+            !other.contains("for you") && !other.contains("take.0"),
+            "{other}"
+        );
+        assert!(other.contains("P2: 3 Rock"), "{other}");
+        let there = |c| signs::attachment(1452, &Words::Case(c)).0;
+        assert_eq!(there(gifts), 0x0041_0000);
+        assert_eq!(there(Case::new(Form::Gifts)), 0x0001_0000);
+    }
+}

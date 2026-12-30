@@ -60,6 +60,12 @@ impl Farm {
         self.seeds.contains_key(&raw)
     }
 
+    /// Of a block or its seed, if it can be planted.
+    pub fn rarity(&self, raw: u32) -> Option<u8> {
+        let kind = self.seeds.get(&raw).or_else(|| self.seeds.get(&(raw + 1)));
+        kind.map(|k| k.rarity)
+    }
+
     /// A number that players cannot know, below `n`.
     pub fn below(&mut self, n: u64) -> u64 {
         self.rng.below(n)

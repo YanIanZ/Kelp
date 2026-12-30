@@ -26,7 +26,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Dice and rock, paper, scissors](DICE.md) work, with contests and no stakes.
 
-**Next:** the rest of R5 and R6, starting with the other blocks with bytes, by the
+[Display blocks, shelves and donation boxes](CASES.md) hold goods in containers of the ledger.
+
+**Next:** the rest of R5 and R6, starting with mannequins and vending machines, which can use the containers of `ledger::cases`, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
@@ -48,6 +50,9 @@ changes nothing.
   other's parts. Records that anyone may create need a single value, as in `storage/accounts.rs`.
 - `KELP_QA_UPGRADE_FROM` needs a build of 11b3ed0 and one of 1bfdfa4. Both are in
   `/Volumes/Ext/DevCache/kelp-next/upgrade`.
+- A tile whose detail names a container cannot be changed until it is empty. Whoever moves the
+  goods calls `WorldTransaction::empties`.
+- `Kind`s of Wureta have other names than the bytes: dice are `Random_Block`. Search for both.
 - redb closes with a full sync, which takes seconds on a busy disk. Wait for
   `Ledger::shut` before opening the same file again.
 - Comfort hides the reason of storage errors. A lock looks like damage.

@@ -1,5 +1,6 @@
 //! Native Kelp Supply. Prices and grants are resolved from the current page.
 use super::blocks::Kind;
+use super::cases::Form;
 use super::*;
 use crate::logon;
 use std::fmt::Write;
@@ -111,6 +112,10 @@ fn purpose(o: &Offer) -> &'static str {
                 "Players leave letters with the wrench. Only you can read them."
             }
             Kind::Dice => "Punch it to throw. The wrench shows the last throws.",
+            Kind::Case(Form::Gifts) => {
+                "Players use items on it to give them to you. Only you can take them out."
+            }
+            Kind::Case(_) => "Use an item on it to show it to everyone. You can take it back.",
             Kind::Hurts => "Sends players back who touch it.",
             Kind::Checkpoint => "Players who touch it come back to it.",
             Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",

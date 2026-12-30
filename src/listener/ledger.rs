@@ -5,6 +5,7 @@
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
+mod cases;
 mod database;
 mod ground;
 mod land;
@@ -1082,6 +1083,7 @@ impl Ledger {
                 Words::Switch(_) => "The switch is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
+                Words::Case(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1090,6 +1092,10 @@ impl Ledger {
         let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
         let mut tile = tile.ok_or_else(gone)?;
         let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
+        // Goods only move together with their list.
+        if matches!(words, Words::Case(_)) {
+            return Err(gone());
+        }
         if std::mem::discriminant(&old) != std::mem::discriminant(words) {
             return Err(gone());
         }
