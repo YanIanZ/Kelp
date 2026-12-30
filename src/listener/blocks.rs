@@ -25,6 +25,12 @@ pub(super) enum Kind {
     Door,
     /// Doors can lead to it.
     Marker,
+    /// Stands in front like [`Decor`]. Players post something on it.
+    Board,
+    /// The same, but only the owner reads it.
+    Mailbox,
+    /// A mailbox that stops players.
+    SolidMailbox,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -42,7 +48,7 @@ impl Kind {
     /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
     pub fn flags(self, on: bool) -> TileFlags {
         match self {
-            Solid | Hurts | SolidSwitch => TileFlags::SOLID,
+            Solid | Hurts | SolidSwitch | SolidMailbox => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
             Platform => TileFlags::PLATFORM,
             _ => TileFlags::NONE,
@@ -435,6 +441,8 @@ impl Record {
     const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
     /// The password door and the gateway with five destinations work in their own way.
     const OTHER_DOORS: [u32; 2] = [762, 1682];
+    /// The picture of a letter, which is no board although the item file says so.
+    const LETTER: u32 = 660;
     /// Called deadly or painful in the item file, but only for decoration.
     const HARMLESS: [u32; 6] = [454, 1128, 1520, 1706, 2748, 14906];
 
@@ -485,6 +493,9 @@ impl Record {
             (Self::SIGN, 0) if Self::MARKERS.contains(&raw) => Some(Marker),
             (Self::SIGN, 0) => Some(Sign),
             (Self::DOOR | Self::PORTAL, 0) if !Self::OTHER_DOORS.contains(&raw) => Some(Door),
+            (33, 0) => Some(Mailbox),
+            (33, 1) => Some(SolidMailbox),
+            (34, 0) if raw != Self::LETTER => Some(Board),
             // Spikes and everything like lava.
             (6 | 16 | 25, 1) if Self::HARMLESS.contains(&raw) => Some(Solid),
             (6 | 16 | 25, 1) => Some(Hurts),
@@ -656,6 +667,10 @@ mod tests {
         assert_eq!(kind(598, "Dragon Gate", 31, 4), Some(Gate));
         assert_eq!(kind(3286, "Steam Door", 31, 4), None);
         assert_eq!(kind(4706, "Adventure Barrier", 31, 8), None);
+        assert_eq!(kind(656, "Mailbox", 33, 0), Some(Mailbox));
+        assert_eq!(kind(1006, "Blue Mailbox", 33, 1), Some(SolidMailbox));
+        assert_eq!(kind(658, "Bulletin Board", 34, 0), Some(Board));
+        assert_eq!(kind(660, "Letter", 34, 0), None);
         // A dice has bytes of its own that clients wait for.
         assert_eq!(kind(456, "Dice Block", 36, 1), None);
         let solid = |kind: Kind, on| kind.flags(on).contains(TileFlags::SOLID);

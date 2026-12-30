@@ -1,6 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod arrivals;
 mod blocks;
+mod boards;
 mod browsers;
 mod cards;
 mod cracks;

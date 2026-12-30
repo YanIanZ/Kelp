@@ -26,5 +26,4 @@ four bytes of 255. This follows a capture in Wureta of an official server.
 | 5 tiles of distance on both axes | 4 tiles in a circle, as for all tools | One rule |
 | Whoever is muted can write | Refused | Signs are read by everyone |
 
-Not built: bulletin boards, mailboxes. Nothing filters
-words. Reports of a sign do not exist.
+[Boards and mailboxes](BOARDS.md) work in their own way. Nothing filters words. Reports of a sign do not exist.

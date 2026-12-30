@@ -12,5 +12,5 @@ W04 items ─┬─ W07 break and place ─┬─ W08 seeds ── W31 quests �
 W22 friends ── W23 guilds, W24 mail
 ```
 
-W04 is filled from the unchanged item file. Kelp knows 1899 items of it: 703 blocks, their
+W04 is filled from the unchanged item file. Kelp knows 1907 items of it: 707 blocks, their
 seeds, 491 clothes, fist and wrench. A system can start when the part of W04 that it needs exists.

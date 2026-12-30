@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2026-12-30, branch `engineering/comfort-1.7` in the worktree `Kelp-next`. It
+State on 2026-12-31, branch `engineering/comfort-1.7` in the worktree `Kelp-next`. It
 continues `v0.9`. The [earlier handoff](../engineering/SESSION_HANDOFF.md) still describes
 the server, Nemo and how to play. Its limits on Comfort 1.6 and redb no longer apply.
 
@@ -15,7 +15,7 @@ than they are worth, see [the ground](GROUND.md#what-a-broken-block-leaves).
 
 Auctions and offers take all goods that can change hands, by number or by name.
 
-[Signs](SIGNS.md) and [doors](DOORS.md) work.
+[Signs](SIGNS.md), [boards and mailboxes](BOARDS.md) and [doors](DOORS.md) work.
 
 Accounts, checkpoints, dialog styles and kept logins are in redb. Nothing is stored in files
 any more. `Records` in the ledger gives access without keeping the database open.
@@ -24,7 +24,7 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Hazards, checkpoints, switches and gates](ACTING_BLOCKS.md) work, with 96 more blocks.
 
-**Next:** the rest of R5 and R6, starting with bulletin boards and mailboxes, by the
+**Next:** the rest of R5 and R6, starting with dice and other blocks with bytes, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

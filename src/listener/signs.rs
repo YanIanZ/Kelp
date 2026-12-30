@@ -1,5 +1,6 @@
 //! Signs, and the questions for signs and doors. What is written on one belongs to its tile, so
 //! it is stored with the world and gone with the sign. Clients show it by themselves to whoever stands in front.
+use super::boards::Board;
 use super::cards::{card, View};
 use super::passage::{self, Passage};
 use super::*;
@@ -26,6 +27,7 @@ pub(super) enum Words {
     Passage(Passage),
     /// A switch that is on, or a gate that is open.
     Switch(bool),
+    Board(Board),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -33,6 +35,10 @@ impl Words {
         match blocks::find(raw)?.kind {
             blocks::Kind::Sign => Some(Self::Sign(String::new())),
             blocks::Kind::Door | blocks::Kind::Marker => Some(Self::Passage(Passage::default())),
+            blocks::Kind::Board => Some(Self::Board(Board::new(false))),
+            blocks::Kind::Mailbox | blocks::Kind::SolidMailbox => {
+                Some(Self::Board(Board::new(true)))
+            }
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -41,7 +47,8 @@ impl Words {
         match self {
             Self::Sign(text) => RULES.check(text),
             Self::Passage(door) => door.check(),
-            Self::Switch(_) => Ok(()),
+            // Each post was checked when it was added.
+            Self::Switch(_) | Self::Board(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -50,6 +57,13 @@ impl Words {
                 let state = if *on { "on" } else { "off" };
                 return TileDetail {
                     data: [("switch".to_owned(), state.to_owned())].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Board(board) => {
+                let all = serde_json::to_string(board).unwrap_or_default();
+                return TileDetail {
+                    data: [("board".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -71,6 +85,9 @@ impl Words {
     pub fn read(detail: &TileDetail) -> Option<Self> {
         if let Some(state) = detail.data.get("switch") {
             return Some(Self::Switch(state == "on"));
+        }
+        if let Some(all) = detail.data.get("board") {
+            return serde_json::from_str(all).ok().map(Self::Board);
         }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
@@ -110,6 +127,12 @@ pub(super) struct Sign {
 pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
     match words {
         Words::Sign(text) => sign(text),
+        // Clients always wait for the text of these, even though it is empty.
+        Words::Board(board) => {
+            let (flag, bytes) = sign("");
+            let filled = board.mail && !board.posts.is_empty();
+            (flag | if filled { ON } else { 0 }, bytes)
+        }
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
@@ -157,8 +180,10 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .text("WORLD, WORLD:ID, or :ID for a door in this world. Empty leads to the entrance.")
             .field(id("ID of this door", door))
             .toggle("open", "Everyone may use it", !door.closed),
-        // A punch is enough for a switch, so nobody is asked.
-        Words::Switch(_) => return Err(ComfortError::validation("a switch has no question")),
+        // A punch is enough for a switch, and boards have pages of their own.
+        Words::Switch(_) | Words::Board(_) => {
+            return Err(ComfortError::validation("nothing to write here"))
+        }
     };
     card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
         .close_button("Cancel")

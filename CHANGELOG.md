@@ -15,6 +15,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Online status, two titles for high levels and a notebook, from the player menu or with
   `/status`, `/title` and `/notes`.
 - Signs. The wrench asks what to write, for those who may change objects.
+- Bulletin boards, on which everyone can post, and mailboxes, whose letters only the owner reads.
 - Doors and portals lead to another world, or to a door or path marker with an ID. They can be
   locked for visitors. Dialogs of the client can have checkboxes.
 - 96 more blocks: hazards, checkpoints, switches, gates, and blocks that bounce, slide or make

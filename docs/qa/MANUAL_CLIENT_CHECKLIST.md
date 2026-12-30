@@ -104,6 +104,7 @@ looks like.
 | F10 | Break some blocks with a second player watching | Most are gone. Some leave a seed or gems, and both see them at the block. When one takes them they vanish for both | |
 | F11 | Leave a pile, leave the world, enter again | The pile is there once and can be picked up | |
 | F14 | Place a sign, use the wrench on it, write something with a color | The text shows when you stand in front of it, also for others and after entering again | |
+| F20 | Place a mailbox and a bulletin board. Let another player use the wrench on both and write something, then look yourself | The mailbox shows that it has letters, and only you can read them. The post is on the board for everyone, and the picture beside it removes it | |
 | F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |
 | F16 | Let a door lead to another world of yours with `WORLD:ID`, then lock it with the checkbox | You arrive at the door or marker with that ID. A visitor reads that the door is locked and can move on | |
 | F17 | Place a torch and a dragon gate, punch each once | The torch changes for everyone. You can walk through the gate until you punch it again | |

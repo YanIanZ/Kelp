@@ -15,6 +15,7 @@ pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
 pub(super) use land::Land;
 
+use super::boards::{Act, Board};
 use super::signs::Words;
 use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
@@ -26,10 +27,10 @@ use crate::gameplay::Offer;
 use crate::integrations::comfort_world;
 use crate::inventory::{Container, ContainerKind, ItemStack};
 use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
-use crate::permissions::WorldAction;
+use crate::permissions::{Access, WorldAction};
 use crate::social::{Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
-use crate::worlds::{Authority, TileDetail, World};
+use crate::worlds::{Authority, Tile, TileDetail, World};
 use comfort::prelude::{
     AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, RedbStorage, TileCell,
     WalStorage, WorldId,
@@ -1078,6 +1079,7 @@ impl Ledger {
                 Words::Sign(_) => "The sign is gone.",
                 Words::Passage(_) => "The door is gone.",
                 Words::Switch(_) => "The switch is gone.",
+                Words::Board(_) => "The board is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1098,11 +1100,59 @@ impl Ledger {
                 return Err(ComfortError::conflict("Another door here has this ID."));
             }
         }
-        let mut tx = world.begin(1);
         if let (Words::Switch(on), Some(block)) = (words, super::blocks::find(raw)) {
             tile.flags = block.kind.flags(*on);
-            tx.set(world, p, tile)?;
         }
+        Ok(Some(self.keep(state, id, (p, tile), words)?))
+    }
+    /// Does something with a board or mailbox. Returns its tile, the batch and what is on it
+    /// now, or nothing if that changes nothing.
+    pub async fn board_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), raw): ((u32, u32), u32),
+        act: &Act,
+    ) -> ComfortResult<Option<(TileCell, u64, Board)>> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let gone = || ComfortError::conflict("It is gone.");
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
+        let tile = tile.ok_or_else(gone)?;
+        let Some(Words::Board(old)) = world.detail(p).and_then(Words::read) else {
+            return Err(gone());
+        };
+        let may = world.check_action(account, WorldAction::ModifyObjects, Some(p));
+        if may.is_err() {
+            // Banned from the world while the page was open.
+            world.access().require(account, Access::Visit)?;
+        }
+        let new = old.after(account, may.is_ok(), act)?;
+        if new == old {
+            return Ok(None);
+        }
+        let words = Words::Board(new);
+        let (cell, ticket) = self.keep(state, id, (p, tile), &words)?;
+        let Words::Board(new) = words else {
+            return Err(gone());
+        };
+        Ok(Some((cell, ticket, new)))
+    }
+    /// Changes a tile and what it knows, in the next batch. The caller has checked everything.
+    fn keep(
+        &self,
+        state: &mut State,
+        id: &WorldId,
+        (p, tile): (TilePos, Tile),
+        words: &Words,
+    ) -> ComfortResult<(TileCell, u64)> {
+        let gone = || ComfortError::not_found("live world");
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let mut tx = world.begin(1);
+        tx.set(world, p, tile)?;
         tx.set_detail(world, p, Some(words.detail()))?;
         let edit = world.stage(&tx, Authority::Server)?;
         let nothing = state.economy.containers().begin();
@@ -1110,7 +1160,7 @@ impl Ledger {
         let ticket = self.absorb(state, prepared)?;
         let live = state.worlds.get_mut(id).ok_or_else(gone)?;
         live.world.apply_edit(&edit)?;
-        Ok(Some((comfort_world::cell(tile), ticket)))
+        Ok((comfort_world::cell(tile), ticket))
     }
     /// The door or marker with an ID. Without one there is nothing to find.
     fn found(world: &World, id: &str) -> Option<TilePos> {
@@ -2096,6 +2146,77 @@ pub(super) mod tests {
         ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
         let gone = ledger.write_later(a, &id, (at, 2), &says("too late")).await;
         assert!(gone.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn boards_keep_what_everyone_posts_until_they_are_broken() -> ComfortResult<()> {
+        use super::super::boards::Post;
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, b, id, at) = (who(1), who(2), WorldId::parse("BOARDS")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let bag = |dirt: u16| vec![(2, dirt), (18, 1), (32, 1)];
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        let new = || Extra {
+            words: Some(Words::Board(Board::new(true))),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new())
+            .await?;
+        let post = |by, text: &str| Post {
+            by,
+            name: "Somebody".into(),
+            text: text.into(),
+        };
+        let (one, two) = (post(b, "from a visitor"), post(a, "to myself"));
+        for (by, letter) in [(b, &one), (a, &two)] {
+            let act = Act::Add(letter.clone());
+            let done = ledger.board_later(by, &id, (at, 2), &act).await?;
+            assert!(done.is_some());
+        }
+        // Visitors cannot clean up, and nobody writes a whole board at once.
+        let clear = ledger.board_later(b, &id, (at, 2), &Act::Clear).await;
+        assert_eq!(clear.unwrap_err().kind(), crate::base::ErrorKind::Forbidden);
+        assert!(ledger
+            .board_later(a, &id, (at, 10), &Act::Clear)
+            .await
+            .is_err());
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        let all = |posts| {
+            Some(Words::Board(Board {
+                posts,
+                ..Board::new(true)
+            }))
+        };
+        assert_eq!(
+            ledger.words(&id, at).await,
+            all(vec![one.clone(), two.clone()])
+        );
+        ledger
+            .board_later(a, &id, (at, 2), &Act::Remove(one))
+            .await?;
+        assert_eq!(ledger.words(&id, at).await, all(vec![two]));
+        // A new one in the same place knows nothing of the old letters.
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
+        assert!(ledger
+            .board_later(a, &id, (at, 2), &Act::Clear)
+            .await
+            .is_err());
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new())
+            .await?;
+        assert_eq!(ledger.words(&id, at).await, all(Vec::new()));
+        let nothing = ledger.board_later(a, &id, (at, 2), &Act::Clear).await?;
+        assert!(nothing.is_none() && ledger.store_edits().await.is_empty());
         Ok(())
     }
 

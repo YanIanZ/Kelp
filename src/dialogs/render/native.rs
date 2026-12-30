@@ -169,6 +169,20 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
         }
         Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
         Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
+        // The client makes the icon the button and shows the label beside it.
+        Component::Button(Button {
+            icon: Some(icon),
+            label,
+            action,
+            ..
+        }) => {
+            let _ = writeln!(
+                out,
+                "add_label_with_icon_button|small|{}|left|{}|{action}|",
+                label.native(),
+                icon.get()
+            );
+        }
         Component::Button(b) => {
             // Custom buttons carry colors, but the client puts them side by side until they
             // cover each other and leave the dialog. These get a line of their own.

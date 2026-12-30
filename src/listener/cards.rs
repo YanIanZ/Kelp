@@ -35,6 +35,10 @@ pub(super) enum View {
     },
     /// What to write on a sign.
     Sign(signs::Sign),
+    /// A board or mailbox, as it was shown.
+    Board(signs::Sign, boards::Board),
+    /// Whether to take this off a board.
+    Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
     Final(u32),
     Menu(menus::Steps),
@@ -171,7 +175,7 @@ fn tile(action: &str) -> Option<&'static str> {
     TILES.iter().find(|t| t.0 == action).map(|t| t.1)
 }
 
-fn item(raw: u32) -> ComfortResult<ItemId> {
+pub(super) fn item(raw: u32) -> ComfortResult<ItemId> {
     ItemId::new(raw.into()).ok_or_else(|| ComfortError::internal("item of a card"))
 }
 
@@ -653,9 +657,27 @@ impl Connections {
                 Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),
             };
         }
-        if let View::Sign(sign) = view {
-            let words = signs::Words::answered(sign.raw, &sent.values)?;
-            return match self.write(state, slot, account, sign, &words).await {
+        let written = match &view {
+            View::Sign(sign) => {
+                let words = signs::Words::answered(sign.raw, &sent.values)?;
+                let done = self.write(state, slot, account, sign.clone(), &words);
+                Some(done.await)
+            }
+            View::Board(place, board) => {
+                let shown = (place.clone(), board.clone());
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_board(state, slot, account, shown, pressed);
+                Some(done.await)
+            }
+            View::Unpost(place, post) => {
+                let act = boards::Act::Remove(post.clone());
+                let done = self.change_board(state, slot, account, place.clone(), act);
+                Some(done.await)
+            }
+            _ => None,
+        };
+        if let Some(written) = written {
+            return match written {
                 Ok(()) => nothing(),
                 Err(e) if matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
                     Some(Err(e))

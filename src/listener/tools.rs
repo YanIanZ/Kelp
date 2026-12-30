@@ -334,13 +334,21 @@ impl Connections {
                             self.hub.counts.denied_edits += 1;
                             Ok(notice("You may not do this in this world."))
                         }
-                        Ok(Used::Damaged(world, frame)) => {
+                        Ok(Used::Damaged(world, frame, told)) => {
                             self.show(state, &world, &frame);
+                            if let Some(text) = told {
+                                self.hub.push(1 << i, logon::overlay(&text));
+                            }
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
-                        Ok(Used::Reads(sign, words)) => {
-                            self.ask_to_write(i, sign, &words);
+                        Ok(Used::Reads(sign, words, manages)) => {
+                            match words {
+                                signs::Words::Board(board) => {
+                                    self.show_board(i, account, sign, board, manages)
+                                }
+                                words => self.ask_to_write(i, sign, &words),
+                            }
                             Ok(Arc::from([]))
                         }
                         Err(e) => Err(e),
@@ -569,10 +577,11 @@ struct Hand<'a> {
 
 enum Used {
     Answered(Arc<[u8]>),
-    /// The wrench on a sign, by somebody who may write on it.
-    Reads(signs::Sign, signs::Words),
-    /// Everyone in the world sees another crack.
-    Damaged(WorldId, [u8; cracks::FRAME]),
+    /// The wrench on a sign by somebody who may write on it, or on a board by anyone. The
+    /// last part tells whether they may change objects.
+    Reads(signs::Sign, signs::Words, bool),
+    /// Everyone in the world sees another crack, and whoever punched may read something.
+    Damaged(WorldId, [u8; cracks::FRAME], Option<String>),
 }
 impl From<Arc<[u8]>> for Used {
     fn from(reply: Arc<[u8]>) -> Self {
@@ -627,13 +636,13 @@ async fn use_tool(
         if let Some(words) = words.filter(|w| !matches!(w, signs::Words::Switch(_))) {
             let action = WorldAction::ModifyObjects;
             let may = ledger.may(account, &actor.world_id, action, place).await;
-            if may.is_ok() {
+            if may.is_ok() || matches!(words, signs::Words::Board(_)) {
                 let sign = signs::Sign {
                     world: actor.world_id.clone(),
                     place,
                     raw: front,
                 };
-                return Ok(Used::Reads(sign, words));
+                return Ok(Used::Reads(sign, words, may.is_ok()));
             }
         }
         let label = blocks::name(front).unwrap_or("Block".into());
@@ -690,10 +699,14 @@ async fn use_tool(
         if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
             let frame = cracks::frame(id, place);
             let here = actor.world_id.clone();
+            let mut told = None;
             if front == target {
+                if let Some(signs::Words::Board(board)) = ledger.words(&here, place).await {
+                    told = board.count(&blocks::name(front).unwrap_or("Mailbox".into()));
+                }
                 flip(ledger, unconfirmed, state, account, &here, place).await?;
             }
-            return Ok(Used::Damaged(here, frame));
+            return Ok(Used::Damaged(here, frame, told));
         }
         let goods = match tree {
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),

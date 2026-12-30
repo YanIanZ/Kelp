@@ -168,7 +168,8 @@ class Player:
     def sign(b, at):
         """What a sign says, if there is one."""
         flags, kind, length = struct.unpack_from("<IBH", b.ljust(at + 7, b"\0"), at)
-        if flags != 0x10000 or kind != 2:
+        # A mailbox with letters is an empty sign with one more flag.
+        if flags & ~0x400000 != 0x10000 or kind != 2:
             return None
         require(b[at + 7 + length:at + 11 + length] == b"\xff" * 4, "end of a sign")
         return b[at + 7:at + 7 + length].decode()
@@ -270,7 +271,7 @@ class Player:
     def press(self, button, panel=None, **fields):
         """Presses a button of the newest dialog, or of an older one."""
         panel = panel or self.panels[-1]
-        require(re.search(rf"button\|{button}\|", panel), f"button {button} in {panel}")
+        require(re.search(rf"button\|(?:small\|.*\|)?{re.escape(button)}\|", panel), f"button {button} in {panel}")
         token = re.search(r"end_dialog\|([^|]+)\|", panel)[1]
         typed = "".join(f"\n{k}|{v}" for k, v in fields.items())
         # Buttons type commands, which have a limit.
@@ -926,6 +927,7 @@ def item_file():
     items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
               20: ("Sign", 10, 0, 0, 0), 1684: ("Path Marker", 10, 0, 0, 0),
               12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
+              656: ("Mailbox", 33, 0, 0, 0), 658: ("Bulletin Board", 34, 0, 0, 0), 660: ("Letter", 34, 0, 0, 0),
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
               456: ("Dice Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
@@ -1299,6 +1301,102 @@ def signs(a, b, c):
     print("Signs: buying, writing, reading, visitors, walls behind them, refusals and breaking passed.")
 
 
+def boards(a, b, c):
+    """Bravo posts on a board and leaves letters for Alpha, who owns the world."""
+    mailbox, board, wrench = 656, 658, 32
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    a.ask("/find letter", "0 items", panel=True)
+    for item, name in ((mailbox, "mailbox"), (board, "bulletin board")):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+
+    def put(item):
+        time.sleep(0.4)
+        a.use(item, x, y)
+        for p in (a, b, c):
+            p.wait(lambda: p.layers[x, y][0] == item and p.signs.get((x, y)) == "", f"{item} at {x}, {y}")
+            require((x, y) not in p.on, "letters in a new one")
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+
+    def dig():
+        for _ in range(2):
+            a.crack(x, y)
+        a.use(FIST, x, y)
+        for p in (a, b, c):
+            p.wait(lambda: p.layers[x, y][0] == 0, "nothing there")
+        a.gather(x, y)
+
+    def post(p, text, answer):
+        look(p)
+        at = len(p.lines)
+        p.press("post", text=text)
+        p.hears(answer, at)
+    put(mailbox)
+    require("mailbox is currently empty" in look(a), a.panels[-1])
+    post(b, "secret plan", "You place your letter in the Mailbox")
+    for p in (a, b, c):
+        p.wait(lambda: (x, y) in p.on, "a mailbox with a letter")
+    require("secret" not in look(b) and "secret" not in look(c), "a letter for everyone")
+    require("clear|" not in b.panels[-1], b.panels[-1])
+    # Too short, and too many.
+    b.over.clear()
+    look(b)
+    b.press("post", text="ab")
+    b.wait(lambda: any("not interesting enough" in s for s in b.over), "a refusal")
+    for n in range(2):
+        post(b, f"letter {n}", "You place your letter")
+    require("already crammed" in look(b) and "add_text_input" not in b.panels[-1], b.panels[-1])
+    a.over.clear()
+    a.crack(x, y)
+    a.wait(lambda: any("There are 3 letter" in s for s in a.over), "the number of letters")
+    c.leave()
+    c.join("HARBOR")
+    require((x, y) in c.on, "a mailbox without letters for a visitor")
+    text = look(a)
+    require('"secret plan"' in text and "Bravo" in text and "3 letters" in text, text)
+    a.press("clear")
+    for p in (a, b, c):
+        p.wait(lambda: (x, y) not in p.on, "an empty mailbox")
+    # Letters go with their mailbox, and do not come back with another block.
+    post(b, "left inside", "You place your letter")
+    time.sleep(8.5)
+    dig()
+    put(board)
+    require("is empty" in look(a), a.panels[-1])
+    old = look(b)
+    post(b, "hello all", "Bulletin posted")
+    post(c, "me too", "Bulletin posted")
+    require("Bravo" in look(c) and "hello all" in c.panels[-1] and "remove.0" not in c.panels[-1], c.panels[-1])
+    a.sees_new(lambda: (look(a), a.press("remove.0")))
+    a.sees("Remove .*hello all")
+    at = len(a.lines)
+    a.press("remove")
+    a.hears("Bulletin removed", at)
+    require("hello all" not in look(b) and "me too" in b.panels[-1], b.panels[-1])
+    b.press("post", old, text="from a used page")
+    look(a)
+    a.press("save", text="", open=0, nameless=1)
+    a.hears("Saved", at)
+    require("me too" in look(b) and "Charlie" not in b.panels[-1] and "add_text_input" not in b.panels[-1],
+            b.panels[-1])
+    # The page was opened before the board went away.
+    look(a)
+    page = a.panels[-1]
+    time.sleep(8.5)
+    dig()
+    a.over.clear()
+    # Clients send every field of a page, so the settings are part of it.
+    a.press("post", page, text="on a board that is gone", open=1, nameless=0)
+    a.wait(lambda: any("It is gone" in s for s in a.over), "a refusal")
+    print("Boards and mailboxes: posting, secrecy, limits, cleaning, settings, visitors and breaking passed.")
+
+
 def doors(a, b):
     """Doors within a world and between two, locked ones, and destinations that do not work."""
     door, marker, wrench = 12, 1684, 32
@@ -1467,6 +1565,11 @@ def goods(transport, binary):
         a.buy("dirt")
         for part in (blocks, farming, drops, signs, clothing):
             part(a, b, c)
+
+
+def posts(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        boards(*players)
 
 
 def acting(a, b):
@@ -1717,8 +1820,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "ways"]
-    parts = [part for part in (run, pages, goods, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "ways"]
+    parts = [part for part in (run, pages, goods, posts, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

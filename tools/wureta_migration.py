@@ -51,11 +51,11 @@ KINDS = {
     "Wrench": PARTIAL, "Seed": PARTIAL, "Sign": PARTIAL, "Door": PARTIAL, "Portal": PARTIAL, "Clothing": PARTIAL,
     "Checkpoint": VERIFIED, "Deadly_Block": VERIFIED, "Toggleable_Foreground": VERIFIED, "Switch_Block": VERIFIED,
     "Pain_Block": PARTIAL, "Bouncy": PARTIAL, "Trampoline_Block": PARTIAL, "SFX_Foreground": PARTIAL,
-    "Animated_Foreground_Block": PARTIAL, "Chest": PARTIAL,
+    "Animated_Foreground_Block": PARTIAL, "Chest": PARTIAL, "Mailbox": VERIFIED, "Bulletin_Board": VERIFIED,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
-# questions for dropping, for trashing, for a sign and for a door, and status, titles and notebook.
-SCREENS_DONE = 13
+# questions for dropping, for trashing, for a sign and for a door, the page of a board and its question, and status, titles and notebook.
+SCREENS_DONE = 15
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 
