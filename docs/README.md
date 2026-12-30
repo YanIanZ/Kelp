@@ -46,6 +46,8 @@ Start with the [README](../README.md) for an overview and a first run.
 | [Testing](../TESTING.md) | Test suites and what they cover |
 | [Utilities](engineering/UTILITY_MATRIX.md) | State of each module |
 | [Progress](engineering/FOUNDATION_PROGRESS.md) | Work on the foundation |
+| [Features of Wureta](migration/WURETA_FEATURE_MATRIX.md) | What comes from the previous server, and in which order |
+| [Handoff](engineering/SESSION_HANDOFF.md) | Where work stopped and what is next |
 
 ## Release state
 
@@ -56,6 +58,7 @@ Start with the [README](../README.md) for an overview and a first run.
 | [Foundation audit](reports/FOUNDATION_AUDIT.md) | Current state and what blocks 0.9.0 |
 | [Blockers](BLOCKERS.md) | Evidence required before a public release |
 | [Qualification 0.9.1](qa/QUALIFICATION_0_9_1.md), [client checklist](qa/MANUAL_CLIENT_CHECKLIST.md) | Checks that need a person |
+| [Observations](qa/OWNER_OBSERVATIONS.md) | What the owner can record next |
 | [Performance](reports/PERFORMANCE_BASELINE.md), [history](reports/PERFORMANCE_HISTORY.md) | Measurements |
 
 `reports/` holds dated records. They describe the state on their date and are not updated.

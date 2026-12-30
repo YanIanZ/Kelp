@@ -222,3 +222,11 @@ on. The license itself is unchanged.
 New worlds have gentle hills with steps of one tile, soil with single rocks that never touch,
 a few whole caves and pools of lava above the bedrock. Lava no longer appears on the surface.
 Stored worlds keep their shape, also `KELP`, `REEF` and others made before.
+
+Added optional telemetry for Retro with `KELP_RETRO_DIR`: sessions, menus, worlds, movement,
+bags, balances and step times, without identities. `tools/retro_qa.py` checks that all
+changes of a bag and a balance add up. Refused packets of connected players are logged with
+the reason.
+
+Measured the features of Wureta and proposed an order in
+[the feature matrix](docs/migration/WURETA_FEATURE_MATRIX.md).

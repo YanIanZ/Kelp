@@ -6,7 +6,7 @@ This is a **self-review**. The independent review is part of 0.9.1.
 ## Verdict
 
 **The engineering in Kelp is complete as far as it is known. 0.9.0 is not declared yet**,
-because one condition is outside, see [below](#before-090). Nobody but the author has
+because two conditions are open, see [below](#before-090). Nobody but the author has
 reviewed any of this. The automatic reviews of the pull requests never ran.
 
 ## One implementation for each responsibility
@@ -89,8 +89,11 @@ processes, SIGTERM, recovery, and two machines with WireGuard between them.
 
 ## Before 0.9.0
 
-1. Nemo's part of the late logout has to be committed. With its unfinished work of
-   2026-12-30 all [five cases](NEMO_REQUESTS.md#acceptance) passed.
+1. Nemo's part of the late logout is committed. Its current version refuses
+   [every login from a WebView](NEMO_REQUESTS.md#open-logins-from-the-webview-are-refused).
+   That has to be fixed there.
+2. Kelp closed the session of an idle player in three of four runs of 16 minutes on
+   30 December before noon, and in none of eight later runs. The cause is not known, see the [handoff](../engineering/SESSION_HANDOFF.md).
 
 Done since the last version of this audit: connections from other machines, the complete
 server on x86-64, the long run ([one open question](REVIEW_0_1.md#long-run)), and the
