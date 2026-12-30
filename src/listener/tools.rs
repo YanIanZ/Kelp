@@ -94,6 +94,15 @@ impl Connections {
             let peer = self.peers[i].ok_or_else(storage_error)?;
             let (account, payload) = self.gate.receive(peer, 0, wire)?;
             if let Payload::Text(_, text) = &payload {
+                if !self.native_spawned[i] {
+                    if text.lines().any(|l| l == "action|enter_game") {
+                        return self.arrive(state, i).await;
+                    }
+                    // It comes back with enter_game once it has read the item file.
+                    if text.lines().any(|l| l == "action|refresh_item_data") {
+                        self.menu_due[i] = 0;
+                    }
+                }
                 if self.native_spawned[i] && self.writers[i] == Some(account) {
                     let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
                     let editor = &mut self.dialogs[i];

@@ -61,7 +61,7 @@ pub(crate) fn acceptance(protocol: u32, catalog: u32, cdn: Option<&str>) -> Vec<
         None => "cache/".to_owned(),
     };
     let properties = format!(
-        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
+        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|enableInventoryTab=1|bigBackpack=1|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
     );
     variant(&[
         Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
@@ -204,10 +204,23 @@ pub(crate) fn inventory_frame(
     inv: &comfort::prelude::Inventory,
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     let bad = || comfort::prelude::ComfortError::validation("inventory wire bounds");
-    let capacity = u16::try_from(inv.slots().len()).map_err(|_| bad())?;
-    if capacity > 512 {
-        return Err(bad());
+    let mut slots = Vec::with_capacity(inv.slots().len());
+    for slot in inv.slots() {
+        slots.push(match slot {
+            Some(stack) => (
+                u16::try_from(stack.item_id.get()).map_err(|_| bad())?,
+                u8::try_from(stack.count).map_err(|_| bad())?,
+            ),
+            None => (0, 0),
+        });
     }
+    bag_frame(&slots).ok_or_else(bad)
+}
+
+/// All slots of a bag, empty ones as zeros. Clients read this form only because
+/// [`acceptance`] announces `bigBackpack`. Without that they show an empty bag.
+pub(crate) fn bag_frame(slots: &[(u16, u8)]) -> Option<Vec<u8>> {
+    let capacity = u16::try_from(slots.len()).ok().filter(|n| *n <= 512)?;
     let mut frame = vec![0; 60];
     frame[0] = 4;
     frame[4] = 9;
@@ -216,20 +229,14 @@ pub(crate) fn inventory_frame(
     frame.push(1);
     frame.extend_from_slice(&u32::from(capacity).to_le_bytes());
     frame.extend_from_slice(&capacity.to_le_bytes());
-    for slot in inv.slots() {
-        if let Some(stack) = slot {
-            let item = u16::try_from(stack.item_id.get()).map_err(|_| bad())?;
-            frame.extend_from_slice(&item.to_le_bytes());
-            frame.push(u8::try_from(stack.count).map_err(|_| bad())?);
-            frame.push(0);
-        } else {
-            frame.extend_from_slice(&[0; 4]);
-        }
+    for (item, count) in slots {
+        frame.extend_from_slice(&item.to_le_bytes());
+        frame.extend_from_slice(&[*count, 0]);
     }
     frame.extend_from_slice(&[0; 3]);
     let length = (frame.len() - 60) as u32;
     frame[56..60].copy_from_slice(&length.to_le_bytes());
-    Ok(frame)
+    Some(frame)
 }
 
 pub(crate) fn world_entry(
@@ -287,20 +294,27 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
-    let [clothes, state] = look(player);
+    let look = look(player);
+    let flags = features();
+    let bag = inventory_frame(inventory)?;
     // The bag comes before the map. After it, the stock client showed empty slots.
-    Ok(ordered_packets(&[
-        &inventory_frame(inventory)?,
-        &map,
-        &spawn,
-        &clothes,
-        &state,
-        &notice,
-    ]))
+    let mut all = vec![&bag[..], &map, &flags, &spawn];
+    all.extend(look.iter().map(Vec::as_slice));
+    all.push(&notice);
+    Ok(ordered_packets(&all))
 }
 
-/// Skin and abilities of an avatar. Without them clients draw it gray.
-pub(crate) fn look(player: u32) -> [Vec<u8>; 2] {
+/// Functions of the client that are switched on, as Wureta sends them. A client without
+/// this list stays in the tutorial for new players, which locks the bag.
+pub(crate) fn features() -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSetFeatureEnableFlags"),
+        Argument::Text("DwUOCggNCREEDBADDwIGAQ=="),
+    ])
+}
+
+/// Country, badges, skin and abilities of an avatar. Without them clients draw it gray.
+pub(crate) fn look(player: u32) -> [Vec<u8>; 5] {
     const NONE: [f32; 3] = [0.; 3];
     const SKIN: u32 = 0x8295_c3ff;
     let mut clothes = variant(&[
@@ -326,7 +340,27 @@ pub(crate) fn look(player: u32) -> [Vec<u8>; 2] {
     ] {
         state[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    [clothes, state]
+    let named = |arguments: &[Argument<'_>]| {
+        let mut packet = variant(arguments);
+        packet[8..12].copy_from_slice(&player.to_le_bytes());
+        packet
+    };
+    // Six means that no badge of a job is worn.
+    [
+        named(&[Argument::Text("OnFlagMay2019"), Argument::Signed(0)]),
+        named(&[
+            Argument::Text("OnCountryState"),
+            Argument::Text("us|showGuild"),
+        ]),
+        named(&[
+            Argument::Text("OnSetRoleSkinsAndIcons"),
+            Argument::Signed(6),
+            Argument::Signed(6),
+            Argument::Signed(0),
+        ]),
+        clothes,
+        state,
+    ]
 }
 
 pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {
@@ -346,12 +380,19 @@ pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {
     ])
 }
 
+/// The wrench above a name, without any decoration.
+fn wrench_style(player: u32) -> String {
+    format!(
+        r#"{{"PlayerWorldID":{player},"TitleTexture":"","TitleTextureCoordinates":"","WrenchCustomization":{{"WrenchForegroundCanRotate":false,"WrenchForegroundID":-1,"WrenchIconID":-1}}}}"#
+    )
+}
+
 pub(crate) fn avatar(player: u32, account_name: &str, x: f32, y: f32, local: bool) -> Vec<u8> {
     variant(&[
         Argument::Text("OnSpawn"),
         Argument::Text(&format!(
-            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
-            (x * 32.0) as i32, (y * 32.0).round() as i32, if local { "\ntype|local" } else { "" },
+            "spawn|avatar\nnetID|{player}\nuserID|{player}\ncolrect|0|0|20|30\nposXY|{}|{}\nname|{account_name}\ntitleIcon|{}\ncountry|us\ninvis|0\nmstate|0\nsmstate|0\nonlineID|{}",
+            (x * 32.0) as i32, (y * 32.0).round() as i32, wrench_style(player), if local { "\ntype|local" } else { "" },
         )),
     ])
 }

@@ -268,5 +268,12 @@ names, and a ripe tree gives its fruit with a single punch. A tree uses the deta
 could always have, so the format of worlds is unchanged. Older builds do not know seeds and
 cannot open a bag with them.
 
+Stock clients showed an empty bag, a gray avatar and "You must complete the tutorial first!".
+Kelp now announces the large bag, sends balance, bag, enabled functions and then the menu when
+the client asks with `enter_game`, or after 1.5 seconds, and sends country and badges with every
+avatar. Buttons in dialogs stand on lines of their own, because custom ones covered each other.
+After a failed save every kind of item is corrected in the bag, not only dirt and rock. Rebuild
+the helper.
+
 Added control operation 7, a login that says why it was refused. Nemo uses it to tell a missing
 account from a wrong password.

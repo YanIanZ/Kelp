@@ -596,7 +596,7 @@ mod tests {
         for hidden in ["Dirt", "Rock", "credits", "`985", "Friends"] {
             assert!(!other.contains(hidden), "{hidden}: {other}");
         }
-        assert!(other.contains("add_custom_button|friend|") && other.contains("|trade|"));
+        assert!(other.contains("add_button|friend|") && other.contains("|trade|"));
         let friend = drawn(profile(&person(false, Some(true))));
         assert!(friend.contains("|unfriend|") && !friend.contains("|friend|"));
         assert!(!friend.contains("|kick|") && !own.contains("|report|"));

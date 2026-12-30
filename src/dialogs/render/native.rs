@@ -154,17 +154,16 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
         Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
         Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
         Component::Button(b) => {
-            if let Some((fill, edge)) = b.tone.colors() {
-                // The client reads a color as one signed number.
-                let number = |c: Rgba| i32::from_be_bytes(c.0);
-                let _ = writeln!(
-                    out,
-                    "add_custom_button|{}|textLabel:`w{}``;middle_colour:{};border_colour:{};|",
-                    b.action,
-                    esc(&b.label.plain()).replace(';', ","),
-                    number(fill),
-                    number(edge)
-                );
+            // Custom buttons carry colors, but the client puts them side by side until they
+            // cover each other and leave the dialog. These get a line of their own.
+            let color = match b.tone {
+                Tone::Primary => "`2",
+                Tone::Danger => "`4",
+                Tone::Plain | Tone::Unset => "",
+            };
+            if !color.is_empty() {
+                let label = esc(&b.label.plain());
+                let _ = writeln!(out, "add_button|{}|{color}{label}``|0|0|", b.action);
                 return Ok(());
             }
             let _ = writeln!(out, "add_button|{}|{}|0|0|", b.action, b.label.native());

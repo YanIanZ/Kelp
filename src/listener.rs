@@ -422,6 +422,8 @@ struct Connections {
     tool_after: [u64; LIMIT],
     cracks: cracks::Cracks,
     farm: farm::Farm,
+    /// When a client gets its menu although it has not asked for it. Zero if it has one.
+    menu_due: [u64; LIMIT],
     directory: Directory,
     /// Where clients connect a second time, if they have to.
     redirect: Option<std::net::SocketAddrV4>,
@@ -487,6 +489,7 @@ impl Connections {
         self.arrivals.retain(|a| a.slot() != i);
         self.questions.retain(|q| q.slot() != i);
         self.catalog_sent[i] = false;
+        self.menu_due[i] = 0;
         self.native_spawned[i] = false;
         self.hub.disconnect(i, self.writers[i].take());
         self.shops[i] = shop::Shop::default();
@@ -525,36 +528,53 @@ impl Connections {
         }
     }
 
-    // Some clients open the first menu directly. Others initialize the
-    // catalog and request it again with enter_game. Use the verified slot
-    // identity for both paths, even when the client never joins a world.
-    fn native_menu(
-        &self,
+    /// The answer to a login that was accepted.
+    fn accepted(&self, i: usize, acceptance: &[u8]) -> ComfortResult<Arc<[u8]>> {
+        let identity = self.own_identity(i)?;
+        let secured = crate::logon::account_secured();
+        Ok(crate::logon::ordered_packets(&[acceptance, &identity, &secured]).into())
+    }
+    fn own_identity(&self, i: usize) -> ComfortResult<Vec<u8>> {
+        let missing = || ComfortError::not_found("verified account name");
+        let name = self.native_names[i].as_deref().ok_or_else(missing)?;
+        self.identity(self.account_of(i)?, name)
+    }
+    fn account_of(&self, i: usize) -> ComfortResult<AccountId> {
+        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("missing peer"))?;
+        self.gate.authorize(peer, Permission::GameplayConnect)
+    }
+
+    /// Everything a client needs before it can choose a world.
+    pub(super) async fn arrive(
+        &mut self,
         state: &EngineState,
         i: usize,
-        acceptance: Option<&[u8]>,
     ) -> ComfortResult<Arc<[u8]>> {
-        let name = self.native_names[i]
-            .as_deref()
-            .ok_or_else(|| ComfortError::not_found("verified account name"))?;
-        let peer = self.peers[i].ok_or_else(|| ComfortError::unauthorized("missing peer"))?;
-        let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
+        self.menu_due[i] = 0;
+        let account = self.account_of(i)?;
+        let (bag, credits, _) = self.ledger.bag(account).await?;
+        let mut slots = vec![(18, 1), (32, 1)];
+        let goods = bag.iter().filter(|(item, _)| !matches!(item, 18 | 32));
+        slots.extend(goods.map(|(item, n)| (*item, u8::try_from(*n).unwrap_or(u8::MAX))));
+        slots.resize(slots.len().max(ledger::SLOTS), (0, 0));
+        let bag = crate::logon::bag_frame(&slots)
+            .ok_or_else(|| ComfortError::validation("inventory wire bounds"))?;
+        let credits = crate::logon::credits(credits);
+        let flags = crate::logon::features();
+        let menu = self.directory.menu(state, account, Page::Home);
+        // The name came with the answer to the login.
+        Ok(crate::logon::ordered_packets(&[&credits, &bag, &flags, &menu]).into())
+    }
+
+    /// The menu of worlds for a verified slot, even if the client never joins a world.
+    fn native_menu(&self, state: &EngineState, i: usize) -> ComfortResult<Arc<[u8]>> {
+        let account = self.account_of(i)?;
         let menu = self.directory.menu(state, account, Page::Home);
         if self.remembered.is_some() {
-            // Coming back to the menu must not replace what the client has kept.
-            let Some(login) = acceptance else {
-                return Ok(menu.into());
-            };
-            let identity = self.identity(account, name)?;
-            let secured = crate::logon::account_secured();
-            return Ok(crate::logon::ordered_packets(&[login, &identity, &secured, &menu]).into());
+            return Ok(menu.into());
         }
-        let identity = self.identity(account, name)?;
-        Ok(match acceptance {
-            Some(login) => crate::logon::ordered_packets(&[login, &identity, &menu]),
-            None => crate::logon::ordered_packets(&[&identity, &menu]),
-        }
-        .into())
+        let identity = self.own_identity(i)?;
+        Ok(crate::logon::ordered_packets(&[&identity, &menu]).into())
     }
 
     fn identity(&self, account: AccountId, name: &str) -> ComfortResult<Vec<u8>> {
@@ -646,7 +666,7 @@ impl Connections {
         self.dialogs[i] = dialogs::Editor::default();
         self.tool_after[i] = 0;
         self.last[i] = None;
-        self.native_menu(state, i, None)
+        self.native_menu(state, i)
     }
 
     fn event(
@@ -678,7 +698,7 @@ impl Connections {
                         return Ok(self.directory.menu(state, account, page).into());
                     }
                     if text.lines().any(|line| line == "action|enter_game") {
-                        return self.native_menu(state, i, None);
+                        return self.native_menu(state, i);
                     }
                     if text.lines().any(|line| line == "action|join_request") {
                         let Some(world_id) =
@@ -831,7 +851,12 @@ impl Connections {
                 self.styles[i] = style;
                 self.accounts[i] = Some(account);
                 self.native_names[i] = Some(name);
-                return self.native_menu(state, i, Some(response));
+                // Clients ask for the rest with enter_game. Those that got the menu at once
+                // skipped it, and with it the end of the tutorial. The delay is for clients
+                // that never ask.
+                let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                self.menu_due[i] = tick.saturating_add(hz * 3 / 2).max(1);
+                return self.accepted(i, response);
             }
             let id = self
                 .gate
@@ -1009,6 +1034,14 @@ async fn pump(
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
             tick = due;
+            for i in 0..LIMIT {
+                if connections.menu_due[i] != 0 && connections.menu_due[i] <= tick {
+                    match connections.arrive(engine.state(), i).await {
+                        Ok(menu) => connections.hub.answer(i, menu),
+                        Err(_) => eprintln!("qa menu could not be made slot={i}"),
+                    }
+                }
+            }
             connections.gauges.step.note(begun.elapsed());
             if let Some(exporter) = research {
                 let took = begun.elapsed().as_micros() as u64;
@@ -1319,6 +1352,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         tool_after: [0; LIMIT],
         cracks: cracks::Cracks::new(facts.tough),
         farm: farm::Farm::new(facts.seeds),
+        menu_due: [0; LIMIT],
         directory: Directory::default(),
         redirect: None,
         door: door::Door::new(limits, local),
@@ -1480,6 +1514,7 @@ mod tests {
             tool_after: [0; LIMIT],
             cracks: cracks::Cracks::default(),
             farm: farm::Farm::new(Default::default()),
+            menu_due: [0; LIMIT],
             directory: Directory::default(),
             redirect: None,
             door: door::Door::new(door::Limits::read(|_| None, true)?, true),
@@ -1717,7 +1752,7 @@ mod tests {
                 crate::logon::ordered_packets(&[
                     &crate::logon::acceptance(228, 0, None),
                     &identity,
-                    &menu,
+                    &crate::logon::account_secured(),
                 ])
             );
             let entered =
@@ -1734,8 +1769,8 @@ mod tests {
             slots.ledger.enter(state, &id, None).await?;
             let response = slots.event(state, 3, i, &join, 1)?;
             let frames = view.update(&slots, state, i, &response);
-            // Two avatars, each with skin and abilities.
-            assert_eq!(frames.count, if i == 2 { 6 } else { 0 });
+            // Two avatars, each with everything about its look.
+            assert_eq!(frames.count, if i == 2 { 12 } else { 0 });
             let mut bytes = frames.bytes.as_slice();
             while !bytes.is_empty() {
                 let recipients = u64::from_le_bytes(bytes[..8].try_into()?);

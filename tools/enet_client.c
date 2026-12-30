@@ -123,7 +123,14 @@ int main(int argc, char **argv) {
         size_t len = e.packet->dataLength;
         const int look = world && len >= 61 && b[0] == 4 &&
             (b[4] == 20 || (len > 80 && !memcmp(b + 67, "OnSetClothing", 13)));
-        if (look) {
+        /* What stock clients need, and this one has no use for. */
+        const int menu = step == IDENTITY || step == MENU_IDENTITY || step == MENU || step == WORLD_MENU;
+        const int variant = len > 80 && b[0] == 4 && b[4] == 1;
+        if ((variant && (!memcmp(b + 67, "OnSetFeatureEnableFlags", 23) || !memcmp(b + 67, "OnFlagMay2019", 13) ||
+                         !memcmp(b + 67, "OnCountryState", 14) || !memcmp(b + 67, "OnSetRoleSkinsAndIcons", 22) ||
+                         !memcmp(b + 67, "SetHasAccountSecured", 20) || (menu && !memcmp(b + 67, "OnSetBux", 8)))) ||
+            (menu && len > 60 && b[0] == 4 && b[4] == 9)) {
+        } else if (look) {
             uint32_t id;
             memcpy(&id, b + 8, 4);
             CHECK(id && id != UINT32_MAX && (step == NATIVE_MOVEMENT || step == AVATAR || step == CLOSING));
@@ -239,7 +246,7 @@ int main(int argc, char **argv) {
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
                 send_frame(peer, enter, sizeof enter);
-                step = MENU_IDENTITY;
+                step = WORLD_MENU;
             } else {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;

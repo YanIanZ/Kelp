@@ -22,7 +22,7 @@ use crate::social::{
 };
 use crate::text::{escape_native, format, RichText};
 use crate::worlds::{Policy, WorldSettings};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GLOBAL_SLOW_MS: u64 = 10_000;
 const OFFER_MS: u64 = 60_000;
@@ -922,7 +922,11 @@ impl Connections {
             return Ok(None);
         };
         let actor = state.players.get_mut(&player).expect("found above");
-        for raw in [2u16, 10] {
+        // Everything that either side has, except for the tools that nobody can lose.
+        let held = actor.inventory.slots().iter().flatten();
+        let mut kinds: BTreeSet<u16> = held.map(|s| s.item_id.get() as u16).collect();
+        kinds.extend(bag.iter().map(|(raw, _)| *raw));
+        for raw in kinds.into_iter().filter(|raw| !matches!(raw, 18 | 32)) {
             let item = ItemId::new(raw.into()).expect("nonzero");
             let want = bag.iter().find(|(id, _)| *id == raw).map_or(0, |(_, n)| *n);
             let have = u16::try_from(actor.inventory.count_of(item)).unwrap_or(u16::MAX);

@@ -39,7 +39,7 @@ static int send_ordered_packets(ENetPeer *peer, const ENetPacket *bundle) {
     size_t offset = 4;
     unsigned count = 0;
     while (offset < size) {
-        if (size - offset < 4 || ++count > 6) return -1;
+        if (size - offset < 4 || ++count > 16) return -1;
         const unsigned char *head = b + offset;
         uint32_t length = (uint32_t)head[0] | (uint32_t)head[1] << 8 |
                           (uint32_t)head[2] << 16 | (uint32_t)head[3] << 24;

@@ -39,7 +39,7 @@ use tokio::task::JoinHandle;
 
 pub(super) const CAPACITY: u32 = 200;
 /// Kinds a bag can hold, as many as Comfort gives a player.
-const SLOTS: usize = 36;
+pub(super) const SLOTS: usize = 36;
 const ALLOWANCE: u64 = 100;
 const SAVE_INTERVAL_MS: u64 = 5_000;
 /// Commits between snapshots of the economy.

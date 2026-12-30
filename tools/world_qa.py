@@ -943,11 +943,12 @@ def run(transport, binary):
             c.read(0.3)
             require(not any("after the restart" in s for s in c.lines[at:]), "ignore list was lost")
             number = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 5 1h", "started")).group(1)
+            before = b.credits
             b.ask(f"/auction bid {number} 5", "You lead")
-            paid = b.credits
+            b.wait(lambda: b.credits == before - 5, "credits in escrow")
             a.ask(f"/void-auction {number}", "everything was returned")
             b.hears("An operator ended")
-            b.wait(lambda: b.credits != paid, "returned bid")
+            b.wait(lambda: b.credits == before, "returned bid")
             # Ownership changes only with the consent of the new owner.
             a.ask("/world transfer Charlie", "a minute to accept")
             c.edits(FIST, *spot, False)
