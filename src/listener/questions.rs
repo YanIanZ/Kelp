@@ -200,20 +200,10 @@ mod tests {
         ids: [AccountId; 2],
         /// Commands are limited per second.
         now: u64,
-        _dir: ledger::tests::Dir,
     }
     async fn table() -> Result<Table> {
-        let dir = ledger::tests::Dir::new();
-        let root = dir.0.canonicalize()?.join("accounts");
-        accounts::initialize(&root)?;
-        let ids = ["Player", "Other"].map(|name| {
-            let password = SecretValue::new(b"synthetic passphrase".to_vec());
-            accounts::register(&root, name, &password).unwrap();
-            accounts::lookup_record(&root, &name.to_lowercase())
-                .unwrap()
-                .0
-        });
         let mut slots = connections().await?;
+        let (store, ids) = Store::with(&slots.ledger, ["Player", "Other"]).await?;
         slots.hub = hub::Hub::new(hub::Features {
             social: true,
             ..hub::Features::default()
@@ -221,10 +211,9 @@ mod tests {
         let mut table = Table {
             slots,
             engine: ComfortEngine::new(ComfortConfig::default())?,
-            store: Store(root),
+            store,
             ids,
             now: 0,
-            _dir: dir,
         };
         table.enter()?;
         Ok(table)

@@ -9,7 +9,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 |---|---|---|
 | R0 | Inventory | Done before, see below |
 | R1 | Comfort 1.7 | Builds and passes all tests. [Matrix](COMFORT_COMPATIBILITY.md). The revision is not published |
-| R2 | redb | Ledger moved, with migration. PostgreSQL removed. Accounts are still files |
+| R2 | redb | Done. Ledger, accounts, checkpoints, styles and kept logins, with migration. PostgreSQL removed |
 | R3 | Formats | [`.kwrld`](KWRLD.md) done. The others wait until something needs them |
 | R4 | Players and accounts | Logins, levels, clothes. No profile, titles or settings |
 | R5 | Worlds and gameplay | Worlds, movement, blocks, signs, doors and portals |
@@ -45,7 +45,7 @@ eligible again, except payments and custom items. Their targets have to be set a
 |---|---|
 | Rust tests, documentation examples, Clippy | See the last commit |
 | `listener_qa.py`, `world_qa.py`, `crash_qa.py` on redb | Passed |
-| Moving the ledger of a real build of 11b3ed0 | Passed, that build refuses afterwards |
+| Moving ledger and accounts of real builds of 11b3ed0 and 1bfdfa4 | Passed, both refuse afterwards |
 | Power failure in the middle of a commit | No state was lost or half stored |
 | Linux, CI | Not run. CI cannot fetch the unpublished Comfort |
 | Items on the ground after the server was killed | All there, `world_qa.py` |

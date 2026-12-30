@@ -9,7 +9,7 @@ local checkpoint and holds its release candidate back.
 | Sessions, tickets, `AuthGuardVault` | Yes | Used | KEEP |
 | Limits before every packet, `ShieldEngine` | Yes | Used | KEEP |
 | Passwords | Yes | Used | KEEP |
-| redb, `RedbStorage` | Yes | Used for the ledger | REPLACE_WITH_COMFORT, done |
+| redb, `RedbStorage` | Yes | Used for everything that is stored | REPLACE_WITH_COMFORT, done |
 | Import of a file log | Yes | Used by `dev ledger-migrate` | REPLACE_WITH_COMFORT, done |
 | Online backup and restore | Yes | Not used yet | ADAPT_TO_COMFORT |
 | `AtomicStore`, several records at once | Yes, each call leaves a receipt | Not used | UPSTREAM_REQUIREMENT |

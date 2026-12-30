@@ -36,7 +36,7 @@ use comfort::prelude::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, Mutex, MutexGuard};
@@ -76,6 +76,24 @@ impl Backend {
             #[cfg(test)]
             Self::Faulty(store) => store.as_ref(),
         }
+    }
+}
+
+/// Access to the small records of accounts. It does not keep the database open, so that
+/// [`Ledger::shut`] can close it while others still hold one of these.
+#[derive(Clone)]
+pub(super) struct Records(Weak<Backend>);
+/// Keeps the database open. Hold it only for one piece of work.
+pub(super) struct Held(Arc<Backend>);
+impl Records {
+    pub fn hold(&self) -> ComfortResult<Held> {
+        let open = self.0.upgrade().map(Held);
+        open.ok_or_else(|| ComfortError::storage("database is closed"))
+    }
+}
+impl Held {
+    pub fn repo(&self) -> Repository<'_> {
+        Repository::new(self.0.kv())
     }
 }
 
@@ -483,6 +501,9 @@ impl Ledger {
         Ok(ledger)
     }
 
+    pub fn records(&self) -> Records {
+        Records(Arc::downgrade(&self.backend))
+    }
     pub fn sells_blocks(&self) -> bool {
         self.options.blocks
     }

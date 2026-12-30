@@ -1,7 +1,8 @@
 # Persistence status
 
 State on 2026-12-30. There is one store and no switch for it. Gems, bags and worlds
-are in the ledger. Accounts, checkpoints and dialog styles are records of their own.
+are in the ledger. Accounts, checkpoints, dialog styles and kept browser logins are small
+records of their own in the same database, each replaced in one step.
 
 ## How it works
 
@@ -51,7 +52,7 @@ is confirmed once it is synced to the disk. Every account starts with 100 gems.
 | Roles, rights, settings, audit log | Yes | Yes | `listener::ledger::land` tests, `tools/world_qa.py` |
 | Friends, ignore lists, sanctions, reports | Yes | With `KELP_QA_SOCIAL` | `tools/world_qa.py` |
 | Entities such as dropped items | No | No | They exist only in `entities` |
-| Dialog styles, checkpoints, accounts | Own records | Yes | `tools/listener_qa.py` |
+| Dialog styles, checkpoints, accounts, kept logins | Own records | Yes | `tools/listener_qa.py` |
 
 ## Known limits
 
@@ -84,17 +85,24 @@ the database. Every build stops at a number it does not know.
 |---|---|
 | New directory | A database is created |
 | `ledger.wal` of an earlier build | Refuses to start and names the command |
+| Accounts in files, also beside a database | Refuses to start and names the command |
 | `dev ledger-migrate --root DIR` | Tries it on copies and shows the content. Changes nothing |
-| The same with `--apply` | Moves it, if log and database agree. `ledger.wal` stays unchanged |
+| The same with `--apply` | Moves the ledger, if log and database agree, then the accounts, and reads them back. The old files stay unchanged |
 | Interrupted while moving | No build starts until the command is repeated |
 | Database is gone | Refuses to start. An empty one would look like a reset |
 | Earlier build after moving | Refuses with `ledger has format 4` |
 
 `KELP_QA_UPGRADE_FROM` with `tools/listener_qa.py` checked this on 2026-12-30 with a build of
-11b3ed0 that was killed after purchases and digging.
+11b3ed0, and one of 1bfdfa4 that had a database but accounts in files. Both were killed after
+purchases and digging.
 
-To go back, stop Kelp, put 3 into `ledger.format` and start the earlier build. It continues
-with `ledger.wal` as it was before moving. **What happened since then is not in it.** Move
+The accounts have a mark of their own, `.kelp-accounts`. Until it says version 2 the files
+count, and repeating the command replaces what an interrupted attempt stored. The old files
+still hold password hashes. Remove `id-*`, `user-*`, `checkpoint-*`, `dialogs-*` and `logins`
+once there is a backup and nobody wants to go back.
+
+To go back, stop Kelp, write `kelp-local-accounts-v1` into `.kelp-accounts`, put 3 into `ledger.format` and start the earlier build. It continues
+with `ledger.wal` and the account files as they were before moving. **What happened since then is not in it.** Move
 `database/` away first, because this build refuses a directory with both.
 
 A backup is a copy of the whole account directory while the server is stopped.

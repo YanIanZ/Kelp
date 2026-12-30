@@ -5,14 +5,13 @@
 //! session. The token of a browser ends after 15 minutes, while play goes on. The last
 //! token of the newest login therefore still works for a logout, and for nothing else.
 //!
-//! Logins can be kept in a file, so that players do not type their password again after a
-//! restart. It holds digests only. A copy of the file is of no use for logging in.
+//! Logins can be stored, so that players do not type their password again after a restart.
+//! Only digests are. A copy of them is of no use for logging in.
 use crate::auth::same;
 use comfort::prelude::*;
 use ring::digest::{digest, SHA256};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::io::Read;
 
 /// Accounts whose last token is kept. The oldest logins are forgotten first.
 const KEPT: usize = 1024;
@@ -31,7 +30,7 @@ pub(super) struct Browsers {
     latest: BTreeMap<AccountId, Login>,
     number: u64,
     lasts: u64,
-    file: Option<PathBuf>,
+    stored: bool,
     changed: bool,
     #[cfg(test)]
     ahead: u64,
@@ -55,36 +54,27 @@ impl Browsers {
             latest: BTreeMap::new(),
             number: 0,
             lasts,
-            file: None,
+            stored: false,
             changed: false,
             #[cfg(test)]
             ahead: 0,
         }
     }
-    /// Logins that outlive it. A damaged file is refused, not emptied.
-    pub fn open(root: &Path, lasts: u64) -> std::io::Result<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let bad = || std::io::Error::other("damaged file of kept logins");
-        let file = root.join("logins");
+    /// Logins that outlive it. Damaged ones are refused, not emptied.
+    pub fn restore(text: Option<&str>, lasts: u64) -> ComfortResult<Self> {
         let mut all = Self::new(lasts);
-        match std::fs::symlink_metadata(&file) {
-            Ok(meta) => {
-                let own = std::fs::symlink_metadata(root)?.uid() == meta.uid();
-                if !meta.is_file() || meta.mode() & 0o7777 != 0o600 || !own || meta.len() > 1 << 20
-                {
-                    return Err(bad());
-                }
-                for line in std::fs::read_to_string(&file)?.lines() {
-                    let (id, login) = Self::parse(line).ok_or_else(bad)?;
-                    all.number = all.number.max(login.number);
-                    all.latest.insert(id, login);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
+        for line in text.unwrap_or_default().lines() {
+            let (id, login) =
+                Self::parse(line).ok_or_else(|| ComfortError::storage("damaged kept logins"))?;
+            all.number = all.number.max(login.number);
+            all.latest.insert(id, login);
         }
-        all.file = Some(file);
+        all.stored = true;
         Ok(all)
+    }
+    /// How many logins these are, if they are valid.
+    pub fn count(text: &str) -> ComfortResult<usize> {
+        Ok(Self::restore(Some(text), 0)?.latest.len())
     }
     fn parse(line: &str) -> Option<(AccountId, Login)> {
         let mut fields = line.split(' ');
@@ -104,31 +94,15 @@ impl Browsers {
         fields.next().is_none().then_some((id, login))
     }
 
-    /// What has to be written since the last call. Writing blocks, so the caller decides
-    /// where that happens.
-    pub fn unsaved(&mut self) -> Option<(PathBuf, String)> {
-        let file = self.file.clone()?;
-        if !std::mem::take(&mut self.changed) {
+    /// What has to be stored since the last call.
+    pub fn unsaved(&mut self) -> Option<String> {
+        if !self.stored || !std::mem::take(&mut self.changed) {
             return None;
         }
         let line = |(id, l): (&AccountId, &Login)| {
             format!("{} {} {} {}\n", id.get(), l.number, l.until, hex(&l.digest))
         };
-        Some((file, self.latest.iter().map(line).collect()))
-    }
-    pub fn write(file: &Path, text: &str) -> std::io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let next = file.with_extension("next");
-        let _ = std::fs::remove_file(&next);
-        let mut out = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&next)?;
-        out.write_all(text.as_bytes())?;
-        out.sync_all()?;
-        std::fs::rename(&next, file)?;
-        std::fs::File::open(file.parent().unwrap_or(Path::new(".")))?.sync_all()
+        Some(self.latest.iter().map(line).collect())
     }
 
     fn now(&self) -> u64 {
@@ -243,37 +217,31 @@ mod tests {
     }
 
     #[test]
-    fn kept_logins_survive_a_restart_until_their_day() -> std::io::Result<()> {
-        let dir = super::super::ledger::tests::Dir::new();
-        std::fs::create_dir_all(&dir.0)?;
-        let file = dir.0.join("logins");
-        let save = |b: &mut Browsers| {
-            let (file, text) = b.unsaved().expect("something changed");
-            Browsers::write(&file, &text)
-        };
-        let mut b = Browsers::open(&dir.0, 30 * DAY)?;
+    fn kept_logins_survive_a_restart_until_their_day() -> ComfortResult<()> {
+        let mut b = Browsers::restore(None, 30 * DAY)?;
         let login = b.next();
-        let first = b.remember(who(7), login).unwrap();
-        save(&mut b)?;
+        let first = b.remember(who(7), login)?;
+        let text = b.unsaved().expect("something changed");
         assert!(b.unsaved().is_none());
-        let text = std::fs::read(&file)?;
-        let secret = first.expose_bytes();
-        assert!(!text.windows(20).any(|w| w == &secret[4..24]));
+        let secret = std::str::from_utf8(first.expose_bytes()).unwrap();
+        assert!(!text.contains(&secret[4..24]));
+        assert_eq!(Browsers::count(&text)?, 1);
 
-        let mut b = Browsers::open(&dir.0, 30 * DAY)?;
+        let mut b = Browsers::restore(Some(&text), 30 * DAY)?;
         b.pass(29 * 24 * 60);
-        let (id, next, second) = b.rotate(&first).unwrap();
+        let (id, next, second) = b.rotate(&first)?;
         assert!((id, b.rotate(&first).is_err()) == (who(7), true) && next > login);
-        save(&mut b)?;
+        let text = b.unsaved().expect("the token was exchanged");
         // Using it does not make it last longer than what the password began.
-        let mut b = Browsers::open(&dir.0, 30 * DAY)?;
+        let mut b = Browsers::restore(Some(&text), 30 * DAY)?;
         b.pass(31 * 24 * 60);
         assert!(b.rotate(&second).is_err() && b.ending(&second).is_ok());
         b.forget(who(7));
-        save(&mut b)?;
-        assert!(Browsers::open(&dir.0, DAY)?.ending(&second).is_err());
-        std::fs::write(&file, "7 1 nonsense")?;
-        assert!(Browsers::open(&dir.0, DAY).is_err());
+        let text = b.unsaved().expect("the login was forgotten");
+        assert!(Browsers::restore(Some(&text), DAY)?
+            .ending(&second)
+            .is_err());
+        assert!(Browsers::restore(Some("7 1 nonsense"), DAY).is_err());
         Ok(())
     }
 }

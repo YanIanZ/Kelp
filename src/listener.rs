@@ -344,10 +344,9 @@ async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, li
         let refusal: &[u8] = if explain { &[0, 0] } else { &[0] };
         let _ = socket.try_write(refusal);
     }
-    if let Some((file, text)) = desk.browsers.unsaved() {
-        let written = tokio::task::spawn_blocking(move || browsers::Browsers::write(&file, &text));
-        if !matches!(written.await, Ok(Ok(()))) {
-            eprintln!("qa kept logins could not be written");
+    if let Some(text) = desk.browsers.unsaved() {
+        if desk.store.save_logins(&text).await.is_err() {
+            eprintln!("qa kept logins could not be stored");
         }
     }
 }
@@ -1262,6 +1261,10 @@ pub(crate) fn nemo_release(
 
 pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result<()> {
     accounts::validate(root)?;
+    // Starting without that database would look as if every account was gone.
+    if std::env::var_os("KELP_PG_SOCKET").is_some() {
+        return Err("KELP_PG_SOCKET: PostgreSQL is no longer supported".into());
+    }
     // A local socket pair exposes this process's OS credentials without an FFI boundary.
     let (local, _remote) = UnixStream::pair()?;
     if local.peer_cred()?.uid() != std::fs::metadata(root)?.uid() {
@@ -1407,13 +1410,13 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("qa {features:?}");
     }
     let mut research = research::Exporter::from_env()?;
-    let store = Store::open(root)?;
+    let store = Store(connections.ledger.records());
     let browsers = match std::env::var("KELP_QA_REMEMBER_DAYS") {
         Err(_) => browsers::Browsers::new(browsers::SHORT),
         Ok(days) => {
             let days = days.parse::<u64>().ok().filter(|d| (1..=90).contains(d));
             let days = days.ok_or("KELP_QA_REMEMBER_DAYS has to be 1 to 90")?;
-            browsers::Browsers::open(root, days * browsers::DAY)?
+            browsers::Browsers::restore(store.logins().await?.as_deref(), days * browsers::DAY)?
         }
     };
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
@@ -1972,15 +1975,10 @@ mod tests {
     #[tokio::test]
     async fn logins_and_logouts_end_exactly_what_they_should() -> Result<()> {
         const PASSWORD: &[u8] = b"synthetic passphrase";
-        let dir = ledger::tests::Dir::new();
-        let root = dir.0.canonicalize()?.join("accounts");
-        accounts::initialize(&root)?;
-        let store = Store(root.clone());
-        accounts::register(&root, "Player", &SecretValue::new(PASSWORD.to_vec()))?;
-        let id = accounts::lookup_record(&root, "player")?.0;
+        let mut slots = connections().await?;
+        let (store, [id]) = Store::with(&slots.ledger, ["Player"]).await?;
         let (tx, rx) = mpsc::channel(1);
         let desk = desk(&store, tx)?;
-        let mut slots = connections().await?;
         slots.remembered = desk.remembered.clone();
         let engine = ComfortEngine::new(ComfortConfig::default())?;
         let mut h = House {
@@ -2066,7 +2064,8 @@ mod tests {
                 .as_nanos()
         ));
         accounts::initialize(&root)?;
-        let store = Store(root.clone());
+        let slots = connections().await?;
+        let store = Store(slots.ledger.records());
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path)?;
         let (tx, _rx) = mpsc::channel(1);
@@ -2102,19 +2101,10 @@ mod tests {
 
     #[tokio::test]
     async fn control_to_world() -> Result<()> {
-        let parent = std::env::temp_dir().canonicalize()?;
-        let root = parent.join(format!(
-            "kelp-control-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        ));
-        accounts::initialize(&root)?;
-        let store = Store(root.clone());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let mut slots = connections().await?;
+        let store = Store(slots.ledger.records());
         let (tx, mut rx) = mpsc::channel(1);
         let mut desk = desk(&store, tx)?;
         let worker = desk.worker.clone();
@@ -2122,7 +2112,7 @@ mod tests {
         let busy = worker.acquire().await?;
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
         assert!(request(&mut b, &mut desk).await.is_err());
-        assert!(accounts::lookup(&root, "Test").is_err());
+        assert!(!store.exists("Test").await?);
         drop(busy);
         a.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
         request(&mut b, &mut desk).await?;
@@ -2157,7 +2147,6 @@ mod tests {
         assert!(slots.event(state, 3, 0, &position, 1)?.is_empty());
         slots.event(state, 2, 0, &[], 2)?;
         assert!(state.players.is_empty());
-        std::fs::remove_dir_all(root)?;
         Ok(())
     }
 }

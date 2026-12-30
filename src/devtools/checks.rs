@@ -347,12 +347,12 @@ pub(super) fn import(args: &Args) -> ComfortResult<()> {
     ledger(args)
 }
 
-/// Moves a ledger of an earlier build into the database.
+/// Moves ledger and accounts of an earlier build into the database.
 #[cfg(unix)]
 pub(super) fn migrate(args: &Args) -> ComfortResult<()> {
     let root = std::path::PathBuf::from(args.required("root")?);
     let apply = args.switch("apply");
-    crate::accounts::validate(&root)?;
+    crate::accounts::place(&root)?;
     let report = block_on(async {
         let moved = crate::listener::ledger::migrate(&root, apply).await;
         moved.map_err(|e| ComfortError::storage(e.to_string()))
@@ -361,7 +361,7 @@ pub(super) fn migrate(args: &Args) -> ComfortResult<()> {
     println!(
         "{}",
         match apply {
-            true => "Moved. ledger.wal is unchanged and no longer used.",
+            true => "Moved. The old files are unchanged and no longer used.",
             false => "This is what would be moved. Nothing was changed, repeat with --apply.",
         }
     );

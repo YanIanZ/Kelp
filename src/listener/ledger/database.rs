@@ -3,10 +3,11 @@
 //! `database/kelp.redb` is the only store of value. `ledger.format` says so to every
 //! build, also to earlier ones, which stop at a number they do not know. The file log
 //! `ledger.wal` of those builds is never changed and never used beside the database.
-use super::super::Result;
+use super::super::{browsers::Browsers, Result};
 use super::{audit, Backend, Ledger, Options};
-use crate::base::{ComfortError, ComfortResult, WorldId};
-use crate::storage::{Repository, Version};
+use crate::accounts::{self, files};
+use crate::base::{AccountId, ComfortError, ComfortResult, WorldId};
+use crate::storage::{Account, Point, Repository, Version};
 use crate::worlds::World;
 use comfort::prelude::{RedbConfig, RedbStorage, WalStorage};
 use std::fs::File;
@@ -206,9 +207,102 @@ async fn add(backend: &Backend, world: &World, id: &WorldId) -> ComfortResult<()
     repo.save_world(&copy, Version::NEW).await.map(drop)
 }
 
-/// Moves a ledger of an earlier build into the database. Without `apply` it only shows
-/// what would be moved. Everything is tried and compared on copies before.
+/// Moves what an earlier build kept in files into the database: first the ledger, then the
+/// accounts. Without `apply` it only shows what would be moved. A server starts only once
+/// both are done.
 pub(crate) async fn migrate(root: &Path, apply: bool) -> Result<String> {
+    // Read first, so that a damaged account stops it before anything is changed.
+    let old = match accounts::place(root)? {
+        accounts::Place::Files => Some(OldAccounts::read(root)?),
+        accounts::Place::Database => None,
+    };
+    let state = mark(root)?;
+    let done = state == Mark::Database || !has_log(root)?;
+    let ledger = match done && old.is_some() {
+        true => String::new(),
+        false => migrate_ledger(root, apply).await?,
+    };
+    let Some(old) = old else {
+        return Ok(ledger);
+    };
+    if apply {
+        let backend = open(root).await?;
+        let result = old.store(&Repository::new(backend.kv())).await;
+        if let Backend::Redb(store) = backend {
+            store.shutdown().await?;
+        }
+        result?;
+        accounts::moved(root)?;
+    }
+    Ok(ledger + &old.report())
+}
+
+/// Accounts of a build that had a file for each.
+struct OldAccounts {
+    all: Vec<files::Old>,
+    logins: Option<String>,
+}
+impl OldAccounts {
+    fn read(root: &Path) -> ComfortResult<Self> {
+        let logins = files::logins(root)?;
+        logins.as_deref().map(Browsers::count).transpose()?;
+        Ok(Self {
+            all: files::read(root)?,
+            logins,
+        })
+    }
+    fn report(&self) -> String {
+        let logins = self.logins.as_deref().map_or(0, |l| l.lines().count());
+        let points = self.all.iter().filter(|a| a.point.is_some()).count();
+        let styles = self.all.iter().filter(|a| a.style.is_some()).count();
+        format!(
+            "accounts {}, checkpoints {points}, dialog styles {styles}, kept logins {logins}\n",
+            self.all.len()
+        )
+    }
+    /// Until the directory is marked the files are what counts, so this replaces whatever
+    /// an interrupted attempt left. Then everything is read back.
+    async fn store(&self, repo: &Repository<'_>) -> ComfortResult<()> {
+        for old in &self.all {
+            let (id, account, point) = Self::records(old);
+            repo.import_account(id, &account).await?;
+            if let Some(point) = &point {
+                repo.save_point(id, point).await?;
+            }
+            if let Some(style) = &old.style {
+                repo.save_style(id, style).await?;
+            }
+        }
+        if let Some(logins) = &self.logins {
+            repo.save_logins(logins).await?;
+        }
+        for old in &self.all {
+            let (id, account, point) = Self::records(old);
+            if repo.account_named(&old.name).await? != Some((id, account))
+                || repo.load_point(id).await? != point
+                || repo.load_style(id).await? != old.style
+            {
+                return Err(ComfortError::storage("an account was not stored correctly"));
+            }
+        }
+        match repo.load_logins().await? == self.logins {
+            true => Ok(()),
+            false => Err(ComfortError::storage("logins were not stored correctly")),
+        }
+    }
+    fn records(old: &files::Old) -> (AccountId, Account, Option<Point>) {
+        let account = Account {
+            name: old.name.clone(),
+            phc: old.phc.clone(),
+        };
+        let point = old.point.clone();
+        let point = point.map(|(world, x, floor)| Point { world, x, floor });
+        (old.id, account, point)
+    }
+}
+
+/// Everything is tried and compared on copies before.
+async fn migrate_ledger(root: &Path, apply: bool) -> Result<String> {
     let (log, target) = (root.join(LOG), file(root));
     let state = mark(root)?;
     if state == Mark::Database {
@@ -286,12 +380,12 @@ mod tests {
         assert!(refused.contains("ledger-migrate"), "{refused}");
         assert!(!file(&dir.0).exists());
         // Trying it changes nothing.
-        let tried = migrate(&dir.0, false).await?;
+        let tried = migrate_ledger(&dir.0, false).await?;
         assert_eq!(content(&tried), content(&wanted));
         assert_eq!(mark(&dir.0)?, Mark::Log(3));
         assert!(!file(&dir.0).exists());
 
-        assert_eq!(migrate(&dir.0, true).await?, tried);
+        assert_eq!(migrate_ledger(&dir.0, true).await?, tried);
         assert_eq!(mark(&dir.0)?, Mark::Database);
         assert_eq!(std::fs::read(dir.0.join(LOG))?, log, "the old file is kept");
         let ledger = dir.open_with(Options::default()).await;
@@ -300,7 +394,7 @@ mod tests {
         let credits = ledger.bag(who(1)).await?.1;
         ledger.purchase(who(1), order(3, 1, 1, 7)).await?;
         assert_eq!(ledger.bag(who(1)).await?.1, credits);
-        assert!(migrate(&dir.0, true).await.is_err(), "only once");
+        assert!(migrate_ledger(&dir.0, true).await.is_err(), "only once");
         Ok(())
     }
 
@@ -311,14 +405,14 @@ mod tests {
             let dir = Dir::new();
             let wanted = old_ledger(&dir).await?;
             if published {
-                migrate(&dir.0, true).await?;
+                migrate_ledger(&dir.0, true).await?;
             }
             set_mark(&dir.0, "4 moving")?;
             // What earlier builds do with it.
             let text = std::fs::read_to_string(dir.0.join(MARK))?;
             assert!(text.trim().parse::<u32>().is_err());
             assert!(open(&dir.0).await.is_err());
-            let done = migrate(&dir.0, true).await?;
+            let done = migrate_ledger(&dir.0, true).await?;
             assert_eq!(content(&done), content(&wanted));
             dir.open_with(Options::default()).await;
         }
@@ -334,7 +428,7 @@ mod tests {
             .open(dir.0.join(LOG))?;
         log.write_all(b"{\"torn\":")?;
         drop(log);
-        let moved = migrate(&dir.0, true).await?;
+        let moved = migrate_ledger(&dir.0, true).await?;
         assert_eq!(content(&moved), content(&wanted));
         std::fs::remove_file(file(&dir.0))?;
         let error = open(&dir.0).await.err().ok_or("opened")?.to_string();
@@ -342,7 +436,7 @@ mod tests {
         assert!(!file(&dir.0).exists());
         for bad in ["5", "x"] {
             std::fs::write(dir.0.join(MARK), bad)?;
-            assert!(open(&dir.0).await.is_err() && migrate(&dir.0, true).await.is_err());
+            assert!(open(&dir.0).await.is_err() && migrate_ledger(&dir.0, true).await.is_err());
         }
         Ok(())
     }
@@ -388,6 +482,63 @@ mod tests {
         std::fs::remove_file(dir.0.join(MARK))?;
         dir.open_with(Options::default()).await;
         assert_eq!(mark(&dir.0)?, Mark::Database);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn accounts_move_with_the_ledger_and_again_after_an_interruption() -> Result<()> {
+        use files::tests as old;
+        let dir = Dir::new();
+        let root = dir.0.canonicalize()?.join("accounts");
+        accounts::initialize(&root)?;
+        old::mark(&root);
+        let mut a = old::old(u64::MAX, "Player");
+        a.point = Some(("HARBOR".into(), 4, 7));
+        a.style = Some("any".into());
+        old::write(&root, &a);
+        old::write(&root, &old::old(5, "Other"));
+        let report = "accounts 2, checkpoints 1, dialog styles 1, kept logins 0\n";
+        assert_eq!(migrate(&root, false).await?, report);
+        assert!(!file(&root).exists() && accounts::validate(&root).is_err());
+
+        // Stored, but stopped before the directory was marked. Files still count.
+        let backend = open(&root).await?;
+        let repo = Repository::new(backend.kv());
+        let stale = Account {
+            name: "Player".into(),
+            phc: "$argon2id$stale".into(),
+        };
+        repo.import_account(a.id, &stale).await?;
+        let Backend::Redb(store) = backend else {
+            unreachable!()
+        };
+        store.shutdown().await?;
+        assert_eq!(migrate(&root, true).await?, report);
+        accounts::validate(&root)?;
+        assert!(migrate(&root, true).await.is_err(), "only once");
+        // The files are kept, but nothing reads them any more.
+        assert!(files::read(&root)?.len() == 2);
+
+        let backend = open(&root).await?;
+        let repo = Repository::new(backend.kv());
+        let (id, found) = repo.account_named("pLAYER").await?.ok_or("lost")?;
+        assert!((id, found.phc) == (a.id, a.phc));
+        assert_eq!(repo.load_point(id).await?.ok_or("lost")?.world, "HARBOR");
+        assert_eq!(repo.load_style(id).await?.as_deref(), Some("any"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_damaged_account_stops_the_move_before_it_begins() -> Result<()> {
+        let dir = Dir::new();
+        let root = dir.0.canonicalize()?.join("accounts");
+        accounts::initialize(&root)?;
+        files::tests::mark(&root);
+        std::fs::write(root.join("user-broken"), "nonsense")?;
+        let error = migrate(&root, true).await.err().ok_or("moved")?.to_string();
+        assert!(error.contains("broken"), "{error}");
+        assert!(!file(&root).exists());
+        assert_eq!(accounts::place(&root)?, accounts::Place::Files);
         Ok(())
     }
 }

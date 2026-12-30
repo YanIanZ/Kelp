@@ -7,8 +7,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 ### Added
 
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
-- `dev ledger-migrate` moves the ledger of an earlier build. It compares both first and
-  leaves the old file as it was.
+- Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
+- `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
+  first and leaves the old files as they were.
 - Items on the ground: drop, trash and pick up. They survive a crash.
 - Auctions and offers for everything that can change hands. The menu lists the backpack.
 - Signs. The wrench asks what to write, for those who may change objects.
@@ -28,6 +29,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- A player is no longer reported as unknown when the account could not be read.
 - A wall that is put behind a tree no longer resets the tree on the screen.
 - Clothes come off for everyone when they leave the bag, also after a sale or a drop.
 

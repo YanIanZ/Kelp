@@ -3,6 +3,9 @@
 //! Commit order is always: validate, store, publish. If the process dies after
 //! storing, recovery yields the committed state. If it dies before, nobody saw
 //! the change.
+mod accounts;
+pub use accounts::{Account, Point};
+
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
 use crate::gameplay::Progress;

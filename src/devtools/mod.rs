@@ -126,7 +126,7 @@ const TOOLS: &[(&str, &str, Tool)] = &[
     ),
     (
         "ledger-migrate",
-        "--root DIR [--apply]: move ledger.wal into the database",
+        "--root DIR [--apply]: move ledger.wal and account files into the database",
         checks::migrate,
     ),
     (

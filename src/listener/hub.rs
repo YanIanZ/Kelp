@@ -1716,21 +1716,13 @@ mod tests {
     const NAMES: [&str; 3] = ["Staff", "Player", "Other"];
 
     async fn setup(dir: &Dir) -> (Connections, Store, [AccountId; 3]) {
-        let root = dir.0.canonicalize().unwrap().join("accounts");
-        if !root.exists() {
-            accounts::initialize(&root).unwrap();
-            for name in NAMES {
-                let password = SecretValue::new(b"synthetic passphrase".to_vec());
-                accounts::register(&root, name, &password).unwrap();
-            }
-        }
-        let ids = NAMES.map(|n| accounts::lookup_record(&root, &n.to_lowercase()).unwrap().0);
         let mut slots = connections().await.unwrap();
         let ledger = dir.open_with(ledger::Options::default()).await;
+        let (store, ids) = Store::with(&ledger, NAMES).await.unwrap();
         slots.hub.load(&ledger).await.unwrap();
         slots.hub.add_operator(ids[0]).unwrap();
         slots.ledger = ledger;
-        (slots, Store(root), ids)
+        (slots, store, ids)
     }
     fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
         slots.admit(Verified(id, "Player".into()), Default::default(), now)
@@ -1883,8 +1875,9 @@ mod tests {
     #[tokio::test]
     async fn answers_follow_the_account_and_come_once() -> Result<()> {
         let dir = Dir::new();
-        let (mut slots, store, [owner, other, _]) = setup(&dir).await;
+        let (mut slots, _, [owner, other, _]) = setup(&dir).await;
         slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let store = Store(slots.ledger.records());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("MINE")?;
@@ -1989,7 +1982,9 @@ mod tests {
     async fn records_count_once_stored_and_unknown_results_are_looked_up() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [staff, player, other]) = setup(&dir).await;
-        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let unreliable = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        // Names still come from this one, because only the records are to fail.
+        let _names = std::mem::replace(&mut slots.ledger, unreliable);
         (slots.writers[0], slots.writers[1]) = (Some(staff), Some(player));
         let fault = |slots: &Connections, n| slots.ledger.fault(n);
         // Refused, and stored without an answer.

@@ -48,7 +48,7 @@ cargo run --locked -- loopback "$KELP_QA_ROOT" target/transport/enet_host
 
 The process prints the port in a ready event. Stop with SIGINT or SIGTERM. Never expose or forward this port. No public login or game client integration is enabled. A control.sock left by a crash is replaced if nobody listens on it. Anything else in its place stops the start.
 
-The mode-0700 store uses a format marker and mode-0600 records. Two hard links index each record by account ID and normalized name. Preserve the links, owner, modes and marker in any offline backup. A crash before name publication can leave an unreferenced ID. New account IDs come from OS randomness. Existing directories are refused by initialization. The runtime loads no Wureta credentials, profiles, inventories or roles.
+The mode-0700 directory has a format marker, and everything else is in `database/kelp.redb`. Preserve owner, modes and marker in any offline backup. An account is a record under its ID, and a second record leads from the normalized name to it. A crash before the name is stored can leave an ID without a name, which is no account. A directory of an earlier build, with a file for each account, is refused until [`dev ledger-migrate`](engineering/PERSISTENCE_STATUS.md#versions-and-rollback) has moved it. New account IDs come from OS randomness. Existing directories are refused by initialization. The runtime loads no Wureta credentials, profiles, inventories or roles.
 
 ## Local control protocol
 
@@ -152,8 +152,8 @@ as a busy password worker. Nemo counts wrong passwords, because only it knows th
 a player. Kelp itself does not lock accounts.
 
 Browser logins last 15 minutes and end with the process. With `KELP_QA_REMEMBER_DAYS` set to 1
-to 90 they last that long after the password was typed and survive a restart. The file
-`logins` in the account store holds their digests. Nemo needs a session cookie of the same
+to 90 they last that long after the password was typed and survive a restart. The database
+holds their digests. Nemo needs a session cookie of the same
 length, see `session_seconds` there.
 
 ## Native terrain and player entry

@@ -1,9 +1,12 @@
-//! Accounts, checkpoints and dialog styles, one private file each.
+//! Accounts, checkpoints and dialog styles. They are records in the database of the ledger.
+use super::ledger::Records;
 use super::*;
+use crate::storage::{Account, Point};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
 
 #[derive(Clone)]
-pub(super) struct Store(pub(super) std::path::PathBuf);
+pub(super) struct Store(pub(super) Records);
 
 /// Whether a password did not fit, as opposed to a store that is busy or broken.
 pub(super) fn is_wrong_password(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -15,39 +18,52 @@ pub(super) fn is_wrong_password(error: &(dyn std::error::Error + 'static)) -> bo
 /// Item IDs and counts.
 pub(super) type Bag = Vec<(u16, u16)>;
 
-impl Store {
-    pub(super) fn open(root: &Path) -> Result<Self> {
-        // Starting without that database would look as if every account was gone.
-        if std::env::var_os("KELP_PG_SOCKET").is_some() {
-            return Err("KELP_PG_SOCKET: PostgreSQL is no longer supported".into());
-        }
-        Ok(Self(root.to_owned()))
-    }
-    /// Runs file access on a thread that may wait for the disk.
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Path) -> T + Send + 'static,
-    ) -> Result<T> {
-        let root = self.0.clone();
-        Ok(tokio::task::spawn_blocking(move || work(&root)).await?)
-    }
+/// Hashing takes long, so it has a thread of its own. The permit is held until it has
+/// ended, even if nobody waits for the result any more.
+async fn hashing<T: Send + 'static>(
+    permit: &Option<Arc<OwnedSemaphorePermit>>,
+    work: impl FnOnce(PasswordVault) -> ComfortResult<T> + Send + 'static,
+) -> Result<T> {
+    let permit = permit.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work(PasswordVault::default())
+    });
+    Ok(task.await??)
+}
 
+impl Store {
     pub(super) async fn name(&self, id: AccountId) -> Result<String> {
-        Ok(self
-            .run(move |root| accounts::account_name(root, id))
-            .await??)
+        let name = self.0.hold()?.repo().account_name(id).await?;
+        Ok(name.ok_or("no such account")?)
     }
     /// Whether an account has this name. An error of the store is an error, so nobody hears
     /// that an account is missing only because it could not be read.
     pub(super) async fn exists(&self, name: &str) -> Result<bool> {
-        let file = format!("user-{}", accounts::key(name)?);
-        Ok(self.run(move |root| root.join(file).try_exists()).await??)
+        Ok(self.find(name).await?.is_some())
     }
     /// Account and display name for a name typed by a player.
     pub(super) async fn find(&self, name: &str) -> Result<Option<(AccountId, String)>> {
-        let key = accounts::key(name)?;
-        let found = self.run(move |root| accounts::lookup_record(root, &key).ok());
-        Ok(found.await?.map(|(id, _, name)| (id, name)))
+        accounts::key(name)?;
+        let found = self.0.hold()?.repo().account_named(name).await?;
+        Ok(found.map(|(id, account)| (id, account.name)))
+    }
+
+    async fn register(
+        &self,
+        name: String,
+        password: SecretValue,
+        permit: &Option<Arc<OwnedSemaphorePermit>>,
+    ) -> Result<AccountId> {
+        accounts::key(&name)?;
+        if !(12..=128).contains(&password.expose_bytes().len()) {
+            return Err(ComfortError::validation("expected 12-128 password bytes").into());
+        }
+        let phc = hashing(permit, move |vault| vault.hash_password(&password)).await?;
+        let id = accounts::random_id()?;
+        let account = Account { name, phc };
+        self.0.hold()?.repo().add_account(id, &account).await?;
+        Ok(id)
     }
 
     pub(super) async fn authenticate(
@@ -57,49 +73,54 @@ impl Store {
         password: SecretValue,
         worker: &Arc<Semaphore>,
     ) -> Result<Option<Verified>> {
-        let key = accounts::key(&name)?;
-        let permit = worker.clone().try_acquire_owned()?;
-        let work = move |root: &Path| -> ComfortResult<Option<Verified>> {
-            let _permit = permit;
-            if register {
-                accounts::register(root, &name, &password)?;
-                return Ok(None);
-            }
-            let (id, phc, display) = accounts::lookup_record(root, &key)?;
-            PasswordVault::default().verify_password(&password, &phc)?;
-            Ok(Some(Verified(id, display)))
-        };
-        Ok(self.run(work).await??)
+        let permit = Some(Arc::new(worker.clone().try_acquire_owned()?));
+        if register {
+            self.register(name, password, &permit).await?;
+            return Ok(None);
+        }
+        accounts::key(&name)?;
+        let found = self.0.hold()?.repo().account_named(&name).await?;
+        let (id, Account { name, phc }) = found.ok_or("no such account")?;
+        hashing(&permit, move |vault| vault.verify_password(&password, &phc)).await?;
+        Ok(Some(Verified(id, name)))
     }
 
     pub(super) async fn checkpoint(&self, id: AccountId) -> Result<Option<Checkpoint>> {
-        let read = self.run(move |root| accounts::read_checkpoint(root, id));
-        let Some((name, x, floor)) = read.await?? else {
+        let Some(Point { world, x, floor }) = self.0.hold()?.repo().load_point(id).await? else {
             return Ok(None);
         };
-        if !(1..=24).contains(&name.len())
-            || !name
+        if !(1..=24).contains(&world.len())
+            || !world
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
             return Err("invalid checkpoint name".into());
         }
         Ok(Some(Checkpoint {
-            world: WorldId::parse(name)?,
+            world: WorldId::parse(world)?,
             x,
             floor,
         }))
     }
     /// Begins to store a checkpoint. The task tells whether it was.
     pub(super) fn save_checkpoint(&self, id: AccountId, point: &Checkpoint) -> JoinHandle<bool> {
-        let root = self.0.clone();
-        let body = format!("{}:{}:{}", point.world.as_str(), point.x, point.floor);
-        tokio::task::spawn_blocking(move || accounts::write_checkpoint(&root, id, &body).is_ok())
+        let point = Point {
+            world: point.world.as_str().into(),
+            x: point.x,
+            floor: point.floor,
+        };
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_point(id, &point).await;
+            stored.is_ok()
+        })
     }
 
     pub(super) async fn style(&self, id: AccountId) -> Result<dialogs::Style> {
-        let read = self.run(move |root| accounts::read_private(root, id, "dialogs"));
-        let raw = read.await??.map(String::from_utf8).transpose()?;
+        let raw = self.0.hold()?.repo().load_style(id).await?;
         Ok(raw
             .as_deref()
             .and_then(dialogs::Style::decode)
@@ -107,9 +128,40 @@ impl Store {
     }
     /// Begins to store a style. The task tells whether it was.
     pub(super) fn save_style(&self, id: AccountId, body: String) -> JoinHandle<bool> {
-        let root = self.0.clone();
-        tokio::task::spawn_blocking(move || {
-            accounts::replace_private(&root, id, "dialogs", body.as_bytes()).is_ok()
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_style(id, &body).await;
+            stored.is_ok()
         })
+    }
+
+    /// The browser logins of the time before a restart.
+    pub(super) async fn logins(&self) -> Result<Option<String>> {
+        Ok(self.0.hold()?.repo().load_logins().await?)
+    }
+    pub(super) async fn save_logins(&self, logins: &str) -> Result<()> {
+        Ok(self.0.hold()?.repo().save_logins(logins).await?)
+    }
+
+    /// Registers players for a test.
+    #[cfg(test)]
+    pub(super) async fn with<const N: usize>(
+        ledger: &ledger::Ledger,
+        names: [&str; N],
+    ) -> Result<(Self, [AccountId; N])> {
+        let store = Self(ledger.records());
+        let mut ids = Vec::new();
+        for name in names {
+            let known = store.find(name).await?.map(|(id, _)| id);
+            let password = SecretValue::new(b"synthetic passphrase".to_vec());
+            ids.push(match known {
+                Some(id) => id,
+                None => store.register(name.into(), password, &None).await?,
+            });
+        }
+        Ok((store, ids.try_into().map_err(|_| "names")?))
     }
 }

@@ -17,8 +17,11 @@ Auctions and offers take all goods that can change hands, by number or by name.
 
 [Signs](SIGNS.md) and [doors](DOORS.md) work.
 
-**Next:** the rest of R5 and R6 by the [matrix](../migration/WURETA_FEATURE_MATRIX.md). Accounts,
-checkpoints and dialog styles are still files and have to move into redb (R4).
+Accounts, checkpoints, dialog styles and kept logins are in redb. Nothing is stored in files
+any more. `Records` in the ledger gives access without keeping the database open.
+
+**Next:** the rest of R4 (profile, titles, settings), R5 and R6 by the
+[matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of
@@ -35,6 +38,10 @@ changes nothing.
 
 **Learned:**
 
+- `Repository::put` is for one writer per key. Two that create the same key can overwrite each
+  other's parts. Records that anyone may create need a single value, as in `storage/accounts.rs`.
+- `KELP_QA_UPGRADE_FROM` needs a build of 11b3ed0 and one of 1bfdfa4. Both are in
+  `/Volumes/Ext/DevCache/kelp-next/upgrade`.
 - redb closes with a full sync, which takes seconds on a busy disk. Wait for
   `Ledger::shut` before opening the same file again.
 - Comfort hides the reason of storage errors. A lock looks like damage.
