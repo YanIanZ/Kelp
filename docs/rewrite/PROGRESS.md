@@ -22,7 +22,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R12 | Commands and blocks | 21 of 279 commands, 18 of 78 kinds of blocks |
 | R13 | Social | Friends and ignoring behind a switch. No guilds |
 | R14 to R16 | Quests, events, moderation | Bans, sanctions and reports only |
-| R17 | Dialogs | 28 of 566 |
+| R17 | Dialogs | 32 of 566 |
 | R18 to R20 | Security, performance, recovery | Not started for this phase |
 
 ## Where the inventory is

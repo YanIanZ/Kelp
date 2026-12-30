@@ -504,8 +504,6 @@ impl Record {
     const PORTAL: u8 = 26;
     /// Signs that name a destination for doors instead of showing a text.
     const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
-    /// The password door and the gateway with five destinations work in their own way.
-    const OTHER_DOORS: [u32; 2] = [762, 1682];
     /// The picture of a letter, which is no board although the item file says so.
     const LETTER: u32 = 660;
     /// Called deadly or painful in the item file, but only for decoration.
@@ -557,7 +555,7 @@ impl Record {
             (Self::BLOCK, 0) => Some(Decor),
             (Self::SIGN, 0) if Self::MARKERS.contains(&raw) => Some(Marker),
             (Self::SIGN, 0) => Some(Sign),
-            (Self::DOOR | Self::PORTAL, 0) if !Self::OTHER_DOORS.contains(&raw) => Some(Door),
+            (Self::DOOR | Self::PORTAL, 0) => Some(Door),
             (33, 0) => Some(Mailbox),
             (33, 1) => Some(SolidMailbox),
             (34, 0) if raw != Self::LETTER => Some(Board),

@@ -269,7 +269,7 @@ class Player:
         while not done():
             left = deadline - time.monotonic()
             if left <= 0 or (self.closed and not done()):
-                raise RuntimeError(f"{self.name}: no {what}; last lines {self.lines[-3:]}")
+                raise RuntimeError(f"{self.name}: no {what}; last lines {self.lines[-3:]}, over {self.over[-2:]}")
             self.read(min(left, 0.2))
 
     def join(self, world, expect=True):
@@ -974,7 +974,7 @@ def item_file():
     items = {int(n): (name, *kinds[kind], 0, 0) for n, name, kind in rows}
     items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
               20: ("Sign", 10, 0, 0, 0), 1684: ("Path Marker", 10, 0, 0, 0),
-              12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
+              12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 1682: ("Gateway To Adventure", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
               656: ("Mailbox", 33, 0, 0, 0), 658: ("Bulletin Board", 34, 0, 0, 0), 660: ("Letter", 34, 0, 0, 0),
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
               456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0),
@@ -1658,10 +1658,9 @@ def showing(a, b, c):
 def doors(a, b):
     """Doors within a world and between two, locked ones, and destinations that do not work."""
     door, marker, wrench = 12, 1684, 32
-    a.ask("/find password door", "0 items", panel=True)
     a.ask("/find blue portal", "1 items", panel=True)
     # The portal is of the same kind.
-    for item, name, found in ((door, "door", 2), (marker, "path marker", 1)):
+    for item, name, found in ((door, "door", 4), (marker, "path marker", 1)):
         a.ask(f"/find {name}", f"{found} items", panel=True)
         a.press(f"buy.{item}")
         a.wait(lambda: a.bag.get(item) == 10, name)
@@ -1782,6 +1781,108 @@ def doors(a, b):
             p.wait(lambda: p.doors.get(spot) is None, "a broken door")
         a.gather(*spot)
     print("Doors: IDs, names, locks, two worlds, markers, refusals and breaking passed.")
+
+
+def asking(a, b, c):
+    """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
+    door, gateway, wrench = 762, 1682, 32
+    for item, name in ((door, "password door"), (gateway, "gateway")):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+    middle = a.map.index(6)
+    y = middle // a.width
+    first, second = (middle % a.width - 1, y), (middle % a.width + 1, y)
+    require(a.layers[first] == a.layers[second] == (0, 0), "no free tiles")
+
+    def put(x, y):
+        return (x * 32 + 6.0, y * 32 + 2.0)
+
+    def setup(spot, **fields):
+        time.sleep(0.4)
+        a.sees_new(lambda: a.use(wrench, *spot))
+        # Clients send every field of a dialog.
+        rest = {f"{kind}{n}": "" for kind in ("label", "way") for n in range(1, 6)} if "story" in fields else {}
+        a.press("write", **rest | fields)
+
+    def refused(p, act, text):
+        p.drain()
+        at = len(p.over)
+        act()
+        p.wait(lambda: any(text in s for s in p.over[at:]), f"{text!r} in {p.over[at:]}")
+
+    def asked(p, spot, text):
+        """Walks into a door, can move again at once, and reads the question."""
+        p.drain()
+        free, puts = p.thawed, len(p.puts)
+        p.sees_new(lambda: p.enter(*spot))
+        require(text in p.panels[-1] and len(p.puts) == puts, p.panels[-1])
+        p.wait(lambda: p.thawed > free, "release")
+    for item, spot in ((door, first), (gateway, second)):
+        time.sleep(0.4)
+        a.use(item, *spot)
+        for p in (a, b, c):
+            p.wait(lambda: p.doors.get(spot) == ("", False), "a new door")
+    for p in (b, c):
+        a.ask(f"/pull {p.name}", "You pulled")
+    refused(b, lambda: b.enter(*first), "no password yet")
+    refused(b, lambda: b.enter(*second), "leads nowhere yet")
+    setup(second, name="Tower", id="tower", open="1", story="Where to?", label1="Vault", way1=":vault", label2="Far away", way2="nowhere99")
+    a.wait(lambda: a.doors[second] == ("Tower", False), "a gateway with a name")
+    refused(a, lambda: setup(first, name="Vault", to=":tower", id="vault", open="1", password="two words"), "password")
+    setup(first, name="Vault", to=":tower", id="vault", open="1", password="Sesame")
+    for p in (a, b, c):
+        p.wait(lambda: p.doors[first] == ("Vault", False), "a door with a name")
+    a.sees_new(lambda: a.use(wrench, *first))
+    require("It has a password" in a.panels[-1] and "esame" not in a.panels[-1].lower().replace("password", ""), a.panels[-1])
+    # Without a new password the old one stays.
+    a.press("write", name="Vault", to=":tower", id="vault", open="1", password="")
+    a.drain()
+    asked(b, first, "What is the password?")
+    refused(b, lambda: b.press("enter", password="wrong"), "Wrong password")
+    asked(b, first, "What is the password?")
+    at = len(b.puts)
+    b.press("enter", password="SESAME")
+    b.wait(lambda: put(*second) in b.puts[at:], "the way through the door")
+    # The owner needs no password.
+    a.drain()
+    at = len(a.puts)
+    a.enter(*first)
+    a.wait(lambda: put(*second) in a.puts[at:], "the way of the owner")
+    asked(b, second, "Where to?")
+    require("Vault" in b.panels[-1] and "NOWHERE" not in b.panels[-1], b.panels[-1])
+    at = len(b.puts)
+    b.press("way.0")
+    b.wait(lambda: put(*first) in b.puts[at:], "the first way")
+    # The other door is two tiles away, which is too far. Alpha stands next to it.
+    refused(b, lambda: b.enter(*second), "too far away")
+    a.ask("/pull Bravo", "You pulled")
+    asked(b, second, "Where to?")
+    refused(b, lambda: b.press("way.1"), "no such world")
+    # A way that was taken away meanwhile leads nowhere.
+    asked(c, second, "Where to?")
+    old = c.panels[-1]
+    setup(second, name="Tower", id="tower", open="1", story="", label1="Vault", way1=":vault")
+    a.drain()
+    refused(c, lambda: c.press("way.1", old), "gateway changed")
+    # Whoever guesses has to wait.
+    for n in range(5):
+        asked(c, first, "What is the password?")
+        refused(c, lambda: c.press("enter", password=f"guess{n}"), "Wrong password")
+    asked(c, first, "What is the password?")
+    refused(c, lambda: c.press("enter", password="sesame"), "Too many wrong passwords")
+    # A locked one does not even ask.
+    setup(first, name="Vault", to=":tower", id="vault", open="0", password="")
+    c.wait(lambda: c.doors[first] == ("Vault", True), "a lock")
+    refused(c, lambda: c.enter(*first), "door is locked")
+    for spot in (first, second):
+        time.sleep(0.4)
+        a.crack(*spot)
+        a.crack(*spot)
+        a.use(FIST, *spot)
+        for p in (a, b, c):
+            p.wait(lambda: p.doors.get(spot) is None, "a broken door")
+    print("Passwords and gateways: questions, secrets, wrong guesses, ways, old pages, locks and breaking passed.")
 
 
 def dressing(a, b, c):
@@ -2336,6 +2437,11 @@ def kitchens(transport, binary):
         cooking(*players)
 
 
+def gates(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        asking(*players)
+
+
 def games(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         dicing(*players)
@@ -2588,8 +2694,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

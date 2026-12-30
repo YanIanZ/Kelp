@@ -1113,6 +1113,14 @@ impl Ledger {
         if std::mem::discriminant(&old) != std::mem::discriminant(words) {
             return Err(gone());
         }
+        let mut words = words.clone();
+        if let (Words::Passage(new), Words::Passage(old)) = (&mut words, &old) {
+            // Whoever changes something else does not see the password.
+            if new.password.is_empty() {
+                new.password.clone_from(&old.password);
+            }
+        }
+        let words = &words;
         if old == *words {
             return Ok(None);
         }

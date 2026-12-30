@@ -35,7 +35,7 @@ any more. `Records` in the ledger gives access without keeping the database open
 [Providers](PROVIDERS.md) give goods over time. Those are the first items that players only hold,
 `blocks::goods`. [Ovens and meals](KITCHEN.md) use them, with fruit that grows on trees.
 
-**Next:** the password door and the gateway, weather machines, and locks for areas. Then sewing, which
+**Next:** weather machines, and locks for areas. Then sewing, which
 uses wool, and chemistry. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

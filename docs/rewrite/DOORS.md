@@ -35,5 +35,28 @@ renderer. An answer without it is refused, so a door never opens by accident.
 | The ID is looked up before the player is let in | Afterwards | A closed world gives nothing away |
 | Staff pass every locked door | Only rights in the world count | One rule |
 
-Not built: the password door (762), the gateway with five destinations (1682), paid entry, and
-the sound of a door.
+## Password doors and gateways
+
+Added on 2026-12-31.
+
+| | Password Door, 762 | Gateway To Adventure, 1682 |
+|---|---|---|
+| Set up | Like a door, with a password of up to 24 letters and digits | Name, a story of up to 200 characters, and up to five ways with a button each |
+| Go through | A question for the password. Case does not matter. Who may build is not asked | The story and a button for each way. One without a label shows its world, never an ID |
+| Not set up yet | Stays shut for others | Leads nowhere |
+| ID, lock | Like a door | Like a door |
+
+- **The password** is stored as a digest with a random salt, so neither builders nor `.kwrld` files
+  show it. Short ones can still be guessed by whoever has the file.
+- **Five wrong passwords** make a player wait for a minute.
+- **The answer** is checked again: distance, rights, and whether the way is still there.
+- The client can move at once, before the question is answered.
+
+| Wureta | Kelp | Reason |
+|---|---|---|
+| The password is readable in the file of the world | Only a digest | |
+| Any number of guesses | Five a minute | |
+| A new door without a password lets nobody in and does not say why | It says so | |
+| A way of a gateway can take an item | Not built | Belongs to adventures, which do not exist here yet |
+
+Not built: paid entry, and the sound of a door.

@@ -1,7 +1,9 @@
 //! Doors and portals that lead somewhere, and the markers where one can arrive. What a door
 //! knows belongs to its tile like the text of a sign.
-use super::signs::Words;
+use super::cards::{act, card, View};
+use super::signs::{Sign, Words};
 use super::*;
+use crate::dialogs::{Button, ButtonKind, Dialog, Input, Tone, Values};
 use crate::permissions::WorldAction;
 use crate::text::TextRules;
 
@@ -11,6 +13,44 @@ pub(super) const NAME: TextRules = TextRules::line(0, 32);
 pub(super) const TARGET: TextRules = TextRules::line(0, 49);
 pub(super) const ID: TextRules = TextRules::line(0, 24);
 
+/// Asks for a password before it opens.
+pub(super) const PASSWORD: u32 = 762;
+/// Asks which of several ways to take.
+pub(super) const GATEWAY: u32 = 1682;
+/// Ways of a gateway.
+pub(super) const WAYS: usize = 5;
+pub(super) const STORY: TextRules = TextRules::line(0, 200);
+/// Wrong passwords in a row before a player has to wait.
+const GUESSES: u8 = 5;
+const PAUSE: u64 = 60_000;
+
+/// Letters in any case are the same. The salt keeps equal passwords from looking equal.
+fn scramble(salt: &str, password: &str) -> String {
+    let text = format!("{salt}:{}", password.trim().to_ascii_uppercase());
+    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("{salt}:{hex}")
+}
+
+/// Wrong passwords of each player, and when the last one was.
+#[derive(Debug, Default)]
+pub(super) struct Guesses(std::collections::BTreeMap<AccountId, (u8, u64)>);
+impl Guesses {
+    fn may(&mut self, account: AccountId, now: u64) -> ComfortResult<()> {
+        self.0.retain(|_, (_, at)| now.saturating_sub(*at) < PAUSE);
+        match self.0.get(&account).is_some_and(|g| g.0 >= GUESSES) {
+            true => Err(ComfortError::rate_limited(
+                "Too many wrong passwords. Wait a minute.",
+            )),
+            false => Ok(()),
+        }
+    }
+    fn wrong(&mut self, account: AccountId, now: u64) {
+        let guess = self.0.entry(account).or_default();
+        *guess = (guess.0.saturating_add(1), now);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Passage {
     pub name: String,
@@ -19,6 +59,11 @@ pub(super) struct Passage {
     pub id: String,
     /// Only for those who may build here.
     pub closed: bool,
+    /// Of a password door, scrambled. Nobody can read it, and nothing means that none was set.
+    pub password: String,
+    /// What a gateway tells, and its ways with a label and a destination each.
+    pub story: String,
+    pub ways: Vec<(String, String)>,
 }
 
 /// Where a door leads: another world, and a door or marker there.
@@ -62,12 +107,50 @@ impl Passage {
             to: to.trim().to_ascii_uppercase(),
             id: id.trim().to_ascii_uppercase(),
             closed,
+            ..Self::default()
         }
+    }
+    pub fn lock_with(&mut self, password: &str) -> ComfortResult<()> {
+        let password = password.trim();
+        if password.is_empty() {
+            return Ok(());
+        }
+        ID.check(password)?;
+        if !is_id(password) {
+            return Err(ComfortError::validation(
+                "A password has up to 24 letters and digits.",
+            ));
+        }
+        let mut salt = [0; 8];
+        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut salt)
+            .map_err(|_| ComfortError::internal("no random numbers"))?;
+        let salt: String = salt.iter().map(|b| format!("{b:02x}")).collect();
+        self.password = scramble(&salt, password);
+        Ok(())
+    }
+    fn opens_with(&self, password: &str) -> bool {
+        let salt = self.password.split_once(':').map(|p| p.0);
+        salt.is_some_and(|salt| scramble(salt, password) == self.password)
+    }
+    /// Ways without a destination are left out, and those without a label show it.
+    pub fn with_ways(mut self, story: &str, ways: Vec<(String, String)>) -> Self {
+        self.story = story.trim().into();
+        let ways = ways
+            .into_iter()
+            .map(|(label, to)| (label.trim().to_owned(), to.trim().to_ascii_uppercase()));
+        self.ways = ways.filter(|(_, to)| !to.is_empty()).collect();
+        self
     }
     pub fn check(&self) -> ComfortResult<()> {
         NAME.check(&self.name)?;
         TARGET.check(&self.to)?;
         Target::read(&self.to)?;
+        STORY.check(&self.story)?;
+        for (label, to) in &self.ways {
+            NAME.check(label)?;
+            TARGET.check(to)?;
+            Target::read(to)?;
+        }
         match is_id(&self.id) {
             true => Ok(()),
             false => Err(ComfortError::validation(
@@ -86,6 +169,42 @@ impl Passage {
             None => self.to.clone(),
         }
     }
+}
+
+fn asks(name: &str) -> ComfortResult<Dialog> {
+    let title = if name.is_empty() {
+        "Password Door"
+    } else {
+        name
+    };
+    card("card.password", title, PASSWORD)?
+        .field(Input::text("password", "What is the password?", ID))
+        .push_button(Button::new("enter", "Enter", ButtonKind::Submit).tone(Tone::Primary))
+        .close_button("Cancel")
+        .build()
+}
+fn choices(door: &Passage) -> ComfortResult<Dialog> {
+    let title = match door.name.as_str() {
+        "" => "Gateway",
+        name => name,
+    };
+    let mut new = card("card.gateway", title, GATEWAY)?;
+    if !door.story.is_empty() {
+        new = new.text(door.story.clone());
+    }
+    for (n, (label, to)) in door.ways.iter().enumerate() {
+        // Without a label it says the world, but never the ID.
+        let label = match label.as_str() {
+            "" => Passage::new("", to, "", false).label(),
+            label => label.to_owned(),
+        };
+        let label = match label.as_str() {
+            "" => format!("Way {}", n + 1),
+            label => label.to_owned(),
+        };
+        new = new.push_button(act(&format!("way.{n}"), &label, Tone::Primary));
+    }
+    new.close_button("Stay here").build()
 }
 
 impl Connections {
@@ -135,19 +254,117 @@ impl Connections {
         {
             return Some(Ok(refused("The door is locked.")));
         }
-        let target = match Target::read(&door.to) {
+        let place = Sign {
+            world: here.clone(),
+            place: (x, y),
+            raw,
+        };
+        if raw == PASSWORD {
+            let builds = self.ledger.may(account, &here, build, (x, y)).await;
+            if door.password.is_empty() && builds.is_err() {
+                return Some(Ok(refused(
+                    "This door has no password yet, so it stays shut.",
+                )));
+            }
+            if builds.is_err() {
+                self.show_card(slot, asks(&door.name), View::Password(place));
+                let [thaw, zoom] = &release;
+                return Some(Ok(crate::logon::ordered_packets(&[thaw, zoom]).into()));
+            }
+        }
+        if raw == GATEWAY {
+            if door.ways.is_empty() {
+                return Some(Ok(refused("This gateway leads nowhere yet.")));
+            }
+            let dialog = choices(&door);
+            self.show_card(slot, dialog, View::Gateway(place, door.ways));
+            let [thaw, zoom] = &release;
+            return Some(Ok(crate::logon::ordered_packets(&[thaw, zoom]).into()));
+        }
+        Some(self.go(store, state, slot, account, &door.to, tick).await)
+    }
+
+    /// The answer to the question of a password door, or of a gateway. All that was true when it
+    /// was asked is checked again.
+    pub(super) async fn answer_door(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        (place, ways): (Sign, Option<Vec<(String, String)>>),
+        (action, values): (&str, &Values),
+    ) -> ComfortResult<Arc<[u8]>> {
+        let refuse = |why: &str| Err(ComfortError::conflict(why));
+        self.near(state, slot, &place)?;
+        let tile = self.ledger.tile(&place.world, place.place).await;
+        let words = self.ledger.words(&place.world, place.place).await;
+        let (Some(tile), Some(Words::Passage(door))) = (tile, words) else {
+            return refuse("The door is gone.");
+        };
+        if tile.fg_raw != place.raw {
+            return refuse("The door is gone.");
+        }
+        let build = WorldAction::ModifyObjects;
+        let builds = self.ledger.may(account, &place.world, build, place.place);
+        let stranger = builds.await.is_err();
+        if door.closed && stranger {
+            return refuse("The door is locked.");
+        }
+        let to = match ways {
+            None => {
+                let now = ledger::now_ms();
+                self.hub.guesses.may(account, now)?;
+                if !door.opens_with(values.text("password").unwrap_or("")) {
+                    self.hub.guesses.wrong(account, now);
+                    return refuse("Wrong password!");
+                }
+                door.to
+            }
+            Some(shown) => {
+                let n = action.strip_prefix("way.").and_then(|n| n.parse().ok());
+                let way = n.and_then(|n: usize| shown.get(n));
+                match way {
+                    Some(way) if door.ways.contains(way) => way.1.clone(),
+                    Some(_) => return refuse("The gateway changed. Look again."),
+                    None => return Ok(Arc::from([])),
+                }
+            }
+        };
+        let tick = self.tick;
+        self.go(store, state, slot, account, &to, tick).await
+    }
+
+    /// Takes a player to a destination, from wherever they are.
+    async fn go(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        to: &str,
+        tick: u64,
+    ) -> ComfortResult<Arc<[u8]>> {
+        let missing = || ComfortError::not_found("player");
+        let (player, here) = self.here(state, slot).ok_or_else(missing)?;
+        let release = crate::logon::release(player.get() as u32);
+        let refused = |text: &str| -> Arc<[u8]> {
+            let [thaw, zoom] = &release;
+            crate::logon::ordered_packets(&[&crate::logon::overlay(text), thaw, zoom]).into()
+        };
+        let target = match Target::read(to) {
             Ok(target) => target,
-            Err(e) => return Some(Ok(refused(e.message()))),
+            Err(e) => return Ok(refused(e.message())),
         };
         let Some(to) = target.world.filter(|w| *w != here) else {
             let arrived = self.come_out(state, slot, target.id.as_deref(), tick).await;
-            return Some(arrived.map(|packet| match packet {
+            return arrived.map(|packet| match packet {
                 Some(packet) => {
                     self.show(state, &here, &packet);
                     crate::logon::ordered_packets(&[&release[0], &release[1]]).into()
                 }
                 None => refused("Nothing is behind this door."),
-            }));
+            });
         };
         let now = ledger::now_ms();
         let free = match self.may_visit(state, &to, account).await {
@@ -155,22 +372,19 @@ impl Connections {
             Err(e) => Err(e),
         };
         if let Err(e) = free {
-            return Some(Ok(refused(e.message())));
+            return Ok(refused(e.message()));
         }
-        let answer = match self.travel(store, state, slot, to.clone(), tick).await {
-            Ok(answer) => answer,
-            Err(e) => return Some(Err(e)),
-        };
+        let answer = self.travel(store, state, slot, to.clone(), tick).await?;
         // Only somebody who got in learns whether the ID is there.
         let inside = self.here(state, slot).is_some_and(|(_, w)| w == to);
         if !inside || target.id.is_none() {
-            return Some(Ok(answer));
+            return Ok(answer);
         }
         let arrived = self.come_out(state, slot, target.id.as_deref(), tick).await;
-        Some(arrived.map(|packet| match packet {
+        arrived.map(|packet| match packet {
             Some(packet) => crate::logon::followed(&answer, &packet).into(),
             None => answer,
-        }))
+        })
     }
 
     /// The checkpoint that a player touched last, if it is still there and nothing hurts them
@@ -236,6 +450,55 @@ mod tests {
         for bad in ["TWO WORDS", "COVE:A:B", "COVE:A-1", "A\nB", &"X".repeat(25)] {
             assert!(read(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_password_opens_in_any_case_and_cannot_be_read() {
+        let mut door = Passage::new("", "cove", "", false);
+        assert!(!door.opens_with("") && door.lock_with("").is_ok() && door.password.is_empty());
+        assert!(door.lock_with("two words").is_err() && door.lock_with(&"x".repeat(25)).is_err());
+        door.lock_with(" Sesame1 ").unwrap();
+        assert!(door.opens_with("sesame1") && door.opens_with("SESAME1"));
+        assert!(!door.opens_with("sesame") && !door.opens_with(""));
+        let stored = format!("{:?}", Words::Passage(door.clone()).detail()).to_lowercase();
+        assert!(!stored.contains("sesame"));
+        let mut same = door.clone();
+        same.lock_with("sesame1").unwrap();
+        assert_ne!(same.password, door.password);
+        let who = AccountId::new(1).unwrap();
+        let mut guesses = Guesses::default();
+        for n in 0..u64::from(GUESSES) {
+            assert!(guesses.may(who, n).is_ok());
+            guesses.wrong(who, n);
+        }
+        assert!(guesses.may(who, 10).is_err());
+        assert!(guesses.may(AccountId::new(2).unwrap(), 10).is_ok());
+        assert!(guesses.may(who, PAUSE + 10).is_ok());
+    }
+
+    #[test]
+    fn a_gateway_keeps_its_ways_and_hides_their_ids() {
+        let way = |label: &str, to: &str| (label.to_owned(), to.to_owned());
+        let ways = vec![
+            way("Up", ":up"),
+            way("lost", " "),
+            way("", "cove:secret"),
+            way("", ":x"),
+        ];
+        let door = Passage::new("Tower", "", "gate", false).with_ways(" Choose. ", ways);
+        assert_eq!(door.ways.len(), 3);
+        door.check().unwrap();
+        let words = Words::Passage(door.clone());
+        assert_eq!(Words::read(&words.detail()), Some(words));
+        let dialog = choices(&door).unwrap();
+        use crate::dialogs::render::{NativeRenderer, Renderer};
+        let shown = NativeRenderer.render(&dialog, "t").unwrap();
+        for text in ["Tower", "Choose.", "|way.0|`2Up``|", "COVE...", "Way 3"] {
+            assert!(shown.contains(text), "{text}: {shown}");
+        }
+        assert!(!shown.contains("SECRET"));
+        let bad = Passage::default().with_ways("", vec![way("", "two words")]);
+        assert!(bad.check().is_err());
     }
 
     #[test]

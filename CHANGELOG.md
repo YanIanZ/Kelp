@@ -32,6 +32,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Cows, chickens, wells and five more blocks give milk, eggs and other goods every few hours.
 - Ovens and a cookbook with 16 dishes. Meals help with trees, gems and experience for half an hour.
   Eight fruits grow on trees, and the store sells ingredients.
+- Password doors, and gateways that let players choose one of five ways.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 

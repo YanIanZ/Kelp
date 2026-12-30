@@ -132,7 +132,18 @@ impl Words {
             Self::Sign(text) => (text, Default::default()),
             Self::Passage(door) => {
                 let closed = if door.closed { "closed" } else { "open" };
-                let rows = [("door", closed), ("to", &door.to), ("id", &door.id)];
+                let ways = match door.ways.is_empty() {
+                    true => String::new(),
+                    false => serde_json::to_string(&door.ways).unwrap_or_default(),
+                };
+                let rows = [
+                    ("door", closed),
+                    ("to", &door.to),
+                    ("id", &door.id),
+                    ("password", &door.password),
+                    ("story", &door.story),
+                    ("ways", &ways),
+                ];
                 let rows = rows.into_iter().filter(|(_, v)| !v.is_empty());
                 let data = rows.map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
                 (&door.name, data)
@@ -187,20 +198,37 @@ impl Words {
             to: get("to"),
             id: get("id"),
             closed: state == "closed",
+            password: get("password"),
+            story: get("story"),
+            ways: serde_json::from_str(&get("ways")).unwrap_or_default(),
         }))
     }
     /// From the answer to [`question`].
-    pub fn answered(raw: u32, sent: &crate::dialogs::Values) -> Option<Self> {
-        let text = |name| sent.text(name).unwrap_or("");
-        Some(match blocks::find(raw)?.kind {
+    pub fn answered(raw: u32, sent: &crate::dialogs::Values) -> Option<ComfortResult<Self>> {
+        let text = |name: &str| sent.text(name).unwrap_or("");
+        Some(Ok(match blocks::find(raw)?.kind {
             blocks::Kind::Sign => Self::Sign(text("text").trim().to_owned()),
             blocks::Kind::Door => {
                 let open = sent.toggle("open").unwrap_or(false);
-                Self::Passage(Passage::new(text("name"), text("to"), text("id"), !open))
+                let mut door = Passage::new(text("name"), text("to"), text("id"), !open);
+                if raw == passage::PASSWORD {
+                    if let Err(e) = door.lock_with(text("password")) {
+                        return Some(Err(e));
+                    }
+                }
+                if raw == passage::GATEWAY {
+                    let way = |n: usize| {
+                        let get = |name| text(&format!("{name}{n}")).to_owned();
+                        (get("label"), get("way"))
+                    };
+                    let ways = (1..=passage::WAYS).map(way).collect();
+                    door = door.with_ways(text("story"), ways);
+                }
+                Self::Passage(door)
             }
             blocks::Kind::Marker => Self::Passage(Passage::new("", "", text("id"), false)),
             _ => return None,
-        })
+        }))
     }
 }
 
@@ -299,6 +327,47 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         {
             card.text("Doors can lead here by this ID.")
                 .field(id("ID", door))
+        }
+        Words::Passage(door) if raw == passage::GATEWAY => {
+            let field = |name: String, label: String, rules, text: &str| {
+                Input::text(&name, label, rules).with_text(text.to_owned())
+            };
+            let story = field("story".into(), "Story".into(), passage::STORY, &door.story);
+            let mut card = card
+                .field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))
+                .field(story)
+                .text("Up to five ways. Each leads to WORLD, WORLD:ID or :ID for a door in this world.");
+            for n in 1..=passage::WAYS {
+                let empty = Default::default();
+                let (label, to) = door.ways.get(n - 1).unwrap_or(&empty);
+                let named = format!("Button {n}");
+                let leads = format!("Leads to {n}");
+                card = card
+                    .field(field(format!("label{n}"), named, passage::NAME, label))
+                    .field(field(format!("way{n}"), leads, passage::TARGET, to));
+            }
+            card.field(id("ID of this door", door)).toggle(
+                "open",
+                "Everyone may use it",
+                !door.closed,
+            )
+        }
+        Words::Passage(door) if raw == passage::PASSWORD => {
+            let set = match door.password.is_empty() {
+                true => "It has no password yet, so it stays shut for others.",
+                false => "It has a password. Leave the field empty to keep it.",
+            };
+            card.field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))
+                .field(Input::text("to", "Leads to", passage::TARGET).with_text(door.to.clone()))
+                .text("WORLD, WORLD:ID, or :ID for a door in this world.")
+                .field(Input::text("password", "New password", passage::ID))
+                .text(set)
+                .field(id("ID of this door", door))
+                .toggle(
+                    "open",
+                    "Everyone who knows the password may use it",
+                    !door.closed,
+                )
         }
         Words::Passage(door) => card
             .field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))

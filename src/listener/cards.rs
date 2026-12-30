@@ -56,6 +56,9 @@ pub(super) enum View {
     /// The page of an oven or a recipe, and the question how hot.
     Oven(signs::Sign),
     Heat(signs::Sign, u16),
+    /// A door that asks for its password, and a gateway with the ways that were shown.
+    Password(signs::Sign),
+    Gateway(signs::Sign, Vec<(String, String)>),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -683,9 +686,27 @@ impl Connections {
                 Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),
             };
         }
+        let door = match &view {
+            View::Password(place) => Some((place.clone(), None)),
+            View::Gateway(place, ways) => Some((place.clone(), Some(ways.clone()))),
+            _ => None,
+        };
+        if let Some(door) = door {
+            let pressed = (sent.action.as_str(), &sent.values);
+            let went = self.answer_door(store, state, slot, account, door, pressed);
+            return Some(match went.await {
+                Err(e) if !matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
+                    Ok(crate::logon::overlay(e.message()).into())
+                }
+                went => went,
+            });
+        }
         let written = match &view {
             View::Sign(sign) => {
-                let words = signs::Words::answered(sign.raw, &sent.values)?;
+                let words = match signs::Words::answered(sign.raw, &sent.values)? {
+                    Ok(words) => words,
+                    Err(e) => return Some(Ok(crate::logon::overlay(e.message()).into())),
+                };
                 let done = self.write(state, slot, account, sign.clone(), &words);
                 Some(done.await)
             }

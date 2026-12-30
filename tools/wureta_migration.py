@@ -56,8 +56,8 @@ KINDS = {
     "Safe_Vault": VERIFIED, "Untrade_A_Box": PARTIAL, "Provider": VERIFIED, "Oven": VERIFIED,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
-# questions for dropping, for trashing, for a sign and for a door, the page of a board and its question, the page of a dice, the page of a block with goods, the question for a gift, the page of a mannequin, both pages of a vending machine with their two questions, the page of a storage box and its question, the pages of an oven, of a recipe and of the heat, and status, titles and notebook.
-SCREENS_DONE = 28
+# questions for dropping, for trashing, for a sign and for a door, the page of a board and its question, the page of a dice, the page of a block with goods, the question for a gift, the page of a mannequin, both pages of a vending machine with their two questions, the page of a storage box and its question, the pages of an oven, of a recipe and of the heat, both questions of a password door and of a gateway, and status, titles and notebook.
+SCREENS_DONE = 32
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 
