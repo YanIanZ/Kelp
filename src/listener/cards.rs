@@ -53,6 +53,9 @@ pub(super) enum View {
     /// How much of an item to put into a box, or to take out.
     Storing(signs::Sign, u32),
     Taking(signs::Sign, u32),
+    /// The page of an oven or a recipe, and the question how hot.
+    Oven(signs::Sign),
+    Heat(signs::Sign, u16),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -104,6 +107,8 @@ pub(super) struct Own {
     pub home: Option<String>,
     pub at: (i32, i32),
     pub standing: crate::gameplay::Standing,
+    /// What meals still do.
+    pub meals: Vec<String>,
 }
 
 /// The buttons of the player menu, in the order of Wureta. Some features do not exist yet.
@@ -252,6 +257,7 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
             own.standing.needed(),
         )
         .row(tiles)
+        .each(&own.meals, |d, meal| d.text(meal.clone()))
         .text(line(vec![
             gray("You have "),
             white(ledger::SLOTS.to_string()),
@@ -451,6 +457,10 @@ impl Connections {
                 let mut standing = self.hub.standings.of(account);
                 standing.seconds += self.since[slot].map_or(0, |s| s.elapsed().as_secs());
                 standing
+            },
+            meals: {
+                let meals = self.hub.meals.get(&account).copied().unwrap_or_default();
+                meals.lines(ledger::now_ms())
             },
             home: self.points[slot].as_ref().map(|p| p.world.as_str().into()),
             at: (
@@ -729,6 +739,15 @@ impl Connections {
                 let done = self.change_locker(state, slot, account, place.clone(), act);
                 Some(done.await)
             }
+            View::Oven(place) => {
+                let pressed = (sent.action.as_str(), &sent.values);
+                Some(self.answer_oven(slot, place.clone(), pressed).await)
+            }
+            View::Heat(place, raw) => {
+                let heat = sent.action.strip_prefix("heat.");
+                let act = kitchen::Act::Add(*raw, heat.and_then(|h| h.parse().ok()));
+                Some(self.cook(state, slot, account, place.clone(), act).await)
+            }
             View::Dice(place) => {
                 let pressed = (sent.action.as_str(), &sent.values);
                 let done = self.answer_dice(state, slot, account, place.clone(), pressed);
@@ -801,6 +820,7 @@ mod tests {
                 home: None,
                 at: (3, 4),
                 standing: Default::default(),
+                meals: vec![],
             }),
             friend,
             presence: Presence::Online,

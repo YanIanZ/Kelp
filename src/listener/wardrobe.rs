@@ -16,6 +16,9 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
     if let Some(soil) = SOIL.iter().find(|s| u32::from(s.0) == raw) {
         return Some((blocks::PACK, soil.2));
     }
+    if let Some(food) = kitchen::PANTRY.iter().find(|p| u32::from(p.0) == raw) {
+        return Some((kitchen::PORTION, food.1));
+    }
     let block = blocks::find(raw).map(|b| (b.pack(), b.price));
     block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)))
 }
@@ -59,6 +62,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Vending => "Machine",
             blocks::Kind::Locker => "Storage",
             blocks::Kind::Provides => "Provider",
+            blocks::Kind::Oven => "Oven",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
@@ -74,9 +78,20 @@ fn goods(find: &str) -> Vec<Good> {
         count: 1,
         price: c.price,
     });
+    let pantry = kitchen::PANTRY.iter().filter_map(|(id, price)| {
+        let name = blocks::goods().iter().find(|g| g.id == *id)?.name;
+        Some(Good {
+            id: *id,
+            name,
+            what: "Ingredient",
+            count: kitchen::PORTION,
+            price: *price,
+        })
+    });
     soil.into_iter()
         .chain(blocks)
         .chain(clothes)
+        .chain(pantry)
         .filter(|g| {
             let text = format!("{} {}", g.name, g.what).to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))

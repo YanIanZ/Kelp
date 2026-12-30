@@ -145,6 +145,7 @@ pub(super) struct Hub {
     queue: VecDeque<(u64, Vec<u8>)>,
     /// Who sent the last private line to an account.
     pub(super) heard_from: BTreeMap<AccountId, AccountId>,
+    pub(super) meals: BTreeMap<AccountId, super::kitchen::Meals>,
     pub(super) since: Instant,
 }
 
@@ -753,6 +754,7 @@ impl Hub {
             deals: BTreeMap::new(),
             queue: VecDeque::new(),
             heard_from: BTreeMap::new(),
+            meals: BTreeMap::new(),
             since: Instant::now(),
         })
     }

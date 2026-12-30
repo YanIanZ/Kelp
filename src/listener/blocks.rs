@@ -4,6 +4,7 @@
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
 use super::farm;
+use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::providers::{self, PROVIDERS};
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
@@ -44,6 +45,8 @@ pub(super) enum Kind {
     Locker,
     /// Stands in front like [`Decor`] and gives something again and again.
     Provides,
+    /// Stands in front like [`Decor`]. Players cook in it.
+    Oven,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -169,6 +172,8 @@ pub(super) const SLOTS: [&str; 9] = [
 pub(super) struct Good {
     pub id: u16,
     pub name: &'static str,
+    /// It has a seed, whose tree bears it.
+    pub grows: bool,
 }
 
 /// Sorted by number.
@@ -257,7 +262,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker | Provides => 1,
+            Vending | Locker | Provides | Oven => 1,
             _ => PACK,
         }
     }
@@ -320,11 +325,13 @@ fn sown(blocks: &'static [Block]) -> impl Iterator<Item = (u16, &'static str)> {
         .chain(blocks.iter().map(|b| (b.id, b.name)))
 }
 
-/// The items for the seeds of all blocks.
+/// The items for the seeds of all blocks and crops.
 pub(super) fn seeds() -> impl Iterator<Item = ComfortResult<ItemDefinition>> {
-    sown(all()).map(|(id, block)| {
+    let crops = goods().iter().filter(|g| g.grows).map(|g| (g.id, g.name));
+    sown(all()).chain(crops).map(|(id, block)| {
         let key = match find(id.into()) {
             Some(block) => block.key.to_owned(),
+            None if good(id.into()).is_some() => format!("good{id}"),
             None => block.to_lowercase(),
         };
         let name = format!("{block} Seed");
@@ -379,7 +386,8 @@ pub(super) fn exists(raw: u32) -> bool {
         || good(raw).is_some()
 }
 fn is_seed(raw: u32) -> bool {
-    matches!(raw, 3 | 11) || raw.checked_sub(1).is_some_and(|b| find(b).is_some())
+    let sown = |b| find(b).is_some() || good(b).is_some_and(|g| g.grows);
+    matches!(raw, 3 | 11) || raw.checked_sub(1).is_some_and(sown)
 }
 
 /// Reads one record after the other, without going past the end.
@@ -555,6 +563,7 @@ impl Record {
             (34, 0) if raw != Self::LETTER => Some(Board),
             (36, 1) => Some(Dice),
             (38, 0) if providers::find(raw).is_some() => Some(Provides),
+            (98, 0) if OVENS.iter().any(|o| u32::from(o.0) == raw) => Some(Oven),
             (47, 1) => Some(Case(Form::Gifts)),
             (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
@@ -632,7 +641,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         known.price = cost(known.id, known.price);
         blocks.insert(known.id, known);
     }
-    let mut clothes = Vec::new();
+    let (mut clothes, mut grown) = (Vec::new(), Vec::new());
     // Names live as long as the process, like those of the table above.
     let forever = |name: &str| -> &'static str { Box::leak(name.to_owned().into_boxed_str()) };
     for (raw, item) in &all {
@@ -649,6 +658,10 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                 slot: item.slot,
                 price: item.price(8),
             });
+        } else if CROPS.contains(&id) {
+            if add(id, &item.name).is_some() {
+                grown.push(id);
+            }
         } else if let Some(kind) = item.kind(*raw) {
             if add(id, &item.name).is_some() {
                 let least = if kind == Solid { 5 } else { 3 };
@@ -703,11 +716,31 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         facts.providers.insert(raw, seconds);
         given.extend(goods);
     }
+    for (id, price) in OVENS {
+        let item = all.get(&id.into());
+        let item = item.filter(|i| (i.action, i.collision) == (98, 0));
+        let Some((item, tough)) = item.and_then(|i| Some((i, i.toughness()?))) else {
+            continue;
+        };
+        facts.tough.entry(id.into()).or_insert(tough);
+        let block = blocks.entry(id).or_insert_with(|| {
+            let key = forever(&format!("block{id}"));
+            b(id, key, forever(&item.name), Oven, price)
+        });
+        block.price = price;
+    }
+    for id in kitchen::goods().chain(grown.iter().copied()) {
+        let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
+        if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
+            given.insert(id, item.name.as_str());
+        }
+    }
     // Without all of its goods a provider is nothing.
     blocks.retain(|id, b| b.kind != Provides || facts.providers.contains_key(&(*id).into()));
     let goods = given.into_iter().map(|(id, name)| Good {
         id,
         name: forever(name),
+        grows: grown.contains(&id),
     });
     facts.table = Table {
         goods: goods.collect(),
@@ -853,6 +886,9 @@ mod tests {
         }
         for (id, _) in MACHINES {
             check(62, Vending, id.into());
+        }
+        for (id, _) in OVENS {
+            check(98, Oven, id.into());
         }
         assert!(seen > 20, "{seen}");
     }

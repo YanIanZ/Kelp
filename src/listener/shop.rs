@@ -122,6 +122,7 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Vending => "Sells your goods for gems, also while you are away.",
             Kind::Locker => "Keeps your goods safe. Use items on it, or open it with the wrench.",
             Kind::Provides => "Gives something every few hours. Punch it to collect.",
+            Kind::Oven => "Cook in it. The wrench opens the cookbook.",
             Kind::Hurts => "Sends players back who touch it.",
             Kind::Checkpoint => "Players who touch it come back to it.",
             Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",

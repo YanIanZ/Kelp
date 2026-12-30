@@ -62,7 +62,7 @@ Counts and what is done: [progress of the migration](../migration/CURRENT_PROGRE
 | Nemo, WebView login | VERIFIED with WebKit | [Fixed in 071e2e8](../reports/NEMO_REQUESTS.md#logins-from-the-webview-were-refused), in `main` since 456edfa |
 | Retro telemetry | VERIFIED | `tools/retro_qa.py`, loaded by the program of Retro |
 | Retro on a VPS | UNTESTED | Server and agent exist in Retro. No access to a VPS |
-| Items | AUTOMATED_TESTED | 733 blocks and 491 clothes from the item file in `src/listener/blocks.rs`, punches, cracks and seeds (`cracks.rs`, `farm.rs`), names compared with the item file of client 5.63. Two clients over UDP, crash, upgrade from format 2. Not seen in a client |
+| Items | AUTOMATED_TESTED | 735 blocks and 491 clothes from the item file in `src/listener/blocks.rs`, punches, cracks and seeds (`cracks.rs`, `farm.rs`), names compared with the item file of client 5.63. Two clients over UDP, crash, upgrade from format 2. Not seen in a client |
 | Wureta | In progress | [42 systems](../migration/WURETA_FEATURE_MATRIX.md), 7 verified by programs, 16 partial |
 | Performance beyond three players | UNTESTED | |
 | Independent review | BLOCKED | Needs a person who is not the author |

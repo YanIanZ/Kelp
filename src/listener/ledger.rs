@@ -8,6 +8,7 @@
 mod cases;
 mod database;
 mod ground;
+mod kitchen;
 mod land;
 #[cfg(test)]
 mod load;
@@ -1091,7 +1092,9 @@ impl Ledger {
                 Words::Switch(_) => "The switch is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
-                Words::Case(_) | Words::Vend(_) | Words::Locker(_) => "It is gone.",
+                Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_) => {
+                    "It is gone."
+                }
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1101,7 +1104,10 @@ impl Ledger {
         let mut tile = tile.ok_or_else(gone)?;
         let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
         // Goods only move together with their list.
-        if matches!(words, Words::Case(_) | Words::Vend(_) | Words::Locker(_)) {
+        if matches!(
+            words,
+            Words::Case(_) | Words::Vend(_) | Words::Locker(_) | Words::Oven(_)
+        ) {
             return Err(gone());
         }
         if std::mem::discriminant(&old) != std::mem::discriminant(words) {

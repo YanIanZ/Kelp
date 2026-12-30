@@ -196,6 +196,9 @@ class Player:
             return ("box",)
         if flags == 0x10000 and kind == 9:
             return "provider", struct.unpack_from("<i", b, at + 5)[0]
+        if flags == 0x10000 and kind == 55:
+            require(b[at + 5:at + 25] == bytes(20), "bytes of an oven")
+            return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
         places = {23: 1, 43: 4}.get(kind)
@@ -244,10 +247,12 @@ class Player:
                    else 34 + len(case[0].encode()) if case and len(case) == 10
                    else 17 if case and case[0] == "machine"
                    else 13 if case and case[0] == "provider"
+                   else 29 if case == ("oven",)
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
+            require(fg != 4618 or case == ("oven",), "oven without its bytes")
             require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
@@ -977,6 +982,9 @@ def item_file():
               1420: ("Mannequin", 49, 0, 0, 0), 2978: ("Vending Machine", 62, 0, 0, 0), 9268: ("DigiVend Machine", 62, 0, 0, 0),
               6286: ("Storage Box Xtreme - Level 1", 97, 1, 0, 0), 6288: ("Storage Box Xtreme - Level 2", 97, 1, 0, 0),
               872: ("Chicken", 38, 0, 0, 0), 874: ("Egg", 8, 0, 0, 0),
+              4618: ("Home Oven", 98, 0, 0, 0), 5416: ("Gingerbread Dough", 37, 1, 0, 0), 4610: ("Baking Chocolate", 37, 0, 0, 0),
+              5376: ("Chocolate Sprinkles Block", 17, 1, 0, 4), 3836: ("Honey", 8, 0, 0, 0), 4572: ("Sugar", 37, 0, 0, 0),
+              5414: ("Gingerbread Man", 20, 1, 0, 0x80), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -2147,6 +2155,111 @@ def keeping(a, b, c):
     print("Providers: time, harvests, waiting ones, visitors, goods and breaking passed.")
 
 
+def cooking(a, b, c):
+    """Alpha keeps a hen, bakes gingerbread by the clock and eats it. Bravo and Charlie watch."""
+    hen, egg, oven, wrench = 872, 874, 4618, 32
+    dough, chocolate, sprinkles, honey, sugar, cookie = 5416, 4610, 5376, 3836, 4572, 5452
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    left = door % a.width - 2, y
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 90 2", "is listed"))[1]
+    for p in (b, c):
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    names = {hen: "chicken", oven: "home oven", dough: "gingerbread dough", chocolate: "baking chocolate",
+             sprinkles: "sprinkles", honey: "honey", sugar: "sugar"}
+    for item, name in names.items():
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == (1 if item in (hen, oven) else 5), name)
+    a.wait(lambda: a.credits == 13, f"13 gems, not {a.credits}")
+    # A dish is not for sale.
+    a.ask("/find cookie", "0 items", panel=True)
+
+    def use(p, item, at=(x, y)):
+        time.sleep(0.4)
+        p.use(item, *at)
+
+    def refused(p, item, text):
+        p.over.clear()
+        use(p, item)
+        p.wait(lambda: any(text in s for s in p.over), f"{text!r} in {p.over}")
+
+    def look(p):
+        p.sees_new(lambda: use(p, wrench))
+        return p.panels[-1]
+    use(a, hen, left)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[left][0] == hen, "a hen")
+    use(a, oven)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == oven and p.cases[x, y] == ("oven",), "an oven")
+    a.wait(lambda: a.cases[left] is not None, "a hen that is drawn")
+    time.sleep(3.5)
+    use(a, FIST, left)
+    a.gather(*left)
+    a.wait(lambda: a.bag.get(egg), "an egg")
+    # Everyone can read the recipe.
+    require("Cookbook" in look(c) and "Gingerbread Cookie" in c.panels[-1], c.panels[-1])
+    c.sees_new(lambda: c.press(re.search(r"\|(recipe\.\d+)\|", c.panels[-1])[1]))
+    for text in ("Egg at 0:20 / 0:10 / 0:07", "Honey at any time", "2 Sugar", "0:27", "95 points"):
+        require(text in c.panels[-1], f"{text} in {c.panels[-1]}")
+    c.sees_new(lambda: c.press("back"))
+    refused(a, sugar, "start a meal with a spice")
+
+    def bake(spoons, wait):
+        have = {n: a.bag.get(n, 0) for n in (dough, honey, sugar, egg, chocolate, sprinkles)}
+        a.sees_new(lambda: use(a, dough))
+        # At high heat everything takes a third of the time.
+        a.press("heat.3")
+        start = time.monotonic()
+        a.wait(lambda: a.bag.get(dough) == have[dough] - 1, "dough in the oven")
+        for item in [honey] + [sugar] * spoons:
+            use(a, item)
+        a.wait(lambda: a.bag.get(sugar, 0) == have[sugar] - spoons and a.bag[honey] == have[honey] - 1, "honey and sugar")
+        require("High heat" in look(b) and "Gingerbread Cookie: Egg at 0:07" in b.panels[-1], b.panels[-1])
+        refused(b, FIST, "isn't yours")
+        for item, seconds in ((egg, 6.7), (chocolate, 10), (sprinkles, 21)):
+            if not wait:
+                continue
+            time.sleep(max(0, start + seconds - time.monotonic()))
+            a.use(item, x, y)
+            a.wait(lambda: a.bag.get(item, 0) == have[item] - 1, names.get(item, "egg") + " in the oven")
+        time.sleep(max(0, start + (26.7 if wait else 0) - time.monotonic()))
+        at = len(a.lines)
+        use(a, FIST) if not wait else a.use(FIST, x, y)
+        return at
+    # Four spoons are two too many, so that it is no man.
+    at = bake(4, True)
+    a.wait(lambda: a.bag.get(cookie) == 1, "a cookie")
+    # The bag comes before the text.
+    a.hears("You cooked Gingerbread Cookie", at)
+    score = next(re.search(r"with a score of (\d+)", s) for s in a.lines[at:] if "You cooked" in s)
+    require(80 <= int(score[1]) <= 90, f"score {score[1]}")
+    require("cooking for" not in look(a), a.panels[-1])
+    # A meal can be sold, or eaten anywhere. It does something for a while.
+    at = len(a.lines)
+    use(a, cookie, left)
+    a.hears("You enjoy Gingerbread Cookie: every fourth tree gives one more for 30 minutes", at)
+    a.wait(lambda: not a.bag.get(cookie), "a cookie that was eaten")
+    a.ask("/profile", "Fed: every fourth tree", panel=True)
+    # What makes no dish is lost.
+    at = bake(0, False)
+    a.hears("doesn't make any dish", at)
+    a.drain()
+    require(a.layers[x, y][0] == oven and a.bag[dough] == 3, "a broken oven or dough that came back")
+    c.leave()
+    c.join("HARBOR")
+    # An empty oven breaks.
+    time.sleep(0.4)
+    a.crack(x, y)
+    a.crack(x, y)
+    use(a, FIST)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == 0 and p.cases[x, y] is None, "nothing there")
+    print("Kitchen: ingredients, cookbook, heat, timing, spices, meals, a failure, rights and breaking passed.")
+
+
 @contextmanager
 def played(transport, binary, *names):
     """Players in a world of the first of them, on a server of their own."""
@@ -2216,6 +2329,11 @@ def boxes(transport, binary):
 def barns(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         keeping(*players)
+
+
+def kitchens(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        cooking(*players)
 
 
 def games(transport, binary):
@@ -2470,8 +2588,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

@@ -17,6 +17,7 @@ mod generated;
 mod ground;
 mod helper;
 mod hub;
+mod kitchen;
 pub(crate) mod ledger;
 mod lockers;
 mod menus;

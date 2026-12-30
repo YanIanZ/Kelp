@@ -324,6 +324,7 @@ impl Connections {
                             name: self.native_names[i].as_deref().unwrap_or("Someone"),
                             now: tick.saturating_mul(1000)
                                 / u64::from(state.config.engine.tick_rate_hz.max(1)),
+                            meals: self.hub.meals.get(&account).copied().unwrap_or_default(),
                         },
                     )
                     .await;
@@ -349,7 +350,13 @@ impl Connections {
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
-                        Ok(used @ (Used::Opens(_) | Used::Stores(..))) => {
+                        Ok(
+                            used @ (Used::Opens(_)
+                            | Used::Stores(..)
+                            | Used::Cooks(..)
+                            | Used::Eats(_)),
+                        ) => {
+                            let cooks = matches!(used, Used::Cooks(..));
                             let done = match used {
                                 Used::Opens(place) => {
                                     self.open_locker(i, account, place, String::new(), 0).await
@@ -357,12 +364,19 @@ impl Connections {
                                 Used::Stores(place, raw) => {
                                     self.ask_to_store(state, i, account, place, raw).await
                                 }
+                                Used::Cooks(place, act) => {
+                                    self.cook(state, i, account, place, act).await
+                                }
+                                Used::Eats(raw) => self.eat(state, account, raw).await,
                                 _ => Ok(()),
                             };
                             match done {
                                 Ok(()) => Ok(Arc::from([])),
                                 Err(e) if e.kind() == ErrorKind::Forbidden => {
-                                    let text = "This storage belongs to the owner of the world.";
+                                    let text = match cooks {
+                                        true => "That oven isn't yours!",
+                                        false => "This storage belongs to the owner of the world.",
+                                    };
                                     Ok(logon::overlay(text).into())
                                 }
                                 Err(e)
@@ -381,6 +395,7 @@ impl Connections {
                                 signs::Words::Board(board) => {
                                     self.show_board(i, account, sign, board, manages)
                                 }
+                                signs::Words::Oven(oven) => self.show_oven(i, sign, &oven),
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
                                 signs::Words::Case(case) => self.show_case(i, sign, case, manages),
                                 signs::Words::Vend(vend) => {
@@ -653,6 +668,8 @@ struct Hand<'a> {
     clock: u64,
     /// Milliseconds of the simulation.
     now: u64,
+    /// What the player ate.
+    meals: kitchen::Meals,
 }
 
 enum Used {
@@ -667,6 +684,9 @@ enum Used {
     /// The wrench on a storage box, and an item on one.
     Opens(signs::Sign),
     Stores(signs::Sign, u32),
+    /// An ingredient on an oven, or a punch on one that is in use.
+    Cooks(signs::Sign, kitchen::Act),
+    Eats(u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -750,6 +770,7 @@ async fn use_tool(
                     | signs::Words::Dice(_)
                     | signs::Words::Case(_)
                     | signs::Words::Vend(_)
+                    | signs::Words::Oven(_)
             );
             if may.is_ok() || public {
                 let sign = signs::Sign {
@@ -839,6 +860,29 @@ async fn use_tool(
             return Ok(Used::Answered(logon::overlay(&text).into()));
         }
     }
+    if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Oven) {
+        let words = ledger.words(&actor.world_id, place).await;
+        let busy = matches!(words, Some(signs::Words::Oven(o)) if !o.food.is_empty());
+        let act = match tool {
+            18 => busy.then_some(kitchen::Act::Serve),
+            raw => {
+                let raw = u16::try_from(raw).ok();
+                let food = raw.filter(|r| kitchen::cookable((*r).into()));
+                food.map(|raw| kitchen::Act::Add(raw, None))
+            }
+        };
+        if let Some(act) = act {
+            let there = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Cooks(there, act));
+        }
+    }
+    if kitchen::edible(tool) {
+        return Ok(Used::Eats(tool));
+    }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
     let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();
     let sowing = hand.farm.is_seed(tool);
@@ -895,6 +939,11 @@ async fn use_tool(
         (true, Some(_)) if ripens == Some(0) => hand.farm.experience(front - 1),
         (true, Some(_)) => 0,
     };
+    let fed = |boost| hand.meals.has(boost, hand.clock);
+    let experience = match fed(kitchen::Boost::Experience) {
+        true => experience + experience.div_ceil(2),
+        false => experience,
+    };
     let mut extra = ledger::Extra::default();
     let replacement = if breaks {
         let action = WorldAction::Break;
@@ -913,13 +962,22 @@ async fn use_tool(
             return Ok(Used::Damaged(here, frame, told));
         }
         let ready = provides && ripens == Some(0);
-        let goods = match tree {
+        let mut goods = match tree {
             Some(plant) if ready => hand.farm.provided(front, plant, hand.clock),
             Some(_) if provides => hand.farm.broken(front),
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
             Some(_) => hand.farm.uprooted(front),
             None => hand.farm.broken(target),
         };
+        // Only for blocks that are lost, or one that always comes back would make gems for ever.
+        let lost = tree.is_none() && goods.iter().all(|g| g.0 != target);
+        if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
+            goods.push((crate::entities::GEMS.get() as u32, 1));
+        }
+        let ripe = tree.is_some() && !provides && ripens == Some(0);
+        if ripe && fed(kitchen::Boost::Harvest) && hand.farm.below(4) == 0 {
+            goods[0].1 += 1;
+        }
         extra.leaves = Some(hand.farm.scatter(goods, place));
         extra.plant = ready.then(|| farm::Farm::tended(hand.clock));
         match ready {
@@ -930,7 +988,9 @@ async fn use_tool(
             },
         }
     } else if sowing {
-        extra = hand.farm.planted(tool, hand.clock);
+        extra = hand
+            .farm
+            .planted(tool, hand.clock, fed(kitchen::Boost::Growth));
         let grows = match tree.filter(|_| !provides) {
             None if front == 0 => tool,
             None => return Ok(notice("Something is already here.").into()),
@@ -1088,6 +1148,7 @@ mod tests {
             name: "Alpha",
             clock,
             now,
+            meals: Default::default(),
         }
     }
 

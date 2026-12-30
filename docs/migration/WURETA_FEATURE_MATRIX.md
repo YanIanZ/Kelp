@@ -30,13 +30,13 @@ has the decision REUSE.
 | W04 | Item definitions and catalog files | 14 | 6,922 | 73 | 13 | REWRITE | Blocks, seeds and clothes from the item file, behind `KELP_QA_BLOCKS` | Catalog release from Nemo | 0.9.4 |
 | W05 | World state, snapshots, loops | 10 | 15,801 | 153 | 10 | ALREADY_PRESENT | `worlds`, `listener::arrivals` | - | Done |
 | W06 | World generation | 2 | 3,201 | 26 | 2 | ALREADY_PRESENT | `worlds::generation` | - | Done |
-| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 733 blocks, punches and healing, dice, hazards, switches, gates, checkpoints from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
-| W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | Seeds of 733 blocks, growth, mixing and harvest, behind `KELP_QA_BLOCKS` | W04, W07 | 0.9.4 |
+| W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 735 blocks, punches and healing, dice, hazards, switches, gates, checkpoints from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
+| W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | Seeds of 735 blocks, growth, mixing and harvest, behind `KELP_QA_BLOCKS` | W04, W07 | 0.9.4 |
 | W09 | Drop and pickup | 6 | 3,349 | 24 | 6 | REWRITE | `listener::ground`, `entities` | W04 | 0.9.4 |
 | W10 | Doors, signs, portals | 6 | 3,788 | 21 | 5 | ADAPT | Signs, boards, mailboxes, doors, portals, path markers. No password doors, gateway or paid entry | W04, W07 | 0.9.3 |
 | W11 | Locks, access, VIP | 3 | 3,726 | 15 | 3 | ADAPT | Rights for a whole world | W04. Areas inside a world | 0.9.5 |
 | W12 | Vending | 2 | 3,421 | 15 | 2 | REWRITE | Vending machines for gems, `/shops`, behind `KELP_QA_MARKET`. Storage boxes, behind `KELP_QA_BLOCKS` | W04, W11 | 0.9.5 |
-| W13 | Machines and recipes | 8 | 9,466 | 48 | 7 | DEFER | `gameplay` recipes, not connected | W04, W07 | After 1.0 |
+| W13 | Machines and recipes | 8 | 9,466 | 48 | 7 | DEFER | Ovens with 16 dishes, behind `KELP_QA_BLOCKS` | W04, W07 | After 1.0 |
 | W14 | Trades | 2 | 2,616 | 23 | 2 | ALREADY_PRESENT | The client's own window, behind `KELP_QA_MARKET`. No world keys, no price check | - | 0.9.5 |
 | W15 | Auctions and marketplace | 3 | 4,728 | 35 | 3 | ALREADY_PRESENT | `/auction`, `/offer`, behind a flag | - | 0.9.5 |
 | W16 | Locks as currency, bank, gems | 4 | 3,481 | 23 | 4 | REWRITE | `GEMS`, gems from trees | W04. Decision about currencies | 0.9.5 |
@@ -44,7 +44,7 @@ has the decision REUSE.
 | W18 | Real payments, supporter | 3 | 3,246 | 13 | 3 | DEFER | None | Legal and owner decision | After 1.0 |
 | W19 | Casino and number games | 1 | 451 | 2 | 1 | REMOVE_WITH_OWNER_APPROVAL | None | Owner decision | Not planned |
 | W20 | Clothing, wardrobe, equipment | 6 | 4,500 | 34 | 6 | REWRITE | 491 clothes to buy and wear. No effects, skins or colors | W04. Authorized looks | 0.9.4 |
-| W21 | Consumables, effects | 6 | 10,662 | 47 | 6 | DEFER | `effects`, not connected | W04, W09 | After 1.0 |
+| W21 | Consumables, effects | 6 | 10,662 | 47 | 6 | DEFER | Meals with four effects, behind `KELP_QA_BLOCKS` | W04, W09 | After 1.0 |
 | W22 | Chat, friends, messages, blocking | 3 | 2,830 | 11 | 3 | ALREADY_PRESENT | `KELP_QA_SOCIAL` | - | 0.9.6 |
 | W23 | Guilds | 6 | 15,902 | 33 | 6 | DEFER | `social` groups, not connected | W22 | After 1.0 |
 | W24 | Mail, mentoring, marriage | 5 | 4,089 | 38 | 5 | DEFER | `social` mail, not connected | W22 | After 1.0 |

@@ -146,13 +146,15 @@ impl Farm {
         gains
     }
 
-    pub fn planted(&mut self, seed: u32, now: u64) -> Extra {
+    /// `fast` takes a tenth off the time.
+    pub fn planted(&mut self, seed: u32, now: u64, fast: bool) -> Extra {
+        let ahead = u64::from(self.whole(seed)) * 100 * u64::from(fast);
         Extra {
             // The tree that a seed is mixed with is used up.
             leaves: Some(vec![]),
             spends: Some(seed),
             plant: Some(Plant {
-                at: now,
+                at: now.saturating_sub(ahead),
                 fruit: 1 + self.rng.below(4) as u8,
                 spliced: false,
             }),

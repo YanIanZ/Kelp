@@ -4,6 +4,7 @@ use super::boards::Board;
 use super::cards::{card, View};
 use super::cases::{Case, Form};
 use super::dice::{self, Dice};
+use super::kitchen::Oven;
 use super::lockers::Locker;
 use super::passage::{self, Passage};
 use super::vending::Vend;
@@ -39,6 +40,7 @@ pub(super) enum Words {
     Vend(Vend),
     /// The same for a storage box, which only its container knows the goods of.
     Locker(Locker),
+    Oven(Oven),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -57,6 +59,7 @@ impl Words {
             blocks::Kind::Case(form) => Some(Self::Case(Case::new(form))),
             blocks::Kind::Vending => Some(Self::Vend(Vend::default())),
             blocks::Kind::Locker => Some(Self::Locker(Locker::default())),
+            blocks::Kind::Oven => Some(Self::Oven(Oven::default())),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -71,7 +74,8 @@ impl Words {
             | Self::Dice(_)
             | Self::Case(_)
             | Self::Vend(_)
-            | Self::Locker(_) => Ok(()),
+            | Self::Locker(_)
+            | Self::Oven(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -115,6 +119,13 @@ impl Words {
                 let all = serde_json::to_string(locker).unwrap_or_default();
                 return TileDetail {
                     data: [("locker".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Oven(oven) => {
+                let all = serde_json::to_string(oven).unwrap_or_default();
+                return TileDetail {
+                    data: [("oven".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -162,6 +173,9 @@ impl Words {
             let mut locker: Locker = serde_json::from_str(all).ok()?;
             locker.full = detail.container.is_some();
             return Some(Self::Locker(locker));
+        }
+        if let Some(all) = detail.data.get("oven") {
+            return serde_json::from_str(all).ok().map(Self::Oven);
         }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
@@ -238,6 +252,12 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
         // The vault has only its number. The others have a text, which is empty like in a new box.
         Words::Locker(_) if raw == super::lockers::VAULT => (WRITTEN, vec![74]),
         Words::Locker(_) => (WRITTEN, vec![54, 0, 0]),
+        // A number, an empty list, and two more numbers that nobody has explained.
+        Words::Oven(_) => {
+            let mut out = vec![55];
+            out.resize(1 + 4 + 4 + 4 + 8, 0);
+            (WRITTEN, out)
+        }
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
@@ -292,7 +312,8 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         | Words::Dice(_)
         | Words::Case(_)
         | Words::Vend(_)
-        | Words::Locker(_) => return Err(ComfortError::validation("nothing to write here")),
+        | Words::Locker(_)
+        | Words::Oven(_) => return Err(ComfortError::validation("nothing to write here")),
     };
     card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
         .close_button("Cancel")
