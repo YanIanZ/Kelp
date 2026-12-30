@@ -226,7 +226,7 @@ There is one implementation of each and no switch.
   `kelp_qa`. Every account starts with 100 credits. See
   [persistence](engineering/PERSISTENCE_STATUS.md), also for upgrades and going back.
 - Worlds come from `kelp_server::worlds::generation`. `KELP_QA_TERRAIN=features` adds
-  strata, dungeons and islands to new ones.
+  dungeons and islands to new ones. A stored world keeps the shape it was made with.
 - `/dialogs` and `/panel` run on `kelp_server::dialogs`.
 
 `KELP_QA_STORAGE`, `KELP_QA_DIALOGS`, `KELP_QA_PERMISSIONS` and `KELP_QA_TERRAIN` still accept `toolkit`, for

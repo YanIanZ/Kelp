@@ -228,12 +228,18 @@ impl WorldGenerator {
             Box::new(ores::Ores),
         ];
         let features = &config.features;
+        if features.landscape.is_some() {
+            stages.push(Box::new(landscape::Landscape));
+        }
         if !features.strata.is_empty() {
             stages.push(Box::new(features::Strata));
         }
         // Before liquids, so that lava and ponds stay out of the rooms.
         if features.dungeon.is_some() {
             stages.push(Box::new(features::Dungeon));
+        }
+        if features.landscape.is_some() {
+            stages.push(Box::new(landscape::Hollows));
         }
         stages.push(Box::new(liquids::Liquids));
         stages.push(Box::new(structures::Structures));

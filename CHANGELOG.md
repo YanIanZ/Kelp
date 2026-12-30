@@ -218,3 +218,7 @@ two minutes instead of 15. The helper has to be rebuilt.
 Reorganized the documentation, with an [index](docs/README.md), a security policy and
 templates for issues and pull requests. Added NOTICE and the Apache text that A2NC is based
 on. The license itself is unchanged.
+
+New worlds have gentle hills with steps of one tile, soil with single rocks that never touch,
+a few whole caves and pools of lava above the bedrock. Lava no longer appears on the surface.
+Stored worlds keep their shape, also `KELP`, `REEF` and others made before.

@@ -13,7 +13,7 @@ off by default. "Manual QA" is UNVERIFIED for every row, so it has no column.
 |---|---|---|---|---|---|---|
 | 1 | Toolkit utilities: chat, private messages, friends, ignore | Yes | Yes, `SOCIAL` | Friends and ignore lists | Rust, UDP with 3 players | Look of the lines |
 | 1 | Groups, mail | Yes | No | No | Rust | No screens designed |
-| 2 | World generation: strata, dungeons, islands | Yes | Yes, `TERRAIN=features`, new worlds only | Yes | 150 feature worlds, UDP | Look, ledge heights |
+| 2 | World generation: landscape, dungeons, islands | Yes | Yes, `TERRAIN=features`, new worlds only | Yes | 150 feature worlds, UDP | Look, ledge heights |
 | 2 | Cave decoration, ores, plants, liquids | Yes | No | Yes | Rust | Verified item IDs |
 | 3 | Dialog builder: studio | Yes | Yes, `DIALOGS` | Styles | Rust, UDP | Look |
 | 3 | Choices, toggles, rules between inputs | Yes | No | None | Rust | Native commands unknown |
@@ -35,7 +35,7 @@ All take the value `toolkit` unless noted.
 
 | Variable | Needs | Effect |
 |---|---|---|
-| `KELP_QA_TERRAIN=features` | | Adds strata, dungeons and islands to new worlds |
+| `KELP_QA_TERRAIN=features` | | Adds dungeons and islands to new worlds |
 | `KELP_QA_SOCIAL` | | Chat, friends, reports |
 | `KELP_QA_MARKET` | | Auctions, offers, trades. Test credits become transferable |
 | `KELP_QA_OPERATORS` | | Comma-separated existing accounts with staff commands |

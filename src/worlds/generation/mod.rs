@@ -18,6 +18,7 @@ mod biome;
 mod caves;
 mod config;
 mod features;
+mod landscape;
 mod liquids;
 pub mod noise;
 mod ores;
@@ -36,6 +37,7 @@ pub use config::{
 pub use features::{
     CaveDecorRule, CaveSurface, DungeonConfig, FeatureConfig, SkyIslandConfig, StrataRule,
 };
+pub use landscape::LandscapeConfig;
 pub use palette::Palette;
 pub use pipeline::{
     Generated, GenerationContext, GenerationReport, GenerationStage, StageReport, WorldGenerator,

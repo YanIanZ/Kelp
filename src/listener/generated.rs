@@ -1,12 +1,12 @@
-//! Terrain of new worlds. `KELP_QA_TERRAIN=features` adds strata, dungeons and islands.
+//! Terrain of new worlds. `KELP_QA_TERRAIN=features` adds dungeons and islands.
 #[cfg(test)]
 use super::terrain;
 use crate::base::{ComfortResult, Dimensions, Seed, TileId, TilePos};
 #[cfg(test)]
 use crate::integrations::comfort_world;
 use crate::worlds::generation::{
-    DungeonConfig, FeatureConfig, GenerationConfig, GenerationContext, GenerationStage, Palette,
-    SkyIslandConfig, StrataRule, TerrainPreset, WorldGenerator,
+    DungeonConfig, GenerationConfig, GenerationContext, GenerationStage, LandscapeConfig, Palette,
+    SkyIslandConfig, TerrainPreset, WorldGenerator,
 };
 use crate::worlds::{Tile, World};
 use comfort::prelude::*;
@@ -34,56 +34,47 @@ fn config(dimensions: Dimensions, features: bool) -> GenerationConfig {
     };
     config.ores.clear();
     config.vegetation = None;
-    // Comfort has no liquids. Lava is a solid tile here, see `Hazards`.
+    // Comfort has no liquids. Lava is a solid tile here.
     config.liquids = None;
     // As before, only the exit and the block below it are protected.
     config.spawn.protection = 0;
+    // Rocks and caves come from the landscape.
+    config.caves = None;
+    config.features.landscape = Some(LandscapeConfig {
+        tread: 4,
+        clearing: 6,
+        caves: 4,
+        cover: (4, 6),
+        pools: Some((LAVA, 4)),
+    });
     if features {
         // Only shapes of the tiles above, because clients know no others.
-        config.features = FeatureConfig {
-            strata: vec![StrataRule {
-                tile: rock,
-                rows: (70, 78),
-                wobble: 3,
-            }],
-            dungeon: Some(DungeonConfig {
-                rooms: 5,
-                wall: rock,
-                background: config.palette.cave_wall,
-                centerpiece: None,
-                min_depth: 8,
-                protected: false,
-            }),
-            sky_islands: Some(SkyIslandConfig {
-                rate: 2,
-                width: (6, 11),
-                clearance: 10,
-            }),
-            cave_decor: Vec::new(),
-        };
+        config.features.dungeon = Some(DungeonConfig {
+            rooms: 5,
+            // Rock is drawn as one boulder per tile and looks piled up in rows.
+            wall: soil,
+            background: config.palette.cave_wall,
+            centerpiece: None,
+            min_depth: 8,
+            protected: false,
+        });
+        config.features.sky_islands = Some(SkyIslandConfig {
+            rate: 2,
+            width: (6, 11),
+            clearance: 10,
+        });
     }
     config
 }
 
-/// Two surface vents, magma at depth and a bedrock block below the entrance.
-struct Hazards;
-impl GenerationStage for Hazards {
+/// A bedrock block below the entrance and open sky above it.
+struct Entrance;
+impl GenerationStage for Entrance {
     fn name(&self) -> &'static str {
-        "live-hazards"
+        "live-entrance"
     }
     fn run(&self, ctx: &mut GenerationContext) -> ComfortResult<()> {
-        let lava = Tile::solid(LAVA).with_bg(ctx.config.palette.cave_wall);
-        let mut rng = ctx.rng("live-hazards");
-        let (width, deepest) = (ctx.width(), ctx.floor() - 1);
-        for x in 0..width {
-            if x == width / 4 || x == width - width / 4 {
-                ctx.put(TilePos::new(x, ctx.surface[x as usize]), lava);
-            }
-            if rng.below(4) == 0 {
-                ctx.put(TilePos::new(x, deepest), lava);
-            }
-        }
-        let center = width / 2;
+        let (width, center) = (ctx.width(), ctx.width() / 2);
         // Players arrive on the highest block of the entrance column. An island
         // above the door would strand them.
         let islands = ctx.config.features.sky_islands.is_some();
@@ -113,7 +104,7 @@ pub(super) fn make(id: &WorldId, width: u32, height: u32, features: bool) -> Com
         // The same name always gives the same world, also after a restart.
         .seed(Seed::from_name(id.as_str()).0)
         .config(config(size, features))
-        .stage(Hazards)
+        .stage(Entrance)
         .generate()?;
     Ok(made.world)
 }
@@ -181,6 +172,74 @@ mod tests {
                     && matches!(t.bg_raw, 0 | 14)
                     && t.is_solid() != matches!(t.fg_raw, 0 | 6)));
             state.worlds.remove(&id);
+        }
+        Ok(())
+    }
+
+    /// Sizes of the connected areas for which `pick` holds.
+    fn areas(world: &World, pick: impl Fn(TilePos, &Tile) -> bool) -> Vec<usize> {
+        let mut left: std::collections::BTreeSet<_> = (0..world.dimensions().height())
+            .flat_map(|y| (0..world.dimensions().width()).map(move |x| (x, y)))
+            .map(|(x, y)| TilePos::new(x.into(), y.into()))
+            .filter(|p| pick(*p, &world.grid().get(*p).unwrap()))
+            .collect();
+        let mut sizes = Vec::new();
+        while let Some(first) = left.pop_first() {
+            let mut area = vec![first];
+            let mut next = 0;
+            while next < area.len() {
+                let p = area[next];
+                next += 1;
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    area.extend(left.take(&p.offset(dx, dy)));
+                }
+            }
+            sizes.push(area.len());
+        }
+        sizes
+    }
+
+    #[test]
+    fn ground_is_walkable_and_free_of_debris() -> ComfortResult<()> {
+        for n in 0..200 {
+            let id = WorldId::parse(format!("HILL{n}"))?;
+            let world = make(&id, 128, 64, false)?;
+            let grid = world.grid();
+            let solid = |x, y| grid.is_solid(TilePos::new(x, y));
+            let rows: Vec<i32> = (0..128)
+                .map(|x| (0..64).find(|&y| solid(x, y)).unwrap())
+                .collect();
+            assert!(rows.windows(2).all(|w| (w[0] - w[1]).abs() <= 1), "{id}");
+            let steps: Vec<usize> = (1..128).filter(|&x| rows[x] != rows[x - 1]).collect();
+            assert!(steps.windows(2).all(|w| w[1] - w[0] >= 4), "{id}");
+            assert!(rows[58..=70].iter().all(|y| *y == rows[64]), "{id}");
+            // Whole caves, no holes of a few tiles.
+            let caves = areas(&world, |p, t| !t.is_solid() && p.y > rows[p.x as usize]);
+            assert!(!caves.is_empty() && caves.iter().all(|n| *n >= 24), "{id}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rocks_lie_apart() -> ComfortResult<()> {
+        for n in 0..200 {
+            let id = WorldId::parse(format!("ROCK{n}"))?;
+            let world = make(&id, 128, 64, n % 2 == 1)?;
+            let grid = world.grid();
+            let rock = |x, y| {
+                grid.get(TilePos::new(x, y))
+                    .is_some_and(|t| t.fg == TileId(10))
+            };
+            let all: Vec<(i32, i32)> = (0..64)
+                .flat_map(|y| (0..128).map(move |x| (x, y)))
+                .filter(|&(x, y)| rock(x, y))
+                .collect();
+            assert!((60..500).contains(&all.len()), "{id} {}", all.len());
+            for (x, y) in all {
+                let near = (-2..=2).flat_map(|b| (-2..=2).map(move |a| (a, b)));
+                let found = near.filter(|&(a, b)| rock(x + a, y + b)).count();
+                assert_eq!(found, 1, "{id} {x},{y}");
+            }
         }
         Ok(())
     }

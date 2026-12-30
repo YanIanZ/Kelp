@@ -232,6 +232,7 @@ pub fn features() -> crate::worlds::generation::FeatureConfig {
         depth: (5, 400),
     };
     FeatureConfig {
+        landscape: None,
         strata: vec![StrataRule {
             tile: TileId(1005),
             rows: (70, 78),
