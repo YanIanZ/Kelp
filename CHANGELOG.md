@@ -280,6 +280,12 @@ backpack and credits. My worlds and trades work. The others say that their part 
 The menu of another player follows the order of Wureta. All dialogs share the colors of Kelp UI
 unless a player has chosen their own.
 
+Trades use the client's own window: four places for any items, an amount for stacks, an accept
+button for both that every change resets, and a last question for both. `/trade NAME` or the
+wrench opens it, and a player can offer something before the other comes. The world reads what
+was traded. The dialogs of the old trade are gone. `/trade give` with test credits still works.
+Clothes that were traded away are taken off.
+
 With `KELP_QA_BLOCKS` the items come from the item file: every plain block that has a seed, and
 all clothes that players may trade. The file of client 5.63 gives 571 blocks and 491 clothes.
 Items for staff, items nobody may trade and items made up by another server are left out. `/find`

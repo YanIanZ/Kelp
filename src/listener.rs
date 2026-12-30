@@ -23,6 +23,7 @@ mod records;
 mod research;
 mod shop;
 mod tools;
+mod trading;
 mod wardrobe;
 use player::Checkpoint;
 mod store;

@@ -29,7 +29,7 @@ FEATURES = [
     ("W11", "Locks, access, VIP", r"blocks/(locks|vip)", "ADAPT", "Rights for a whole world", "W04. Areas inside a world", "0.9.5"),
     ("W12", "Vending", r"block_vending", "REWRITE", "`economy::shops`, not connected", "W04, W11", "0.9.5"),
     ("W13", "Machines and recipes", r"block_machines|block_recipes|lua_recipes|world_machines|chemsynth", "DEFER", "`gameplay` recipes, not connected", "W04, W07", "After 1.0"),
-    ("W14", "Trades", r"economy/trade", "ALREADY_PRESENT", "`/trade`, behind `KELP_QA_MARKET`", "Client's own trade window", "0.9.5"),
+    ("W14", "Trades", r"economy/trade", "ALREADY_PRESENT", "The client's own window, behind `KELP_QA_MARKET`. No world keys, no price check", "", "0.9.5"),
     ("W15", "Auctions and marketplace", r"auction|dlg_marketplace", "ALREADY_PRESENT", "`/auction`, `/offer`, behind a flag", "", "0.9.5"),
     ("W16", "Locks as currency, bank, gems", r"lock_bank|econ_bank|gem_gift|econ_state|dlg_login_exchange", "REWRITE", "Test credits", "W04. Decision about currencies", "0.9.5"),
     ("W17", "Store and daily deals", r"econ_shop|econ_daily|featured_shop|official_store|shop_actions|news_shop|gacha|game/shop", "ADAPT", "Kelp Supply", "W04", "0.9.5"),

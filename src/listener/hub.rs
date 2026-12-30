@@ -11,8 +11,6 @@ use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
-use crate::dialogs::NoticeKind;
-use crate::gameplay::Trade;
 use crate::logon;
 use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
@@ -52,7 +50,7 @@ pub(super) struct Counts {
     refused: u64,
     policy: u64,
     messages: u64,
-    market: u64,
+    pub(super) market: u64,
     dropped: u64,
 }
 
@@ -119,26 +117,6 @@ pub(super) fn say(text: impl Into<String>) -> ComfortResult<Reply> {
     Ok(Reply::Line(text.into()))
 }
 
-struct Deal {
-    with: AccountId,
-    trade: Trade,
-    /// False until the other side answers the invitation.
-    open: bool,
-    /// Who made the latest offer.
-    changed: Option<AccountId>,
-}
-
-/// A trade as one of its players sees it. Offers are dirt, rock and credits.
-pub(super) struct DealView {
-    pub name: String,
-    pub mine: (u32, u32, u64),
-    pub theirs: (u32, u32, u64),
-    pub accepted: bool,
-    pub they_accepted: bool,
-    pub they_changed: bool,
-    pub version: u32,
-}
-
 pub(super) struct Hub {
     pub features: Features,
     pub counts: Counts,
@@ -154,7 +132,7 @@ pub(super) struct Hub {
     /// Recipient of a world, then world, owner and end of the offer.
     transfers: BTreeMap<AccountId, (WorldId, AccountId, u64)>,
     /// By the account that started the trade.
-    deals: BTreeMap<AccountId, Deal>,
+    pub(super) deals: BTreeMap<AccountId, trading::Deal>,
     queue: VecDeque<(u64, Vec<u8>)>,
     /// Who sent the last private line to an account.
     pub(super) heard_from: BTreeMap<AccountId, AccountId>,
@@ -833,7 +811,7 @@ fn speaker(account: AccountId) -> PlayerId {
     PlayerId::new(account.get()).expect("accounts are nonzero")
 }
 
-fn person(name: &str) -> String {
+pub(super) fn person(name: &str) -> String {
     escape_native(name)
 }
 
@@ -990,6 +968,16 @@ impl Connections {
         if self.here(state, slot).is_none() {
             return Ok(Arc::from([]));
         }
+        // As in the original game, the name can follow at once.
+        let direct = line
+            .strip_prefix("/trade ")
+            .map(str::trim_start)
+            .filter(|rest| {
+                let word = rest.split(' ').next().unwrap_or_default();
+                !rest.is_empty() && !["with", "give", "accept", "cancel"].contains(&word)
+            });
+        let direct = direct.map(|name| format!("/trade with {name}"));
+        let line = direct.as_deref().unwrap_or(line);
         let result = if line.starts_with('/') {
             self.hub.counts.commands += 1;
             let actor = Actor::Player {
@@ -1667,191 +1655,6 @@ impl Connections {
             self.refresh(state, who).await?;
         }
         say(reply)
-    }
-
-    /// The open trade of a player.
-    pub(super) fn deal_of(&self, account: AccountId) -> Option<DealView> {
-        let mut deals = self.hub.deals.iter();
-        let (by, deal) = deals.find(|(by, d)| d.open && (**by == account || d.with == account))?;
-        let other = if *by == account { deal.with } else { *by };
-        let offer = |a| {
-            let bundle = deal.trade.offered(a);
-            bundle.map_or((0, 0, 0), ledger::Ledger::unpack)
-        };
-        let name = self
-            .slot_of(other)
-            .and_then(|i| self.native_names[i].clone());
-        Some(DealView {
-            name: name.unwrap_or_else(|| "Someone".into()),
-            mine: offer(account),
-            theirs: offer(other),
-            accepted: deal.trade.accepted(account),
-            they_accepted: deal.trade.accepted(other),
-            they_changed: deal.changed == Some(other),
-            version: deal.trade.version(),
-        })
-    }
-
-    /// Turns down an invitation.
-    pub(super) fn decline_trade(&mut self, account: AccountId) {
-        let mut deals = self.hub.deals.iter();
-        let from = deals.find(|(_, d)| !d.open && d.with == account);
-        if let Some(by) = from.map(|(by, _)| *by) {
-            self.hub.deals.remove(&by);
-            self.tell(by, "Your trade request was declined.");
-        }
-    }
-
-    /// Ends the trade of a player who leaves the world, and tells the other one.
-    pub(super) fn leave_trade(&mut self, slot: usize) {
-        if let Some(session) = self.peers[slot].and_then(|p| p.session().ok()) {
-            self.cards.close(session);
-        }
-        let Some(account) = self.writers[slot] else {
-            return;
-        };
-        let mut deals = self.hub.deals.iter();
-        let found = deals.find(|(by, d)| **by == account || d.with == account);
-        let Some((by, with, open)) = found.map(|(by, d)| (*by, d.with, d.open)) else {
-            return;
-        };
-        self.hub.deals.remove(&by);
-        let other = if by == account { with } else { by };
-        let text = "The other player left. Nothing changed hands.";
-        if let Some(i) = self.slot_of(other).filter(|_| open || by != account) {
-            self.tell(other, text);
-            self.show_over(i, NoticeKind::Info, text);
-        }
-    }
-
-    async fn trade(
-        &mut self,
-        names: &Names,
-        state: &mut EngineState,
-        slot: usize,
-        account: AccountId,
-        intent: Ask,
-    ) -> ComfortResult<Reply> {
-        let ledger = &self.ledger;
-        let me = self.name_of(slot);
-        let party = |by: &AccountId, d: &Deal| *by == account || d.with == account;
-        if let Ask::Trade(name) = &intent {
-            let (other, name) = names.account(name)?;
-            let same_world = self
-                .slot_of(other)
-                .and_then(|i| self.here(state, i))
-                .is_some_and(|(_, w)| Some(w) == self.here(state, slot).map(|(_, w)| w));
-            if !same_world || other == account {
-                return Err(ComfortError::not_found("this player is not here"));
-            }
-            // Answering an invitation opens the trade.
-            if let Some(d) = self.hub.deals.get_mut(&other).filter(|d| d.with == account) {
-                d.open = true;
-                let theirs = self.slot_of(other);
-                self.show_trade(slot);
-                theirs.into_iter().for_each(|i| self.show_trade(i));
-                self.tell(other, &format!("{me} joined the trade. Type /trade give."));
-                return say(format!("Trading with {name}. Type /trade give."));
-            }
-            if self.hub.relations.ignores(other, account) {
-                return say(format!("{name} was invited."));
-            }
-            if self
-                .hub
-                .deals
-                .iter()
-                .any(|(by, d)| party(by, d) || (d.open && (*by == other || d.with == other)))
-            {
-                return Err(ComfortError::conflict("one of you is already trading"));
-            }
-            let sides = [
-                (account, ledger.bag_id(account).await?),
-                (other, ledger.bag_id(other).await?),
-            ];
-            let id = format!("{:016x}", accounts::random_id()?.get());
-            let deal = Deal {
-                with: other,
-                trade: Trade::new(&id, sides[0], sides[1])?,
-                open: false,
-                changed: None,
-            };
-            self.hub.deals.insert(account, deal);
-            self.tell(
-                other,
-                &format!("{me} wants to trade. Type /trade with {me}."),
-            );
-            if let Some(i) = self.slot_of(other) {
-                let from = self.native_names[slot].clone().unwrap_or_default();
-                self.show_request(i, &from);
-            }
-            return say(format!("{name} was invited."));
-        }
-        let key = self
-            .hub
-            .deals
-            .iter()
-            .find(|(by, d)| party(by, d) && (d.open || **by == account))
-            .map(|(by, _)| *by)
-            .ok_or_else(|| ComfortError::not_found("you are not trading"))?;
-        let deal = self.hub.deals.get_mut(&key).expect("found above");
-        let other = if key == account { deal.with } else { key };
-        if intent == Ask::LeaveTrade {
-            self.hub.deals.remove(&key);
-            let note = format!("{me} left the trade.");
-            self.tell(other, &note);
-            if let Some(i) = self.slot_of(other) {
-                self.show_over(i, NoticeKind::Info, &note);
-            }
-            return say("Trade ended.");
-        }
-        if !deal.open {
-            return Err(ComfortError::conflict("the other player has not answered"));
-        }
-        match intent {
-            Ask::Give(dirt, rock, credits) => {
-                let parcel = ledger::Ledger::parcel(dirt, rock, credits);
-                let version = deal.trade.offer(account, parcel)?;
-                deal.changed = Some(account);
-                let text = format!(
-                    "gives {dirt} Dirt, {rock} Rock and {credits} credits. To agree type /trade accept {version}."
-                );
-                self.tell(other, &format!("{me} {text}"));
-                self.show_trade(slot);
-                self.slot_of(other)
-                    .into_iter()
-                    .for_each(|i| self.show_trade(i));
-                say(format!("You: {text}"))
-            }
-            Ask::AcceptTrade(version) => {
-                if !deal.trade.accept(account, version)? {
-                    self.tell(other, &format!("{me} accepted version {version}."));
-                    self.show_trade(slot);
-                    self.slot_of(other)
-                        .into_iter()
-                        .for_each(|i| self.show_trade(i));
-                    return say("Waiting for the other player.");
-                }
-                let deal = self.hub.deals.remove(&key).expect("found above");
-                let result = ledger.settle_trade(&deal.trade).await;
-                self.hub.counts.market += 1;
-                self.refresh(state, account).await?;
-                self.refresh(state, other).await?;
-                let text = match &result {
-                    Ok(()) => "Trade complete.",
-                    Err(_) => "The trade failed and nothing was exchanged.",
-                };
-                self.tell(other, text);
-                let kind = match &result {
-                    Ok(()) => NoticeKind::Success,
-                    Err(_) => NoticeKind::Error,
-                };
-                for i in [Some(slot), self.slot_of(other)].into_iter().flatten() {
-                    self.show_over(i, kind, text);
-                }
-                result.and_then(|()| say(text))
-            }
-            _ => say(""),
-        }
     }
 }
 

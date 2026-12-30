@@ -37,7 +37,7 @@ has the decision REUSE.
 | W11 | Locks, access, VIP | 3 | 3,726 | 15 | 3 | ADAPT | Rights for a whole world | W04. Areas inside a world | 0.9.5 |
 | W12 | Vending | 2 | 3,421 | 15 | 2 | REWRITE | `economy::shops`, not connected | W04, W11 | 0.9.5 |
 | W13 | Machines and recipes | 8 | 9,466 | 48 | 7 | DEFER | `gameplay` recipes, not connected | W04, W07 | After 1.0 |
-| W14 | Trades | 2 | 2,616 | 23 | 2 | ALREADY_PRESENT | `/trade`, behind `KELP_QA_MARKET` | Client's own trade window | 0.9.5 |
+| W14 | Trades | 2 | 2,616 | 23 | 2 | ALREADY_PRESENT | The client's own window, behind `KELP_QA_MARKET`. No world keys, no price check | - | 0.9.5 |
 | W15 | Auctions and marketplace | 3 | 4,728 | 35 | 3 | ALREADY_PRESENT | `/auction`, `/offer`, behind a flag | - | 0.9.5 |
 | W16 | Locks as currency, bank, gems | 4 | 3,481 | 23 | 4 | REWRITE | Test credits | W04. Decision about currencies | 0.9.5 |
 | W17 | Store and daily deals | 10 | 10,970 | 79 | 9 | ADAPT | Kelp Supply | W04 | 0.9.5 |

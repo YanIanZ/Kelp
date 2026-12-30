@@ -1,7 +1,7 @@
 //! Dialogs of Kelp UI for players: the profile and the trade. A card only shows what the
 //! server knows and types commands for the player. All rules stay with the commands.
-use super::hub::DealView;
 use super::menus::Place;
+use super::trading::{contents, DealView};
 use super::*;
 use crate::base::SessionId;
 use crate::dialogs::{
@@ -23,19 +23,14 @@ pub(super) const WRENCH: u32 = 32;
 const HOME: u32 = 12;
 const LOCK: u32 = 242;
 const GEMS: u32 = 112;
-/// Shown for credits, which are no item.
-const CREDITS: u32 = 32;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum View {
     Profile(String),
-    Request(String),
-    Trade,
-    /// Never replaced from outside, so that nobody loses what they type.
-    Amounts,
-    /// The version whose content was shown.
+    /// How much of an item to put into the trade.
+    Amount(u32),
+    /// The last question of a trade, with the version whose content was shown.
     Final(u32),
-    Over,
     Menu(menus::Steps),
 }
 
@@ -287,122 +282,42 @@ fn other_menu(p: &Person) -> ComfortResult<Dialog> {
         .build()
 }
 
-fn request(from: &str) -> ComfortResult<Dialog> {
-    card("card.request", "Trade request", WRENCH)?
-        .text(format!("{from} wants to trade with you."))
-        .text("You both see and accept everything before anything moves.")
-        .spacer()
-        .push_button(act("open", "Open trade", Tone::Primary))
-        .push_button(act("decline", "Decline", Tone::Plain))
-        .close_button("Later")
+fn amount(raw: u32, most: u32) -> ComfortResult<Dialog> {
+    let name = blocks::name(raw).unwrap_or("this".into());
+    let most = i64::from(most);
+    card("card.amount", &format!("Trade {name}"), raw)?
+        .text("Trade how many?")
+        .number("count", "Amount", most, 1, most)
+        .push_button(Button::new("give", "OK", ButtonKind::Submit).tone(Tone::Primary))
+        .close_button("Cancel")
         .build()
 }
 
-type Offer = (u32, u32, u64);
-fn goods(
-    d: DialogBuilder,
-    offer: Offer,
-    sign: &str,
-    color: TextColor,
-) -> ComfortResult<DialogBuilder> {
-    let (dirt, rock, credits) = offer;
-    let rows = [
-        (2, "Dirt", u64::from(dirt)),
-        (10, "Rock", u64::from(rock)),
-        (CREDITS, "Test credits", credits),
-    ];
-    let mut d = d.when(offer == (0, 0, 0), |d| d.text("Nothing yet."));
-    for (icon, name, n) in rows.into_iter().filter(|(_, _, n)| *n > 0) {
-        d = d.entry(item(icon)?, row(name, format!("{sign}{n}"), color));
-    }
-    Ok(d)
-}
-fn both(d: DialogBuilder, deal: &DealView) -> ComfortResult<DialogBuilder> {
-    let d = d.header("You get");
-    let d = goods(d, deal.theirs, "+", TextColor::Green)?.header("You give");
-    goods(d, deal.mine, "-", TextColor::Red)
-}
-
-fn trade(deal: &DealView) -> ComfortResult<Dialog> {
-    let them = &deal.name;
-    let empty = deal.mine == (0, 0, 0) && deal.theirs == (0, 0, 0);
-    let state = match (deal.accepted, deal.they_accepted) {
-        (true, _) => format!("You accepted. Waiting for {them}."),
-        (_, true) => format!("{them} accepted. Check it and accept too."),
-        _ => "Neither of you has accepted yet.".into(),
-    };
-    let d =
-        card("card.trade", &format!("Trade with {them}"), WRENCH)?.when(deal.they_changed, |d| {
-            d.notice(
-                NoticeKind::Warning,
-                format!("{them} changed the offer. Check it before you accept."),
-            )
-        });
-    both(d, deal)?
-        .spacer()
-        .text(state)
-        .push_button(act("amounts", "Change what I give", Tone::Plain))
-        .when(!deal.accepted && !empty, |d| {
-            d.push_button(act("check", "Accept offer", Tone::Primary))
-        })
-        .push_button(act("cancel", "Cancel trade", Tone::Danger))
-        .close_button("Hide")
-        .build()
-}
-
-fn amounts(deal: &DealView, own: &Own) -> ComfortResult<Dialog> {
-    let (dirt, rock, credits) = deal.mine;
-    let most = |n: u32| i64::from(n.min(200));
-    let money = i64::from(own.credits.max(0));
-    card("card.amounts", "What do you give?", WRENCH)?
-        .text(format!(
-            "You have {} Dirt, {} Rock and {} test credits.",
-            own.dirt, own.rock, own.credits
-        ))
-        .number(
-            "dirt",
-            "Dirt",
-            i64::from(dirt).min(most(own.dirt)),
-            0,
-            most(own.dirt),
-        )
-        .number(
-            "rock",
-            "Rock",
-            i64::from(rock).min(most(own.rock)),
-            0,
-            most(own.rock),
-        )
-        .number(
-            "credits",
-            "Test credits",
-            (credits as i64).min(money),
-            0,
-            money,
-        )
-        .push_button(Button::new("give", "Offer this", ButtonKind::Submit).tone(Tone::Primary))
-        .push_button(act("return", "Back", Tone::Plain))
-        .close_button("Hide")
-        .build()
-}
-
+/// The last question before anything moves.
 fn last(deal: &DealView) -> ComfortResult<Dialog> {
-    both(card("card.final", "Last check", WRENCH)?, deal)?
+    let side = |d: DialogBuilder, bundle, color| -> ComfortResult<DialogBuilder> {
+        let all = contents(bundle);
+        let d = d.when(all.is_empty(), |d| {
+            d.text(RichText::default().colored("Nothing!", TextColor::Red))
+        });
+        all.into_iter().try_fold(d, |d, (icon, text)| {
+            Ok(d.entry(item(icon)?, RichText::default().colored(text, color)))
+        })
+    };
+    let d = card("card.final", "Trade Confirmation", WRENCH)?
+        .text(format!("With {}.", deal.name))
+        .header("You'll give:");
+    let d = side(d, &deal.mine, TextColor::Red)?.header("You'll get:");
+    side(d, &deal.theirs, TextColor::Green)?
         .spacer()
-        .notice(
-            NoticeKind::Warning,
-            format!("Once {} confirms too, this cannot be undone.", deal.name),
-        )
-        .push_button(act("confirm", "Confirm trade", Tone::Primary))
-        .push_button(act("return", "Go back", Tone::Plain))
-        .close_button("Hide")
-        .build()
-}
-
-fn over(kind: NoticeKind, text: &str) -> ComfortResult<Dialog> {
-    card("card.over", "Trade", WRENCH)?
-        .notice(kind, text)
-        .close_button("OK")
+        .when(deal.theirs.is_empty(), |d| {
+            d.notice(
+                NoticeKind::Error,
+                "SCAM WARNING: You get nothing in return, and you cannot take this back.",
+            )
+        })
+        .push_button(act("confirm", "Do The Trade!", Tone::Primary))
+        .close_button("Cancel")
         .build()
 }
 
@@ -519,16 +434,10 @@ impl Connections {
         }
         free
     }
-    /// Asks a player to trade. Without a card if there was one a moment ago.
-    pub(super) fn show_request(&mut self, slot: usize, from: &str) {
-        if self.may_interrupt(slot) {
-            self.show_card(slot, request(from), View::Request(from.into()));
-        }
-    }
     /// Shows a page to a player who did not ask for it. Trades are not covered up.
     pub(super) fn show_offer(&mut self, slot: usize, sheet: ComfortResult<menus::Sheet>) {
         let busy = self.card_session(slot).and_then(|s| self.view(s));
-        let trades = matches!(busy, Some(View::Trade | View::Amounts | View::Final(_)));
+        let trades = matches!(busy, Some(View::Amount(_) | View::Final(_)));
         let Ok((dialog, view)) = sheet.and_then(menus::Sheet::finish) else {
             return;
         };
@@ -548,21 +457,14 @@ impl Connections {
         Ok(crate::logon::dialog(&markup).into())
     }
 
-    /// Shows the current offers to one player, unless they are typing amounts.
-    pub(super) fn show_trade(&mut self, slot: usize) {
-        let typing = self
-            .card_session(slot)
-            .and_then(|s| self.view(s))
-            .is_some_and(|v| v == View::Amounts);
-        if typing {
-            return;
-        }
-        if let Some(deal) = self.writers[slot].and_then(|a| self.deal_of(a)) {
-            self.show_card(slot, trade(&deal), View::Trade);
-        }
+    pub(super) fn ask_amount(&mut self, slot: usize, raw: u32, most: u32) -> ComfortResult<()> {
+        self.show_card(slot, amount(raw, most), View::Amount(raw));
+        Ok(())
     }
-    pub(super) fn show_over(&mut self, slot: usize, kind: NoticeKind, text: &str) {
-        self.show_card(slot, over(kind, text), View::Over);
+    pub(super) fn show_last(&mut self, slot: usize, account: AccountId) {
+        if let Some(deal) = self.deal_of(account) {
+            self.show_card(slot, last(&deal), View::Final(deal.version));
+        }
     }
 
     /// `action|wrench` names the player that was selected.
@@ -612,6 +514,7 @@ impl Connections {
             self.push_card(slot, session);
             return nothing();
         };
+        let shown = self.view(session);
         response.fields.retain(|key, _| asked.contains(key));
         let answer = self
             .cards
@@ -622,6 +525,11 @@ impl Connections {
             Err(Rejection::Invalid(_)) => {
                 self.push_card(slot, session);
                 return nothing();
+            }
+            // Whoever closes the last question does not want the trade.
+            Ok(Outcome::Closed) if matches!(shown, Some(View::Final(_))) => {
+                let line = "/trade cancel";
+                return Some(self.typed(store, state, slot, account, line, now).await);
             }
             _ => return nothing(),
         };
@@ -665,44 +573,22 @@ impl Connections {
             (View::Profile(name), "ignore") => format!("/ignore {name}"),
             (View::Profile(name), "friend") => format!("/friend {name}"),
             (View::Profile(name), "unfriend") => format!("/unfriend {name}"),
-            (View::Profile(name) | View::Request(name), "trade" | "open") => {
+            (View::Profile(name), "trade") => {
                 format!("/trade with {name}")
             }
-            (View::Request(_), "decline") => {
-                self.decline_trade(account);
-                return nothing();
-            }
-            (View::Trade, "amounts") => {
-                if let (Some(deal), Some(own)) = (self.deal_of(account), self.own(state, slot)) {
-                    self.show_card(slot, amounts(&deal, &own), View::Amounts);
+            (View::Amount(raw), "give") => {
+                let count = sent.values.number("count").unwrap_or(0);
+                let count = u32::try_from(count).unwrap_or(0);
+                if let Err(error) = self.put(state, account, *raw, count) {
+                    self.hub
+                        .push(1 << slot, crate::logon::overlay(error.message()));
                 }
                 return nothing();
-            }
-            (View::Trade, "check") => {
-                if let Some(deal) = self.deal_of(account) {
-                    let view = View::Final(deal.version);
-                    self.show_card(slot, last(&deal), view);
-                }
-                return nothing();
-            }
-            (View::Trade, "cancel") => "/trade cancel".into(),
-            (View::Amounts, "give") => {
-                let n = |name| sent.values.number(name).unwrap_or(0);
-                format!("/trade give {} {} {}", n("dirt"), n("rock"), n("credits"))
             }
             (View::Final(version), "confirm") => format!("/trade accept {version}"),
-            _ => {
-                self.show_trade(slot);
-                return nothing();
-            }
+            _ => return nothing(),
         };
-        let reply = self.typed(store, state, slot, account, &line, now).await;
-        // A refused command leaves the trade as it was, so its card comes back.
-        let closed = self.cards.sessions.current(session).is_none();
-        if closed && matches!(view, View::Amounts | View::Final(_)) {
-            self.show_trade(slot);
-        }
-        Some(reply)
+        Some(self.typed(store, state, slot, account, &line, now).await)
     }
 }
 
@@ -710,17 +596,6 @@ impl Connections {
 mod tests {
     use super::*;
 
-    fn deal() -> DealView {
-        DealView {
-            name: "Bravo".into(),
-            mine: (40, 0, 0),
-            theirs: (0, 12, 5),
-            accepted: false,
-            they_accepted: false,
-            they_changed: false,
-            version: 3,
-        }
-    }
     fn drawn(dialog: ComfortResult<Dialog>) -> String {
         NativeRenderer.render(&dialog.unwrap(), "kd_1").unwrap()
     }
@@ -774,42 +649,37 @@ mod tests {
     }
 
     #[test]
-    fn a_trade_shows_both_sides_and_asks_twice() {
-        let open = drawn(trade(&deal()));
-        for shown in ["+12", "+5", "-40", "|check|", "|cancel|"] {
-            assert!(open.contains(shown), "{shown}: {open}");
+    fn the_last_question_names_everything_and_warns_of_gifts() {
+        let mut deal = DealView {
+            name: "Bravo".into(),
+            mine: ledger::Ledger::parcel(40, 0, 0),
+            theirs: ledger::Ledger::parcel(0, 12, 5),
+            version: 3,
+        };
+        let shown = drawn(last(&deal));
+        for text in ["40 Dirt", "12 Rock", "5 test credits", "|confirm|"] {
+            assert!(shown.contains(text), "{text}: {shown}");
         }
-        assert!(!open.contains("confirm"));
-        assert!(drawn(last(&deal())).contains("|confirm|"));
-        let mut changed = deal();
-        changed.they_changed = true;
-        assert!(drawn(trade(&changed)).contains("changed the offer"));
-        let mut accepted = deal();
-        accepted.accepted = true;
-        assert!(!drawn(trade(&accepted)).contains("|check|"));
-        let mut empty = deal();
-        (empty.mine, empty.theirs) = ((0, 0, 0), (0, 0, 0));
-        assert!(!drawn(trade(&empty)).contains("|check|"));
+        assert!(!shown.contains("SCAM"));
+        deal.theirs = Default::default();
+        let shown = drawn(last(&deal));
+        assert!(shown.contains("SCAM WARNING") && shown.contains("Nothing!"));
     }
 
     #[test]
     fn nobody_can_offer_more_than_they_have() {
-        let own = person(true, None).own.unwrap();
-        let form = amounts(&deal(), &own).unwrap();
+        let form = amount(2, 7).unwrap();
         let mut sessions = DialogSessions::new(TTL_MS);
         let session = SessionId::new(1).unwrap();
-        for (typed, allowed) in [("7", true), ("8", false), ("-1", false), ("x", false)] {
-            sessions.open(session, form.clone(), View::Amounts, 0);
+        for (typed, allowed) in [("7", true), ("8", false), ("0", false), ("x", false)] {
+            sessions.open(session, form.clone(), View::Amount(2), 0);
             let token = sessions.current(session).unwrap().1.to_owned();
             let packet = format!(
-                "action|dialog_return\ndialog_name|{token}\nbuttonClicked|give\ndirt|{typed}\nrock|0\ncredits|0"
+                "action|dialog_return\ndialog_name|{token}\nbuttonClicked|give\ncount|{typed}"
             );
             let answer = sessions.respond(session, &parse_response(&packet).unwrap(), 1, |_| false);
-            assert_eq!(
-                matches!(answer, Ok(Outcome::Submitted(_))),
-                allowed,
-                "{typed}"
-            );
+            let sent = matches!(answer, Ok(Outcome::Submitted(_)));
+            assert_eq!(sent, allowed, "{typed}");
         }
     }
 }

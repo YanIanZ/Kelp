@@ -35,6 +35,8 @@ class Player:
         self.hits = []
         # Clothes of every player in sight, by place on the body.
         self.worn = {}
+        # The trade window: who with, what each side shows, and lines on the screen.
+        self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
         self.layers, self.trees = {}, {}
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -93,6 +95,15 @@ class Player:
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
             if name == "OnConsoleMessage":
                 self.lines.append(values[1])
+            elif name == "OnStartTrade":
+                self.trading, self.offers = struct.unpack("<i", values[2])[0], {}
+            elif name == "OnTradeStatus":
+                slots = tuple((int(i), int(n)) for i, n in re.findall(r"add_slot\|(\d+)\|(\d+)", values[4]))
+                self.offers[struct.unpack("<i", values[1])[0]] = slots, "accepted|1" in values[4]
+            elif name == "OnForceTradeEnd":
+                self.trading = None
+            elif name == "OnTextOverlay":
+                self.over.append(values[1])
             elif name == "OnSetPos":
                 self.puts.append(struct.unpack("<ff", values[1]))
             elif name == "OnSpawn":
@@ -439,12 +450,12 @@ def market(a, b, c):
     a.ask(f"/offer close {offer}", "closed")
 
     a.ask("/trade with Bravo", "invited")
-    b.hears("Alpha wants to trade")
+    b.hears("Alpha`` wants to trade")
     b.ask("/trade with Alpha", "Trading with Alpha")
     a.ask("/trade give 1 0 0", "accept 1")
     b.ask("/trade give 0 0 4", "accept 2")
     a.ask("/trade accept 1", "offer has changed")
-    a.ask("/trade accept 2", "Waiting")
+    a.ask("/trade accept 2", "waiting for other")
     b.drain()
     held = b.bag.get(DIRT, 0)
     b.ask("/trade accept 2", "Trade complete")
@@ -506,10 +517,9 @@ def movement(a, b):
 
 
 def cards(a, b):
-    """The same trade with dialogs, as a player uses them."""
-    # Requests open a dialog at most every five seconds.
-    time.sleep(5)
-    a.text(f"action|wrench\n|netid|{b.ids['Bravo']}")
+    """A trade in the client's own window, as a player uses it."""
+    me, you = int(a.ids["Alpha"]), int(a.ids["Bravo"])
+    a.text(f"action|wrench\n|netid|{you}")
     other = a.sees("Bravo", "Worlds owned")
     require("Dirt" not in other and "credits" not in other, "private things in a profile")
     b.type("/profile")
@@ -520,79 +530,121 @@ def cards(a, b):
     b.sees("This is you")
     b.press("worlds")
     b.sees("HARBOR")
+
+    def offers(player, mine, theirs):
+        """Items and the accept button of both sides, as one player sees them."""
+        want = {(me if player is a else you): mine, (you if player is a else me): theirs}
+        player.wait(lambda: all(player.offers.get(k) == v for k, v in want.items()),
+                    f"offers {want}, not {player.offers}")
+
+    def asked(player, item):
+        """Clicks an item of the bag and waits for the question how many."""
+        shown = len(player.panels)
+        player.text(f"action|mod_trade\n|itemID|{item}")
+        player.wait(lambda: len(player.panels) > shown and "Trade how many" in player.panels[-1], "amount")
+
+    def add(player, item, count):
+        if player.bag[item] == 1:
+            player.text(f"action|mod_trade\n|itemID|{item}")
+        else:
+            asked(player, item)
+            player.press("give", count=count)
+
+    def accept(player, yes=1):
+        player.text(f"action|trade_accept\n|status|{yes}")
+    # The window opens for the one who asks, and an offer can be made before the other comes.
     a.press("trade")
-    b.sees("Alpha wants to trade")
-    b.press("open")
-    a.sees("Trade with Bravo", "Nothing yet")
-    b.sees("Trade with Alpha")
-    a.press("amounts")
-    a.sees("What do you give")
-    a.press("give", dirt=100000, rock=0, credits=0)
-    a.sees("What do you give", "`4")
-    a.press("give", dirt=1, rock=0, credits=0)
-    b.sees("changed the offer", r"`2\+1")
-    a.sees(r"`4-1")
-    b.press("check")
-    early = b.sees("Last check")
-    a.press("amounts")
-    a.sees("What do you give")
-    a.press("give", dirt=2, rock=0, credits=0)
-    b.sees("changed the offer", r"`2\+2")
+    a.wait(lambda: a.trading == you, "trade window")
+    b.hears("Alpha`` wants to trade")
+    add(a, DIRT, 1)
+    a.wait(lambda: a.offers.get(me) == (((DIRT, 1),), False), "an early offer")
+    b.type("/trade Alpha")
+    b.wait(lambda: b.trading == me, "trade window")
+    offers(b, ((), False), (((DIRT, 1),), False))
+    # More than there is, tools, and things nobody has.
+    asked(a, DIRT)
+    a.press("give", count=100000)
+    a.sees("Trade how many", "`4")
+    a.text(f"action|mod_trade\n|itemID|{FIST}")
+    a.wait(lambda: any("sorry if you lost" in t for t in a.over), "refusal of a tool")
+    a.text("action|mod_trade\n|itemID|9999")
+    # Accepting counts only for what was shown.
+    accept(b)
+    a.wait(lambda: a.offers.get(you) == ((), True), "the other side has accepted")
+    a.over.clear()
+    add(a, DIRT, 2)
+    b.wait(lambda: "The deal has changed" in b.over, "change")
+    offers(b, ((), False), (((DIRT, 2),), False))
+    offers(a, (((DIRT, 2),), False), ((), False))
     held, before = b.bag.get(DIRT, 0), a.bag.get(DIRT, 0)
-    # The confirmation of the offer that is gone does nothing.
-    b.press("confirm", early)
-    b.drain()
-    require("accepted" not in a.lines[-1], "an old confirmation counted")
-    b.press("check")
-    b.sees("Last check")
-    b.press("confirm")
-    a.sees("Bravo accepted")
-    b.sees("Waiting for Alpha")
-    a.press("check")
-    final = a.sees("Last check")
-    a.press("confirm")
-    a.press("confirm", final)
+    accept(a)
+    b.wait(lambda: b.offers.get(me) == (((DIRT, 2),), True), "the other side has accepted")
+    accept(a, 0)
+    # Their packets arrive in any order, so wait until the withdrawal is seen.
+    offers(b, ((), False), (((DIRT, 2),), False))
+    accept(b)
+    a.wait(lambda: a.offers.get(you) == ((), True), "the other side has accepted")
+    require(a.trading == you, "a withdrawn acceptance counted")
+    accept(a)
     for player in (a, b):
-        player.sees("Trade complete")
+        player.wait(lambda: player.trading is None, "the window to close")
+    final = a.sees("Trade Confirmation", "2 Dirt", "SCAM WARNING")
+    b.sees("Trade Confirmation", "2 Dirt")
+    a.press("confirm")
+    b.hears("waiting for you")
+    a.press("confirm", final)
+    b.press("confirm")
     b.wait(lambda: b.bag.get(DIRT, 0) == held + 2, "traded blocks")
     a.wait(lambda: a.bag.get(DIRT, 0) == before - 2, "given blocks")
-    # Declined, then left in the middle.
+    for player in (a, b):
+        player.hears("Trade complete")
+        player.hears("Alpha traded 2 Dirt to Bravo")
+    # Taken back, canceled, and refused at the last question.
     time.sleep(1)
-    b.type("/trade with Alpha")
-    a.sees("Bravo wants to trade")
-    a.press("decline")
-    b.hears("declined")
-    a.type("/trade with Bravo")
-    b.hears("Alpha wants to trade", len(b.lines) - 1)
-    b.type("/trade with Alpha")
-    a.sees("Trade with Bravo")
-    a.press("cancel")
-    b.sees("Alpha left the trade")
-    # Back again. Commands and dialogs can be mixed.
-    time.sleep(5)
-    b.type("/trade with Alpha")
-    a.sees("Bravo wants to trade")
-    a.press("open")
-    b.sees("Trade with Alpha")
-    b.type("/trade give 2 0 0")
-    a.sees("Trade with Bravo", r"`2\+2")
-    a.press("check")
-    a.sees("Last check")
-    a.press("confirm")
-    b.sees("Alpha accepted")
-    b.type("/trade accept 1")
-    a.sees("Trade complete")
-    a.wait(lambda: a.bag.get(DIRT, 0) == before, "blocks returned")
+    a.type("/trade Bravo")
+    a.wait(lambda: a.trading == you, "trade window")
+    b.type("/trade Alpha")
+    b.wait(lambda: b.trading == me, "trade window")
+    add(b, DIRT, 2)
+    offers(a, ((), False), (((DIRT, 2),), False))
+    b.text(f"action|rem_trade\n|itemID|{DIRT}")
+    offers(a, ((), False), ((), False))
+    a.text("action|trade_cancel")
+    b.wait(lambda: b.trading is None and "Alpha has canceled the trade" in b.over, "cancellation")
+    for close in (True, False):
+        time.sleep(0.6)
+        b.type("/trade Alpha")
+        a.type("/trade Bravo")
+        for player, them in ((a, you), (b, me)):
+            player.wait(lambda: player.trading == them, "trade window")
+        add(b, DIRT, 2)
+        offers(a, ((), False), (((DIRT, 2),), False))
+        shown = len(a.panels), len(b.panels)
+        accept(b)
+        accept(a)
+        for player, before_it in zip((a, b), shown):
+            player.wait(lambda: len(player.panels) > before_it, "the last question")
+            player.sees("Trade Confirmation", "2 Dirt")
+        a.press("confirm")
+        if close:
+            token = re.search(r"end_dialog\|([^|]+)\|", b.panels[-1])[1]
+            b.text(f"action|dialog_return\ndialog_name|{token}\n")
+            a.wait(lambda: "Bravo has canceled the trade" in a.over, "refusal at the end")
+            require(a.bag.get(DIRT, 0) == before - 2, "goods of a refused trade")
+        else:
+            b.press("confirm")
+            a.wait(lambda: a.bag.get(DIRT, 0) == before, "blocks returned")
     # A player who leaves the world ends the trade for both.
-    time.sleep(5)
-    a.type("/trade with Bravo")
-    b.sees("Alpha wants to trade")
-    b.press("open")
-    a.sees("Trade with Bravo")
+    time.sleep(1)
+    a.type("/trade Bravo")
+    b.type("/trade Alpha")
+    a.wait(lambda: a.trading == you, "trade window")
+    b.wait(lambda: b.trading == me, "trade window")
+    world = "HARBOR"
     b.leave()
-    a.sees("The other player left")
-    b.join("HARBOR")
-    print("Dialogs: profile, trade request, offers, last check, decline, cancel and leaving passed.")
+    a.wait(lambda: a.trading is None and any("left" in t for t in a.over), "end of the trade")
+    b.join(world)
+    print("Trade: window, early offers, refusals, changes, last question, cancel and leaving passed.")
 
 
 def menus(a, b, c):

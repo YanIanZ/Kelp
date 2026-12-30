@@ -31,13 +31,14 @@ no test client types a command that is listed as verified.
 |---|---|---|
 | W07 Break and place | Break 573 blocks with the number of punches of the item file, with cracks that heal | Tools that help, sounds, blocks with functions |
 | W04 Items | Look for and buy 573 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
+| W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
 | W08 Seeds and trees | Find, plant, mix and harvest seeds of 573 blocks | Gems, experience, farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 
 1. W09, drops: throw items away, pick them up. They must survive a crash without a new format.
-2. Trades and the market: goods are still dirt and rock only.
+2. Auctions and fixed offers: goods are still dirt and rock only.
 3. W10, signs and doors that players place.
 
 ## Files

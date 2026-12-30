@@ -196,6 +196,38 @@ pub(crate) fn credits(balance: i32) -> Vec<u8> {
     ])
 }
 
+/// Opens the client's trade window with a player.
+pub(crate) fn start_trade(name: &str, player: i32) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnStartTrade"),
+        Argument::Text(name),
+        Argument::Signed(player),
+    ])
+}
+/// What one side offers, and whether it has accepted.
+pub(crate) fn trade_status(player: i32, name: &str, body: &str) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnTradeStatus"),
+        Argument::Signed(player),
+        Argument::Text(""),
+        Argument::Text(&format!("`o{name}'s offer.``")),
+        Argument::Text(body),
+    ])
+}
+pub(crate) fn end_trade() -> Vec<u8> {
+    variant(&[Argument::Text("OnForceTradeEnd")])
+}
+/// A line in the middle of the screen for a moment.
+pub(crate) fn overlay(text: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnTextOverlay"), Argument::Text(text)])
+}
+/// A sound of the client at the place of a player.
+pub(crate) fn sound(player: i32, file: &str) -> Vec<u8> {
+    let mut packet = variant(&[Argument::Text("OnPlayPositioned"), Argument::Text(file)]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
+
 pub(crate) fn console(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnConsoleMessage"), Argument::Text(text)])
 }

@@ -537,12 +537,6 @@ impl Ledger {
             n => out.money(&credit(), n),
         }
     }
-    /// Dirt, rock and credits of a bundle made by [`Self::parcel`].
-    pub fn unpack(bundle: &Bundle) -> (u32, u32, u64) {
-        let count = |raw| bundle.items.get(&item(raw)).copied().unwrap_or(0);
-        let credits = bundle.money.get(&credit()).copied().unwrap_or(0);
-        (count(2), count(10), credits)
-    }
     pub async fn settle_trade(&self, trade: &Trade) -> ComfortResult<()> {
         self.market()?;
         let mut guard = self.settled().await;

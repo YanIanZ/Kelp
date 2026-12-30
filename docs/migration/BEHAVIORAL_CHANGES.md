@@ -9,6 +9,8 @@
 | Rights | Checked before a punch | Checked for each punch, and again when the edit is stored | Rights can change in between |
 | Player menu | Level and experience on top | Role in the world instead | Kelp has no levels yet, and shows no invented numbers |
 | Buttons for missing features | - | Shown, and answer that the part is not here yet | The owner wants the menu to look the same |
+| Trade, last question | Closing it does nothing | Closing it cancels the trade | Nobody waits for an answer that never comes |
+| Trade, room in the bag | Counts places that become free | Needs room before anything leaves the bag | Everything moves at once or not at all |
 | Clock runs back | A tree gets a negative age | The tree is as young as when it was planted | |
 
 Chances for seeds, amounts of fruit and rules for mixing are the same as in Wureta. They were

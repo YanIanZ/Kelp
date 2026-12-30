@@ -213,6 +213,34 @@ impl Connections {
         Ok(())
     }
 
+    /// Takes off what is no longer in the bag, for example after a trade.
+    pub(super) fn undress(&mut self, state: &EngineState, slot: usize) {
+        let owned = self.owned_clothes(state, slot);
+        let mut outfit = self.worn[slot];
+        outfit.iter_mut().for_each(|raw| {
+            if !owned.contains(raw) {
+                *raw = 0;
+            }
+        });
+        let who = self.writers[slot].zip(self.here(state, slot));
+        let Some((account, (player, world))) = who.filter(|_| outfit != self.worn[slot]) else {
+            return;
+        };
+        self.worn[slot] = outfit;
+        let mut next = self.hub.looks.newest().clone();
+        next.set(account, outfit);
+        // If this is not stored, the next entry leaves out what is gone all the same.
+        let _ = self.hub.looks.change(
+            next,
+            Follow {
+                account: Some(account),
+                ..Follow::default()
+            },
+        );
+        let look = crate::logon::clothes(player.get() as u32, &outfit);
+        self.show(state, &world, &look);
+    }
+
     /// Does what a page of this module asks for, then draws it as it is now.
     pub(super) async fn wares(
         &mut self,

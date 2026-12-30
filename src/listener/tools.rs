@@ -128,6 +128,9 @@ impl Connections {
                             None => reply,
                         };
                     }
+                    if let Some(reply) = self.window(state, i, account, text).await {
+                        return Ok(reply);
+                    }
                     if dialogs::field(text, "action") == Some("wrench") {
                         return Ok(self.wrenched(state, i, text).await);
                     }
