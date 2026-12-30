@@ -103,6 +103,13 @@ const LIFE: u64 = 20;
 const STOCK: u64 = 2;
 const ILL: u64 = 2;
 
+/// Whether nobody may place another one there.
+pub(super) fn is_full(world: &WorldInstance) -> bool {
+    let all = (0..world.height_tiles()).flat_map(|y| (0..world.width_tiles()).map(move |x| (x, y)));
+    let tiles = all.filter_map(|(x, y)| world.get_tile(x, y));
+    tiles.filter(|t| t.fg_raw == u32::from(WORM)).count() >= MOST
+}
+
 fn thread(color: usize) -> u16 {
     THREAD + 2 * color as u16
 }
@@ -583,6 +590,25 @@ mod tests {
         assert!(with(&worm, GREEN_BEER, now)
             .caught(LEASH.into(), now)
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn a_world_has_room_for_forty() -> ComfortResult<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("KELP")?;
+        let world = engine.state_mut().try_ensure_world(id)?;
+        let cell = TileCell {
+            fg_raw: WORM.into(),
+            ..TileCell::AIR
+        };
+        for n in 0..MOST as u32 {
+            assert!(!is_full(world), "{n}");
+            world.set_tile(n % world.width_tiles(), n / world.width_tiles(), cell)?;
+        }
+        assert!(is_full(world));
+        world.set_tile(0, 0, TileCell::AIR)?;
+        assert!(!is_full(world));
+        Ok(())
     }
 
     #[test]

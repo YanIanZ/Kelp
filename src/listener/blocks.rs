@@ -829,10 +829,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     let made = sewing::made().chain(mixing::made()).chain(forging::made());
     for id in made.chain(worms::pets()) {
         let item = all.get(&id.into());
-        // The item file marks these like things for staff.
-        let hidden =
-            |i: &&Record| i.property & Record::HIDDEN != 0 && !worms::pets().any(|p| p == id);
-        let item = item.filter(|i| i.is_named() && !hidden(i));
+        let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
             continue;
         };

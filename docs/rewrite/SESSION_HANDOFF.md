@@ -50,6 +50,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Silkworms](SILKWORMS.md) make silk, with days that `KELP_QA_WORM_DAY` shortens for tests.
 
+[Abilities of clothes](ABILITIES.md) reach clients in packet kind 20, and the server checks reach and damage.
+
 **Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

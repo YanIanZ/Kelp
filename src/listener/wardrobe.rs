@@ -117,7 +117,7 @@ fn goods(find: &str) -> Vec<Good> {
         .chain(pantry)
         .filter(|g| g.price > 0)
         .filter(|g| {
-            let text = format!("{} {}", g.name, g.what).to_lowercase();
+            let text = format!("{} {} {}", g.name, g.what, abilities::told(g.id)).to_lowercase();
             words.iter().all(|w| text.contains(w.as_str()))
         })
         .collect()
@@ -148,6 +148,7 @@ fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> Comfort
         });
     for good in all.iter().skip(page * ROWS).take(ROWS) {
         let line = RichText::new(format!("{}  ", good.name)).colored(good.what, TextColor::Gray);
+        let line = able(line, good.id);
         let buy = format!("Buy {} for {} gems", good.count, good.price);
         let again = Place::Items(find.into(), page, Some(good.id));
         s = s.with(|d| item_line(d, good.id, line)).button(
@@ -172,6 +173,13 @@ fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> Comfort
         });
     Ok(s.back(Place::Home))
 }
+/// Adds what an item does when it is worn.
+fn able(line: RichText, raw: u16) -> RichText {
+    match abilities::told(raw) {
+        told if told.is_empty() => line,
+        told => line.colored(format!("  {told}"), TextColor::Aqua),
+    }
+}
 fn item_line(
     d: crate::dialogs::DialogBuilder,
     raw: u16,
@@ -191,6 +199,7 @@ fn wardrobe(outfit: Outfit, owned: &[u16], page: usize) -> ComfortResult<Sheet> 
     for (slot, name) in blocks::SLOTS.iter().enumerate() {
         if let Some(cloth) = blocks::cloth(outfit[slot].into()) {
             let line = RichText::new(format!("{name}  ")).colored(cloth.name, TextColor::Green);
+            let line = able(line, cloth.id);
             s = s.with(|d| item_line(d, cloth.id, line));
         }
     }
@@ -284,8 +293,9 @@ impl Connections {
             ..Follow::default()
         };
         self.hub.looks.change(next, then)?;
-        let look = crate::logon::clothes(player.get() as u32, &outfit);
-        self.show(state, &world, &look);
+        for look in crate::logon::dressed(player.get() as u32, &outfit) {
+            self.show(state, &world, &look);
+        }
         Ok(())
     }
 
@@ -313,8 +323,9 @@ impl Connections {
                 ..Follow::default()
             },
         );
-        let look = crate::logon::clothes(player.get() as u32, &outfit);
-        self.show(state, &world, &look);
+        for look in crate::logon::dressed(player.get() as u32, &outfit) {
+            self.show(state, &world, &look);
+        }
     }
 
     /// Does what a page of this module asks for, then draws it as it is now.

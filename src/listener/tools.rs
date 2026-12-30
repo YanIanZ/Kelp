@@ -340,6 +340,7 @@ impl Connections {
                             now: tick.saturating_mul(1000)
                                 / u64::from(state.config.engine.tick_rate_hz.max(1)),
                             meals: self.hub.meals.get(&account).copied().unwrap_or_default(),
+                            able: abilities::of(&self.worn[i]),
                         },
                     )
                     .await;
@@ -741,6 +742,8 @@ struct Hand<'a> {
     now: u64,
     /// What the player ate.
     meals: kitchen::Meals,
+    /// What the clothes of the player do.
+    able: abilities::Abilities,
 }
 
 enum Used {
@@ -801,7 +804,8 @@ async fn use_tool(
     let Some(tile) = world.get_tile(x, y) else {
         return Ok(Used::Answered(Arc::from([])));
     };
-    if !building::within_reach(actor.body, x, y) {
+    let further = if tool == 18 { hand.able.far } else { 0 };
+    if !building::reaches(actor.body, x, y, further) {
         return Ok(notice("Out of reach.").into());
     }
     let Some(item) = ItemId::new(tool.into()) else {
@@ -1136,8 +1140,9 @@ async fn use_tool(
         ledger.may(account, &actor.world_id, action, place).await?;
         // Ripe trees and providers are plucked with a single punch.
         let whole = ripens != Some(0) && caught.is_none();
-        if whole && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
-            let frame = cracks::frame(id, place);
+        let hit = (target, hand.able.damage);
+        if whole && !hand.cracks.strike(&actor.world_id, place, hit, hand.now) {
+            let frame = cracks::frame(id, place, hand.able.damage);
             let here = actor.world_id.clone();
             let mut told = None;
             if front == target {
@@ -1245,16 +1250,9 @@ async fn use_tool(
     if replacement.fg_raw != front {
         extra.words = signs::Words::blank(replacement.fg_raw);
         let places = blocks::find(replacement.fg_raw).map(|b| b.kind);
-        if places == Some(blocks::Kind::Worm) {
-            let tiles = (0..world.height_tiles())
-                .flat_map(|y| (0..world.width_tiles()).map(move |x| (x, y)));
-            let is_worm = |raw: u32| raw == u32::from(worms::WORM);
-            let there =
-                tiles.filter(|(x, y)| world.get_tile(*x, *y).is_some_and(|t| is_worm(t.fg_raw)));
-            if there.count() >= worms::MOST {
-                let text = "This world has 40 silkworms already.";
-                return Ok(Used::Answered(logon::overlay(text).into()));
-            }
+        if places == Some(blocks::Kind::Worm) && worms::is_full(world) {
+            let text = "This world has 40 silkworms already.";
+            return Ok(Used::Answered(logon::overlay(text).into()));
         }
         if places == Some(blocks::Kind::Lock) {
             let may = ledger.may_lock(account, &actor.world_id, place).await;
@@ -1435,6 +1433,7 @@ mod tests {
             clock,
             now,
             meals: Default::default(),
+            able: abilities::of(&Default::default()),
         }
     }
 

@@ -1,4 +1,5 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
+pub(crate) mod abilities;
 mod arrivals;
 mod blocks;
 mod boards;
