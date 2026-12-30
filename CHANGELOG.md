@@ -233,3 +233,6 @@ Measured the features of Wureta and proposed an order in
 
 Kelp Supply follows the layout of the Wureta store: Home with the deal of the day, tabs, and
 for each pack what you get and what it is for. Packs and prices are unchanged.
+
+Added dialogs for the profile of a player and for trades, with the wrench or `/profile`. Both
+players see every change at once and confirm twice. If one of them leaves, the other is told.

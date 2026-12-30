@@ -64,6 +64,14 @@ pub struct DialogTheme {
 fn white() -> TextColor {
     TextColor::White
 }
+impl DialogTheme {
+    /// Colors of Kelp UI, see docs/ui/DESIGN_SYSTEM.md.
+    pub const KELP: Self = Self {
+        background: Rgba([0x13, 0x29, 0x40, 0xf0]),
+        border: Rgba([0x3a, 0x65, 0x83, 0xff]),
+        text: TextColor::White,
+    };
+}
 impl Default for DialogTheme {
     /// Colors of the existing dialog studio default.
     fn default() -> Self {
@@ -115,6 +123,11 @@ pub enum Component {
         item: ItemId,
         count: u32,
         caption: RichText,
+    },
+    /// Line with the picture of an item, for a value that is not a count of it.
+    Entry {
+        item: ItemId,
+        text: RichText,
     },
     Progress {
         label: RichText,
@@ -187,6 +200,30 @@ pub enum ButtonKind {
     Close,
 }
 
+/// How much a button stands out. One `Primary` in a dialog is enough.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    /// The client's own look.
+    #[default]
+    Unset,
+    Plain,
+    Primary,
+    Danger,
+}
+impl Tone {
+    /// Fill and border.
+    pub const fn colors(self) -> Option<(Rgba, Rgba)> {
+        let (fill, edge) = match self {
+            Self::Unset => return None,
+            Self::Plain => ([0x1c, 0x3b, 0x54, 0xff], [0x3a, 0x65, 0x83, 0xff]),
+            Self::Primary => ([0x20, 0x9b, 0x78, 0xff], [0x35, 0xd6, 0xa0, 0xff]),
+            Self::Danger => ([0x4a, 0x24, 0x30, 0xff], [0xff, 0x65, 0x77, 0xff]),
+        };
+        Some((Rgba(fill), Rgba(edge)))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Button {
     pub action: String,
@@ -194,6 +231,7 @@ pub struct Button {
     pub kind: ButtonKind,
     pub icon: Option<ItemId>,
     pub enabled: bool,
+    pub tone: Tone,
     /// Checked when the button is pressed, in addition to the dialog's permission.
     pub permission: Option<PermissionId>,
 }
@@ -206,11 +244,16 @@ impl Button {
             kind,
             icon: None,
             enabled: true,
+            tone: Tone::Unset,
             permission: None,
         }
     }
     pub fn icon(mut self, item: ItemId) -> Self {
         self.icon = Some(item);
+        self
+    }
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
         self
     }
     pub fn enabled(mut self, enabled: bool) -> Self {

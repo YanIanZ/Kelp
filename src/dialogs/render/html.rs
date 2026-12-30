@@ -70,6 +70,7 @@ fn component(c: &Component, out: &mut String) {
         Component::Item { item, count, caption } => {
             write!(out, "<p>{item} &times; {count} {}</p>", caption.html())
         }
+        Component::Entry { item, text } => write!(out, "<p>{item} {}</p>", text.html()),
         Component::Progress { label, value, max } => write!(
             out,
             "<label>{} ({value}/{max})<progress value=\"{value}\" max=\"{max}\"></progress></label>",

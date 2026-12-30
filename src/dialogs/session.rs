@@ -133,6 +133,11 @@ impl<S> DialogSessions<S> {
         (!top.busy).then_some((top.dialog.as_ref(), top.token.as_str()))
     }
 
+    /// State of the dialog on top, also while an answer is being worked on.
+    pub fn state(&self, session: SessionId) -> Option<&S> {
+        Some(&self.stacks.get(&session)?.last()?.state)
+    }
+
     /// Validates an answer. `authorize` must evaluate permissions as of now.
     pub fn respond(
         &mut self,

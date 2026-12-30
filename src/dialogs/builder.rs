@@ -118,6 +118,12 @@ impl DialogBuilder {
             caption: caption.into(),
         })
     }
+    pub fn entry(self, item: ItemId, text: impl Into<RichText>) -> Self {
+        self.component(Component::Entry {
+            item,
+            text: text.into(),
+        })
+    }
     pub fn progress(self, label: impl Into<RichText>, value: u64, max: u64) -> Self {
         self.component(Component::Progress {
             label: label.into(),

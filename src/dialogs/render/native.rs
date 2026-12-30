@@ -128,6 +128,14 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
                 item.get()
             );
         }
+        Component::Entry { item, text } => {
+            let _ = writeln!(
+                out,
+                "add_label_with_icon|small|{}|left|{}|",
+                text.native(),
+                item.get()
+            );
+        }
         Component::Progress { label, value, max } => {
             text(out, &label.clone().text(format!(": {value} of {max}")))
         }
@@ -146,6 +154,19 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
         Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
         Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
         Component::Button(b) => {
+            if let Some((fill, edge)) = b.tone.colors() {
+                // The client reads a color as one signed number.
+                let number = |c: Rgba| i32::from_be_bytes(c.0);
+                let _ = writeln!(
+                    out,
+                    "add_custom_button|{}|textLabel:`w{}``;middle_colour:{};border_colour:{};|",
+                    b.action,
+                    esc(&b.label.plain()).replace(';', ","),
+                    number(fill),
+                    number(edge)
+                );
+                return Ok(());
+            }
             let _ = writeln!(out, "add_button|{}|{}|0|0|", b.action, b.label.native());
         }
         Component::Input(i) => input(i, out)?,

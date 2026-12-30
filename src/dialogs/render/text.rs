@@ -34,6 +34,7 @@ fn component(c: &Component, depth: usize, out: &mut Vec<String>) {
             count,
             caption,
         } => line(format!("<{item}> x{count} {}", caption.plain())),
+        Component::Entry { item, text } => line(format!("<{item}> {}", text.plain())),
         Component::Progress { label, value, max } => {
             let filled = (u128::from(*value) * 20 / u128::from(*max)) as usize;
             let bar = format!("{}{}", "#".repeat(filled), ".".repeat(20 - filled));

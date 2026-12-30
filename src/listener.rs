@@ -1,6 +1,7 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod arrivals;
 mod browsers;
+mod cards;
 mod dialogs;
 mod door;
 mod exposure;
@@ -369,6 +370,7 @@ struct Connections {
     styles: [dialogs::Style; LIMIT],
     entering: store::Bag,
     dialogs: [dialogs::Editor; LIMIT],
+    cards: cards::Cards,
     hub: hub::Hub,
     ledger: ledger::Ledger,
     questions: Vec<questions::Question>,
@@ -421,6 +423,7 @@ impl Connections {
     }
 
     fn forget(&mut self, state: &mut EngineState, i: usize) {
+        self.leave_trade(i);
         if let Some(peer) = self.peers[i].take() {
             let _ = self.gate.disconnect(state, peer);
         }
@@ -573,6 +576,7 @@ impl Connections {
     ) -> ComfortResult<Arc<[u8]>> {
         self.gate.leave_world(state, peer)?;
         self.native_spawned[i] = false;
+        self.leave_trade(i);
         self.hub.disconnect(i, self.writers[i].take());
         self.shops[i] = shop::Shop::default();
         self.dialogs[i] = dialogs::Editor::default();
@@ -1183,6 +1187,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+        cards: cards::Cards::default(),
         hub: hub::Hub::new(features)?,
         ledger,
         questions: Vec::new(),
@@ -1337,6 +1342,7 @@ mod tests {
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
+            cards: cards::Cards::default(),
             hub: hub::Hub::new(hub::Features::default())?,
             ledger: ledger::Ledger::unreliable(ledger::Options::default()).await?,
             questions: Vec::new(),

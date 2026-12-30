@@ -100,6 +100,14 @@ impl Connections {
                         return Ok(reply);
                     }
                 }
+                if self.native_spawned[i] && self.writers[i] == Some(account) {
+                    if let Some(reply) = self.answer_card(store, state, i, account, text).await {
+                        return reply;
+                    }
+                    if dialogs::field(text, "action") == Some("wrench") {
+                        return Ok(self.wrenched(state, i, text).await);
+                    }
+                }
                 // Checkpoints are handled with movement, because they need its rules.
                 if let Some(line) = dialogs::command(text).filter(|l| {
                     self.native_spawned[i]

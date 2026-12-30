@@ -28,6 +28,7 @@ class Player:
     def __init__(self, pipe, port, name, token, life=120, prefix=(), host=()):
         self.name, self.bag, self.credits = name, {}, None
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
+        self.ids = {}
         self.map, self.closed, self.buffer = None, False, b""
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
@@ -74,6 +75,9 @@ class Player:
             name = values[0]
             if name == "OnConsoleMessage":
                 self.lines.append(values[1])
+            elif name == "OnSpawn":
+                fields = dict(line.split("|", 1) for line in values[1].splitlines() if "|" in line)
+                self.ids[fields["name"]] = fields["netID"]
             elif name == "OnDialogRequest":
                 self.panels.append(values[1])
             elif name == "OnFailedToEnterWorld":
@@ -136,6 +140,26 @@ class Player:
         self.type(line)
         self.wait(lambda: any(re.search(answer, s) for s in source[at:]), f"{answer!r} after {line!r}")
         return next(s for s in source[at:] if re.search(answer, s))
+
+    def sees(self, *patterns):
+        """Waits until the newest dialog matches every pattern."""
+        def shown():
+            return self.panels and all(re.search(p, self.panels[-1]) for p in patterns)
+        try:
+            self.wait(shown, f"dialog with {patterns}")
+        except RuntimeError as error:
+            raise RuntimeError(f"{error}; {self.panels[-1:]}") from None
+        return self.panels[-1]
+
+    def press(self, button, panel=None, **fields):
+        """Presses a button of the newest dialog, or of an older one."""
+        panel = panel or self.panels[-1]
+        require(re.search(rf"button\|{button}\|", panel), f"button {button} in {panel}")
+        token = re.search(r"end_dialog\|([^|]+)\|", panel)[1]
+        typed = "".join(f"\n{k}|{v}" for k, v in fields.items())
+        # Buttons type commands, which have a limit.
+        time.sleep(0.5)
+        self.text(f"action|dialog_return\ndialog_name|{token}\nbuttonClicked|{button}\n{typed}")
 
     def hears(self, pattern, at=0):
         self.wait(lambda: any(re.search(pattern, s) for s in self.lines[at:]), f"line {pattern!r}")
@@ -387,6 +411,7 @@ def market(a, b, c):
     b.ask("/trade accept 2", "Trade complete")
     b.wait(lambda: b.credits == 90 and b.bag.get(DIRT, 0) == held + 1, "traded goods")
     a.hears("Trade complete")
+    cards(a, b)
     # Ends by itself while everyone is online.
     short = re.search(r"Auction (\d+)", a.ask("/auction sell dirt 1 3 10s", "started")).group(1)
     a.drain()
@@ -394,6 +419,90 @@ def market(a, b, c):
     a.wait(lambda: any("Nobody bid" in s for s in a.lines), f"end of auction {short}", 16)
     a.wait(lambda: a.bag.get(DIRT) == held + 1, "goods returned")
     return number
+
+
+def cards(a, b):
+    """The same trade with dialogs, as a player uses them."""
+    # Requests open a dialog at most every five seconds.
+    time.sleep(5)
+    a.text(f"action|wrench\n|netid|{b.ids['Bravo']}")
+    other = a.sees("Bravo", "Worlds owned")
+    require("Dirt" not in other and "credits" not in other, "private things in a profile")
+    b.type("/profile")
+    b.sees("This is you", "Test credits")
+    a.press("trade")
+    b.sees("Alpha wants to trade")
+    b.press("open")
+    a.sees("Trade with Bravo", "Nothing yet")
+    b.sees("Trade with Alpha")
+    a.press("amounts")
+    a.sees("What do you give")
+    a.press("give", dirt=100000, rock=0, credits=0)
+    a.sees("What do you give", "`4")
+    a.press("give", dirt=1, rock=0, credits=0)
+    b.sees("changed the offer", r"`2\+1")
+    a.sees(r"`4-1")
+    b.press("check")
+    early = b.sees("Last check")
+    a.press("amounts")
+    a.sees("What do you give")
+    a.press("give", dirt=2, rock=0, credits=0)
+    b.sees("changed the offer", r"`2\+2")
+    held, before = b.bag.get(DIRT, 0), a.bag.get(DIRT, 0)
+    # The confirmation of the offer that is gone does nothing.
+    b.press("confirm", early)
+    b.drain()
+    require("accepted" not in a.lines[-1], "an old confirmation counted")
+    b.press("check")
+    b.sees("Last check")
+    b.press("confirm")
+    a.sees("Bravo accepted")
+    b.sees("Waiting for Alpha")
+    a.press("check")
+    final = a.sees("Last check")
+    a.press("confirm")
+    a.press("confirm", final)
+    for player in (a, b):
+        player.sees("Trade complete")
+    b.wait(lambda: b.bag.get(DIRT, 0) == held + 2, "traded blocks")
+    a.wait(lambda: a.bag.get(DIRT, 0) == before - 2, "given blocks")
+    # Declined, then left in the middle.
+    time.sleep(1)
+    b.type("/trade with Alpha")
+    a.sees("Bravo wants to trade")
+    a.press("decline")
+    b.hears("declined")
+    a.type("/trade with Bravo")
+    b.hears("Alpha wants to trade", len(b.lines) - 1)
+    b.type("/trade with Alpha")
+    a.sees("Trade with Bravo")
+    a.press("cancel")
+    b.sees("Alpha left the trade")
+    # Back again. Commands and dialogs can be mixed.
+    time.sleep(5)
+    b.type("/trade with Alpha")
+    a.sees("Bravo wants to trade")
+    a.press("open")
+    b.sees("Trade with Alpha")
+    b.type("/trade give 2 0 0")
+    a.sees("Trade with Bravo", r"`2\+2")
+    a.press("check")
+    a.sees("Last check")
+    a.press("confirm")
+    b.sees("Alpha accepted")
+    b.type("/trade accept 1")
+    a.sees("Trade complete")
+    a.wait(lambda: a.bag.get(DIRT, 0) == before, "blocks returned")
+    # A player who leaves the world ends the trade for both.
+    time.sleep(5)
+    a.type("/trade with Bravo")
+    b.sees("Alpha wants to trade")
+    b.press("open")
+    a.sees("Trade with Bravo")
+    b.leave()
+    a.sees("The other player left")
+    b.join("HARBOR")
+    print("Dialogs: profile, trade request, offers, last check, decline, cancel and leaving passed.")
 
 
 def run(transport, binary):

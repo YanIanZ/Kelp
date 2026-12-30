@@ -57,6 +57,10 @@ impl Trade {
         let side = self.sides.iter().find(|s| s.account == account)?;
         Some(&side.offer)
     }
+    pub fn accepted(&self, account: AccountId) -> bool {
+        let side = self.sides.iter().find(|s| s.account == account);
+        side.is_some_and(|s| s.accepted)
+    }
     /// Shown to both players together with the offers.
     pub fn version(&self) -> u32 {
         self.version

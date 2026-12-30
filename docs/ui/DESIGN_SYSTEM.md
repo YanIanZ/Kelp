@@ -1,9 +1,14 @@
 # Kelp UI
 
-State: **proposal**, except for the shop. The owner decided on 2026-12-30 that it follows the
-store of Wureta. Profile and trade got two more concepts each and wait for a choice. Open
-[the second board](../../design/prototypes/second-round.html) in a browser. It needs no
-network. [The first one](../../design/prototypes/first-nine.html) stays as a record.
+The owner decided on 2026-12-30: the shop follows the store of Wureta, the profile is the
+character sheet and the trade is the balance, both concept B on
+[the first board](../../design/prototypes/first-nine.html). All three run in Kelp and were
+not seen in a stock client yet. The
+[second board](../../design/prototypes/second-round.html) stays as a record.
+
+The profile shows only what Kelp knows: role and world, worlds owned, and for oneself bag,
+balance and friends. Level, clothes, blocks placed and the date of joining are in the
+concept, but Kelp does not record them. The avatar and two columns cannot be drawn.
 
 Claude Design could not be used: no tool for it is available in this environment, only an
 import into Vercel. The board is a local page instead.
@@ -43,10 +48,10 @@ native renderer does not use most of these controls yet.
 |---|---|---|
 | Title with icon | `add_label_with_icon` big | Yes |
 | Text, small text | `add_textbox`, `add_smalltext` | Text only |
-| Button with a tone | `add_custom_button` with colors | Plain `add_button` |
+| Button with a tone | `add_custom_button` with colors | `Tone`, used by the cards |
 | Tabs | `add_custom_button` in a row, `add_custom_break` | A list of buttons |
 | Item slots | `add_button_with_icon`, `END_LIST` | No |
-| Row with icon | `add_label_with_icon`, `..._button` | Without a button |
+| Row with icon | `add_label_with_icon`, `..._button` | `Entry`, without a button |
 | Progress | `add_progress_bar` | Becomes text |
 | Notice | Colored text | Yes |
 | Number, text | `add_text_input` | Yes |

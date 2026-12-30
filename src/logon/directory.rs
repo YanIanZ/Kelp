@@ -87,6 +87,12 @@ impl Directory {
     pub(crate) fn may_own_more(&self, account: AccountId) -> bool {
         self.owners.values().filter(|&&a| a == account).count() < PER_ACCOUNT
     }
+    /// Number of worlds, without those that only their owner sees in the menu.
+    pub(crate) fn owned(&self, account: AccountId, unlisted: bool) -> usize {
+        let mine = self.owners.iter().filter(|(_, a)| **a == account);
+        mine.filter(|(id, _)| unlisted || !self.unlisted.contains(*id))
+            .count()
+    }
     #[cfg(test)]
     pub(crate) fn owner(&self, id: &WorldId) -> Option<AccountId> {
         self.owners.get(id).copied()

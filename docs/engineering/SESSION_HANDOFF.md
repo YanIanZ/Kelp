@@ -44,7 +44,7 @@ once after a handoff, for the connection that was left. That is harmless.
 
 | What | Why |
 |---|---|
-| Choose one concept each for profile and trade | [Board](../../design/prototypes/second-round.html). Kelp UI is built after that |
+| Look at profile, trade and store in the client | They use controls that Kelp never sent before |
 | May the list of dialogs be published? | It describes the private repository of Wureta |
 | Merge Nemo 071e2e8 into its `main` | It is on the branch `engineering/roadmap-0.9`. `main` still refuses logins from a WebView |
 | Look at the new terrain, and [observations](../qa/OWNER_OBSERVATIONS.md) | Only a person can |

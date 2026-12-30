@@ -10,6 +10,7 @@ use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
+use crate::dialogs::NoticeKind;
 use crate::gameplay::Trade;
 use crate::logon;
 use crate::messages::Recipient;
@@ -86,6 +87,7 @@ pub(super) enum Ask {
     Give(u32, u32, u64),
     AcceptTrade(u32),
     LeaveTrade,
+    Profile(String),
     Report(String, String),
     Reports,
     CloseReport(u64),
@@ -109,6 +111,19 @@ struct Deal {
     trade: Trade,
     /// False until the other side answers the invitation.
     open: bool,
+    /// Who made the latest offer.
+    changed: Option<AccountId>,
+}
+
+/// A trade as one of its players sees it. Offers are dirt, rock and credits.
+pub(super) struct DealView {
+    pub name: String,
+    pub mine: (u32, u32, u64),
+    pub theirs: (u32, u32, u64),
+    pub accepted: bool,
+    pub they_accepted: bool,
+    pub they_changed: bool,
+    pub version: u32,
 }
 
 pub(super) struct Hub {
@@ -559,6 +574,12 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
 }
 
 impl Hub {
+    pub fn are_friends(&self, a: AccountId, b: AccountId) -> bool {
+        self.relations.newest().are_friends(a, b)
+    }
+    pub fn friends(&self, of: AccountId) -> usize {
+        self.relations.newest().friends(of).count()
+    }
     pub fn new(features: Features) -> ComfortResult<Self> {
         let mut commands = Commands::new(256);
         commands.register(command(
@@ -566,6 +587,12 @@ impl Hub {
             "What you can type",
             [Argument::text("command").optional()],
             |c| Ok(Ask::Help(c.try_text("command").unwrap_or("").into())),
+        ))?;
+        commands.register(command(
+            "profile",
+            "Show yourself or a player in this world",
+            [Argument::word("player").optional()],
+            |c| Ok(Ask::Profile(c.try_text("player").unwrap_or("").into())),
         ))?;
         commands.register(world_commands())?;
         if features.social {
@@ -982,6 +1009,12 @@ impl Connections {
         use self::Ask::*;
         match intent {
             Help(_) => say(""),
+            Profile(name) => {
+                let own = self.native_names[slot].clone().unwrap_or_default();
+                let name = if name.is_empty() { own } else { name };
+                self.show_profile(state, slot, &name).await?;
+                say("")
+            }
             World | WorldLog => {
                 self.describe(names, &world, account, intent == WorldLog)
                     .await
@@ -1569,6 +1602,61 @@ impl Connections {
         say(reply)
     }
 
+    /// The open trade of a player.
+    pub(super) fn deal_of(&self, account: AccountId) -> Option<DealView> {
+        let mut deals = self.hub.deals.iter();
+        let (by, deal) = deals.find(|(by, d)| d.open && (**by == account || d.with == account))?;
+        let other = if *by == account { deal.with } else { *by };
+        let offer = |a| {
+            let bundle = deal.trade.offered(a);
+            bundle.map_or((0, 0, 0), ledger::Ledger::unpack)
+        };
+        let name = self
+            .slot_of(other)
+            .and_then(|i| self.native_names[i].clone());
+        Some(DealView {
+            name: name.unwrap_or_else(|| "Someone".into()),
+            mine: offer(account),
+            theirs: offer(other),
+            accepted: deal.trade.accepted(account),
+            they_accepted: deal.trade.accepted(other),
+            they_changed: deal.changed == Some(other),
+            version: deal.trade.version(),
+        })
+    }
+
+    /// Turns down an invitation.
+    pub(super) fn decline_trade(&mut self, account: AccountId) {
+        let mut deals = self.hub.deals.iter();
+        let from = deals.find(|(_, d)| !d.open && d.with == account);
+        if let Some(by) = from.map(|(by, _)| *by) {
+            self.hub.deals.remove(&by);
+            self.tell(by, "Your trade request was declined.");
+        }
+    }
+
+    /// Ends the trade of a player who leaves the world, and tells the other one.
+    pub(super) fn leave_trade(&mut self, slot: usize) {
+        if let Some(session) = self.peers[slot].and_then(|p| p.session().ok()) {
+            self.cards.close(session);
+        }
+        let Some(account) = self.writers[slot] else {
+            return;
+        };
+        let mut deals = self.hub.deals.iter();
+        let found = deals.find(|(by, d)| **by == account || d.with == account);
+        let Some((by, with, open)) = found.map(|(by, d)| (*by, d.with, d.open)) else {
+            return;
+        };
+        self.hub.deals.remove(&by);
+        let other = if by == account { with } else { by };
+        let text = "The other player left. Nothing changed hands.";
+        if let Some(i) = self.slot_of(other).filter(|_| open || by != account) {
+            self.tell(other, text);
+            self.show_over(i, NoticeKind::Info, text);
+        }
+    }
+
     async fn trade(
         &mut self,
         names: &Names,
@@ -1592,6 +1680,9 @@ impl Connections {
             // Answering an invitation opens the trade.
             if let Some(d) = self.hub.deals.get_mut(&other).filter(|d| d.with == account) {
                 d.open = true;
+                let theirs = self.slot_of(other);
+                self.show_trade(slot);
+                theirs.into_iter().for_each(|i| self.show_trade(i));
                 self.tell(other, &format!("{me} joined the trade. Type /trade give."));
                 return say(format!("Trading with {name}. Type /trade give."));
             }
@@ -1615,12 +1706,17 @@ impl Connections {
                 with: other,
                 trade: Trade::new(&id, sides[0], sides[1])?,
                 open: false,
+                changed: None,
             };
             self.hub.deals.insert(account, deal);
             self.tell(
                 other,
                 &format!("{me} wants to trade. Type /trade with {me}."),
             );
+            if let Some(i) = self.slot_of(other) {
+                let from = self.native_names[slot].clone().unwrap_or_default();
+                self.show_request(i, &from);
+            }
             return say(format!("{name} was invited."));
         }
         let key = self
@@ -1634,7 +1730,11 @@ impl Connections {
         let other = if key == account { deal.with } else { key };
         if intent == Ask::LeaveTrade {
             self.hub.deals.remove(&key);
-            self.tell(other, &format!("{me} left the trade."));
+            let note = format!("{me} left the trade.");
+            self.tell(other, &note);
+            if let Some(i) = self.slot_of(other) {
+                self.show_over(i, NoticeKind::Info, &note);
+            }
             return say("Trade ended.");
         }
         if !deal.open {
@@ -1644,15 +1744,24 @@ impl Connections {
             Ask::Give(dirt, rock, credits) => {
                 let parcel = ledger::Ledger::parcel(dirt, rock, credits);
                 let version = deal.trade.offer(account, parcel)?;
+                deal.changed = Some(account);
                 let text = format!(
                     "gives {dirt} Dirt, {rock} Rock and {credits} credits. To agree type /trade accept {version}."
                 );
                 self.tell(other, &format!("{me} {text}"));
+                self.show_trade(slot);
+                self.slot_of(other)
+                    .into_iter()
+                    .for_each(|i| self.show_trade(i));
                 say(format!("You: {text}"))
             }
             Ask::AcceptTrade(version) => {
                 if !deal.trade.accept(account, version)? {
                     self.tell(other, &format!("{me} accepted version {version}."));
+                    self.show_trade(slot);
+                    self.slot_of(other)
+                        .into_iter()
+                        .for_each(|i| self.show_trade(i));
                     return say("Waiting for the other player.");
                 }
                 let deal = self.hub.deals.remove(&key).expect("found above");
@@ -1665,6 +1774,13 @@ impl Connections {
                     Err(_) => "The trade failed and nothing was exchanged.",
                 };
                 self.tell(other, text);
+                let kind = match &result {
+                    Ok(()) => NoticeKind::Success,
+                    Err(_) => NoticeKind::Error,
+                };
+                for i in [Some(slot), self.slot_of(other)].into_iter().flatten() {
+                    self.show_over(i, kind, text);
+                }
                 result.and_then(|()| say(text))
             }
             _ => say(""),

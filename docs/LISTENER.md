@@ -242,6 +242,11 @@ and prints memory, processor time and the size of the ledger.
 
 ## Rights, chat and market
 
+Select a player with the wrench, or type `/profile NAME`, to see their profile. `/profile`
+alone shows your own. Its buttons and those of a trade type the same commands as a player
+would, so rights, limits and sanctions apply. An offer that changes takes back both
+acceptances, and a confirmation counts only for the offer that was shown.
+
 Flags and their dependencies are listed in the
 [integration status](reports/INTEGRATION_STATUS.md#flags). Players type `/help`.
 Rebuild the transport tools first, because the helper changed.

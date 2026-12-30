@@ -29,7 +29,7 @@ mod validate;
 pub use builder::DialogBuilder;
 pub use component::{
     Button, ButtonKind, Choice, ChoiceStyle, Component, Dialog, DialogTheme, Input, InputKind,
-    NoticeKind, Tab,
+    NoticeKind, Tab, Tone,
 };
 pub use registry::DialogRegistry;
 pub use response::{DialogResponse, FieldErrors, Value, Values};
