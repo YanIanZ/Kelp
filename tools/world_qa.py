@@ -31,6 +31,8 @@ class Player:
         self.lines, self.panels, self.tiles, self.failed = [], [], [], 0
         self.ids, self.moves, self.puts, self.looks = {}, [], [], {}
         self.map, self.closed, self.buffer = None, False, b""
+        # Foreground and background of each changed tile, by place.
+        self.layers = {}
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
         self.wait(lambda: self.hello, "hello")
@@ -100,7 +102,9 @@ class Player:
             rows = [struct.unpack_from("<HB", b, 67 + 4 * i) for i in range(count)]
             self.bag = {item: n for item, n in rows if item}
         elif b[0] == 4 and b[4] == 5:
-            self.tiles.append((*struct.unpack_from("<II", b, 48), struct.unpack_from("<H", b, 60)[0]))
+            place, layers = struct.unpack_from("<II", b, 48), struct.unpack_from("<HH", b, 60)
+            self.tiles.append((*place, layers[0]))
+            self.layers[place] = layers
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
 
@@ -109,9 +113,10 @@ class Player:
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.map, self.width = [], width
+        self.map, self.width, self.layers = [], width, {}
         for _ in range(count):
-            fg, _, extra = struct.unpack_from("<HHI", b, at)
+            fg, bg, extra = struct.unpack_from("<HHI", b, at)
+            self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
             at += 8
             if extra:
                 at += 8
@@ -204,7 +209,7 @@ class Player:
             self.hears("You may not do this in this world", lines)
             require(len(self.tiles) == tiles, "refused edit changed a tile")
 
-    def buy(self, pack):
+    def buy(self, pack, tab=None):
         pages = []
         original = self.packet
 
@@ -212,7 +217,7 @@ class Player:
             pages.append(b)
             original(b)
         self.packet = watch
-        self.text("action|store")
+        self.text(f"action|buy\nitem|{tab}_menu" if tab else "action|store")
         found = []
 
         def offered():
@@ -701,6 +706,60 @@ def essentials(a, b, c):
     print("Essentials: private answers, home, warp, pull, kick and world bans passed.")
 
 
+def item_file():
+    """An item file with nothing but the names that the server compares."""
+    source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
+    rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)"', source.read_text(), re.M)
+    require(len(rows) > 40, "block table")
+    key, out = b"PBG892FXX982ABC*", bytearray(6)
+    for number, name in rows:
+        n = int(number)
+        out += struct.pack("<IIH", n, 0, len(name))
+        out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
+        out += bytes(32)
+    return bytes(out)
+
+
+def blocks(a, b, c):
+    """Buys, places and breaks blocks and walls. Alpha owns the world, Bravo watches."""
+    wood, wall, platform = 100, 52, 102
+    for pack, tab in (("wood_block", "locks"), ("wooden_background", "bigitems"),
+                      ("wooden_platform", "bigitems")):
+        # The store opens twice a second at most.
+        time.sleep(0.6)
+        a.buy(pack, tab)
+    require([a.bag.get(i) for i in (wood, wall, platform)] == [10] * 3, f"bag {a.bag}")
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    require(a.layers[x, y] == (0, 0), f"no free tile, {a.layers[x, y]}")
+
+    def step(item, *layers):
+        a.use(item, x, y)
+        for p in (a, b):
+            p.wait(lambda: p.layers[x, y] == layers, f"{layers} after {item}")
+    step(wall, 0, wall)
+    step(wood, wood, wall)
+    # Both layers are taken now.
+    at = len(a.lines)
+    a.use(platform, x, y)
+    a.hears("already here", at)
+    a.use(wall, x, y)
+    a.wait(lambda: sum("already here" in s for s in a.lines[at:]) == 2, "second refusal")
+    # Others may not break it, and somebody who enters later sees both layers.
+    at = len(b.lines)
+    b.use(FIST, x, y)
+    b.hears("You may not do this in this world", at)
+    c.leave()
+    c.join("HARBOR")
+    require(c.layers[x, y] == (wood, wall), f"map shows {c.layers[x, y]}")
+    step(FIST, 0, wall)
+    step(FIST, 0, 0)
+    step(platform, platform, 0)
+    step(FIST, 0, 0)
+    a.wait(lambda: [a.bag.get(i) for i in (wood, wall, platform)] == [10] * 3, "everything back")
+    print("Blocks: store, both layers, refusals, rights, later visitors and return passed.")
+
+
 def pages(transport, binary):
     """The menus on a server of their own, at the same time as everything else."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
@@ -709,8 +768,9 @@ def pages(transport, binary):
         root = Path(tmp).resolve() / "accounts"
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
-        catalog.write_bytes(secrets.token_bytes(4096))
-        with listener(binary, root, host, dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))) as port:
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog))
+        with listener(binary, root, host, env) as port:
             players = []
             for name in ("Alpha", "Bravo", "Charlie"):
                 require(request(root, 1, password, name.encode()) == 1, "registration")
@@ -721,6 +781,7 @@ def pages(transport, binary):
             a.ask("/friend Bravo", "was asked")
             b.ask("/friend Alpha", "your friend now")
             menus(a, b, c)
+            blocks(a, b, c)
             for p in players:
                 p.quit()
 

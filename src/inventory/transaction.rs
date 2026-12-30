@@ -154,6 +154,19 @@ impl InventoryTransaction {
         self.account(item, count);
         Ok(())
     }
+    /// Adds empty slots. Filters stay with the slots they were made for.
+    pub fn grow(&mut self, all: &Containers, id: ContainerId, slots: usize) -> ComfortResult<()> {
+        self.edit(all, [id], |[c]| {
+            if !(c.slots.len()..=Container::MAX_SLOTS).contains(&slots) {
+                return Err(ComfortError::validation("containers only grow, up to 1024"));
+            }
+            c.slots.resize(slots, None);
+            if !c.filters.is_empty() {
+                c.filters.resize(slots, None);
+            }
+            Ok(())
+        })
+    }
     /// Destroys items and returns what they were.
     pub fn remove(
         &mut self,

@@ -12,6 +12,13 @@ pub(crate) struct Catalog {
     pub(crate) packet: std::sync::Arc<[u8]>,
 }
 
+impl Catalog {
+    /// The item file as it was read.
+    pub(crate) fn items(&self) -> &[u8] {
+        &self.packet[60..]
+    }
+}
+
 pub(crate) fn load_catalog(path: &Path) -> io::Result<Catalog> {
     let file = File::open(path)?;
     let metadata = file.metadata()?;

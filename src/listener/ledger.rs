@@ -21,7 +21,7 @@ use crate::economy::{
 use crate::gameplay::Offer;
 use crate::integrations::comfort_world;
 use crate::inventory::{Container, ContainerKind, ItemStack};
-use crate::items::{ItemBuilder, ItemCatalog};
+use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
 use crate::permissions::WorldAction;
 use crate::social::{Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
@@ -38,6 +38,8 @@ use tokio::sync::{oneshot, Mutex, MutexGuard};
 use tokio::task::JoinHandle;
 
 pub(super) const CAPACITY: u32 = 200;
+/// Kinds a bag can hold, as many as Comfort gives a player.
+const SLOTS: usize = 36;
 const ALLOWANCE: u64 = 100;
 const SAVE_INTERVAL_MS: u64 = 5_000;
 /// Commits between snapshots of the economy.
@@ -82,6 +84,8 @@ pub(super) struct Options {
     pub market: bool,
     /// Additional terrain in worlds generated from now on.
     pub features: bool,
+    /// Sells and edits [`super::blocks`]. What players have is kept without it.
+    pub blocks: bool,
 }
 
 struct Live {
@@ -213,8 +217,8 @@ pub(super) struct Order<'a> {
     pub key: &'a str,
     /// Identifies the page the offer was on. One page sells one pack.
     pub page: u64,
-    pub dirt: u32,
-    pub rock: u32,
+    /// Items and how many of them. None of an item is allowed.
+    pub goods: [(u16, u32); 2],
     pub cost: u64,
     /// Day of a daily deal, which each account can claim once.
     pub day: Option<u32>,
@@ -250,8 +254,24 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     })?;
     Ok(all)
 }
-/// The four items the live listener supports.
+/// Everything the live listener knows.
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
+    let more = super::blocks::BLOCKS.iter().map(|b| b.definition());
+    collect(
+        basics()?
+            .into_iter()
+            .chain(more.collect::<ComfortResult<Vec<_>>>()?),
+    )
+}
+fn collect(items: impl IntoIterator<Item = ItemDefinition>) -> ComfortResult<ItemCatalog> {
+    ItemCatalog::new(items)
+        .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
+}
+/// The four items every server has.
+pub(crate) fn basic_catalog() -> ComfortResult<ItemCatalog> {
+    collect(basics()?)
+}
+fn basics() -> ComfortResult<[ItemDefinition; 4]> {
     let block = |id, slug, name| {
         ItemBuilder::new(id, slug, name)
             .solid_block(1)
@@ -264,13 +284,12 @@ pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
             .untradable()
             .build()
     };
-    ItemCatalog::new([
+    Ok([
         block(2, "dirt", "Dirt")?,
         block(10, "rock", "Rock")?,
         tool(18, "fist", "Fist")?,
         tool(32, "wrench", "Wrench")?,
     ])
-    .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
 }
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -296,7 +315,7 @@ fn history(economy: &Economy, account: AccountId) -> History {
     let mut out = History::default();
     let mut rows = Vec::new();
     for receipt in economy.history(holder) {
-        let (mut cost, mut dirt, mut rock) = (0, 0, 0);
+        let (mut cost, mut goods) = (0, Vec::new());
         for entry in &receipt.entries {
             match entry {
                 Entry::Money {
@@ -314,13 +333,7 @@ fn history(economy: &Economy, account: AccountId) -> History {
                     item,
                     count,
                     ..
-                } if item.get() == 2 => dirt += count,
-                Entry::Items {
-                    to: Some(_),
-                    item,
-                    count,
-                    ..
-                } if item.get() == 10 => rock += count,
+                } => goods.push((item.get(), *count)),
                 _ => {}
             }
         }
@@ -332,12 +345,15 @@ fn history(economy: &Economy, account: AccountId) -> History {
             balance += cost;
         } else if cost > 0 {
             let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
-            rows.push([
-                small(dirt.into()),
-                small(rock.into()),
-                small(cost),
-                small(balance),
-            ]);
+            let mut row = super::shop::Row {
+                cost: small(cost),
+                balance: small(balance),
+                ..Default::default()
+            };
+            for (place, (item, n)) in row.goods.iter_mut().zip(goods) {
+                *place = (u16::try_from(item).unwrap_or(0), small(n.into()));
+            }
+            rows.push(row);
             balance += cost;
         }
     }
@@ -445,6 +461,9 @@ impl Ledger {
         Ok(ledger)
     }
 
+    pub fn sells_blocks(&self) -> bool {
+        self.options.blocks
+    }
     fn kv(&self) -> &dyn KeyValueStore {
         self.backend.kv()
     }
@@ -733,10 +752,19 @@ impl Ledger {
                 .map(Container::id)
         };
         let bag = match find(&state.economy) {
-            Some(bag) => bag,
+            Some(bag) => {
+                // From a build that knew four items.
+                if state.economy.containers().get(bag)?.slots().len() < SLOTS {
+                    let mut items = state.economy.containers().begin();
+                    items.grow(state.economy.containers(), bag, SLOTS)?;
+                    let prepared = state.economy.prepare_items(items)?;
+                    self.absorb(state, prepared)?;
+                }
+                bag
+            }
             None => {
                 let (bag, prepared) = state.economy.prepare_container(|id| {
-                    Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(account))
+                    Ok(Container::new(id, ContainerKind::Backpack, SLOTS)?.owned_by(account))
                 })?;
                 self.absorb(state, prepared)?;
                 bag
@@ -821,9 +849,9 @@ impl Ledger {
                 return Ok((Purchase::Poor, None));
             }
             let mut pack = Bundle::default();
-            for (block, n) in [(2, order.dirt), (10, order.rock)] {
+            for (block, n) in order.goods {
                 if n > 0 {
-                    pack = pack.item(item(block), n);
+                    pack = pack.item(item(block.into()), n);
                 }
             }
             let held = state.economy.containers().get(bag)?;
@@ -901,23 +929,28 @@ impl Ledger {
             .tile(p)
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         let new = comfort_world::tile(replacement)?;
-        if !old.is_open() {
+        // Foreground and background change separately. What stays costs nothing.
+        let layers = [(old.fg, new.fg), (old.bg, new.bg)];
+        let layers = layers.iter().filter(|(old, new)| old != new);
+        let taken: Vec<_> = layers.clone().filter(|l| !l.0.is_air()).collect();
+        let placed: Vec<_> = layers.filter(|l| !l.1.is_air()).collect();
+        if !taken.is_empty() {
             world.check_action(account, WorldAction::Break, Some(p))?;
         }
-        if !new.is_open() {
+        if !placed.is_empty() {
             world.check_action(account, WorldAction::Place, Some(p))?;
         }
-        if old.is_open() && new.is_open() {
+        if taken.is_empty() && placed.is_empty() {
             world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         }
         let containers = state.economy.containers();
         let mut items = containers.begin();
-        if !old.is_open() {
-            let stack = ItemStack::new(item(old.fg.0.into()), 1);
+        for (block, _) in taken {
+            let stack = ItemStack::new(item(block.0.into()), 1);
             items.add(containers, &self.catalog, bag, stack)?;
         }
-        if !new.is_open() {
-            items.remove(containers, bag, item(new.fg.0.into()), 1)?;
+        for (_, block) in placed {
+            items.remove(containers, bag, item(block.0.into()), 1)?;
         }
         if contents(items.view(containers, bag)?)? != *after {
             return Err(ComfortError::conflict("bag is out of date"));
@@ -1633,8 +1666,7 @@ pub(super) mod tests {
         Order {
             key: "pack",
             page,
-            dirt,
-            rock,
+            goods: [(2, dirt), (10, rock)],
             cost,
             day: None,
         }
@@ -1659,7 +1691,9 @@ pub(super) mod tests {
         else {
             panic!("{first:?}")
         };
-        assert_eq!((*credits, history.rows[0]), (85, [0, 5, 15, 85]));
+        let row = history.rows[0];
+        assert_eq!((*credits, row.cost, row.balance), (85, 15, 85));
+        assert_eq!(row.goods, [(10, 5), (0, 0)]);
         assert_eq!(*bag, [(10, 5), (18, 1), (32, 1)]);
         // The same page again, as after a lost reply.
         assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
@@ -1669,6 +1703,56 @@ pub(super) mod tests {
         assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
         assert_eq!(ledger.bag(a).await.unwrap().1, 85);
         assert_eq!(ledger.bag(who(2)).await.unwrap().1, 100);
+    }
+
+    #[tokio::test]
+    async fn blocks_and_walls_move_between_an_old_bag_and_a_world() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id) = (who(1), WorldId::parse("BUILD1")?);
+        // A bag as builds with four items made it, already full.
+        {
+            let mut state = ledger.state.lock().await;
+            let (_, small) = state.economy.prepare_container(|id| {
+                Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(a))
+            })?;
+            ledger.absorb(&mut state, small)?;
+        }
+        ledger.purchase(a, order(1, 5, 5, 1)).await?;
+        let goods = |page, id| Order {
+            goods: [(id, 2), (0, 0)],
+            ..order(page, 0, 0, 1)
+        };
+        for (page, id) in [(2, 100), (3, 52)] {
+            let done = ledger.purchase(a, goods(page, id)).await?;
+            assert!(matches!(done, Purchase::Done { .. }), "{done:?}");
+        }
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        let bag = |wood: u16, wall: u16| -> Bag {
+            let all = [(2, 5), (10, 5), (18, 1), (32, 1), (52, wall), (100, wood)];
+            all.into_iter().filter(|(_, n)| *n > 0).collect()
+        };
+        let block = |raw| super::super::blocks::find(raw).unwrap();
+        let wall = block(52).placed(TileCell::AIR).unwrap();
+        let both = block(100).placed(wall).unwrap();
+        let at = (0, 0);
+        assert_eq!(ledger.tile(&id, at).await, Some(TileCell::AIR));
+        ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
+        ledger.edit(a, &id, at, both, &bag(1, 1)).await?;
+        // A wall that nobody gets back would be lost.
+        assert!(ledger
+            .edit(a, &id, at, TileCell::AIR, &bag(2, 1))
+            .await
+            .is_err());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.tile(&id, at).await, Some(both));
+        assert_eq!(ledger.bag(a).await?.0, bag(1, 1));
+        ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
+        ledger.edit(a, &id, at, TileCell::AIR, &bag(2, 2)).await?;
+        assert_eq!(ledger.bag(a).await?.2.rows[0].goods, [(52, 2), (0, 0)]);
+        Ok(())
     }
 
     #[tokio::test]
@@ -2068,7 +2152,7 @@ pub(super) mod tests {
             let land = ledger.land(&id).await.unwrap();
             let there = ledger.tile(&id, (6, 0)).await.unwrap().fg_raw;
             let (bag, credits, history) = ledger.bag(who(3)).await?;
-            let bought = history.rows.iter().filter(|r| r[2] > 0).count();
+            let bought = history.rows.iter().filter(|r| r.cost > 0).count();
             match kept {
                 true => {
                     assert_eq!((credits, bought, there, land.audit.len()), (80, 2, 2, 1));

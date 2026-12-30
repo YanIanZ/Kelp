@@ -185,7 +185,8 @@ def refuses_downgrade(old, root, host, env):
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     require(result.returncode != 0, "older server opened the upgraded log")
     # Any other startup failure would prove nothing about the format.
-    require(b"KvVersionFloor" in result.stderr or b"unknown variant" in result.stderr,
+    known = (b"KvVersionFloor", b"unknown variant", b"ledger has format")
+    require(any(reason in result.stderr for reason in known),
             f"unexpected refusal: {result.stderr[-300:]!r}")
     require(log.read_bytes() == before, "older server changed the upgraded log")
     (root / "control.sock").unlink(missing_ok=True)

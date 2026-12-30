@@ -9,7 +9,8 @@ use std::io::Write;
 use std::path::Path;
 
 /// 1: Comfort before 1.6, or a journal without entries of several receipts.
-pub(super) const FORMAT: u32 = 2;
+/// 2: bags with four slots and four items.
+pub(super) const FORMAT: u32 = 3;
 
 fn sync(dir: &Path) -> std::io::Result<()> {
     File::open(dir)?.sync_all()
@@ -93,7 +94,7 @@ mod tests {
         prepare(&dir.0)?;
         assert_eq!(
             (std::fs::read_to_string(&mark)?.as_str(), copies()),
-            ("2\n", 0)
+            ("3\n", 0)
         );
         // From an earlier build, then the same again after somebody went back.
         for (n, content) in ["first", "second"].into_iter().enumerate() {
@@ -107,7 +108,7 @@ mod tests {
         let read = |name: &str| std::fs::read_to_string(dir.0.join(name)).unwrap();
         assert_eq!(read("ledger-format1.wal"), "first");
         assert_eq!(read("ledger-format1-2.wal"), "second");
-        for bad in ["3", "x"] {
+        for bad in ["4", "x"] {
             std::fs::write(&mark, bad)?;
             assert!(prepare(&dir.0).is_err());
         }

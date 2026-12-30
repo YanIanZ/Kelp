@@ -249,3 +249,9 @@ reports, in the look of Kelp UI. The panels of older commands became pages. Adde
 `/home`, `/sethome`, `/respawn`, `/r`, `/me`, `/worlds`, `/stats`, `/time`, `/kick`, `/pull` and
 `/world ban`. The server chooses the path to the network helper by the kind of packet, because a
 small bundle in a short frame stopped the helper and with it the server.
+
+Added 47 building blocks behind `KELP_QA_BLOCKS`: solid blocks, plants, platforms and walls for
+the background, sold in Kelp Supply in packs of ten. Fist takes the front first and then the
+wall behind it. The server compares their names with the item file at start. Bags hold 36 kinds
+instead of four. The ledger has format 3: an older one is copied first, and older builds refuse
+the new one.

@@ -1,4 +1,5 @@
 //! Native Kelp Supply. Prices and grants are resolved from the current page.
+use super::blocks::Kind;
 use super::*;
 use crate::logon;
 use std::fmt::Write;
@@ -7,17 +8,17 @@ use std::fmt::Write;
 struct Offer {
     key: &'static str,
     label: &'static str,
-    dirt: u8,
-    rock: u8,
+    goods: Goods,
     cost: u8,
 }
+/// Items and how many of them. Unused places are zero.
+type Goods = [(u16, u8); 2];
 
 const fn pack(key: &'static str, label: &'static str, dirt: u8, rock: u8, cost: u8) -> Offer {
     Offer {
         key,
         label,
-        dirt,
-        rock,
+        goods: [(2, dirt), (10, rock)],
         cost,
     }
 }
@@ -44,16 +45,24 @@ const DAILY: [Offer; 3] = [
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub(super) struct History {
     pub(super) last_daily: u32,
-    // Most recent first. Each record contains quantities, cost and resulting balance.
-    pub(super) rows: [[u8; 4]; 5],
+    /// Most recent first.
+    pub(super) rows: [Row; 5],
+}
+#[derive(Default, Debug, PartialEq, Clone, Copy)]
+pub(super) struct Row {
+    pub(super) goods: Goods,
+    pub(super) cost: u8,
+    /// Credits left after the purchase.
+    pub(super) balance: u8,
 }
 
 impl History {
     pub fn summary(&self) -> String {
         let mut lines = Vec::new();
-        for &[d, r, c, b] in &self.rows {
-            if c != 0 {
-                lines.push(format!("{} - {c} credits (balance {b})", contents(d, r)));
+        for row in &self.rows {
+            if row.cost != 0 {
+                let (what, cost, left) = (contents(&row.goods), row.cost, row.balance);
+                lines.push(format!("{what} - {cost} credits (balance {left})"));
             }
         }
         if lines.is_empty() {
@@ -64,12 +73,10 @@ impl History {
     }
 }
 
-fn contents(d: u8, r: u8) -> String {
-    match (d, r) {
-        (0, _) => format!("{r} Rock"),
-        (_, 0) => format!("{d} Dirt"),
-        _ => format!("{d} Dirt + {r} Rock"),
-    }
+fn contents(goods: &Goods) -> String {
+    let some = goods.iter().filter(|(_, n)| *n > 0);
+    let named = some.map(|&(id, n)| format!("{n} {}", blocks::name(id.into()).unwrap_or("item")));
+    named.collect::<Vec<_>>().join(" + ")
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -79,17 +86,28 @@ enum Tab {
     Blocks,
     Bundles,
     History,
+    /// Walls, plants and platforms. Needs [`blocks`].
+    Decor,
 }
-const TABS: [(Tab, &str, &str); 4] = [
+const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Featured, "main", "Home"),
     (Tab::Blocks, "locks", "Blocks"),
     (Tab::Bundles, "itempack", "Bundles"),
     (Tab::History, "token", "History"),
+    (Tab::Decor, "bigitems", "Decor"),
 ];
 
 /// Second half of the text a client shows before a purchase.
 fn purpose(o: &Offer) -> &'static str {
-    match (o.dirt, o.rock) {
+    if let Some(block) = blocks::find(o.goods[0].0.into()) {
+        return match block.kind {
+            Kind::Solid => "A solid block to build with.",
+            Kind::Decor => "Decoration. Players walk past it.",
+            Kind::Platform => "Stand on it, or jump through it from below.",
+            Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
+        };
+    }
+    match (o.goods[0].1, o.goods[1].1) {
         (_, 0) => "Soil for floors, hills and farms.",
         (0, _) => "Hard to miss and good for walls.",
         _ => "Both materials for one small building. All of it has to fit into your bag.",
@@ -114,6 +132,8 @@ pub(super) struct Shop {
     next_open: u64,
     tab: Tab,
     day: u32,
+    /// Whether [`blocks`] are sold.
+    more: bool,
 }
 
 pub(super) fn handles(text: &str) -> bool {
@@ -144,10 +164,28 @@ impl Shop {
                 offers.push(BUNDLES[0]);
                 offers
             }
-            Tab::Blocks => [BASIC, BULK].concat(),
+            Tab::Blocks => {
+                let mut offers = [BASIC, BULK].concat();
+                offers.extend(self.packs(|kind| kind == Kind::Solid));
+                offers
+            }
+            Tab::Decor => self.packs(|kind| kind != Kind::Solid),
             Tab::Bundles => BUNDLES.to_vec(),
             Tab::History => vec![],
         }
+    }
+
+    fn packs(&self, wanted: impl Fn(Kind) -> bool) -> Vec<Offer> {
+        let all = blocks::BLOCKS
+            .iter()
+            .filter(|b| self.more && wanted(b.kind));
+        let offer = |b: &blocks::Block| Offer {
+            key: b.key,
+            label: b.name,
+            goods: [(b.id, blocks::PACK), (0, 0)],
+            cost: b.price,
+        };
+        all.map(offer).collect()
     }
 
     fn open(&mut self, tab: Tab, tick: u64, hz: u64) -> ComfortResult<Arc<[u8]>> {
@@ -165,6 +203,7 @@ impl Shop {
             }
             Tab::Featured => "Pick something to see more about it. The first pack is the deal of the day, once per account until 00:00 WIB.".into(),
             Tab::Blocks => "Single materials. Bigger packs cost less for each block.".into(),
+            Tab::Decor => "Walls, plants and platforms.".into(),
             Tab::Bundles => "Everything for one building.".into(),
             Tab::History => self.history.summary(),
         };
@@ -173,20 +212,30 @@ impl Shop {
             self.credits
         );
         for (index, (category, name, label)) in TABS.iter().enumerate() {
+            if *category == Tab::Decor && !self.more {
+                continue;
+            }
             let selected = u8::from(*category == tab);
             write!(page,"\nadd_tab_button|{name}_menu|{label}|interface/large/gtps_shop_btn.rttex||{selected}|{index}|0|0||||-1|-1|||0|0|").unwrap();
         }
         for (index, o) in self.offers().iter().enumerate() {
             let daily = DAILY.iter().any(|d| d.key == o.key);
             let tag = if daily { "Today: " } else { "" };
-            let save = o.dirt + 3 * o.rock - o.cost;
-            let desc = contents(o.dirt, o.rock);
+            // What dirt and rock cost in the smallest packs.
+            let single = |&(id, n): &(u16, u8)| match id {
+                2 => n,
+                10 => 3 * n,
+                _ => 0,
+            };
+            let single: u8 = o.goods.iter().map(single).sum();
+            let save = single.saturating_sub(o.cost);
+            let desc = contents(&o.goods);
             let note = if save > 0 {
                 format!("<CR><CR>Costs {save} credits less than the same blocks one by one.")
             } else {
                 String::new()
             };
-            let title = if o.dirt == 0 || o.rock == 0 {
+            let title = if o.goods.iter().any(|(_, n)| *n == 0) {
                 desc.clone()
             } else {
                 o.label.into()
@@ -222,6 +271,7 @@ impl Shop {
         text: &str,
         tick: u64,
     ) -> ComfortResult<Arc<[u8]>> {
+        self.more = ledger.sells_blocks();
         let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
         let mut actions = text.lines().filter_map(|l| l.strip_prefix("action|"));
         if actions.next() == Some("store") && actions.next().is_none() {
@@ -249,11 +299,11 @@ impl Shop {
             .get_mut(&id)
             .ok_or_else(|| ComfortError::not_found("player"))?;
         let mut next = player.inventory.clone();
-        for (raw, qty) in [(2, o.dirt), (10, o.rock)] {
+        for (raw, qty) in o.goods {
             if qty == 0 {
                 continue;
             }
-            let item = ItemId::new(raw).unwrap();
+            let item = ItemId::new(raw.into()).unwrap();
             if next.count_of(item) + u32::from(qty) > 200
                 || next.try_add(&state.items, item, qty.into()).is_err()
             {
@@ -266,15 +316,14 @@ impl Shop {
         let message = |credits: i32| {
             format!(
                 "Received {}. Balance: {credits} test credits. Reopen the store or use /receipts.",
-                contents(o.dirt, o.rock)
+                contents(&o.goods)
             )
         };
         {
             let order = ledger::Order {
                 key: o.key,
                 page,
-                dirt: o.dirt.into(),
-                rock: o.rock.into(),
+                goods: o.goods.map(|(id, n)| (id, n.into())),
                 cost: o.cost.into(),
                 day: daily,
             };
@@ -439,7 +488,7 @@ mod tests {
         state.players.get_mut(&id).unwrap().inventory.try_add(
             &state.items,
             rock,
-            200 - u16::from(daily.rock),
+            200 - u16::from(daily.goods[1].1),
         )?;
         restored.tab = Tab::Bundles;
         restored.page = Some((2, 60));
@@ -449,7 +498,7 @@ mod tests {
             .await?;
         assert!(reply.windows(16).any(|s| s == b"Not enough backp"));
         let held = state.players[&id].inventory.count_of(dirt);
-        assert_eq!(held, u32::from(daily.dirt));
+        assert_eq!(held, u32::from(daily.goods[0].1));
         assert_eq!(ledger.bag(account).await?, saved);
         Ok(())
     }

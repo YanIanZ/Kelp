@@ -44,24 +44,21 @@ pub(super) fn equip(state: &mut EngineState, player: PlayerId) -> ComfortResult<
         .get_mut(&player)
         .ok_or_else(|| ComfortError::not_found("player"))?
         .inventory;
-    for (raw, slug, name) in [
-        (18, "fist", "Fist"),
-        (32, "wrench", "Wrench"),
-        (2, "dirt", "Dirt"),
-        (10, "rock", "Rock"),
-    ] {
-        let id = ItemId::new(raw).unwrap();
-        if state.items.get(id).is_none() {
+    let tools = [18, 32].map(|raw| ItemId::new(raw).unwrap());
+    if state.items.get(tools[0]).is_none() {
+        for item in super::ledger::catalog()?.iter() {
             state.items.register(ItemDef {
-                id,
-                slug: SlugId::parse(slug)?,
-                display_name: name.into(),
-                max_stack: if matches!(raw, 2 | 10) { 200 } else { 1 },
+                id: item.id,
+                slug: SlugId::parse(item.slug.as_str())?,
+                display_name: item.name.clone(),
+                max_stack: item.max_stack,
                 tradeable: false,
-                placeable_solid: matches!(raw, 2 | 10),
+                placeable_solid: item.block.as_ref().is_some_and(|b| b.solid),
             })?;
         }
-        if matches!(raw, 18 | 32) && inv.count_of(id) == 0 {
+    }
+    for id in tools {
+        if inv.count_of(id) == 0 {
             inv.try_add(&state.items, id, 1)?;
         }
     }

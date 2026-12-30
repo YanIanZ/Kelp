@@ -62,7 +62,9 @@ pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
     let mut bag = Vec::new();
     for stack in inv.slots().iter().flatten() {
         let raw = stack.item_id.get();
-        if !matches!(raw, 2 | 10 | 18 | 32) || inv.count_of(stack.item_id) > 200 {
+        if !(matches!(raw, 2 | 10 | 18 | 32) || blocks::find(raw as u32).is_some())
+            || inv.count_of(stack.item_id) > 200
+        {
             return Err(storage_error());
         }
         bag.push((raw as u16, stack.count));
@@ -390,32 +392,51 @@ async fn use_tool(
         return Ok(notice("Item unavailable."));
     }
     if tool == 32 {
-        let label = match tile.fg_raw {
-            0 => "Air",
-            2 => "Dirt",
-            4 => "Lava",
-            6 => "EXIT",
-            8 => "Bedrock",
-            10 => "Rock",
-            _ => "Block",
+        let label = blocks::name(tile.fg_raw).unwrap_or("Block");
+        let behind = match tile.bg_raw {
+            0 => "nothing",
+            raw => blocks::name(raw.into()).unwrap_or("another block"),
         };
         return Ok(style.panel(
             "Block inspector",
-            &format!("{label} ({x}, {y}) - Background {}", tile.bg_raw),
+            &format!("{label} ({x}, {y}), behind it {behind}"),
             32,
         ));
     }
     let mut next = actor.inventory.clone();
-    let mut replacement = match (tool, tile.fg_raw) {
-        (18, 2 | 10) => {
-            let block = ItemId::new(tile.fg_raw.into()).ok_or_else(storage_error)?;
+    let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
+    let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();
+    let replacement = match (tool, tile.fg_raw) {
+        // The block in front goes first, then the wall behind it.
+        (18, front) if known(front) || (front == 0 && more(tile.bg_raw.into()).is_some()) => {
+            let raw = if front == 0 {
+                tile.bg_raw.into()
+            } else {
+                front
+            };
+            let block = ItemId::new(raw.into()).ok_or_else(storage_error)?;
             if next.count_of(block) >= 200 || next.try_add(&state.items, block, 1).is_err() {
                 return Ok(notice("Inventory full."));
             }
-            TileCell::AIR
+            TileCell {
+                bg_raw: if front == 0 { 0 } else { tile.bg_raw },
+                ..TileCell::AIR
+            }
         }
-        (2 | 10, 0) => {
-            if state
+        (raw, _) if known(raw) => {
+            let placed = match blocks::find(raw) {
+                Some(block) => block.placed(tile),
+                None => (tile.fg_raw == 0).then_some(TileCell {
+                    bg_raw: tile.bg_raw,
+                    ..TileCell::solid(item)
+                }),
+            };
+            let Some(placed) = placed else {
+                return Ok(notice("Something is already here."));
+            };
+            if !placed.is_solid() || tile.is_solid() {
+                // Nobody can get stuck in it.
+            } else if state
                 .players
                 .values()
                 .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
@@ -423,7 +444,7 @@ async fn use_tool(
                 return Ok(notice("Tile occupied."));
             }
             next.try_remove(item, 1)?;
-            TileCell::solid(item)
+            placed
         }
         _ => return Ok(notice("Cannot edit this tile.")),
     };
@@ -435,7 +456,6 @@ async fn use_tool(
     {
         return Ok(notice("Protected tile."));
     }
-    replacement.bg_raw = tile.bg_raw;
     let update = tile_frame(x, y, replacement);
     let mut bag = snapshot(&next)?;
     bag.sort_unstable();

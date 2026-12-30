@@ -73,7 +73,7 @@ Files without a feature: 0.
 
 ## Order
 
-1. **W04 comes first.** Kelp knows four items. Breaking, farming, dropping, clothing, locks
+1. **W04 comes first.** Kelp knows four items and 47 plain blocks. Breaking, farming, dropping, clothing, locks
    and vending all need a registry of items that is filled from a verified release of Nemo.
 2. W07, W09, W08: break and place with hardness, drops on the ground, seeds.
 3. W10, W20, W11: doors, clothing, protected areas inside a world.

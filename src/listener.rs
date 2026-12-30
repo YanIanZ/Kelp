@@ -1,5 +1,6 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 mod arrivals;
+mod blocks;
 mod browsers;
 mod cards;
 mod dialogs;
@@ -661,7 +662,7 @@ impl Connections {
                         terrain::shrink(state, player)?;
                         player::equip(state, player)?;
                         for &(item, qty) in &self.entering {
-                            if matches!(item, 2 | 10) {
+                            if !matches!(item, 18 | 32) {
                                 state.players.get_mut(&player).unwrap().inventory.try_add(
                                     &state.items,
                                     ItemId::new(item.into()).unwrap(),
@@ -1159,7 +1160,7 @@ pub(crate) fn nemo_release(
     pin: &crate::integrations::registry::ReleasePin,
 ) -> ComfortResult<String> {
     let release = crate::integrations::registry::Release::load(copy, pin)?;
-    let live = ledger::catalog()?;
+    let live = ledger::basic_catalog()?;
     release.check_compatible(&live)?;
     Ok(format!(
         "qa nemo source={:?} items={} not_activated={}",
@@ -1221,7 +1222,19 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         )?;
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
     }
+    let blocks = on("KELP_QA_BLOCKS");
+    if blocks {
+        // New items of a release are not activated, so these would contradict it.
+        if std::env::var_os("KELP_QA_NEMO_COPY").is_some() {
+            return Err("KELP_QA_BLOCKS cannot be used with a Nemo release".into());
+        }
+        let file = catalog
+            .as_ref()
+            .ok_or("KELP_QA_BLOCKS needs KELP_QA_ITEMS")?;
+        blocks::verify(file.items())?;
+    }
     let options = ledger::Options {
+        blocks,
         market: features.market,
         features: more_terrain,
     };
