@@ -20,33 +20,25 @@
 | Performance beyond three players | UNTESTED | |
 | Independent review | BLOCKED | Needs a person who is not the author |
 
-## Open: sessions of idle players that end
+## Solved: sessions of idle players that ended
 
-`nemo_accept_qa.py --late` keeps one idle player for 16 minutes. On 30 December three of
-four valid runs of 567a487 ended early, after about 6, 14 and 14 minutes. In the one that was
-traced, Kelp wrote `authenticated_packet_rejected`, so Kelp closed it because of a packet.
-The scripted client sends none by itself while idle.
+On 30 December 4 of 12 valid runs of `nemo_accept_qa.py --late` with 567a487 ended early.
+The fault was in the test. It meant to type `/help` once every 20 seconds, but in each of
+those seconds every answer started the next request. Measured: up to 118 packets in one
+second. Kelp allows 120 a second and a reserve of 240, and ended the session with
+`RateLimited` when the machine was quick enough. That is what the limit is for.
 
-| Tried | Result |
-|---|---|
-| Eight runs at once with ef166c6 or later, all suites beside them | All passed |
-| Twelve idle players for 17 minutes, no Nemo | None closed |
-| Idle players beside `listener_qa.py`, `world_qa.py`, `cargo test` and 24 logins | None closed |
-| A stall of the machine | Unlikely. The slowest step in another server at that time took 64 ms |
-
-Kelp now logs the kind of error and the size of such a packet. Eight traced runs of the old
-commit were started at 15:41 to see whether it still happens there. Until it is explained,
-it counts as open. In logs of real clients the same line appears once after a handoff,
-for the connection that was left. That is harmless.
+The test now asks once every 20 seconds. Kelp logs the kind of error and the size of a
+refused packet, which is how this was found. In logs of real clients the same line appears
+once after a handoff, for the connection that was left. That is harmless.
 
 ## Next
 
-1. Read the traced runs of the old commit.
-2. After Nemo has the change: WebKit, N1 to N5, then propose 0.9.0-beta to the owner.
-3. W04, a registry of items filled from a verified Nemo release. Most of Wureta waits for
+1. After Nemo has the change: WebKit, N1 to N5, then propose 0.9.0-beta to the owner.
+2. W04, a registry of items filled from a verified Nemo release. Most of Wureta waits for
    it. The start is `items` and `integrations::registry`, both not connected yet.
-4. Kelp's exporter: tiles that change.
-5. Ingestion of Retro on Linux in a container, before a VPS.
+3. Kelp's exporter: tiles that change.
+4. Ingestion of Retro on Linux in a container, before a VPS.
 
 ## Waiting for the owner
 

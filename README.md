@@ -120,7 +120,7 @@ events took over 50 ms on a busy machine, which is
 | Version | Milestone | State |
 | --- | --- | --- |
 | 0.1 to 0.8 | Foundation: networking, logins, storage, worlds, gameplay | Built, covered by automated tests |
-| **0.9.0-beta** | **Foundation complete, integration freeze** | **In development, waits for [two conditions](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
+| **0.9.0-beta** | **Foundation complete, integration freeze** | **In development, waits for [one condition](docs/reports/FOUNDATION_AUDIT.md#before-090)** |
 | 0.9.1-beta | Stock clients, independent review, load and recovery tests | Not started |
 | 1.0.0 | First stable release | Planned |
 

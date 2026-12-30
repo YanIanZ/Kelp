@@ -47,7 +47,7 @@ and waits the 16 minutes. If Nemo is down, players in the game go on.
 | `Nemo-delivery` c976c2e, `tests/native_logout.py` with `qa-native-refresh` | Passed |
 | `Nemo` 434f8aa, `tests/kelp_qa.py` with protocols 228 and 230, and with `--handoff` | Passed |
 | Unfinished work on `Nemo-delivery` after c976c2e, a copy from 30 December, 02:50 | N1 to N5 passed |
-| `Nemo` 8c57d61 (0.2.0-alpha), committed | N1 to N5 passed once. Another run stopped because Kelp had closed the session, see the [handoff](../engineering/SESSION_HANDOFF.md) |
+| `Nemo` 8c57d61 (0.2.0-alpha), committed | N1 to N5 passed. Other runs stopped because of a [fault in the test](../engineering/SESSION_HANDOFF.md#solved-sessions-of-idle-players-that-ended) |
 | `Nemo` 8c7e7a0 (0.9.0-beta), with real WebKit | **No login is possible**, see below |
 | The same with the change below | WebKit, N2 to N4, lifecycle, logout, contract, protocol 230 with handoff, observers and remembered login passed |
 

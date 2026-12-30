@@ -148,12 +148,14 @@ def main(kelp, transport, nemo, late):
             time.sleep(1.2)
             if late:
                 player = play("Keeper", second.login("Keeper", password))
-                begin = time.monotonic()
+                begin = asked = time.monotonic()
                 while time.monotonic() - begin < LATE:
                     player.read(1)
                     require(not player.closed, "the game ended by itself")
                     player.lines = player.lines[-5:]
-                    if int(time.monotonic() - begin) % 20 == 0:
+                    # Once, not after every answer. Kelp ends sessions that flood it.
+                    if time.monotonic() - asked >= 20:
+                        asked = time.monotonic()
                         player.text("action|input\n|text|/help")
                 # N5: too late for a new ticket. N1: not too late to end the game.
                 results["N5"] = second.refresh().get("status") == "error"
