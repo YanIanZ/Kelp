@@ -130,6 +130,9 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Weather(_) => "Punch it to give your world this weather. One at a time.",
             Kind::Lock => "Protects the tiles around it. The wrench says who may build there.",
             Kind::Sewing => "Makes clothes of cloth. The wrench opens the pattern book.",
+            Kind::Mixer => "Mixes what you drop into it. The wrench shows its recipes.",
+            Kind::Synth => "Makes synthetic chemicals, with ten tanks to its right.",
+            Kind::Tank => "Ten of them belong to the right of a Chemsynth Processor.",
             Kind::Sky(_) => "Set its weather up with the wrench, then punch it.",
             Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
         };

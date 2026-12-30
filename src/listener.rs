@@ -22,6 +22,7 @@ pub(crate) mod ledger;
 mod lockers;
 mod locks;
 mod menus;
+mod mixing;
 mod observers;
 mod passage;
 mod persona;
@@ -42,6 +43,7 @@ mod wardrobe;
 use player::Checkpoint;
 mod store;
 mod studio;
+mod synth;
 pub(crate) mod terrain;
 use crate::logon::directory::{destination, Directory, Page};
 use crate::{
@@ -1378,7 +1380,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         facts = blocks::read(file.items())?;
         blocks::install(std::mem::take(&mut facts.table));
         let (all, clothes) = (blocks::all().len(), blocks::clothes().len());
-        eprintln!("qa items blocks={all} clothes={clothes}");
+        let recipes = mixing::known();
+        eprintln!("qa items blocks={all} clothes={clothes} mixtures={recipes}");
     }
     // What players own already stays known when nothing more is sold.
     if let Some(Ok(read)) = catalog

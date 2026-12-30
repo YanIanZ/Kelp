@@ -373,11 +373,13 @@ impl Connections {
                             | Used::Stores(..)
                             | Used::Cooks(..)
                             | Used::Sews(..)
+                            | Used::Synthesizes(..)
                             | Used::Eats(_)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
                                 Used::Sews(..) => "That sewing machine isn't yours!",
+                                Used::Synthesizes(..) => "That Chemsynth Processor isn't yours!",
                                 _ => "This storage belongs to the owner of the world.",
                             };
                             let done = match used {
@@ -392,6 +394,9 @@ impl Connections {
                                 }
                                 Used::Sews(place, act) => {
                                     self.sew(state, i, account, place, act).await
+                                }
+                                Used::Synthesizes(place, act) => {
+                                    self.synthesize(state, i, account, place, act).await
                                 }
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
                                 _ => Ok(()),
@@ -433,6 +438,14 @@ impl Connections {
                                 }
                                 words => self.ask_to_write(i, sign, &words),
                             }
+                            Ok(Arc::from([]))
+                        }
+                        Ok(Used::Mixes(place)) => {
+                            self.show_mixer(i, place, 0);
+                            Ok(Arc::from([]))
+                        }
+                        Ok(Used::Tanks(place)) => {
+                            self.show_synth(i, place).await;
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Fills(place, raw)) => {
@@ -732,6 +745,11 @@ enum Used {
     Cooks(signs::Sign, kitchen::Act),
     /// Cloth on a sewing machine, or a punch on one that is in use.
     Sews(signs::Sign, sewing::Act),
+    /// The wrench on a machine that mixes, and on a processor or a tank.
+    Mixes(signs::Sign),
+    Tanks(signs::Sign),
+    /// A tool on a tank.
+    Synthesizes(signs::Sign, synth::Act),
     Eats(u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
@@ -790,6 +808,24 @@ async fn use_tool(
             32 => Used::Opens(there),
             _ => Used::Stores(there, tool),
         });
+    }
+    if tool == 32 || synth::is_tool(tool) {
+        let there = || signs::Sign {
+            world: actor.world_id.clone(),
+            place,
+            raw: front,
+        };
+        match (blocks::find(front).map(|b| b.kind), tool) {
+            (Some(blocks::Kind::Mixer), 32) => return Ok(Used::Mixes(there())),
+            (Some(blocks::Kind::Synth | blocks::Kind::Tank), 32) => {
+                return Ok(Used::Tanks(there()))
+            }
+            (Some(blocks::Kind::Tank), tool) => {
+                let act = synth::Act::Use(tool as u16);
+                return Ok(Used::Synthesizes(there(), act));
+            }
+            _ => {}
+        }
     }
     let locked = blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Lock);
     let mut lock = None;
@@ -1240,10 +1276,30 @@ async fn flip(
     let raw = map.get_tile(x, y).ok_or_else(storage_error)?.fg_raw;
     let kind = blocks::find(raw).ok_or_else(storage_error)?.kind;
     // Nobody gets stuck in a gate that closes.
-    let closes = kind == blocks::Kind::Gate && old.is_on();
+    let closes = matches!(kind, blocks::Kind::Gate | blocks::Kind::Mixer) && old.is_on();
     let mut inside = state.players.values().filter(|p| p.world_id == *world);
     if closes && inside.any(|p| building::overlaps(p.body, x, y)) {
         return Ok(());
+    }
+    if closes && kind == blocks::Kind::Mixer {
+        let mixed = ledger.mix_later(account, world, (place, raw)).await?;
+        let there = signs::attachment(raw, &words);
+        let tile = Change::Tile {
+            world: world.clone(),
+            place,
+            frame: tile_frame(x, y, mixed.cell, Some(&there)),
+            experience: u64::from(mixed.made.is_ok()),
+            seen: mixed.seen,
+        };
+        let told = mixed.made.map(mixing::told).unwrap_or_else(|why| why);
+        let changes = [tile, Change::Answer(told)];
+        unconfirmed.extend(changes.map(|change| Unconfirmed {
+            ticket: mixed.ticket,
+            account,
+            change,
+        }));
+        let map = state.worlds.get_mut(world).ok_or_else(storage_error)?;
+        return map.set_tile(x, y, mixed.cell);
     }
     // Turning one machine on stops the others.
     let makes_weather = blocks::weather(raw).is_some() || sky::form(raw).is_some();

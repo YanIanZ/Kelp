@@ -57,6 +57,12 @@ pub struct Lying {
     pub x: u32,
     pub y: u32,
 }
+impl Lying {
+    /// The tile it lies on. A pile is half a tile wide, and what counts is its middle.
+    pub fn spot(&self) -> (u32, u32) {
+        ((self.x + TILE / 4) / TILE, (self.y + TILE / 4) / TILE)
+    }
+}
 /// What becomes visible once a move is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
@@ -226,6 +232,51 @@ impl<'a> Layout<'a> {
         }
         Ok(())
     }
+    /// Destroys items that lie on a tile.
+    fn take(
+        &mut self,
+        items: &mut InventoryTransaction,
+        item: ItemId,
+        count: u32,
+        (x, y): (u32, u32),
+    ) -> ComfortResult<()> {
+        let all = self.economy.containers();
+        let mut left = count;
+        let inside = |l: &Lying| l.item == item && l.spot() == (x, y);
+        let piles: Vec<_> = self.lying.iter().filter(|l| inside(l)).copied().collect();
+        for old in piles {
+            let n = left.min(old.count);
+            if n == 0 {
+                break;
+            }
+            left -= n;
+            let slot = self.slot_of[&old.pile];
+            items.clear_slot(all, self.container, slot)?;
+            if n < old.count {
+                let rest = Lying {
+                    count: old.count - n,
+                    ..old
+                };
+                let stack = ItemStack::new(item, rest.count);
+                items.add_to_slot(all, self.catalog, (self.container, slot), stack)?;
+                let mut known = self.lying.iter_mut();
+                if let Some(l) = known.find(|l| l.pile == old.pile) {
+                    *l = rest;
+                }
+                self.seen.push(Seen::Count(rest));
+                continue;
+            }
+            self.slot_of.remove(&old.pile);
+            self.taken[slot] = false;
+            self.lying.retain(|l| l.pile != old.pile);
+            self.new.push((old.pile, None));
+            self.seen.push(Seen::Merged(old.pile));
+        }
+        match left {
+            0 => Ok(()),
+            _ => Err(ComfortError::conflict("Something is missing.")),
+        }
+    }
     fn free_slot(&mut self, items: &mut InventoryTransaction) -> ComfortResult<usize> {
         if let Some(slot) = self.taken.iter().position(|t| !t) {
             return Ok(slot);
@@ -354,6 +405,30 @@ impl GroundRules {
                 items.add_to_slot(economy.containers(), catalog, (ground, slot), stack)
             })?;
         }
+        Ok(layout.finish())
+    }
+
+    /// Uses up piles on a tile and lays down what became of them. The caller stores it like
+    /// [`Self::lay_out`].
+    pub fn brew(
+        &self,
+        (world, economy, catalog): (&World, &Economy, &ItemCatalog),
+        items: &mut InventoryTransaction,
+        ground: ContainerId,
+        ((x, y), takes): ((u32, u32), &[(ItemId, u32)]),
+        gives: &Reward,
+        now: u64,
+    ) -> ComfortResult<(Option<GroundEdit>, Vec<Seen>)> {
+        let mut layout = Layout::of(self, (world, economy, catalog), ground)?;
+        for (item, count) in takes {
+            layout.take(items, *item, *count, (x, y))?;
+        }
+        let (all, spot) = (economy.containers(), (gives.x, gives.y));
+        let what = (gives.item, gives.count);
+        layout.lay(items, what, spot, now, |items, slot, n| {
+            let stack = ItemStack::new(gives.item, n);
+            items.add_to_slot(all, catalog, (ground, slot), stack)
+        })?;
         Ok(layout.finish())
     }
 

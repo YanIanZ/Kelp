@@ -44,7 +44,9 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Sewing](SEWING.md) makes clothes that the store does not sell. Items without a price are only made.
 
-**Next:** chemistry, whose chemicals come from the Science Station. The rest is in the
+[Chemistry](CHEMISTRY.md): a laboratory that mixes what lies in it, and Chemsynth, whose tanks clients draw.
+
+**Next:** the forge, then silkworms, which make silk. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
@@ -69,6 +71,9 @@ changes nothing.
 - Items are only made or destroyed together with a tile, or in a transaction of the economy.
 - A tile whose detail names a container cannot be changed until it is empty. Whoever moves the
   goods calls `WorldTransaction::empties`.
+- What a client does with unknown bytes can be read from `libgrowtopia.so` of the Android package.
+  Search the disassembly for the numbers of items.
+- A punch that acts still damages the block. A test with few punches per block breaks it.
 - `Kind`s of Wureta have other names than the bytes: dice are `Random_Block`. Search for both.
 - `WorldAction::ManageSettings` starts at co-owner. Administrators do not have it.
 - A client only hears of a changed bag with `Change::Tile`, `Ground`, `Purchase` or `Bag`.

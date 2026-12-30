@@ -8,8 +8,8 @@ Reference: Wureta a8616c1. Started on 2026-12-30. Begin here, then read the
 |---|--:|--:|--:|--:|--:|--:|
 | Systems | 42 | 39 | 7 | 17 | 15 | 17.9 % |
 | Commands | 279 | 279 | 21 | 0 | 258 | 7.5 % |
-| Screens | 566 | 566 | 36 | 0 | 530 | 6.4 % |
-| Kinds of blocks | 78 | 78 | 20 | 18 | 40 | 25.6 % |
+| Screens | 566 | 566 | 37 | 0 | 529 | 6.5 % |
+| Kinds of blocks | 78 | 78 | 21 | 18 | 39 | 26.9 % |
 <!-- counts: end -->
 
 - **Systems** are the 42 groups of the matrix. **Commands** are the entries of the table of
@@ -29,8 +29,8 @@ no test client types a command that is listed as verified.
 
 | System | Players can | Missing |
 |---|---|---|
-| W07 Break and place | Break 804 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches, gates, dice and [weather machines](../rewrite/WEATHER.md) | Tools that help, steam, machines |
-| W04 Items | Look for and buy 804 blocks and 584 clothes from the item file | Blocks with functions, consumables, prices by the owner |
+| W07 Break and place | Break 810 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches, gates, dice and [weather machines](../rewrite/WEATHER.md) | Tools that help, steam, machines |
+| W04 Items | Look for and buy 810 blocks and 593 clothes from the item file | Blocks with functions, consumables, prices by the owner |
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
 | W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |

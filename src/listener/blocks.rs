@@ -7,9 +7,11 @@ use super::farm;
 use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::locks::LOCKS;
+use super::mixing;
 use super::providers::{self, PROVIDERS};
 use super::sewing;
 use super::sky;
+use super::synth;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
@@ -68,6 +70,12 @@ pub(super) enum Kind {
     Lock,
     /// Cloth goes in, and clothes come out.
     Sewing,
+    /// Stops players until a punch opens it. The next one mixes what was dropped into it.
+    Mixer,
+    /// Stops players. Has tanks to its right.
+    Synth,
+    /// Stops players. Clients draw the chemical in it.
+    Tank,
 }
 use Kind::*;
 
@@ -75,8 +83,10 @@ impl Kind {
     /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
     pub fn flags(self, on: bool) -> TileFlags {
         match self {
-            Solid | Hurts | SolidSwitch | SolidMailbox | Dice | Locker | Lock => TileFlags::SOLID,
-            Gate if !on => TileFlags::SOLID,
+            Solid | Hurts | SolidSwitch | SolidMailbox | Dice | Locker | Lock | Synth | Tank => {
+                TileFlags::SOLID
+            }
+            Gate | Mixer if !on => TileFlags::SOLID,
             Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
             Case(Form::Mannequin) => TileFlags::NONE,
             Case(_) => TileFlags::SOLID,
@@ -84,7 +94,10 @@ impl Kind {
         }
     }
     pub fn switches(self) -> bool {
-        matches!(self, Switch | SolidSwitch | Gate | Weather(_) | Sky(_))
+        matches!(
+            self,
+            Switch | SolidSwitch | Gate | Mixer | Weather(_) | Sky(_)
+        )
     }
 }
 
@@ -275,7 +288,8 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing => 1,
+            Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing | Mixer
+            | Synth => 1,
             _ => PACK,
         }
     }
@@ -589,6 +603,8 @@ impl Record {
             (38, 0) if providers::find(raw).is_some() => Some(Provides),
             (98, 0) if OVENS.iter().any(|o| u32::from(o.0) == raw) => Some(Oven),
             (73, 0) if raw == u32::from(sewing::MACHINE) => Some(Sewing),
+            (39, 4) => Some(Mixer),
+            (96, 1) if raw == u32::from(synth::TANK) => Some(Tank),
             (47, 1) => Some(Case(Form::Gifts)),
             (49, 0) => Some(Case(Form::Mannequin)),
             (61, 1) => Some(Case(Form::Display)),
@@ -717,7 +733,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     let machines = MACHINES.map(|(id, price)| (id, price, Vending, (62, 0)));
     let boxes = BOXES.map(|(id, price, _, action)| (id, price, Locker, (action, 1)));
     let locks = LOCKS.map(|(id, price, _)| (id, price, Lock, (3, 1)));
-    for (id, price, kind, acts) in machines.into_iter().chain(boxes).chain(locks) {
+    let processor = [(synth::PROCESSOR, synth::PRICE, Synth, (95, 1))];
+    let machines = machines.into_iter().chain(processor);
+    for (id, price, kind, acts) in machines.chain(boxes).chain(locks) {
         let item = all
             .get(&id.into())
             .filter(|i| (i.action, i.collision) == acts);
@@ -785,7 +803,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     if let Some(machine) = blocks.get_mut(&sewing::MACHINE) {
         machine.price = sewing::PRICE;
     }
-    for id in sewing::made() {
+    for id in sewing::made().chain(mixing::made()) {
         let item = all.get(&id.into());
         let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
@@ -807,7 +825,21 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     }
     clothes.sort_unstable_by_key(|c| c.id);
     clothes.dedup_by_key(|c| c.id);
-    let shelves = kitchen::goods().chain(sewing::goods());
+    // Nobody would mix what the store has for a few gems.
+    for cloth in &mut clothes {
+        if mixing::made().any(|id| id == cloth.id) {
+            cloth.price = 0;
+        }
+    }
+    // Results that nobody wears or places are only held.
+    let held = mixing::made().filter(|id| {
+        let item = all.get(&u32::from(*id));
+        item.is_some_and(|i| i.action != Record::CLOTHES && i.is_named())
+    });
+    let shelves = kitchen::goods()
+        .chain(sewing::goods())
+        .chain(synth::goods());
+    let shelves = shelves.chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
         if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
@@ -1003,6 +1035,7 @@ mod tests {
             check(action, Locker, id.into());
         }
         check(73, Sewing, sewing::MACHINE.into());
+        check(96, Tank, synth::TANK.into());
         for (id, ..) in LOCKS {
             check(3, Lock, id.into());
         }

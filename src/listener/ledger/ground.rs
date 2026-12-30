@@ -4,7 +4,7 @@ use crate::base::{ContainerId, Vec2};
 use crate::entities::{lying, GroundMove, GroundRules, Lying, Reward, Seen};
 use crate::worlds::GroundEdit;
 
-const RULES: GroundRules = GroundRules {
+pub(super) const RULES: GroundRules = GroundRules {
     stack: CAPACITY,
     piles: 512,
     crowd: 20,

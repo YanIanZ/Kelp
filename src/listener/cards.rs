@@ -59,6 +59,10 @@ pub(super) enum View {
     /// The pattern book of a sewing machine at a page, and the question for a stitch.
     Sewing(signs::Sign, usize),
     Stitch(signs::Sign, u16),
+    /// The recipes of a machine that mixes, at a page.
+    Mixer(signs::Sign, usize),
+    /// The page of a Chemsynth Processor.
+    Synth(signs::Sign),
     /// A lock as it was shown, and the players who could be added.
     Lock(signs::Sign, crate::worlds::Area, Vec<(AccountId, String)>),
     /// A door that asks for its password, and a gateway with the ways that were shown.
@@ -774,6 +778,21 @@ impl Connections {
                 let shown = (place.clone(), *page);
                 let pressed = (sent.action.as_str(), &sent.values);
                 Some(self.answer_sewing(slot, shown, pressed).await)
+            }
+            View::Mixer(place, page) => {
+                let shown = (place.clone(), *page);
+                Some(self.answer_mixer(slot, account, shown, &sent.action).await)
+            }
+            View::Synth(place) => {
+                let act = match sent.action.as_str() {
+                    "start" => synth::Act::Start,
+                    "stop" => synth::Act::Stop,
+                    _ => return None,
+                };
+                Some(
+                    self.synthesize(state, slot, account, place.clone(), act)
+                        .await,
+                )
             }
             View::Stitch(place, raw) => {
                 let stitch = sewing::chosen(&sent.action)?;

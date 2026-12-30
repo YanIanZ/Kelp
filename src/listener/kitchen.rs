@@ -286,8 +286,11 @@ impl Boost {
 const MINUTE: u64 = 60_000;
 /// Meals, what they do, and for how many minutes.
 #[rustfmt::skip]
-const MEALS: [(u16, Boost, u64); 18] = [
-    (1474, Boost::Growth, 30), (1634, Boost::Experience, 5), (3240, Boost::Experience, 30),
+const MEALS: [(u16, Boost, u64); 27] = [
+    (950, Boost::Growth, 10), (958, Boost::Experience, 10), (964, Boost::Harvest, 10),
+    (966, Boost::Gems, 10), (968, Boost::Experience, 15), (1474, Boost::Growth, 30),
+    (1634, Boost::Experience, 5), (3240, Boost::Experience, 30), (3474, Boost::Harvest, 10),
+    (3600, Boost::Gems, 10), (3816, Boost::Growth, 10), (4410, Boost::Growth, 5),
     (4592, Boost::Gems, 30), (4594, Boost::Growth, 30), (4596, Boost::Experience, 30),
     (4598, Boost::Experience, 30), (4604, Boost::Gems, 30), (4674, Boost::Gems, 30),
     (5114, Boost::Growth, 5), (5452, Boost::Harvest, 30), (5984, Boost::Harvest, 30),

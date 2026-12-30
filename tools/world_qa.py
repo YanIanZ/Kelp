@@ -218,6 +218,8 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags == 0x10000 and kind == 53:
+            return "tank", *struct.unpack_from("<II", b, at + 5)
         if flags == 0x10000 and kind == 32:
             n = struct.unpack_from("<I", b, at + 5)[0]
             return "sewing", struct.unpack_from(f"<{n}I", b, at + 9)
@@ -280,11 +282,13 @@ class Player:
                    else 11 if case == ("box",) else 9 if case == ("vault",)
                    else 9 + len(case[2]) if case and case[0] == "sky"
                    else 30 + 4 * case[2] if case and case[0] == "lock"
+                   else 17 if case and case[0] == "tank"
                    else 13 + 4 * len(case[1]) if case and case[0] == "sewing"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
             require(fg not in (6286, 6288) or case == ("box",), f"box {fg} without its bytes")
             require(fg != 4618 or case == ("oven",), "oven without its bytes")
+            require(fg != 4432 or case and case[0] == "tank", "tank without its bytes")
             require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
             require(fg not in (3832, 5958, 10058) or case and case[0] == "sky", "machine without its bytes")
             self.map.append(fg)
@@ -1024,6 +1028,10 @@ def item_file():
               3354: ("Sewing Machine", 73, 0, 0, 0), 3888: ("Sheep", 38, 0, 0, 0), 3890: ("Wool", 8, 1, 0, 0),
               3336: ("Silk Bolt - Red", 8, 1, 0, 0), 3344: ("Silk Bolt - White", 8, 1, 0, 0), 3892: ("Wool Bolt", 8, 1, 0, 0),
               3358: ("Patchwork Mess", 20, 1, 8, 0), 3360: ("Silk Vest - Red", 20, 1, 1, 0),
+              912: ("Laboratory", 39, 4, 0, 0), 1358: ("Candy Cane Block", 17, 1, 0, 0), 5374: ("Chocolate Swirl Block", 17, 1, 0, 0), 954: ("Sugar Cane", 17, 0, 0, 0),
+              4430: ("Chemsynth Processor", 95, 1, 0, 0), 4432: ("Chemsynth Tank", 96, 1, 0, 0), 4440: ("Chemsynth Solvent", 8, 0, 0, 0), 4444: ("Synthetic Chemical", 37, 0, 0, 0),
+              # Blocks here, so that the store has them and the test needs no stations.
+              914: ("Chemical G", 17, 0, 0, 0), 916: ("Chemical R", 17, 0, 0, 0), 918: ("Chemical P", 17, 0, 0, 0), 920: ("Chemical B", 17, 0, 0, 0), 924: ("Chemical Y", 17, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1036,13 +1044,14 @@ def item_file():
     for n, (name, action, collision, slot, bits) in sorted(items.items()):
         out += struct.pack("<iBBBBH", n, 0, bits, action, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
-        # Three punches, eight seconds until it heals, a rarity of one. Trees and hens take four
+        # A laboratory takes ten punches, because each one opens or closes it. Anything else takes
+        # three punches, eight seconds until it heals, a rarity of one. Trees and hens take four
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
         rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360) else 1
-        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
+        out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
@@ -2135,6 +2144,169 @@ def sewing(a, *others):
     print("Sewing: pieces, taking back, the book, strangers, a vest, a mess and wool passed.")
 
 
+def purse(a, others):
+    """Everyone else gives Alpha nearly all of their gems, for dirt."""
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 100 9", "is listed"))[1]
+    for p in others:
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+
+
+def order(a, item, name):
+    held = a.bag.get(item, 0)
+    a.ask(f"/find {name}", rf"buy\.{item}\|", panel=True)
+    a.press(f"buy.{item}")
+    a.wait(lambda: a.bag.get(item, 0) > held, f"{name}, not {a.bag}")
+
+
+def brewing(a, b, *others):
+    """Alpha mixes sprinkles in a laboratory. Bravo watches and may not close it."""
+    lab, candy, swirl, cane, made, wrench = 912, 1358, 5374, 954, 5376, 32
+    purse(a, (b, *others))
+    for item, name, packs in ((lab, "laboratory", 1), (candy, "candy cane", 2), (swirl, "swirl", 2), (cane, "sugar cane", 3)):
+        for _ in range(packs):
+            order(a, item, name)
+    # What Alpha drops lands beside the entrance.
+    for p in (b, a, *others):
+        p.leave()
+    a.join("HARBOR"), b.join("HARBOR")
+    spot = re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+    x, y = (int(spot[1]) + 10) // 32 + 1, int(spot[2]) // 32
+    require(a.layers[x, y] == (0, 0), "no free tile")
+    a.use(lab, x, y)
+
+    def turned(on, answer=None):
+        for p in (a, b):
+            p.drain()
+        at = len(a.lines)
+        a.crack(x, y)
+        for p in (a, b):
+            p.wait(lambda: ((x, y) in p.on) == on, f"a laboratory that is {'open' if on else 'shut'}")
+        if answer:
+            a.hears(answer, at)
+
+    def drop(item, count):
+        a.sees_new(lambda: a.text(f"action|drop\n|itemID|{item}"))
+        a.press("part", count=count)
+        for p in (a, b):
+            p.wait(lambda: piles(p).get(item, 0) >= count, f"{count} of {item} in it, not {piles(p)}")
+
+    def piles(p):
+        return {i: sum(p.objects[n][1] for n in p.at(x, y) if p.objects[n][0] == i) for i in {o[0] for o in p.objects.values()}}
+    for p in (a, b):
+        p.wait(lambda: p.layers[x, y][0] == lab, "a laboratory")
+        p.sees_new(lambda: p.use(wrench, x, y))
+        p.sees("Recipes", "1 recipes", "Chocolate Sprinkles Block")
+    a.sees_new(lambda: a.press(f"mix.{made}"))
+    a.sees("25 Sugar Cane, you have 30", "10 Candy Cane Block, you have 20")
+    turned(True)
+    turned(False, "I need 3 ingredients!")
+    turned(True)
+    drop(candy, 20), drop(swirl, 13), drop(cane, 24)
+    at = len(b.lines)
+    b.use(FIST, x, y)
+    b.hears("You may not do this in this world", at)
+    turned(False, "not enough of everything")
+    turned(True)
+    drop(cane, 1)
+    # The pile has the one that was dropped last too.
+    a.wait(lambda: piles(a)[cane] == 25, f"25 of them, not {piles(a)}")
+    drop(cane, 1)
+    a.wait(lambda: piles(a)[cane] == 26, f"26 of them, not {piles(a)}")
+    turned(False, "SCIENCE! It made Chocolate Sprinkles Block")
+    want = {candy: 10, swirl: 3, cane: 1, made: 1}
+    for p in (a, b):
+        p.wait(lambda: piles(p) == want, f"{want}, not {piles(p)}")
+    b.leave(), b.join("HARBOR")
+    require(piles(b) == want, f"a visitor sees {piles(b)}")
+    a.gather(x, y)
+    a.wait(lambda: a.bag.get(made) == 1 and a.bag[cane] == 5, f"sprinkles, not {a.bag}")
+    print("Laboratory: recipes, three refusals, leftovers, a visitor and the result passed.")
+
+
+def synthesizing(a, b, *others):
+    """Alpha solves a Chemsynth from left to right, with nothing but the solvent."""
+    processor, tank, solvent, made, wrench = 4430, 4432, 4440, 4444, 32
+    colors = {916: "chemical r", 924: "chemical y", 914: "chemical g", 920: "chemical b", 918: "chemical p"}
+    purse(a, (b, *others))
+    for item, name in ((processor, "processor"), (tank, "chemsynth tank"), (solvent, "solvent"), *list(colors.items())[1:]):
+        order(a, item, name)
+    a.ask("/find synthetic", "0 items", panel=True)
+    b.leave(), a.leave()
+    a.join("HARBOR"), b.join("HARBOR")
+    spot = re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+    x, y = (int(spot[1]) + 10) // 32, int(spot[2]) // 32
+    # Overhead, on the side that has more room.
+    first = x if x + 11 < a.width else x - 11
+    here = [x]
+
+    def walk(to):
+        while here[0] != to:
+            here[0] += 1 if to > here[0] else -1
+            frame = bytearray(61)
+            frame[0] = 4
+            frame[28:44] = struct.pack("<ffff", here[0] * 32 + 6.0, y * 32 + 2.0, 0.0, 0.0)
+            time.sleep(0.3)
+            a.send(bytes(frame))
+    row = [(first + n, y - 2) for n in range(1, 11)]
+    require(all(a.layers[at] == (0, 0) for at in [(first, y - 2), *row]), "no free tiles")
+
+    def told(text, item, at, who=a):
+        who.over.clear()
+        who.use(item, *at)
+        who.wait(lambda: any(text in s for s in who.over), f"{text!r} in {who.over}")
+    walk(first)
+    a.use(processor, first, y - 2)
+    a.wait(lambda: a.layers[first, y - 2][0] == processor, "a processor")
+    for n, at in enumerate(row):
+        walk(at[0])
+        a.use(tank, *at)
+        for p in (a, b):
+            p.wait(lambda: p.layers[at][0] == tank and p.cases[at] == ("tank", 0, 0), "an empty tank")
+        if n == 0:
+            a.sees_new(lambda: a.use(wrench, *at))
+            a.sees("Place 10 Chemsynth Tanks")
+    told("Wrench the Chemsynth Processor", solvent, row[9])
+    walk(first)
+    a.sees_new(lambda: a.use(wrench, first, y - 2))
+    at = len(a.lines)
+    a.press("start")
+    a.wait(lambda: any("at least 5 of each" in s for s in a.lines[at:] + a.over + a.panels[-1:]), "a refusal without red")
+    order(a, 916, "chemical r")
+    a.sees_new(lambda: a.use(wrench, first, y - 2))
+    a.press("start")
+
+    def cells(p):
+        return [p.cases[at] for at in row]
+    for p in (a, b):
+        p.wait(lambda: all(c[1] in colors and c[2] in colors for c in cells(p)), "ten chemicals")
+    a.wait(lambda: cells(a) == cells(b), "the same for both")
+    goal = [c[2] for c in cells(a)]
+    b.sees_new(lambda: b.use(wrench, first, y - 2)) if abs(first - x) < 4 else None
+    b.leave(), b.join("HARBOR")
+    require(cells(a) == cells(b), "a visitor sees something else")
+    uses = 0
+    for n, at in enumerate(row):
+        walk(at[0])
+        while a.cases[at][1] != goal[n]:
+            old, had = [c[1] for c in cells(a)], a.cases[at][1]
+            if not a.bag.get(had):
+                order(a, had, colors[had])
+            held, uses = a.bag[had], uses + 1
+            a.use(solvent, *at)
+            a.wait(lambda: a.bag.get(had, 0) == held - 1, "a chemical less")
+            if a.bag.get(made):
+                break
+            a.wait(lambda: [c[1] for c in cells(a)][:9] == old[:n] + old[n + 1:], "tanks that moved left")
+            require(uses < 150, "luck")
+        if a.bag.get(made):
+            break
+    for p in (a, b):
+        p.wait(lambda: cells(p) == [("tank", 0, 0)] * 10, "empty tanks")
+    require(a.bag.get(made) == 1 and a.bag.get(solvent) == 1, f"bag {a.bag}")
+    print(f"Chemsynth: refusals, tanks, a visitor and a solution with {uses} uses passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -2622,7 +2794,7 @@ def cooking(a, b, c):
     names = {hen: "chicken", oven: "home oven", dough: "gingerbread dough", chocolate: "baking chocolate",
              sprinkles: "sprinkles", honey: "honey", sugar: "sugar"}
     for item, name in names.items():
-        a.ask(f"/find {name}", "1 items", panel=True)
+        a.ask(f"/find {name}", rf"buy\.{item}\|", panel=True)
         a.press(f"buy.{item}")
         a.wait(lambda: a.bag.get(item) == (1 if item in (hen, oven) else 5), name)
     a.wait(lambda: a.credits == 13, f"13 gems, not {a.credits}")
@@ -2807,6 +2979,19 @@ def fences(transport, binary):
 def tailors(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie", "Delta") as players:
         sewing(*players)
+
+
+CREW = ("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot")
+
+
+def labs(transport, binary):
+    with played(transport, binary, *CREW[:3]) as players:
+        brewing(*players)
+
+
+def synths(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        synthesizing(*players)
 
 
 def gates(transport, binary):
@@ -3066,8 +3251,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

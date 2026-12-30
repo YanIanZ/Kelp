@@ -23,7 +23,8 @@ lie on the ground. It stays and starts anew.
   others always come back.
 - **Goods** are items to hold. They can be dropped, traded, sold and stored, but not bought from
   the store. Milk, eggs and water go into [the oven](KITCHEN.md), coffee and tea can be drunk. Wool
-  becomes cloth for [sewing](SEWING.md). Chemicals have no use yet.
+  becomes cloth for [sewing](SEWING.md). Chemicals are for
+  [chemistry](CHEMISTRY.md).
 
 ## Storage and packets
 

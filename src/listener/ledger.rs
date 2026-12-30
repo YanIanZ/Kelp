@@ -6,6 +6,7 @@
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
 mod cases;
+mod chemistry;
 mod database;
 mod ground;
 mod kitchen;
@@ -1109,7 +1110,8 @@ impl Ledger {
                 | Words::Locker(_)
                 | Words::Oven(_)
                 | Words::Lock(_)
-                | Words::Sewing(_) => "It is gone.",
+                | Words::Sewing(_)
+                | Words::Tank(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1127,6 +1129,7 @@ impl Ledger {
                 | Words::Oven(_)
                 | Words::Lock(_)
                 | Words::Sewing(_)
+                | Words::Tank(_)
         ) {
             return Err(gone());
         }

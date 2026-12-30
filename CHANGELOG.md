@@ -36,6 +36,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - 45 weather machines. A punch changes the sky for everyone in the world. Five more have
   settings: a color, falling items, a wall as the sky, or weather that changes by itself.
 - Sewing machines with a pattern book: 104 patterns for clothes, bunting and awnings.
+- Laboratories that mix what is dropped into them, with a book of recipes, and Chemsynth: a
+  puzzle of ten tanks and five tools.
 - Small, Big, Huge and Builder's Locks protect a part of a world, with a list of players.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.

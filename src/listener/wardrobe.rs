@@ -20,6 +20,9 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
+    if let Some(tool) = synth::TOOLS.iter().find(|t| u32::from(t.0) == raw) {
+        return Some((1, tool.1));
+    }
     let block = blocks::find(raw).map(|b| (b.pack(), b.price));
     let sold = block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)));
     // Without a price it is only made or found.
@@ -66,7 +69,8 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Locker => "Storage",
             blocks::Kind::Provides => "Provider",
             blocks::Kind::Oven => "Oven",
-            blocks::Kind::Sewing => "Machine",
+            blocks::Kind::Sewing | blocks::Kind::Mixer => "Machine",
+            blocks::Kind::Synth | blocks::Kind::Tank => "Chemsynth",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
@@ -84,16 +88,19 @@ fn goods(find: &str) -> Vec<Good> {
         count: 1,
         price: c.price,
     });
-    let shelf = kitchen::PANTRY.iter().map(|p| (p, "Ingredient"));
-    let shelf = shelf.chain(sewing::BOLTS.iter().map(|b| (b, "Cloth")));
-    let pantry = shelf.filter_map(|((id, price), what)| {
-        let name = blocks::goods().iter().find(|g| g.id == *id)?.name;
+    let several = |p: &(u16, u16), what| (p.0, p.1, kitchen::PORTION, what);
+    let food = kitchen::PANTRY.iter().map(|p| several(p, "Ingredient"));
+    let cloth = sewing::BOLTS.iter().map(|b| several(b, "Cloth"));
+    let tools = synth::TOOLS.iter().map(|t| (t.0, t.1, 1, "Chemsynth"));
+    let shelf = food.chain(cloth).chain(tools);
+    let pantry = shelf.filter_map(|(id, price, count, what)| {
+        let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {
-            id: *id,
+            id,
             name,
             what,
-            count: kitchen::PORTION,
-            price: *price,
+            count,
+            price,
         })
     });
     soil.into_iter()
