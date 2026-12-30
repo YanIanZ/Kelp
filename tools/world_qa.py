@@ -40,6 +40,8 @@ class Player:
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
         self.layers, self.trees, self.signs, self.doors = {}, {}, {}, {}
+        # Switches that are on and gates that are open, and the checkpoint that counts.
+        self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
         self.objects, self.last = {}, 0
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -111,6 +113,8 @@ class Player:
                 self.thawed += 1
             elif name == "OnSetPos":
                 self.puts.append(struct.unpack("<ff", values[1]))
+            elif name == "SetRespawnPos":
+                self.home = struct.unpack("<i", values[1])[0]
             elif name == "OnSpawn":
                 if "type|local" in values[1]:
                     self.own = values[1]
@@ -145,8 +149,14 @@ class Player:
             self.layers[place] = layers
             self.trees[place], self.signs[place] = self.tree(b, 64), self.sign(b, 64)
             self.doors[place] = self.door(b, 64)
+            self.turn(place, b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
+
+    def turn(self, place, b, at):
+        """Notes whether the switch in a tile is on."""
+        on = struct.unpack_from("<I", b, at)[0] & 0x400000
+        (self.on.add if on else self.on.discard)(place)
 
     @staticmethod
     def tree(b, at):
@@ -184,12 +194,14 @@ class Player:
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
+        self.on = set()
         self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
             self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
             tree = self.trees[len(self.map) % width, len(self.map) // width] = self.tree(b, at + 4)
             sign = self.signs[len(self.map) % width, len(self.map) // width] = self.sign(b, at + 4)
+            self.turn((len(self.map) % width, len(self.map) // width), b, at + 4)
             door = self.doors[len(self.map) % width, len(self.map) // width] = self.door(b, at + 4)
             at += (14 if tree else 15 + len(sign.encode()) if sign is not None
                    else 12 + len(door[0].encode()) if door else 8)
@@ -900,6 +912,8 @@ def item_file():
     items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
               20: ("Sign", 10, 0, 0, 0), 1684: ("Path Marker", 10, 0, 0, 0),
               12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
+              162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
+              456: ("Dice Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
     items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
@@ -1424,9 +1438,116 @@ def pages(transport, binary):
             part(a, b, c)
 
 
+def acting(a, b):
+    """Switches, gates, checkpoints and spikes. Alpha owns the world, Bravo watches."""
+    torch, gate, spikes, checkpoint = 696, 598, 162, 410
+    a.ask("/find dice", "0 items", panel=True)
+    for item, name in ((torch, "torch"), (gate, "dragon gate"), (spikes, "death spikes"), (checkpoint, "checkpoint")):
+        a.ask(f"/find {name}", "1 items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+    # Alone at first, so that Alpha stands at the entrance and nobody is in the way.
+    b.leave(), a.leave()
+    a.join("HARBOR"), b.join("HARBOR")
+    spot = re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+    x, y = (int(spot[1]) + 10) // 32, int(spot[2]) // 32
+    near, far = (x + 1, y), (x + 2, y)
+    for place in (near, far, (x + 1, y - 1), (x + 2, y - 1)):
+        require(a.layers[place][0] == 0, f"no free tile at {place}, {a.layers[place]}")
+
+    def put(x, y):
+        return (x * 32 + 6.0, y * 32 + 2.0)
+
+    def step(*to):
+        frame = bytearray(61)
+        frame[0] = 4
+        frame[28:44] = struct.pack("<ffff", *put(*to), 0.0, 0.0)
+        time.sleep(0.3)
+        a.send(bytes(frame))
+
+    def place(item, spot):
+        a.use(item, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.layers[spot][0] == item, f"{item} at {spot}")
+            require(spot not in p.on, "a new switch that is on")
+
+    def turned(on, spot):
+        a.crack(*spot)
+        for p in (a, b):
+            p.wait(lambda: (spot in p.on) == on, f"{'on' if on else 'off'} at {spot}")
+
+    def dig(spot):
+        a.use(FIST, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.layers[spot][0] == 0, f"nothing at {spot}")
+            require(spot not in p.on, "a switch that is gone and on")
+        a.gather(*spot)
+    place(torch, near)
+    turned(True, near)
+    # Visitors cannot, and somebody who comes later sees it.
+    at = len(b.lines)
+    b.use(FIST, *near)
+    b.hears("You may not do this in this world", at)
+    b.leave()
+    b.join("HARBOR")
+    require(near in b.on, "a switch that is off for a visitor")
+    a.sees_new(lambda: a.use(32, *near))
+    a.sees("Block inspector", "It is on")
+    turned(False, near)
+    dig(near)
+    # A closed gate stops players, an open one does not, and it never closes on anybody.
+    place(gate, near)
+    a.puts, b.moves = [], []
+    step(*near)
+    a.wait(lambda: a.puts, "a closed gate")
+    turned(True, near)
+    b.drain()
+    b.moves, a.puts = [], []
+    step(*near)
+    b.wait(lambda: b.moves, "a way through the gate")
+    a.crack(*near)
+    a.drain()
+    require(near in a.on and not a.puts, "a gate that closed on a player")
+    step(x, y)
+    time.sleep(8.5)
+    turned(False, near)
+    a.puts = []
+    step(*near)
+    a.wait(lambda: a.puts, "a gate that closed again")
+    turned(True, near)
+    dig(near)
+    # Whoever dies comes back to the checkpoint, until they leave the world.
+    place(checkpoint, near)
+    a.enter(*near)
+    a.wait(lambda: a.home == near[0] + near[1] * a.width, "a checkpoint")
+    place(spikes, far)
+    a.puts = []
+    step(x, y - 1)
+    step(x + 1, y - 1)
+    a.drain()
+    require(not a.puts, f"put to {a.puts} too early")
+    step(x + 2, y - 1)
+    a.wait(lambda: a.puts, "spikes")
+    require(a.puts[-1] == put(*near), f"put to {a.puts[-1]}, not {put(*near)}")
+    # Clients say so when somebody touches spikes from the side.
+    time.sleep(2.2)
+    a.puts = []
+    a.text("action|respawn_spike")
+    a.wait(lambda: a.puts == [put(*near)], "the checkpoint after spikes")
+    a.leave()
+    a.join("HARBOR")
+    a.puts = []
+    time.sleep(2.2)
+    a.text("action|respawn")
+    a.wait(lambda: a.puts, "the entrance")
+    require(a.puts[-1] != put(*near), "a checkpoint of an earlier visit")
+    print("Blocks that act: switches, gates, checkpoints, spikes, rights and later visitors passed.")
+
+
 def ways(transport, binary):
     with played(transport, binary, "Alpha", "Bravo") as players:
         doors(*players)
+        acting(*players)
 
 
 def run(transport, binary):

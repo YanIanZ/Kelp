@@ -616,7 +616,15 @@ async fn use_tool(
     };
     let ripens = tree.map(|t| hand.farm.left(front, t, hand.clock));
     if tool == 32 {
-        if let Some(words) = ledger.words(&actor.world_id, place).await {
+        let words = ledger.words(&actor.world_id, place).await;
+        let state = match (&words, blocks::find(front).map(|b| b.kind)) {
+            (Some(signs::Words::Switch(on)), Some(blocks::Kind::Gate)) => {
+                [". It is closed", ". It is open"][usize::from(*on)]
+            }
+            (Some(signs::Words::Switch(on)), _) => [". It is off", ". It is on"][usize::from(*on)],
+            _ => "",
+        };
+        if let Some(words) = words.filter(|w| !matches!(w, signs::Words::Switch(_))) {
             let action = WorldAction::ModifyObjects;
             let may = ledger.may(account, &actor.world_id, action, place).await;
             if may.is_ok() {
@@ -641,7 +649,7 @@ async fn use_tool(
             ),
             None => String::new(),
         };
-        let text = format!("{label} ({x}, {y}), behind it {behind}{growth}");
+        let text = format!("{label} ({x}, {y}), behind it {behind}{growth}{state}");
         return Ok(hand.style.panel("Block inspector", &text, 32).into());
     }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
@@ -681,7 +689,11 @@ async fn use_tool(
         // Ripe trees are plucked with a single punch.
         if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
             let frame = cracks::frame(id, place);
-            return Ok(Used::Damaged(actor.world_id.clone(), frame));
+            let here = actor.world_id.clone();
+            if front == target {
+                flip(ledger, unconfirmed, state, account, &here, place).await?;
+            }
+            return Ok(Used::Damaged(here, frame));
         }
         let goods = match tree {
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
@@ -788,6 +800,48 @@ async fn use_tool(
         .ok_or_else(storage_error)?
         .inventory = next;
     Ok(Used::Answered(Arc::from([])))
+}
+
+/// Turns the switch or gate in a tile, if there is one. Clients hear of it once it is stored.
+async fn flip(
+    ledger: &ledger::Ledger,
+    unconfirmed: &mut Vec<Unconfirmed>,
+    state: &mut EngineState,
+    account: AccountId,
+    world: &WorldId,
+    place: (u32, u32),
+) -> ComfortResult<()> {
+    let Some(signs::Words::Switch(on)) = ledger.words(world, place).await else {
+        return Ok(());
+    };
+    let (x, y) = place;
+    let map = state.worlds.get(world).ok_or_else(storage_error)?;
+    let raw = map.get_tile(x, y).ok_or_else(storage_error)?.fg_raw;
+    let kind = blocks::find(raw).ok_or_else(storage_error)?.kind;
+    // Nobody gets stuck in a gate that closes.
+    let closes = kind == blocks::Kind::Gate && on;
+    let mut inside = state.players.values().filter(|p| p.world_id == *world);
+    if closes && inside.any(|p| building::overlaps(p.body, x, y)) {
+        return Ok(());
+    }
+    let words = signs::Words::Switch(!on);
+    let turned = ledger.write_later(account, world, (place, raw), &words);
+    let Some((cell, ticket)) = turned.await? else {
+        return Ok(());
+    };
+    unconfirmed.push(Unconfirmed {
+        ticket,
+        account,
+        change: Change::Tile {
+            world: world.clone(),
+            place,
+            frame: tile_frame(x, y, cell, Some(&signs::attachment(raw, &words))),
+            experience: 0,
+            seen: Vec::new(),
+        },
+    });
+    let map = state.worlds.get_mut(world).ok_or_else(storage_error)?;
+    map.set_tile(x, y, cell)
 }
 
 #[cfg(test)]

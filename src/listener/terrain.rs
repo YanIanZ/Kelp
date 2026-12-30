@@ -2,7 +2,6 @@
 use comfort::prelude::*;
 
 pub(crate) const EXIT: u32 = 6;
-const LAVA: u32 = 4;
 
 pub(super) fn at_exit(state: &EngineState, player: PlayerId, x: u32, y: u32) -> bool {
     let Some(p) = state.players.get(&player) else {
@@ -129,7 +128,7 @@ pub(super) fn supported(
 ) -> Option<(f32, f32)> {
     let world = state.worlds.get(id)?;
     let ground = world.get_tile(x, floor)?;
-    if floor < 2 || !ground.is_solid() || ground.fg_raw == LAVA {
+    if floor < 2 || !ground.is_solid() || super::blocks::hurts(ground.fg_raw) {
         return None;
     }
     let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, WIDTH, HEIGHT).ok()?;
@@ -150,7 +149,9 @@ pub(super) fn supported(
     (!occupied).then_some((body.x, body.y))
 }
 
-pub(super) fn on_lava(state: &EngineState, id: PlayerId) -> bool {
+/// Whether somebody stands on lava, spikes or anything else that hurts. Clients tell by
+/// themselves when a player touches spikes from the side.
+pub(super) fn hurt(state: &EngineState, id: PlayerId) -> bool {
     let Some(p) = state.players.get(&id) else {
         return false;
     };
@@ -162,7 +163,7 @@ pub(super) fn on_lava(state: &EngineState, id: PlayerId) -> bool {
     [body.x, body.x + body.width - 0.001].into_iter().any(|x| {
         state.worlds[&p.world_id]
             .get_tile(x as u32, feet.round() as u32)
-            .is_some_and(|cell| cell.fg_raw == LAVA)
+            .is_some_and(|cell| super::blocks::hurts(cell.fg_raw))
     })
 }
 

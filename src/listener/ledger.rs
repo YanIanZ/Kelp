@@ -1060,7 +1060,7 @@ impl Ledger {
         world.check_action(account, action, Some(p))
     }
 
-    /// Writes on a sign or door of the given kind. Returns its tile and the batch, or nothing if it
+    /// Writes on a sign or door of the given kind, or turns a switch, which can open the way. Returns its tile and the batch, or nothing if it
     /// says that already.
     pub async fn write_later(
         &self,
@@ -1077,13 +1077,14 @@ impl Ledger {
             ComfortError::conflict(match words {
                 Words::Sign(_) => "The sign is gone.",
                 Words::Passage(_) => "The door is gone.",
+                Words::Switch(_) => "The switch is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
         let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
         world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
-        let tile = tile.ok_or_else(gone)?;
+        let mut tile = tile.ok_or_else(gone)?;
         let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
         if std::mem::discriminant(&old) != std::mem::discriminant(words) {
             return Err(gone());
@@ -1098,6 +1099,10 @@ impl Ledger {
             }
         }
         let mut tx = world.begin(1);
+        if let (Words::Switch(on), Some(block)) = (words, super::blocks::find(raw)) {
+            tile.flags = block.kind.flags(*on);
+            tx.set(world, p, tile)?;
+        }
         tx.set_detail(world, p, Some(words.detail()))?;
         let edit = world.stage(&tx, Authority::Server)?;
         let nothing = state.economy.containers().begin();
@@ -2071,6 +2076,24 @@ pub(super) mod tests {
         assert!(ledger.words(&id, at).await.is_some());
         ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
         assert!(ledger.all_words(&id).await.is_empty());
+        // A switch keeps its state, and is no sign.
+        let new = Extra {
+            words: Some(Words::Switch(false)),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new)
+            .await?;
+        let on = Words::Switch(true);
+        let turn = |who| ledger.write_later(who, &id, (at, 2), &on);
+        assert_eq!(turn(who(2)).await.unwrap_err().kind(), stranger.kind());
+        assert!(turn(a).await?.is_some() && turn(a).await?.is_none());
+        let sign = ledger.write_later(a, &id, (at, 2), &says("no")).await;
+        assert!(sign.is_err() && ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.words(&id, at).await, Some(on));
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
         let gone = ledger.write_later(a, &id, (at, 2), &says("too late")).await;
         assert!(gone.is_err());
         Ok(())

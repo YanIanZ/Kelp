@@ -416,6 +416,8 @@ struct Connections {
     strides: [Stride; LIMIT],
     leashes: [Leash; LIMIT],
     points: [Option<Checkpoint>; LIMIT],
+    /// The checkpoint block that each player touched last. It counts until they leave the world.
+    touched: [Option<(WorldId, (u32, u32))>; LIMIT],
     save_after: [u64; LIMIT],
     pending: Option<(AccountId, Checkpoint)>,
     /// Checkpoints and dialog styles on their way to the store.
@@ -509,6 +511,7 @@ impl Connections {
         self.respawn_after[i] = 0;
         self.save_after[i] = 0;
         self.points[i] = None;
+        self.touched[i] = None;
         self.strides[i] = Stride::default();
         self.leashes[i] = Leash::default();
         self.accounts[i] = None;
@@ -651,7 +654,7 @@ impl Connections {
         let point = self.points[i]
             .as_ref()
             .and_then(|p| p.position(state, world, Some(id)));
-        let pos = match point {
+        let pos = match self.touched_point(state, i, world).or(point) {
             Some(p) => Some(p),
             None => terrain::safe_position(state, world, Some(id))?,
         };
@@ -776,6 +779,7 @@ impl Connections {
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
+                        self.touched[i] = None;
                         return Ok(reply.into());
                     }
                     if text.lines().any(|line| line == "action|refresh_item_data")
@@ -817,7 +821,9 @@ impl Connections {
                             text.lines().filter_map(|line| line.strip_prefix("action|"));
                         return match (actions.next(), actions.next()) {
                             (Some("quit_to_exit"), None) => self.leave_to_menu(state, i, peer),
-                            (Some("respawn"), None) if tick >= self.respawn_after[i] => {
+                            (Some("respawn" | "respawn_spike"), None)
+                                if tick >= self.respawn_after[i] =>
+                            {
                                 let id = self
                                     .gate
                                     .player_id(peer)
@@ -945,7 +951,7 @@ impl Connections {
             return Ok(packet.into());
         }
         self.strides[i].note(&mut self.pace, tick, hz, (dx, dy));
-        if terrain::on_lava(state, id) {
+        if terrain::hurt(state, id) {
             return self.respawn(state, i, id, tick);
         }
         // Direction, steps, jumps and punches are drawn from the state and the speeds.
@@ -1389,6 +1395,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         strides: [Stride::default(); LIMIT],
         leashes: [Leash::default(); LIMIT],
         points: std::array::from_fn(|_| None),
+        touched: std::array::from_fn(|_| None),
         save_after: [0; LIMIT],
         pending: None,
         saving: Vec::new(),
@@ -1567,6 +1574,7 @@ mod tests {
             strides: [Stride::default(); LIMIT],
             leashes: [Leash::default(); LIMIT],
             points: std::array::from_fn(|_| None),
+            touched: std::array::from_fn(|_| None),
             save_after: [0; LIMIT],
             pending: None,
             saving: Vec::new(),

@@ -92,18 +92,18 @@ mod tests {
         assert!(saved
             .position(state, &WorldId::parse("REEF")?, Some(id))
             .is_none());
-        assert!(!terrain::on_lava(state, id));
+        assert!(!terrain::hurt(state, id));
         state.worlds.get_mut(&world).unwrap().set_tile(
             saved.x,
             saved.floor,
             TileCell::solid(ItemId::new(4).unwrap()),
         )?;
-        assert!(terrain::on_lava(state, id));
+        assert!(terrain::hurt(state, id));
         assert!(Checkpoint::capture(state, id).is_none());
         assert!(saved.position(state, &world, Some(id)).is_none());
         let (x, y) = terrain::safe_position(state, &world, Some(id))?.unwrap();
         state.teleport_player(id, x, y)?;
-        assert!(!terrain::on_lava(state, id));
+        assert!(!terrain::hurt(state, id));
         Ok(())
     }
 }

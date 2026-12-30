@@ -49,6 +49,9 @@ KINDS = {
     "Foreground_Block": PARTIAL, "Background_Block": PARTIAL, "Back": PARTIAL,
     "Platform": PARTIAL, "Bedrock": VERIFIED, "Main_Door": VERIFIED, "Fist": VERIFIED,
     "Wrench": PARTIAL, "Seed": PARTIAL, "Sign": PARTIAL, "Door": PARTIAL, "Portal": PARTIAL, "Clothing": PARTIAL,
+    "Checkpoint": VERIFIED, "Deadly_Block": VERIFIED, "Toggleable_Foreground": VERIFIED, "Switch_Block": VERIFIED,
+    "Pain_Block": PARTIAL, "Bouncy": PARTIAL, "Trampoline_Block": PARTIAL, "SFX_Foreground": PARTIAL,
+    "Animated_Foreground_Block": PARTIAL, "Chest": PARTIAL,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
 # questions for dropping, for trashing, for a sign and for a door, and status, titles and notebook.

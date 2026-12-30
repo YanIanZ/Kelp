@@ -106,6 +106,9 @@ looks like.
 | F14 | Place a sign, use the wrench on it, write something with a color | The text shows when you stand in front of it, also for others and after entering again | |
 | F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |
 | F16 | Let a door lead to another world of yours with `WORLD:ID`, then lock it with the checkbox | You arrive at the door or marker with that ID. A visitor reads that the door is locked and can move on | |
+| F17 | Place a torch and a dragon gate, punch each once | The torch changes for everyone. You can walk through the gate until you punch it again | |
+| F18 | Touch a checkpoint, then walk into death spikes from the side and from above | You come back to the checkpoint both times and can move at once | |
+| F19 | Jump on a mushroom and slide over ice | It feels as usual, and you are not put back | |
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
 

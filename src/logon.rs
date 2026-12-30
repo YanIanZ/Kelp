@@ -483,6 +483,16 @@ pub(crate) fn reposition(player: u32, x: f32, y: f32) -> Vec<u8> {
     packet
 }
 
+/// Clients show the checkpoint with this tile number as the one that counts.
+pub(crate) fn respawns_at(player: u32, tile: u32) -> Vec<u8> {
+    let mut packet = variant(&[
+        Argument::Text("SetRespawnPos"),
+        Argument::Signed(i32::try_from(tile).unwrap_or(0)),
+    ]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
+
 pub(crate) fn remove_avatar(player: u32) -> Vec<u8> {
     variant(&[
         Argument::Text("OnRemove"),

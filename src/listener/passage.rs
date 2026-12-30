@@ -89,7 +89,8 @@ impl Passage {
 }
 
 impl Connections {
-    /// The player asks to go through the door they stand at. None if there is no door.
+    /// The player asks to go through the door they stand at, or touches a checkpoint. None if
+    /// there is neither.
     pub(super) async fn through(
         &mut self,
         store: &Store,
@@ -100,7 +101,17 @@ impl Connections {
         tick: u64,
     ) -> Option<ComfortResult<Arc<[u8]>>> {
         let (player, here) = self.here(state, slot)?;
-        let raw = state.worlds.get(&here)?.get_tile(x, y)?.fg_raw;
+        let map = state.worlds.get(&here)?;
+        let raw = map.get_tile(x, y)?.fg_raw;
+        if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Checkpoint) {
+            let body = state.players.get(&player)?.body;
+            if !terrain::touches(body, x, y) {
+                return None;
+            }
+            let packet = crate::logon::respawns_at(player.get() as u32, x + y * map.width_tiles());
+            self.touched[slot] = Some((here, (x, y)));
+            return Some(Ok(packet.into()));
+        }
         blocks::find(raw).filter(|b| b.kind == blocks::Kind::Door)?;
         // The client stands still until it hears how this ends.
         let release = crate::logon::release(player.get() as u32);
@@ -160,6 +171,22 @@ impl Connections {
             Some(packet) => crate::logon::followed(&answer, &packet).into(),
             None => answer,
         }))
+    }
+
+    /// The checkpoint that a player touched last, if it is still there and nothing hurts them
+    /// right below it.
+    pub(super) fn touched_point(
+        &self,
+        state: &EngineState,
+        slot: usize,
+        world: &WorldId,
+    ) -> Option<(f32, f32)> {
+        let (_, (x, y)) = self.touched[slot].as_ref().filter(|(w, _)| w == world)?;
+        let map = state.worlds.get(world)?;
+        let raw = map.get_tile(*x, *y)?.fg_raw;
+        blocks::find(raw).filter(|b| b.kind == blocks::Kind::Checkpoint)?;
+        let below = map.get_tile(*x, y + 1).map_or(0, |t| t.fg_raw);
+        (!blocks::hurts(below)).then(|| terrain::inside(*x, *y))
     }
 
     /// Puts a player at the door or marker with this ID, or at the entrance if there is none.

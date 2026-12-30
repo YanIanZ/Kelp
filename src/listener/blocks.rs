@@ -25,8 +25,33 @@ pub(super) enum Kind {
     Door,
     /// Doors can lead to it.
     Marker,
+    /// Stops players and sends those who stand on it back.
+    Hurts,
+    /// Players who touch it come back to it.
+    Checkpoint,
+    /// Stands in front like [`Decor`]. A punch turns it on and off.
+    Switch,
+    /// The same, but it stops players.
+    SolidSwitch,
+    /// Stops players until a punch opens it.
+    Gate,
 }
 use Kind::*;
+
+impl Kind {
+    /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
+    pub fn flags(self, on: bool) -> TileFlags {
+        match self {
+            Solid | Hurts | SolidSwitch => TileFlags::SOLID,
+            Gate if !on => TileFlags::SOLID,
+            Platform => TileFlags::PLATFORM,
+            _ => TileFlags::NONE,
+        }
+    }
+    pub fn switches(self) -> bool {
+        matches!(self, Switch | SolidSwitch | Gate)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Block {
@@ -138,6 +163,10 @@ pub(super) fn find(raw: u32) -> Option<&'static Block> {
     let at = all.binary_search_by_key(&raw, |b| b.id.into()).ok()?;
     Some(&all[at])
 }
+/// Whether it sends players back who stand on it.
+pub(super) fn hurts(raw: u32) -> bool {
+    raw == 4 || find(raw).is_some_and(|b| b.kind == Hurts)
+}
 pub(super) fn cloth(raw: u32) -> Option<&'static Cloth> {
     let all = clothes();
     let at = all.binary_search_by_key(&raw, |c| c.id.into()).ok()?;
@@ -182,8 +211,9 @@ impl Block {
             Wall => new.category(ItemCategory::Background),
             kind => new.solid_block(1).with(|i| {
                 if let Some(block) = &mut i.block {
-                    block.solid = kind == Solid;
-                    block.platform = kind == Platform;
+                    let flags = kind.flags(false);
+                    block.solid = flags.contains(TileFlags::SOLID);
+                    block.platform = flags.contains(TileFlags::PLATFORM);
                 }
             }),
         };
@@ -192,20 +222,15 @@ impl Block {
 
     /// The tile with this block in it, or None if its layer is taken.
     pub fn placed(&self, tile: TileCell) -> Option<TileCell> {
-        let flags = match self.kind {
-            Wall => {
-                return (tile.bg_raw == 0).then_some(TileCell {
-                    bg_raw: self.id,
-                    ..tile
-                })
-            }
-            Solid => TileFlags::SOLID,
-            Platform => TileFlags::PLATFORM,
-            Decor | Sign | Door | Marker => TileFlags::NONE,
-        };
+        if self.kind == Wall {
+            return (tile.bg_raw == 0).then_some(TileCell {
+                bg_raw: self.id,
+                ..tile
+            });
+        }
         (tile.fg_raw == 0).then_some(TileCell {
             fg_raw: self.id.into(),
-            flags,
+            flags: self.kind.flags(false),
             ..tile
         })
     }
@@ -407,6 +432,8 @@ impl Record {
     const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
     /// The password door and the gateway with five destinations work in their own way.
     const OTHER_DOORS: [u32; 2] = [762, 1682];
+    /// Called deadly or painful in the item file, but only for decoration.
+    const HARMLESS: [u32; 6] = [454, 1128, 1520, 1706, 2748, 14906];
 
     /// Not for staff, tests or one player only, not without a rarity, and not made up by
     /// another server, which shows in codes for colors.
@@ -450,7 +477,27 @@ impl Record {
             (Self::SIGN, 0) if Self::MARKERS.contains(&raw) => Some(Marker),
             (Self::SIGN, 0) => Some(Sign),
             (Self::DOOR | Self::PORTAL, 0) if !Self::OTHER_DOORS.contains(&raw) => Some(Door),
-            // Anything else moves, hurts or carries players in its own way.
+            // Spikes and everything like lava.
+            (6 | 16 | 25, 1) if Self::HARMLESS.contains(&raw) => Some(Solid),
+            (6 | 16 | 25, 1) => Some(Hurts),
+            // Clients bounce and slide by themselves, and play sounds and pictures.
+            (7 | 11 | 21 | 24 | 29, 1) => Some(Solid),
+            (7, 2) => Some(Platform),
+            (11 | 21, 0) => Some(Decor),
+            (22, _) => Some(Wall),
+            (27, 0) => Some(Checkpoint),
+            // These belong to adventures and to steam.
+            (31, _)
+                if ["Adventure ", "Steam "]
+                    .iter()
+                    .any(|s| self.name.starts_with(s)) =>
+            {
+                None
+            }
+            (12 | 31 | 122, 0) => Some(Switch),
+            (12, 1) => Some(SolidSwitch),
+            (31 | 32, 4) => Some(Gate),
+            // Anything else works in its own way.
             _ => None,
         }
     }
@@ -559,6 +606,41 @@ mod tests {
             assert_eq!(name(raw).unwrap(), seed.name);
         }
         assert!(!exists(5) && !exists(0) && !exists(1));
+    }
+
+    #[test]
+    fn blocks_that_act_are_told_apart_by_action_and_collision() {
+        let kind = |raw, name: &str, action, collision| {
+            let item = Record {
+                name: name.into(),
+                property: 0,
+                action,
+                collision,
+                damage: 18,
+                heals: 8,
+                slot: 0,
+                rarity: 1,
+                seconds: 1,
+                parents: (0, 0),
+            };
+            item.kind(raw)
+        };
+        assert_eq!(kind(162, "Death Spikes", 6, 1), Some(Hurts));
+        assert_eq!(kind(330, "Cactus", 25, 1), Some(Hurts));
+        assert_eq!(kind(1706, "Lazy Cobra", 6, 1), Some(Solid));
+        assert_eq!(kind(194, "Mushroom", 7, 1), Some(Solid));
+        assert_eq!(kind(410, "Checkpoint", 27, 0), Some(Checkpoint));
+        assert_eq!(kind(696, "Torch", 12, 0), Some(Switch));
+        assert_eq!(kind(64, "Olde Timey Radio", 12, 1), Some(SolidSwitch));
+        assert_eq!(kind(598, "Dragon Gate", 31, 4), Some(Gate));
+        assert_eq!(kind(3286, "Steam Door", 31, 4), None);
+        assert_eq!(kind(4706, "Adventure Barrier", 31, 8), None);
+        // A dice has bytes of its own that clients wait for.
+        assert_eq!(kind(456, "Dice Block", 36, 1), None);
+        let solid = |kind: Kind, on| kind.flags(on).contains(TileFlags::SOLID);
+        assert!(solid(Gate, false) && !solid(Gate, true));
+        assert!(solid(SolidSwitch, true) && !solid(Switch, false) && solid(Hurts, false));
+        assert!(hurts(4) && !hurts(2));
     }
 
     #[test]

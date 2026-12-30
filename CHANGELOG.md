@@ -17,6 +17,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Signs. The wrench asks what to write, for those who may change objects.
 - Doors and portals lead to another world, or to a door or path marker with an ID. They can be
   locked for visitors. Dialogs of the client can have checkboxes.
+- 96 more blocks: hazards, checkpoints, switches, gates, and blocks that bounce, slide or make
+  sounds. A punch turns a switch or opens a gate, for those who may build.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 

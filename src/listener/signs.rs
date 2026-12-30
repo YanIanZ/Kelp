@@ -14,6 +14,8 @@ pub(crate) type Attachment = (u32, Vec<u8>);
 pub(crate) type Attachments = std::collections::BTreeMap<(u32, u32), Attachment>;
 /// Flag of a tile with a sign or a door.
 const WRITTEN: u32 = 0x0001_0000;
+/// Flag of a switch that is on. No bytes follow it.
+const ON: u32 = 0x0040_0000;
 /// What an editor of clients takes, and Wureta allows.
 pub(super) const RULES: TextRules = TextRules::line(0, 128);
 
@@ -22,6 +24,8 @@ pub(super) const RULES: TextRules = TextRules::line(0, 128);
 pub(super) enum Words {
     Sign(String),
     Passage(Passage),
+    /// A switch that is on, or a gate that is open.
+    Switch(bool),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -29,6 +33,7 @@ impl Words {
         match blocks::find(raw)?.kind {
             blocks::Kind::Sign => Some(Self::Sign(String::new())),
             blocks::Kind::Door | blocks::Kind::Marker => Some(Self::Passage(Passage::default())),
+            kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
     }
@@ -36,10 +41,18 @@ impl Words {
         match self {
             Self::Sign(text) => RULES.check(text),
             Self::Passage(door) => door.check(),
+            Self::Switch(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
         let (label, data) = match self {
+            Self::Switch(on) => {
+                let state = if *on { "on" } else { "off" };
+                return TileDetail {
+                    data: [("switch".to_owned(), state.to_owned())].into(),
+                    ..TileDetail::default()
+                };
+            }
             Self::Sign(text) => (text, Default::default()),
             Self::Passage(door) => {
                 let closed = if door.closed { "closed" } else { "open" };
@@ -56,6 +69,9 @@ impl Words {
         }
     }
     pub fn read(detail: &TileDetail) -> Option<Self> {
+        if let Some(state) = detail.data.get("switch") {
+            return Some(Self::Switch(state == "on"));
+        }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
             return Some(Self::Sign(label));
@@ -94,6 +110,7 @@ pub(super) struct Sign {
 pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
     match words {
         Words::Sign(text) => sign(text),
+        Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
             sign("")
@@ -140,6 +157,8 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .text("WORLD, WORLD:ID, or :ID for a door in this world. Empty leads to the entrance.")
             .field(id("ID of this door", door))
             .toggle("open", "Everyone may use it", !door.closed),
+        // A punch is enough for a switch, so nobody is asked.
+        Words::Switch(_) => return Err(ComfortError::validation("a switch has no question")),
     };
     card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
         .close_button("Cancel")
@@ -230,5 +249,10 @@ mod tests {
         }
         let sign = Words::Sign(String::new());
         assert_eq!(Words::read(&sign.detail()), Some(sign));
+        for (on, flag) in [(true, ON), (false, 0)] {
+            let switch = Words::Switch(on);
+            assert_eq!(attachment(696, &switch), (flag, Vec::new()));
+            assert_eq!(Words::read(&switch.detail()), Some(switch));
+        }
     }
 }

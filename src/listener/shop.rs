@@ -106,6 +106,10 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Sign => "Place it, then use the wrench on it to write something.",
             Kind::Door => "Leads to a world or another door. Set it up with the wrench.",
             Kind::Marker => "Doors can lead to it. Give it an ID with the wrench.",
+            Kind::Hurts => "Sends players back who touch it.",
+            Kind::Checkpoint => "Players who touch it come back to it.",
+            Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",
+            Kind::Gate => "Stops players. Punch it to open or close it.",
             Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
         };
     }

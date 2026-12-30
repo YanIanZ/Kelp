@@ -22,7 +22,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Status, titles and the notebook](PERSONA.md) work. The billboard waits for vending.
 
-**Next:** R5 and R6 by the
+[Hazards, checkpoints, switches and gates](ACTING_BLOCKS.md) work, with 96 more blocks.
+
+**Next:** the rest of R5 and R6, starting with bulletin boards and mailboxes, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
