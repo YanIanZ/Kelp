@@ -24,7 +24,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Hazards, checkpoints, switches and gates](ACTING_BLOCKS.md) work, with 96 more blocks.
 
-**Next:** the rest of R5 and R6, starting with dice and other blocks with bytes, by the
+[Dice and rock, paper, scissors](DICE.md) work, with contests and no stakes.
+
+**Next:** the rest of R5 and R6, starting with the other blocks with bytes, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

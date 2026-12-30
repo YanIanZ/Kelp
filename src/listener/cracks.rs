@@ -75,6 +75,14 @@ pub(super) fn frame(player: PlayerId, (x, y): (u32, u32)) -> [u8; FRAME] {
     hit
 }
 
+/// Lets clients roll a dice until it shows a face, counted from zero. It is a punch without damage.
+pub(super) fn roll(player: PlayerId, place: (u32, u32), face: u8) -> [u8; FRAME] {
+    let mut hit = frame(player, place);
+    hit[7] = face;
+    hit[24..28].fill(0);
+    hit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8,8 +8,8 @@ Reference: Wureta a8616c1. Started on 2026-12-30. Begin here, then read the
 |---|--:|--:|--:|--:|--:|--:|
 | Systems | 42 | 39 | 7 | 17 | 15 | 17.9 % |
 | Commands | 279 | 279 | 21 | 0 | 258 | 7.5 % |
-| Screens | 566 | 566 | 15 | 0 | 551 | 2.7 % |
-| Kinds of blocks | 78 | 78 | 9 | 16 | 53 | 11.5 % |
+| Screens | 566 | 566 | 16 | 0 | 550 | 2.8 % |
+| Kinds of blocks | 78 | 78 | 10 | 16 | 52 | 12.8 % |
 <!-- counts: end -->
 
 - **Systems** are the 42 groups of the matrix. **Commands** are the entries of the table of
@@ -29,18 +29,18 @@ no test client types a command that is listed as verified.
 
 | System | Players can | Missing |
 |---|---|---|
-| W07 Break and place | Break 707 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches and gates | Tools that help, dice, steam, machines |
-| W04 Items | Look for and buy 707 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
+| W07 Break and place | Break 709 blocks with the number of punches of the item file, with cracks that heal. Hazards, checkpoints, switches, gates and dice | Tools that help, steam, machines |
+| W04 Items | Look for and buy 709 blocks and 491 clothes from the item file | Blocks with functions, consumables, prices by the owner |
 | W14 Trades | Trade any items in the client's own window | World keys, history, price check |
 | W20 Clothes | Buy and wear them, others see it | Effects, skins, colors, sets |
 | W09 The ground | Drop, trash and pick up, also after a crash. Blocks and trees leave their goods there | Trash for gems, edited drops |
 | W10 Signs and doors | Signs, bulletin boards and mailboxes. Doors, portals and path markers with destinations and locks | Password doors, the gateway, paid entry |
 | W25 Profile | Set a status, wear titles from level 125 and 250, keep notes | 16 titles, billboard, looks of the wrench |
-| W08 Seeds and trees | Find, plant, mix and harvest seeds of 707 blocks, with gems | Farmable blocks, a tree that others see ripen without entering again |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 709 blocks, with gems | Farmable blocks, a tree that others see ripen without entering again |
 
 ## Next
 
-1. Dice, then the other kinds of blocks that clients expect bytes for.
+1. The other kinds of blocks that clients expect bytes for.
 
 ## Files
 

@@ -110,6 +110,7 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Mailbox | Kind::SolidMailbox => {
                 "Players leave letters with the wrench. Only you can read them."
             }
+            Kind::Dice => "Punch it to throw. The wrench shows the last throws.",
             Kind::Hurts => "Sends players back who touch it.",
             Kind::Checkpoint => "Players who touch it come back to it.",
             Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",

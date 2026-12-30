@@ -2,6 +2,7 @@
 //! it is stored with the world and gone with the sign. Clients show it by themselves to whoever stands in front.
 use super::boards::Board;
 use super::cards::{card, View};
+use super::dice::{self, Dice};
 use super::passage::{self, Passage};
 use super::*;
 use crate::building;
@@ -28,6 +29,7 @@ pub(super) enum Words {
     /// A switch that is on, or a gate that is open.
     Switch(bool),
     Board(Board),
+    Dice(Dice),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -39,6 +41,7 @@ impl Words {
             blocks::Kind::Mailbox | blocks::Kind::SolidMailbox => {
                 Some(Self::Board(Board::new(true)))
             }
+            blocks::Kind::Dice => Some(Self::Dice(Dice::new(raw == dice::ROSHAMBO))),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -47,8 +50,8 @@ impl Words {
         match self {
             Self::Sign(text) => RULES.check(text),
             Self::Passage(door) => door.check(),
-            // Each post was checked when it was added.
-            Self::Switch(_) | Self::Board(_) => Ok(()),
+            // Each change of a board or a dice was checked when it was made.
+            Self::Switch(_) | Self::Board(_) | Self::Dice(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -64,6 +67,13 @@ impl Words {
                 let all = serde_json::to_string(board).unwrap_or_default();
                 return TileDetail {
                     data: [("board".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Dice(dice) => {
+                let all = serde_json::to_string(dice).unwrap_or_default();
+                return TileDetail {
+                    data: [("dice".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -88,6 +98,9 @@ impl Words {
         }
         if let Some(all) = detail.data.get("board") {
             return serde_json::from_str(all).ok().map(Self::Board);
+        }
+        if let Some(all) = detail.data.get("dice") {
+            return serde_json::from_str(all).ok().map(Self::Dice);
         }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
@@ -133,6 +146,7 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             let filled = board.mail && !board.posts.is_empty();
             (flag | if filled { ON } else { 0 }, bytes)
         }
+        Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
@@ -180,8 +194,8 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .text("WORLD, WORLD:ID, or :ID for a door in this world. Empty leads to the entrance.")
             .field(id("ID of this door", door))
             .toggle("open", "Everyone may use it", !door.closed),
-        // A punch is enough for a switch, and boards have pages of their own.
-        Words::Switch(_) | Words::Board(_) => {
+        // A punch is enough for a switch, and the others have pages of their own.
+        Words::Switch(_) | Words::Board(_) | Words::Dice(_) => {
             return Err(ComfortError::validation("nothing to write here"))
         }
     };

@@ -41,5 +41,7 @@ packet 7, like for a door, and gets `SetRespawnPos` with the number of the tile.
 - Six items that the item file calls deadly are plain blocks, as in Wureta: 454, 1128, 1520, 1706,
   2748 and 14906.
 
-Not built: dice, steam, adventure items, blocks that push, backgrounds with a switch, and things
+[Dice](DICE.md) have a page of their own.
+
+Not built: steam, adventure items, blocks that push, backgrounds with a switch, and things
 kept in chests.

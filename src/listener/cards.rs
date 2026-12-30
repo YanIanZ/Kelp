@@ -37,6 +37,7 @@ pub(super) enum View {
     Sign(signs::Sign),
     /// A board or mailbox, as it was shown.
     Board(signs::Sign, boards::Board),
+    Dice(signs::Sign),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -667,6 +668,11 @@ impl Connections {
                 let shown = (place.clone(), board.clone());
                 let pressed = (sent.action.as_str(), &sent.values);
                 let done = self.answer_board(state, slot, account, shown, pressed);
+                Some(done.await)
+            }
+            View::Dice(place) => {
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_dice(state, slot, account, place.clone(), pressed);
                 Some(done.await)
             }
             View::Unpost(place, post) => {

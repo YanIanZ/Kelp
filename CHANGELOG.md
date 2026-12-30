@@ -20,6 +20,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   locked for visitors. Dialogs of the client can have checkboxes.
 - 96 more blocks: hazards, checkpoints, switches, gates, and blocks that bounce, slide or make
   sounds. A punch turns a switch or opens a gate, for those who may build.
+- Dice, and a block for rock, paper, scissors. Everyone can throw, the wrench shows the last ten
+  throws, and the owner of a world can hold a contest.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 

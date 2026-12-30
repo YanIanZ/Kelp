@@ -31,6 +31,8 @@ pub(super) enum Kind {
     Mailbox,
     /// A mailbox that stops players.
     SolidMailbox,
+    /// Stops players. A punch throws it.
+    Dice,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -48,7 +50,7 @@ impl Kind {
     /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
     pub fn flags(self, on: bool) -> TileFlags {
         match self {
-            Solid | Hurts | SolidSwitch | SolidMailbox => TileFlags::SOLID,
+            Solid | Hurts | SolidSwitch | SolidMailbox | Dice => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
             Platform => TileFlags::PLATFORM,
             _ => TileFlags::NONE,
@@ -496,6 +498,7 @@ impl Record {
             (33, 0) => Some(Mailbox),
             (33, 1) => Some(SolidMailbox),
             (34, 0) if raw != Self::LETTER => Some(Board),
+            (36, 1) => Some(Dice),
             // Spikes and everything like lava.
             (6 | 16 | 25, 1) if Self::HARMLESS.contains(&raw) => Some(Solid),
             (6 | 16 | 25, 1) => Some(Hurts),
@@ -671,8 +674,7 @@ mod tests {
         assert_eq!(kind(1006, "Blue Mailbox", 33, 1), Some(SolidMailbox));
         assert_eq!(kind(658, "Bulletin Board", 34, 0), Some(Board));
         assert_eq!(kind(660, "Letter", 34, 0), None);
-        // A dice has bytes of its own that clients wait for.
-        assert_eq!(kind(456, "Dice Block", 36, 1), None);
+        assert_eq!(kind(456, "Dice Block", 36, 1), Some(Dice));
         let solid = |kind: Kind, on| kind.flags(on).contains(TileFlags::SOLID);
         assert!(solid(Gate, false) && !solid(Gate, true));
         assert!(solid(SolidSwitch, true) && !solid(Switch, false) && solid(Hurts, false));

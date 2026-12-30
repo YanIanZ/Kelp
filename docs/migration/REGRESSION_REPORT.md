@@ -4,6 +4,7 @@ Newest first. macOS, Apple silicon, debug build.
 
 | Date | Change | Result |
 |---|---|---|
+| 2026-12-31 | Dice and rock, paper, scissors | 326 Rust tests with documentation examples, Clippy, `listener_qa.py` alone and with both moves, all six parts of `world_qa.py`, `crash_qa.py` passed. After the packet for a roll was added, the Rust tests, Clippy and the parts `games` and `goods` ran again. Start with the item file of client 5.63 passed, 709 blocks. Linux, load and Nemo were not run |
 | 2026-12-31 | Boards and mailboxes | 322 Rust tests with documentation examples, Clippy, `listener_qa.py` alone and with both moves, all five parts of `world_qa.py`, `crash_qa.py` passed. Start with the item file of client 5.63 passed, 707 blocks. Linux, load and Nemo were not run |
 | 2026-12-30 | Signs | 305 Rust tests with documentation examples, Clippy, `listener_qa.py` with and without a move, both parts of `world_qa.py`, `crash_qa.py` passed |
 | 2026-12-30 | Doors and portals | 309 Rust tests with documentation examples, Clippy, `listener_qa.py` with and without a move, all parts of `world_qa.py`, `crash_qa.py` passed. Found on the way: the native renderer had no checkbox, and a destination accepted a line break |

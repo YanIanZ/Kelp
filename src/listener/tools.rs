@@ -77,6 +77,11 @@ pub(super) enum Change {
     /// All gems of a player.
     Purse(i32),
     Trashed(String),
+    /// Something for everyone in a world to read.
+    News {
+        world: WorldId,
+        text: String,
+    },
     /// Only an answer, for example to a command that changed many tiles.
     Answer(String),
 }
@@ -315,6 +320,7 @@ impl Connections {
                             cracks: &mut self.cracks,
                             farm: &mut self.farm,
                             clock: ledger::now_ms(),
+                            name: self.native_names[i].as_deref().unwrap_or("Someone"),
                             now: tick.saturating_mul(1000)
                                 / u64::from(state.config.engine.tick_rate_hz.max(1)),
                         },
@@ -347,6 +353,7 @@ impl Connections {
                                 signs::Words::Board(board) => {
                                     self.show_board(i, account, sign, board, manages)
                                 }
+                                signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
                                 words => self.ask_to_write(i, sign, &words),
                             }
                             Ok(Arc::from([]))
@@ -433,6 +440,11 @@ impl Connections {
                         answers.extend(purse.map(|n| (account, Change::Purse(n))));
                     }
                 }
+                Change::News { world, text } => {
+                    if kept {
+                        shown.push((world, logon::console(&text)));
+                    }
+                }
                 Change::Trashed(text) if kept => {
                     stored.insert(account);
                     answers.push((account, Change::Answer(text)));
@@ -478,7 +490,10 @@ impl Connections {
         }
         for (account, change) in answers {
             match change {
-                Change::Tile { .. } | Change::Ground { .. } | Change::Trashed(_) => {}
+                Change::Tile { .. }
+                | Change::Ground { .. }
+                | Change::News { .. }
+                | Change::Trashed(_) => {}
                 Change::Purchase {
                     credits,
                     message,
@@ -569,6 +584,8 @@ struct Hand<'a> {
     style: &'a dialogs::Style,
     cracks: &'a mut cracks::Cracks,
     farm: &'a mut farm::Farm,
+    /// Of the player.
+    name: &'a str,
     /// Time of day in milliseconds, by which trees grow.
     clock: u64,
     /// Milliseconds of the simulation.
@@ -636,7 +653,7 @@ async fn use_tool(
         if let Some(words) = words.filter(|w| !matches!(w, signs::Words::Switch(_))) {
             let action = WorldAction::ModifyObjects;
             let may = ledger.may(account, &actor.world_id, action, place).await;
-            if may.is_ok() || matches!(words, signs::Words::Board(_)) {
+            if may.is_ok() || matches!(words, signs::Words::Board(_) | signs::Words::Dice(_)) {
                 let sign = signs::Sign {
                     world: actor.world_id.clone(),
                     place,
@@ -684,6 +701,31 @@ async fn use_tool(
                 .is_some_and(|t| t.fg_raw == terrain::EXIT))
     {
         return Ok(notice("Protected tile.").into());
+    }
+    if breaks && blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Dice) {
+        let throw = dice::Throw {
+            by: account,
+            name: hand.name.into(),
+            face: hand.farm.below(dice::Dice::faces(front)) as u8,
+            at: hand.clock,
+        };
+        let there = signs::Sign {
+            world: actor.world_id.clone(),
+            place,
+            raw: front,
+        };
+        // A punch that throws does no damage. Those in between do, for whoever may break it.
+        match dice::throw(ledger, unconfirmed, there, throw, id).await {
+            Ok(()) => return Ok(Used::Answered(Arc::from([]))),
+            Err(e) if e.kind() == ErrorKind::Conflict => {
+                let action = WorldAction::Break;
+                let may = ledger.may(account, &actor.world_id, action, place).await;
+                if may.is_err() {
+                    return Ok(Used::Answered(logon::overlay(e.message()).into()));
+                }
+            }
+            Err(e) => return Err(e),
+        }
     }
     let experience = match (breaks, tree) {
         (false, _) => 0,
@@ -871,6 +913,7 @@ mod tests {
             style,
             cracks,
             farm,
+            name: "Alpha",
             clock,
             now,
         }

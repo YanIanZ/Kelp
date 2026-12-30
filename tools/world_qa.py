@@ -126,6 +126,9 @@ class Player:
                 self.failed += 1
             elif name == "OnSetBux":
                 self.credits = struct.unpack("<q", values[1])[0]
+        elif b[0] == 4 and b[4] == 8 and not any(b[24:28]):
+            # A punch without damage rolls a dice.
+            self.dice[struct.unpack_from("<II", b, 48)] = b[7]
         elif b[0] == 4 and b[4] == 8:
             self.hits.append((str(struct.unpack_from("<I", b, 8)[0]), *struct.unpack_from("<I", b, 24),
                               *struct.unpack_from("<II", b, 48)))
@@ -149,6 +152,7 @@ class Player:
             self.layers[place] = layers
             self.trees[place], self.signs[place] = self.tree(b, 64), self.sign(b, 64)
             self.doors[place] = self.door(b, 64)
+            self.dice[place] = self.die(b, 64)
             self.turn(place, b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
@@ -175,6 +179,12 @@ class Player:
         return b[at + 7:at + 7 + length].decode()
 
     @staticmethod
+    def die(b, at):
+        """The face of a dice, counted from zero, if there is one."""
+        flags, kind, face = struct.unpack_from("<IBB", b.ljust(at + 6, b"\0"), at)
+        return face if flags == 0x10000 and kind == 8 else None
+
+    @staticmethod
     def door(b, at):
         """What stands on a door and whether it is locked, if there is one."""
         flags, kind, length = struct.unpack_from("<IBH", b.ljust(at + 7, b"\0"), at)
@@ -195,7 +205,7 @@ class Player:
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.on = set()
+        self.on, self.dice = set(), {}
         self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
@@ -204,8 +214,9 @@ class Player:
             sign = self.signs[len(self.map) % width, len(self.map) // width] = self.sign(b, at + 4)
             self.turn((len(self.map) % width, len(self.map) // width), b, at + 4)
             door = self.doors[len(self.map) % width, len(self.map) // width] = self.door(b, at + 4)
+            die = self.dice[len(self.map) % width, len(self.map) // width] = self.die(b, at + 4)
             at += (14 if tree else 15 + len(sign.encode()) if sign is not None
-                   else 12 + len(door[0].encode()) if door else 8)
+                   else 12 + len(door[0].encode()) if door else 10 if die is not None else 8)
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -929,7 +940,7 @@ def item_file():
               12: ("Door", 2, 0, 0, 0), 762: ("Password Door", 2, 0, 0, 0), 546: ("Blue Portal", 26, 0, 0, 0),
               656: ("Mailbox", 33, 0, 0, 0), 658: ("Bulletin Board", 34, 0, 0, 0), 660: ("Letter", 34, 0, 0, 0),
               162: ("Death Spikes", 6, 1, 0, 0), 410: ("Checkpoint", 27, 0, 0, 0),
-              456: ("Dice Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
+              456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0), 598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
     items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
@@ -1397,6 +1408,104 @@ def boards(a, b, c):
     print("Boards and mailboxes: posting, secrecy, limits, cleaning, settings, visitors and breaking passed.")
 
 
+def dicing(a, b, c):
+    """Everyone throws the dice of Alpha, who owns the world and holds a contest."""
+    dice, hands, wrench = 456, 1300, 32
+    door = a.map.index(6)
+    x, y = door % a.width - 2, door // a.width - 1
+    everyone = (a, b, c)
+    # Both are of the kind "Dice", which is searched as well.
+    for item, name, n in ((dice, "dice", 2), (hands, "roshambo", 1)):
+        a.ask(f"/find {name}", f"{n} items", panel=True)
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item) == 10, name)
+
+    def put(item):
+        time.sleep(0.4)
+        a.use(item, x, y)
+        for p in everyone:
+            p.wait(lambda: p.layers[x, y][0] == item and p.dice.get((x, y)) == 0, f"{item} at {x}, {y}")
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+
+    def throw(p, answer=r"You rolled a (\d)"):
+        """Everyone sees what whoever threw is told."""
+        time.sleep(2.1)
+        at = len(p.lines)
+        p.use(FIST, x, y)
+        p.hears(answer, at)
+        said = next(m for line in p.lines[at:] if (m := re.search(answer, line)))
+        face = int(said[1]) - 1 if said[1].isdigit() else ("Rock", "Paper", "Scissors").index(said[1])
+        for q in everyone:
+            q.wait(lambda: q.dice[x, y] == face, f"face {face} for {q.name}")
+        return face
+
+    def refused(p, why):
+        p.over.clear()
+        time.sleep(0.3)
+        p.use(FIST, x, y)
+        p.wait(lambda: any(why in s for s in p.over), why)
+
+    def dig():
+        """The first punch throws, the quick ones after it do damage."""
+        time.sleep(2.1)
+        a.use(FIST, x, y)
+        time.sleep(0.3)
+        for _ in range(2):
+            a.crack(x, y)
+        time.sleep(0.3)
+        a.use(FIST, x, y)
+        for p in everyone:
+            p.wait(lambda: p.layers[x, y][0] == 0 and p.dice[x, y] is None, "nothing there")
+        a.gather(x, y)
+    put(dice)
+    require("Nobody has thrown yet" in look(b) and "Owner" not in b.panels[-1], b.panels[-1])
+    faces = [throw(p) for p in (a, b, c, b)]
+    refused(b, "still rolling")
+    page = look(c)
+    require([int(n) - 1 for n in re.findall(r"(?:Alpha|Bravo|Charlie): (\d), ", page)] == faces[::-1], page)
+    # Somebody who comes later sees the same face.
+    c.leave()
+    c.join("HARBOR")
+    require(c.dice[x, y] == faces[-1], "another face for a visitor")
+    # A contest, in which everyone has one throw.
+    marks = [len(p.lines) for p in everyone]
+    look(a)
+    a.press("start", open=1)
+    for p, at in zip(everyone, marks):
+        p.hears("A contest begins", at)
+    mine, theirs = throw(b), throw(c)
+    time.sleep(2.1)
+    refused(b, "You had your throw")
+    marks = [len(p.lines) for p in everyone]
+    require("Contest, 2 players" in look(a), a.panels[-1])
+    a.press("end", open=1)
+    winner = "Bravo and Charlie share" if mine == theirs else ("Bravo" if mine > theirs else "Charlie") + " wins"
+    for p, at in zip(everyone, marks):
+        p.hears(f"The contest is over. {winner}", at)
+    # Only for builders, until the owner opens it again.
+    at = len(a.lines)
+    look(a)
+    a.press("save", open=0)
+    a.hears("Saved", at)
+    time.sleep(2.1)
+    refused(b, "Only those who build here")
+    throw(a)
+    time.sleep(8.5)
+    dig()
+    # Two hands within half a minute are a game.
+    put(hands)
+    shows = r"You show (\w+)"
+    mine, at = throw(b, shows), len(b.lines)
+    theirs = throw(c, shows)
+    b.hears(("A draw", "You lose", "You win")[(theirs - mine) % 3], at)
+    dig()
+    print("Dice: throws, history, visitors, a contest, rights, hands and breaking passed.")
+
+
 def doors(a, b):
     """Doors within a world and between two, locked ones, and destinations that do not work."""
     door, marker, wrench = 12, 1684, 32
@@ -1572,10 +1681,14 @@ def posts(transport, binary):
         boards(*players)
 
 
+def games(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        dicing(*players)
+
+
 def acting(a, b):
     """Switches, gates, checkpoints and spikes. Alpha owns the world, Bravo watches."""
     torch, gate, spikes, checkpoint = 696, 598, 162, 410
-    a.ask("/find dice", "0 items", panel=True)
     for item, name in ((torch, "torch"), (gate, "dragon gate"), (spikes, "death spikes"), (checkpoint, "checkpoint")):
         a.ask(f"/find {name}", "1 items", panel=True)
         a.press(f"buy.{item}")
@@ -1820,8 +1933,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "ways"]
-    parts = [part for part in (run, pages, goods, posts, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

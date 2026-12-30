@@ -16,6 +16,7 @@ use ground::Moved;
 pub(super) use land::Land;
 
 use super::boards::{Act, Board};
+use super::dice::{self, Dice};
 use super::signs::Words;
 use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
@@ -1080,6 +1081,7 @@ impl Ledger {
                 Words::Passage(_) => "The door is gone.",
                 Words::Switch(_) => "The switch is gone.",
                 Words::Board(_) => "The board is gone.",
+                Words::Dice(_) => "The dice is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1111,9 +1113,45 @@ impl Ledger {
         &self,
         account: AccountId,
         id: &WorldId,
-        ((x, y), raw): ((u32, u32), u32),
+        at: ((u32, u32), u32),
         act: &Act,
     ) -> ComfortResult<Option<(TileCell, u64, Board)>> {
+        let step = |words, may| match words {
+            Words::Board(old) => {
+                let new = old.after(account, may, act)?;
+                Ok((new != old).then(|| (Words::Board(new.clone()), new)))
+            }
+            _ => Err(ComfortError::conflict("It is gone.")),
+        };
+        self.visit_later(account, id, at, step).await
+    }
+    /// The same with a dice. Returns what it knew before and what it knows now.
+    pub async fn dice_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        at: ((u32, u32), u32),
+        act: &dice::Act,
+    ) -> ComfortResult<Option<(TileCell, u64, Dice, Dice)>> {
+        let step = |words, may| match words {
+            Words::Dice(old) => {
+                let new = old.after(account, may, act)?;
+                Ok((new != old).then(|| (Words::Dice(new.clone()), (old, new))))
+            }
+            _ => Err(ComfortError::conflict("It is gone.")),
+        };
+        let done = self.visit_later(account, id, at, step).await?;
+        Ok(done.map(|(cell, ticket, (old, new))| (cell, ticket, old, new)))
+    }
+    /// Changes what a tile knows for somebody who need not have rights here. `step` hears what it
+    /// knows and whether they may change objects, and decides. Without a result nothing changes.
+    async fn visit_later<T>(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), raw): ((u32, u32), u32),
+        step: impl FnOnce(Words, bool) -> ComfortResult<Option<(Words, T)>>,
+    ) -> ComfortResult<Option<(TileCell, u64, T)>> {
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
         Self::room(state)?;
@@ -1122,24 +1160,17 @@ impl Ledger {
         let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
         let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
         let tile = tile.ok_or_else(gone)?;
-        let Some(Words::Board(old)) = world.detail(p).and_then(Words::read) else {
-            return Err(gone());
-        };
+        let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
         let may = world.check_action(account, WorldAction::ModifyObjects, Some(p));
         if may.is_err() {
             // Banned from the world while the page was open.
             world.access().require(account, Access::Visit)?;
         }
-        let new = old.after(account, may.is_ok(), act)?;
-        if new == old {
+        let Some((words, result)) = step(old, may.is_ok())? else {
             return Ok(None);
-        }
-        let words = Words::Board(new);
-        let (cell, ticket) = self.keep(state, id, (p, tile), &words)?;
-        let Words::Board(new) = words else {
-            return Err(gone());
         };
-        Ok(Some((cell, ticket, new)))
+        let (cell, ticket) = self.keep(state, id, (p, tile), &words)?;
+        Ok(Some((cell, ticket, result)))
     }
     /// Changes a tile and what it knows, in the next batch. The caller has checked everything.
     fn keep(

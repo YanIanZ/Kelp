@@ -6,6 +6,7 @@ mod browsers;
 mod cards;
 mod cracks;
 mod dialogs;
+mod dice;
 mod door;
 mod essentials;
 mod exposure;
