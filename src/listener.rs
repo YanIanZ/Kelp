@@ -959,9 +959,15 @@ async fn pump(
         if let Some((account, point)) = connections.pending.take() {
             connections.save_personal(store, account, personal::Personal::Point(point));
         }
-        if trace_budget > 0 && result.is_err() && action == 3 && !awaiting_login {
+        if let Some(error) = result.as_ref().err().filter(|_| {
+            // The reason and the size only. Packets can hold tickets.
+            trace_budget > 0 && action == 3 && !awaiting_login
+        }) {
             trace_budget -= 1;
-            eprintln!("qa stage=authenticated_packet_rejected slot={i}");
+            let (kind, why) = (error.kind(), error.message());
+            eprintln!(
+                "qa stage=authenticated_packet_rejected slot={i} bytes={n} kind={kind:?} why={why}"
+            );
         }
         if let Some(stage) = native_stage.filter(|_| trace_budget > 0) {
             trace_budget -= 1;
