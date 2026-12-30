@@ -2,7 +2,7 @@
 
 | Crate | Version | Use | Note |
 |---|---|---|---|
-| comfort | git `30e76a9` | Runtime, IDs, errors, storage, formats, security. Brings redb and LZ4 | Not published, see [setup](COMFORT.md) |
+| comfort | git `53ce424` | Runtime, IDs, errors, storage, formats, security. Brings redb and LZ4 | Not published, see [setup](COMFORT.md) |
 | tokio | 1 | Listener, recovery tool | Already present |
 | serde, serde_json | 1 | Documents and snapshots | New direct dependency. Both were already compiled for Comfort, so nothing was added to the lock file besides the two edges |
 

@@ -1,6 +1,6 @@
 # What Kelp uses from Comfort, and what is missing
 
-Pin: 30e76a9, 1.7.0-dev.1. Nothing in Comfort was changed.
+Pin: 53ce424, 1.7.0-dev.1. Nothing in Comfort was changed.
 
 | Area | Used from Comfort | Kelp adds |
 |---|---|---|

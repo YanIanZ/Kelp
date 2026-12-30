@@ -13,7 +13,7 @@ publish = false
 
 [dependencies]
 
-comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "30e76a976ec46aeb031f3b5ce0efb44585a8f4ff", default-features = false, features = ["minimal"] }
+comfort = { git = "https://github.com/YanIanZ/Comfort.git", rev = "53ce424b85c61b2dceb42e7996911b999f5e6328", default-features = false, features = ["minimal"] }
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

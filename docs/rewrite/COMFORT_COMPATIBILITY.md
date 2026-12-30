@@ -1,6 +1,6 @@
 # Kelp and Comfort 1.7
 
-Comfort 1.7.0-dev.1 at 30e76a9, branch `engineering/v1.7-storage`. Comfort itself calls it a
+Comfort 1.7.0-dev.1 at 53ce424, branch `engineering/v1.7-storage`. Comfort itself calls it a
 local checkpoint and holds its release candidate back.
 
 | Capability | In 1.7 | Kelp | Decision |

@@ -43,7 +43,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   bag no longer stops the last punch.
 - With an item file, a broken block is lost. It leaves a seed, gems, or seldom itself, by the
   chances of Wureta. Blocks cost more in the store, at least what their gems are worth.
-- Comfort 1.7 at 30e76a9, which is not published yet.
+- Comfort 1.7 at 53ce424, which is not published yet.
 - The server waits until its database is closed before it ends.
 
 ### Fixed
