@@ -296,8 +296,8 @@ pub(crate) fn world_entry(
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
-    (sprouts, objects, outfit): (
-        &crate::listener::Sprouts,
+    (attachments, objects, outfit): (
+        &crate::listener::Attachments,
         &crate::listener::Objects,
         &crate::inventory::Outfit,
     ),
@@ -331,9 +331,9 @@ pub(crate) fn world_entry(
             if tile.fg_raw == crate::listener::terrain::EXIT {
                 map.extend_from_slice(&0x0001_0000u32.to_le_bytes());
                 map.extend_from_slice(b"\x01\x04\x00EXIT\x00");
-            } else if let Some(sprout) = sprouts.get(&(tx, ty)) {
-                map.extend_from_slice(&crate::listener::SPROUT.to_le_bytes());
-                map.extend_from_slice(sprout);
+            } else if let Some((flag, bytes)) = attachments.get(&(tx, ty)) {
+                map.extend_from_slice(&flag.to_le_bytes());
+                map.extend_from_slice(bytes);
             } else {
                 map.extend_from_slice(&[0; 4]);
             }

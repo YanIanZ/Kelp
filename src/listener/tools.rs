@@ -1,11 +1,13 @@
 //! Gameplay packets are interpreted only after admission and Shield checks.
 use super::*;
+use crate::permissions::WorldAction;
 use crate::{building, logon, protocol::Payload};
 use std::collections::BTreeSet;
 
 /// Instead of a player, for what a block or a tree leaves.
 const NOBODY: u32 = u32::MAX;
-pub(super) const TILE_SIZE: usize = 117;
+/// Of a tile without much attached to it.
+const TILE_SIZE: usize = 117;
 
 fn notice(text: &str) -> Arc<[u8]> {
     logon::console(text).into()
@@ -18,9 +20,9 @@ pub(super) fn tile_frame(
     x: u32,
     y: u32,
     cell: TileCell,
-    sprout: Option<farm::Sprout>,
-) -> [u8; TILE_SIZE] {
-    let mut update = [0u8; TILE_SIZE];
+    attached: Option<&signs::Attachment>,
+) -> Vec<u8> {
+    let mut update = vec![0u8; TILE_SIZE];
     update[0] = 4;
     update[4] = 5;
     update[16] = 8;
@@ -28,9 +30,10 @@ pub(super) fn tile_frame(
     update[52..56].copy_from_slice(&y.to_le_bytes());
     update[60..62].copy_from_slice(&(cell.fg_raw as u16).to_le_bytes());
     update[62..64].copy_from_slice(&cell.bg_raw.to_le_bytes());
-    if let Some(sprout) = sprout {
-        update[64..68].copy_from_slice(&SPROUT.to_le_bytes());
-        update[68..74].copy_from_slice(&sprout);
+    if let Some((flag, bytes)) = attached {
+        update.resize(TILE_SIZE.max(68 + bytes.len()), 0);
+        update[64..68].copy_from_slice(&flag.to_le_bytes());
+        update[68..68 + bytes.len()].copy_from_slice(bytes);
     }
     update
 }
@@ -48,7 +51,7 @@ pub(super) enum Change {
     Tile {
         world: WorldId,
         place: (u32, u32),
-        frame: [u8; TILE_SIZE],
+        frame: Vec<u8>,
         /// For whoever broke something, once it is stored.
         experience: u64,
         /// What it left on the ground.
@@ -218,21 +221,23 @@ impl Connections {
                     self.ledger.enter(state, &id, owner).await?;
                     let now = ledger::now_ms();
                     let plants = self.ledger.plants(&id).await.into_iter();
-                    let sprouts = plants
+                    let mut attachments: Attachments = plants
                         .map(|(place, seed, plant)| (place, self.farm.sprout(seed, plant, now)))
                         .collect();
+                    let signs = self.ledger.signs(&id).await.into_iter();
+                    attachments.extend(signs.map(|(at, text)| (at, signs::attachment(&text))));
                     self.directory.entered(id.clone(), account);
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
                     };
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
-                    self.sprouts = sprouts;
+                    self.attachments = attachments;
                     self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
-                    self.sprouts.clear();
+                    self.attachments.clear();
                     if result.is_ok() && self.native_spawned[i] {
                         self.writers[i] = Some(account);
                         self.since[i] = Some(Instant::now());
@@ -315,6 +320,10 @@ impl Connections {
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
+                        Ok(Used::Reads(sign, text)) => {
+                            self.ask_to_write(i, sign, &text);
+                            Ok(Arc::from([]))
+                        }
                         Err(e) => Err(e),
                     };
                 }
@@ -370,13 +379,12 @@ impl Connections {
                         if let (Some(cell), Some(map)) = (cell, state.worlds.get_mut(&world)) {
                             let _ = map.set_tile(place.0, place.1, cell);
                             // Someone may have entered in between and seen it.
-                            let plant = ledger.plant(&world, place).await;
-                            let sprout =
-                                plant.map(|p| self.farm.sprout(cell.fg_raw, p, ledger::now_ms()));
-                            frame = tile_frame(place.0, place.1, cell, sprout);
+                            let now = ledger::now_ms();
+                            let there = attached(ledger, &self.farm, &world, place, now).await;
+                            frame = tile_frame(place.0, place.1, cell, there.as_ref());
                         }
                     }
-                    shown.push((world, frame.to_vec()));
+                    shown.push((world, frame));
                     shown.extend(left);
                 }
                 Change::Ground {
@@ -512,6 +520,21 @@ impl Connections {
     }
 }
 
+/// What clients have to know about a tree or a sign that is stored in a tile.
+async fn attached(
+    ledger: &ledger::Ledger,
+    farm: &farm::Farm,
+    world: &WorldId,
+    place: (u32, u32),
+    now: u64,
+) -> Option<signs::Attachment> {
+    if let Some((seed, plant)) = ledger.plant(world, place).await {
+        return Some(farm.sprout(seed, plant, now));
+    }
+    let text = ledger.sign(world, place).await;
+    text.map(|text| signs::attachment(&text))
+}
+
 /// What a tool needs besides the player and the world.
 struct Hand<'a> {
     style: &'a dialogs::Style,
@@ -525,6 +548,8 @@ struct Hand<'a> {
 
 enum Used {
     Answered(Arc<[u8]>),
+    /// The wrench on a sign, by somebody who may write on it.
+    Reads(signs::Sign, String),
     /// Everyone in the world sees another crack.
     Damaged(WorldId, [u8; cracks::FRAME]),
 }
@@ -565,11 +590,23 @@ async fn use_tool(
     let place = (x, y);
     let front = tile.fg_raw;
     let tree = match hand.farm.is_seed(front) {
-        true => ledger.plant(&actor.world_id, place).await,
+        true => ledger.plant(&actor.world_id, place).await.map(|p| p.1),
         false => None,
     };
     let ripens = tree.map(|t| hand.farm.left(front, t, hand.clock));
     if tool == 32 {
+        if let Some(text) = ledger.sign(&actor.world_id, place).await {
+            let action = WorldAction::ModifyObjects;
+            let may = ledger.may(account, &actor.world_id, action, place).await;
+            if may.is_ok() {
+                let sign = signs::Sign {
+                    world: actor.world_id.clone(),
+                    place,
+                    raw: front,
+                };
+                return Ok(Used::Reads(sign, text));
+            }
+        }
         let label = blocks::name(front).unwrap_or("Block".into());
         let behind = match tile.bg_raw {
             0 => "nothing".into(),
@@ -618,7 +655,8 @@ async fn use_tool(
     };
     let mut extra = ledger::Extra::default();
     let replacement = if breaks {
-        ledger.may_break(account, &actor.world_id, place).await?;
+        let action = WorldAction::Break;
+        ledger.may(account, &actor.world_id, action, place).await?;
         // Ripe trees are plucked with a single punch.
         if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
             let frame = cracks::frame(id, place);
@@ -683,14 +721,24 @@ async fn use_tool(
         }
         placed
     };
+    let is_sign = blocks::find(replacement.fg_raw).is_some_and(|b| b.kind == blocks::Kind::Sign);
+    if is_sign && replacement.fg_raw != front {
+        extra.text = Some(String::new());
+    }
     let mut next = actor.inventory.clone();
     if !breaks {
         next.try_remove(item, 1)?;
     }
-    let sprout = extra
-        .plant
-        .map(|p| hand.farm.sprout(replacement.fg_raw, p, hand.clock));
-    let update = tile_frame(x, y, replacement, sprout);
+    let there = match (&extra.plant, &extra.text) {
+        (Some(plant), _) => Some(hand.farm.sprout(replacement.fg_raw, *plant, hand.clock)),
+        (_, Some(text)) => Some(signs::attachment(text)),
+        // A wall behind a tree or a sign leaves it as it is.
+        _ if replacement.fg_raw == front => {
+            attached(ledger, hand.farm, &actor.world_id, place, hand.clock).await
+        }
+        _ => None,
+    };
+    let update = tile_frame(x, y, replacement, there.as_ref());
     let mut bag = snapshot(&next)?;
     bag.sort_unstable();
     let moved = ledger

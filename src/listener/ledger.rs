@@ -254,6 +254,13 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     })?;
     Ok(all)
 }
+/// The detail of a sign.
+fn written(text: String) -> TileDetail {
+    TileDetail {
+        label: Some(text),
+        ..TileDetail::default()
+    }
+}
 /// A tree in a world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Plant {
@@ -303,6 +310,8 @@ pub(super) struct Extra {
     /// Leaves the bag instead of the blocks that were placed.
     pub spends: Option<u32>,
     pub plant: Option<Plant>,
+    /// What a new sign says.
+    pub text: Option<String>,
 }
 
 /// Everything the live listener knows.
@@ -994,6 +1003,9 @@ impl Ledger {
             let detail = plant.detail(new.fg.0.into());
             tx.set_detail(world, p, Some(detail))?;
         }
+        if let Some(text) = extra.text {
+            tx.set_detail(world, p, Some(written(text)))?;
+        }
         // The caller has checked reach, protection and occupancy.
         let mut edit = world.stage(&tx, Authority::Server)?;
         let mut seen = Vec::new();
@@ -1016,11 +1028,12 @@ impl Ledger {
             ticket,
         })
     }
-    /// Whether a player may break a tile, for punches that only damage it.
-    pub async fn may_break(
+    /// Whether a player may do something with a tile, before anything changes.
+    pub async fn may(
         &self,
         account: AccountId,
         id: &WorldId,
+        action: WorldAction,
         (x, y): (u32, u32),
     ) -> ComfortResult<()> {
         let state = self.state.lock().await;
@@ -1029,7 +1042,54 @@ impl Ledger {
             .ok_or_else(|| ComfortError::not_found("live world"))?
             .world;
         let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
-        world.check_action(account, WorldAction::Break, Some(p))
+        world.check_action(account, action, Some(p))
+    }
+
+    /// Writes on a sign of the given kind. Returns its tile and the batch, or nothing if it
+    /// says that already.
+    pub async fn write_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), raw): ((u32, u32), u32),
+        text: &str,
+    ) -> ComfortResult<Option<(TileCell, u64)>> {
+        super::signs::RULES.check(text)?;
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let gone = || ComfortError::conflict("The sign is gone.");
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
+        let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
+        let tile = tile.ok_or_else(gone)?;
+        let old = world.detail(p).and_then(|d| d.label.as_deref());
+        if old.ok_or_else(gone)? == text {
+            return Ok(None);
+        }
+        let mut tx = world.begin(1);
+        tx.set_detail(world, p, Some(written(text.into())))?;
+        let edit = world.stage(&tx, Authority::Server)?;
+        let nothing = state.economy.containers().begin();
+        let prepared = state.economy.prepare_terrain(nothing, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).ok_or_else(gone)?;
+        live.world.apply_edit(&edit)?;
+        Ok(Some((comfort_world::cell(tile), ticket)))
+    }
+    /// All signs of a world and what they say.
+    pub async fn signs(&self, id: &WorldId) -> Vec<((u32, u32), String)> {
+        let state = self.state.lock().await;
+        let details = state.worlds.get(id).map(|live| live.world.details().iter());
+        let sign =
+            |(p, d): (&TilePos, &TileDetail)| Some(((p.x as u32, p.y as u32), d.label.clone()?));
+        details.into_iter().flatten().filter_map(sign).collect()
+    }
+    pub async fn sign(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<String> {
+        let state = self.state.lock().await;
+        let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
+        state.worlds.get(id)?.world.detail(p)?.label.clone()
     }
     /// What is in a tile, for undoing an edit elsewhere.
     pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
@@ -1053,10 +1113,12 @@ impl Ledger {
             })
             .collect()
     }
-    pub async fn plant(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<Plant> {
+    /// A tree and its seed.
+    pub async fn plant(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<(u32, Plant)> {
         let state = self.state.lock().await;
         let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
-        Plant::read(state.worlds.get(id)?.world.detail(p)?)
+        let world = &state.worlds.get(id)?.world;
+        Some((world.tile(p)?.fg.0.into(), Plant::read(world.detail(p)?)?))
     }
 
     /// Whether a world can be entered without creating it first.
@@ -1913,6 +1975,56 @@ pub(super) mod tests {
         assert_eq!(ledger.lying(&id).await?[0].count, 3);
         ledger.pick_later(a, &id, 3, here).await?;
         assert_eq!(ledger.bag(a).await?.0, bag(8, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn signs_keep_their_text_until_they_are_broken() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id, at) = (who(1), WorldId::parse("SIGNS1")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let bag = |dirt: u16| vec![(2, dirt), (18, 1), (32, 1)];
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        // What it looks like does not matter to the ledger.
+        let new = Extra {
+            text: Some(String::new()),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new)
+            .await?;
+        assert_eq!(ledger.sign(&id, at).await.as_deref(), Some(""));
+        let long = "x".repeat(129);
+        let write = |who, raw, text| ledger.write_later(who, &id, (at, raw), text);
+        let done = write(a, 2, "Mind the lava|").await?;
+        assert!(done.is_some_and(|(there, _)| there.fg_raw == 2));
+        assert!(write(a, 2, "Mind the lava|").await?.is_none());
+        assert!(write(a, 10, "another block").await.is_err());
+        assert!(write(a, 2, "two\nlines").await.is_err());
+        assert!(write(a, 2, &long).await.is_err());
+        let stranger = write(who(2), 2, "mine now").await.unwrap_err();
+        assert_eq!(stranger.kind(), crate::base::ErrorKind::Forbidden);
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.signs(&id).await, [(at, "Mind the lava|".into())]);
+        // A wall behind it leaves the text alone.
+        let behind = TileCell {
+            bg_raw: 2,
+            ..cell(2)
+        };
+        ledger.edit(a, &id, at, behind, &bag(3)).await?;
+        assert!(ledger.sign(&id, at).await.is_some());
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
+        assert!(ledger.signs(&id).await.is_empty());
+        let gone = ledger.write_later(a, &id, (at, 2), "too late").await;
+        assert!(gone.is_err());
         Ok(())
     }
 

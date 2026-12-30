@@ -48,11 +48,11 @@ SYSTEMS = {
 KINDS = {
     "Foreground_Block": PARTIAL, "Background_Block": PARTIAL, "Back": PARTIAL,
     "Platform": PARTIAL, "Bedrock": VERIFIED, "Main_Door": VERIFIED, "Fist": VERIFIED,
-    "Wrench": PARTIAL, "Seed": PARTIAL, "Clothing": PARTIAL,
+    "Wrench": PARTIAL, "Seed": PARTIAL, "Sign": PARTIAL, "Clothing": PARTIAL,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
-# questions for dropping and for trashing something.
-SCREENS_DONE = 8
+# questions for dropping, for trashing and for a sign.
+SCREENS_DONE = 9
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 

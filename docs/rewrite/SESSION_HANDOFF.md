@@ -15,7 +15,11 @@ database.
 
 Auctions and offers take all goods that can change hands, by number or by name.
 
-**Next:** signs, then doors (W10).
+[Signs](SIGNS.md) work.
+
+**Next:** doors with destinations and path markers (W10). Item 12 and 17 others have action 2,
+1684, 1912, 4446 and 4482 are the markers. The client gets 1, the length in two bytes, the label
+and a byte that is 8 for a locked door. Entering one is packet 7, see `listener/door.rs`.
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of

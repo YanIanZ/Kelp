@@ -33,7 +33,7 @@ has the decision REUSE.
 | W07 | Break and place | 4 | 3,343 | 24 | 4 | REWRITE | 573 blocks, punches and healing from the item file, behind `KELP_QA_BLOCKS` | W04 | 0.9.4 |
 | W08 | Seeds, trees, yields | 4 | 4,252 | 36 | 4 | REWRITE | Seeds of 573 blocks, growth, mixing and harvest, behind `KELP_QA_BLOCKS` | W04, W07 | 0.9.4 |
 | W09 | Drop and pickup | 6 | 3,349 | 24 | 6 | REWRITE | `listener::ground`, `entities` | W04 | 0.9.4 |
-| W10 | Doors, signs, portals | 6 | 3,788 | 21 | 5 | ADAPT | EXIT door only | W04, W07 | 0.9.3 |
+| W10 | Doors, signs, portals | 6 | 3,788 | 21 | 5 | ADAPT | EXIT door and signs; doors with destinations are next | W04, W07 | 0.9.3 |
 | W11 | Locks, access, VIP | 3 | 3,726 | 15 | 3 | ADAPT | Rights for a whole world | W04. Areas inside a world | 0.9.5 |
 | W12 | Vending | 2 | 3,421 | 15 | 2 | REWRITE | `economy::shops`, not connected | W04, W11 | 0.9.5 |
 | W13 | Machines and recipes | 8 | 9,466 | 48 | 7 | DEFER | `gameplay` recipes, not connected | W04, W07 | After 1.0 |

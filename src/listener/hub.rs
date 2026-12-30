@@ -742,6 +742,13 @@ impl Hub {
             None => Ok(()),
         }
     }
+    /// Whoever may not speak may not write on signs either.
+    pub(super) fn may_write(&self, account: AccountId, now: u64) -> ComfortResult<()> {
+        match self.moderation.active(account, SanctionKind::Mute, now) {
+            Some(_) => Err(ComfortError::forbidden("You may not write at the moment.")),
+            None => Ok(()),
+        }
+    }
     pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
         let (relations, version) = ledger.relations().await?;
         self.relations = Document::new(relations, version);

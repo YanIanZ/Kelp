@@ -32,6 +32,8 @@ pub(super) enum View {
         raw: u32,
         trash: bool,
     },
+    /// What to write on a sign.
+    Sign(signs::Sign),
     /// The last question of a trade, with the version whose content was shown.
     Final(u32),
     Menu(menus::Steps),
@@ -379,7 +381,7 @@ impl Connections {
     }
 
     /// Shows a card on the screen of a player, also without a request from them.
-    fn show_card(&mut self, slot: usize, dialog: ComfortResult<Dialog>, view: View) {
+    pub(super) fn show_card(&mut self, slot: usize, dialog: ComfortResult<Dialog>, view: View) {
         let (Some(session), Ok(dialog)) = (self.card_session(slot), dialog) else {
             eprintln!("qa card not shown slot={slot}");
             return;
@@ -631,6 +633,20 @@ impl Connections {
                 Ok(()) => nothing(),
                 Err(e) if matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
                     Some(Err(e))
+                }
+                Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),
+            };
+        }
+        if let View::Sign(sign) = view {
+            let text = sent.values.text("text").unwrap_or("").to_owned();
+            return match self.write(state, slot, account, sign, &text).await {
+                Ok(()) => nothing(),
+                Err(e) if matches!(e.kind(), ErrorKind::Storage | ErrorKind::Internal) => {
+                    Some(Err(e))
+                }
+                Err(e) if e.kind() == ErrorKind::Forbidden => {
+                    let text = "You may not write on this sign.";
+                    Some(Ok(crate::logon::overlay(text).into()))
                 }
                 Err(e) => Some(Ok(crate::logon::overlay(e.message()).into())),
             };

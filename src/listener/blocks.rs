@@ -19,6 +19,8 @@ pub(super) enum Kind {
     Platform,
     /// Fills the background, behind any other block.
     Wall,
+    /// Stands in front like [`Decor`] and says something.
+    Sign,
 }
 use Kind::*;
 
@@ -195,7 +197,7 @@ impl Block {
             }
             Solid => TileFlags::SOLID,
             Platform => TileFlags::PLATFORM,
-            Decor => TileFlags::NONE,
+            Decor | Sign => TileFlags::NONE,
         };
         (tile.fg_raw == 0).then_some(TileCell {
             fg_raw: self.id.into(),
@@ -394,6 +396,9 @@ impl Record {
     const PLATFORM: u8 = 14;
     const SEED: u8 = 19;
     const CLOTHES: u8 = 20;
+    const SIGN: u8 = 10;
+    /// Signs that name a destination for doors instead of showing a text.
+    const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
 
     /// Not for staff, tests or one player only, not without a rarity, and not made up by
     /// another server, which shows in codes for colors.
@@ -434,6 +439,7 @@ impl Record {
             (Self::PLATFORM, _) | (Self::BLOCK, 2) => Some(Platform),
             (Self::BLOCK, 1) => Some(Solid),
             (Self::BLOCK, 0) => Some(Decor),
+            (Self::SIGN, 0) => Some(Sign),
             // Anything else moves, hurts or carries players in its own way.
             _ => None,
         }
@@ -492,7 +498,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                 slot: item.slot,
                 price: item.price(8),
             });
-        } else if let Some(kind) = item.kind() {
+        } else if let Some(kind) = item.kind().filter(|_| !Record::MARKERS.contains(raw)) {
             if add(id, &item.name).is_some() {
                 let least = if kind == Solid { 5 } else { 3 };
                 let block = b(

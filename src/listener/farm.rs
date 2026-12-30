@@ -1,6 +1,7 @@
 //! Seeds and trees. A tree is a tile with the time it was planted, so it needs no timer and
 //! grows while the server is down. Every number comes from the item file or from Wureta.
 use super::ledger::{Extra, Left, Plant};
+use super::signs::Attachment;
 use crate::base::{GameRng, Seed};
 use crate::entities::{coins, GEMS};
 use crate::worlds::TILE;
@@ -22,10 +23,8 @@ pub(super) struct Farm {
     rng: GameRng,
 }
 
-/// Extra bytes of a tile with a tree, as clients read them.
-pub(crate) type Sprout = [u8; 6];
-/// Flag of a tile that has them.
-pub(crate) const SPROUT: u32 = 0x0010_0000;
+/// Flag of a tile with a tree.
+const SPROUT: u32 = 0x0010_0000;
 
 /// Most gems in a ripe tree. Wureta has a table that follows the rarity closely. Blocks leave
 /// none, because they are never lost: placing and breaking one would pay for ever.
@@ -115,6 +114,7 @@ impl Farm {
                 fruit: 1 + self.rng.below(4) as u8,
                 spliced: false,
             }),
+            text: None,
         }
     }
 
@@ -140,9 +140,11 @@ impl Farm {
         let (age, whole) = self.age(seed, plant, now);
         whole - age
     }
-    pub fn sprout(&self, seed: u32, plant: Plant, now: u64) -> Sprout {
+    /// What clients need to draw a tree.
+    pub fn sprout(&self, seed: u32, plant: Plant, now: u64) -> Attachment {
         let age = self.age(seed, plant, now).0.to_le_bytes();
-        [4, age[0], age[1], age[2], age[3], plant.fruit]
+        let bytes = vec![4, age[0], age[1], age[2], age[3], plant.fruit];
+        (SPROUT, bytes)
     }
 }
 
@@ -179,7 +181,10 @@ mod tests {
         assert_eq!(f.left(3, PLANT, 40_999), 1);
         assert_eq!(f.left(3, PLANT, 41_000), 0);
         assert_eq!((f.left(3, PLANT, 0), f.left(3, PLANT, u64::MAX)), (31, 0));
-        assert_eq!(f.sprout(3, PLANT, u64::MAX), [4, 31, 0, 0, 0, 4]);
+        assert_eq!(
+            f.sprout(3, PLANT, u64::MAX),
+            (0x10_0000, vec![4, 31, 0, 0, 0, 4])
+        );
     }
 
     #[test]

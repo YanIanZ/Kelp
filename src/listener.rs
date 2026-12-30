@@ -23,6 +23,7 @@ mod questions;
 mod records;
 mod research;
 mod shop;
+mod signs;
 mod tools;
 mod trading;
 mod wardrobe;
@@ -56,10 +57,8 @@ use tokio::{
     time::timeout,
 };
 
-pub(crate) use farm::SPROUT;
 pub(crate) use ground::{write as write_objects, Objects};
-/// What clients have to know about the trees of a world.
-pub(crate) type Sprouts = std::collections::BTreeMap<(u32, u32), farm::Sprout>;
+pub(crate) use signs::Attachments;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 64;
@@ -418,8 +417,8 @@ struct Connections {
     accounts: [Option<AccountId>; LIMIT],
     styles: [dialogs::Style; LIMIT],
     entering: store::Bag,
-    /// Trees of the world that is being entered.
-    sprouts: Sprouts,
+    /// Trees and signs of the world that is being entered.
+    attachments: Attachments,
     /// What lies in that world.
     objects: Objects,
     grounds: ground::Grounds,
@@ -761,7 +760,7 @@ impl Connections {
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
-                            (&self.sprouts, &self.objects, &self.worn[i]),
+                            (&self.attachments, &self.objects, &self.worn[i]),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -1371,7 +1370,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         accounts: [None; LIMIT],
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
-        sprouts: Sprouts::new(),
+        attachments: Attachments::new(),
         objects: Objects::default(),
         grounds: ground::Grounds::default(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
@@ -1548,7 +1547,7 @@ mod tests {
             accounts: [None; LIMIT],
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
-            sprouts: Sprouts::new(),
+            attachments: Attachments::new(),
             objects: Objects::default(),
             grounds: ground::Grounds::default(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),

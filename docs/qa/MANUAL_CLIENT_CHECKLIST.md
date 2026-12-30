@@ -103,6 +103,7 @@ looks like.
 | F9 | Drop dirt, step away, step back | The pile lies in front of you with its count, then goes into the bag | |
 | F10 | Break a block with a second player watching | Both see the goods at the block. When one takes them they vanish for both | |
 | F11 | Leave a pile, leave the world, enter again | The pile is there once and can be picked up | |
+| F14 | Place a sign, use the wrench on it, write something with a color | The text shows when you stand in front of it, also for others and after entering again | |
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
 

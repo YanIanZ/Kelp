@@ -38,7 +38,7 @@ class Player:
         # The trade window: who with, what each side shows, and lines on the screen.
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
-        self.layers, self.trees = {}, {}
+        self.layers, self.trees, self.signs = {}, {}, {}
         # What lies around, by the number that clients give it: item, count, x, y.
         self.objects, self.last = {}, 0
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
@@ -140,7 +140,7 @@ class Player:
             place, layers = struct.unpack_from("<II", b, 48), struct.unpack_from("<HH", b, 60)
             self.tiles.append((*place, layers[0]))
             self.layers[place] = layers
-            self.trees[place] = self.tree(b, 64)
+            self.trees[place], self.signs[place] = self.tree(b, 64), self.sign(b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
 
@@ -150,17 +150,27 @@ class Player:
         flags, kind, age, fruit = struct.unpack_from("<IBiB", b.ljust(at + 10, b"\0"), at)
         return (age, fruit) if flags == 0x100000 and kind == 4 else None
 
+    @staticmethod
+    def sign(b, at):
+        """What a sign says, if there is one."""
+        flags, kind, length = struct.unpack_from("<IBH", b.ljust(at + 7, b"\0"), at)
+        if flags != 0x10000 or kind != 2:
+            return None
+        require(b[at + 7 + length:at + 11 + length] == b"\xff" * 4, "end of a sign")
+        return b[at + 7:at + 7 + length].decode()
+
     def read_map(self, b):
         n = struct.unpack_from("<H", b, 6)[0]
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.map, self.width, self.layers, self.trees = [], width, {}, {}
+        self.map, self.width, self.layers, self.trees, self.signs = [], width, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
             self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
             tree = self.trees[len(self.map) % width, len(self.map) // width] = self.tree(b, at + 4)
-            at += 14 if tree else 16 if extra else 8
+            sign = self.signs[len(self.map) % width, len(self.map) // width] = self.sign(b, at + 4)
+            at += 14 if tree else 15 + len(sign.encode()) if sign is not None else 16 if extra else 8
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
         n, self.last = struct.unpack_from("<II", b, at + 12)
@@ -866,6 +876,7 @@ def item_file():
     kinds = {"Solid": (17, 1), "Decor": (17, 0), "Platform": (14, 2), "Wall": (18, 0)}
     items = {int(n): (name, *kinds[kind], 0, 0) for n, name, kind in rows}
     items |= {2: ("Dirt", 17, 1, 0, 0), 10: ("Rock", 17, 1, 0, 0), 482: ("Big Arrow", 17, 0, 0, 0),
+              20: ("Sign", 10, 0, 0, 0), 1684: ("Path Marker", 10, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
     items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
@@ -1137,6 +1148,55 @@ def clothing(a, b, c):
     print("Clothes: search, purchase, sale, wearing, others, later visitors, return and dropping passed.")
 
 
+def signs(a, b, c):
+    """Alpha writes on a sign, Bravo reads it, Charlie comes later."""
+    sign, wall, wrench, text = 20, 52, 32, "`4Mind`` the lava, caf\u00e9"
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    a.ask("/find path marker", "0 items", panel=True)
+    a.ask("/find sign", "1 items", panel=True)
+    a.press(f"buy.{sign}")
+    a.wait(lambda: a.bag.get(sign) == 10, "signs")
+
+    def says(*players, words):
+        for p in players:
+            p.wait(lambda: p.signs.get((x, y)) == words, f"{words!r}, not {p.signs.get((x, y))!r}")
+    a.drain(), b.drain()
+    a.use(sign, x, y)
+    says(a, b, words="")
+    time.sleep(0.4)
+    a.sees_new(lambda: a.use(wrench, x, y))
+    old = a.panels[-1]
+    require("Edit Sign" in old and "What should it say" in old, old)
+    # A separator could pass for another field, so the question comes back.
+    a.sees_new(lambda: a.press("write", text="one|two"))
+    a.press("write", text=text)
+    says(a, b, words=text)
+    a.press("write", old, text="from a used page")
+    # Others only look at it, and somebody far away cannot write.
+    b.sees_new(lambda: b.use(wrench, x, y))
+    require("Edit Sign" not in b.panels[-1] and "Block inspector" in b.panels[-1], b.panels[-1])
+    c.leave()
+    c.join("HARBOR")
+    says(a, b, c, words=text)
+    # The text stays when something is put behind the sign, and is there to be changed.
+    time.sleep(0.4)
+    a.use(wall, x, y)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y] == (sign, wall), "a wall behind the sign")
+    says(a, b, c, words=text)
+    a.sees_new(lambda: a.use(wrench, x, y))
+    require("Mind" in a.panels[-1], a.panels[-1])
+    for _ in range(2):
+        a.crack(x, y)
+    a.use(FIST, x, y)
+    says(a, b, c, words=None)
+    a.gather(x, y)
+    a.press("write", text="on a sign that is gone")
+    a.wait(lambda: any("sign is gone" in s for s in a.over), "a refusal")
+    print("Signs: buying, writing, reading, visitors, walls behind them, refusals and breaking passed.")
+
+
 def pages(transport, binary):
     """The menus on a server of their own, at the same time as everything else."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
@@ -1162,6 +1222,7 @@ def pages(transport, binary):
             blocks(a, b, c)
             farming(a, b, c)
             drops(a, b, c)
+            signs(a, b, c)
             clothing(a, b, c)
             for p in players:
                 p.quit()

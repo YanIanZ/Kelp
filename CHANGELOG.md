@@ -11,6 +11,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   leaves the old file as it was.
 - Items on the ground: drop, trash and pick up. They survive a crash.
 - Auctions and offers for everything that can change hands. The menu lists the backpack.
+- Signs. The wrench asks what to write, for those who may change objects.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
@@ -25,6 +26,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- A wall that is put behind a tree no longer resets the tree on the screen.
 - Clothes come off for everyone when they leave the bag, also after a sale or a drop.
 
 ### Removed
