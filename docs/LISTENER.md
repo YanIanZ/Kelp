@@ -151,6 +151,11 @@ Operation 7 is v1 only. It is operation 3 with a reason after the zero of a refu
 as a busy password worker. Nemo counts wrong passwords, because only it knows the network of
 a player. Kelp itself does not lock accounts.
 
+Browser logins last 15 minutes and end with the process. With `KELP_QA_REMEMBER_DAYS` set to 1
+to 90 they last that long after the password was typed and survive a restart. The file
+`logins` in the account store holds their digests. Nemo needs a session cookie of the same
+length, see `session_seconds` there.
+
 ## Native terrain and player entry
 
 The first successful world allocation uses the normalized name as its seed.

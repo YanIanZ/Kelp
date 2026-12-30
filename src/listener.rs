@@ -340,6 +340,12 @@ async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, li
         let refusal: &[u8] = if explain { &[0, 0] } else { &[0] };
         let _ = socket.try_write(refusal);
     }
+    if let Some((file, text)) = desk.browsers.unsaved() {
+        let written = tokio::task::spawn_blocking(move || browsers::Browsers::write(&file, &text));
+        if !matches!(written.await, Ok(Ok(()))) {
+            eprintln!("qa kept logins could not be written");
+        }
+    }
 }
 
 /// Reads one request, or refuses the client. The pause keeps a client that sends
@@ -1372,6 +1378,14 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     }
     let mut research = research::Exporter::from_env()?;
     let store = Store::open(root).await?;
+    let browsers = match std::env::var("KELP_QA_REMEMBER_DAYS") {
+        Err(_) => browsers::Browsers::new(browsers::SHORT),
+        Ok(days) => {
+            let days = days.parse::<u64>().ok().filter(|d| (1..=90).contains(d));
+            let days = days.ok_or("KELP_QA_REMEMBER_DAYS has to be 1 to 90")?;
+            browsers::Browsers::open(root, days * browsers::DAY)?
+        }
+    };
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
         let names = names.into_string().map_err(|_| "invalid operator name")?;
         for name in names.split(',') {
@@ -1405,7 +1419,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             store: &store,
             tx,
             worker: Arc::new(Semaphore::new(1)),
-            browsers: browsers::Browsers::new(LIMIT)?,
+            browsers,
             remembered: connections.remembered.clone(),
             unconfirmed: false,
         };
@@ -1465,7 +1479,7 @@ mod tests {
             store,
             tx,
             worker: Arc::new(Semaphore::new(1)),
-            browsers: browsers::Browsers::new(LIMIT)?,
+            browsers: browsers::Browsers::new(browsers::SHORT),
             remembered: Some(Remembered::new(Sessions::new(LIMIT)?.into())),
             unconfirmed: false,
         })

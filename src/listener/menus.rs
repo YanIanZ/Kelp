@@ -196,6 +196,15 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
     Ok(s)
 }
 
+/// For a button of the player menu whose feature does not exist yet.
+pub(super) fn later(label: &str) -> ComfortResult<Sheet> {
+    Ok(Sheet::new("later", label, WRENCH)?
+        .text("This part of Wureta has not been brought to Kelp yet.")
+        .text("Nothing is lost. The button starts to work once it is here.")
+        .space()
+        .types("back", "Back", Tone::Plain, "/profile"))
+}
+
 fn commands(lines: &[String]) -> ComfortResult<Sheet> {
     let s = Sheet::new("commands", "Commands", WRENCH)?;
     let s = lines.iter().fold(s, |s, line| s.text(line.as_str()));

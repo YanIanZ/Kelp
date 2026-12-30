@@ -230,6 +230,9 @@ pub struct Button {
     pub label: RichText,
     pub kind: ButtonKind,
     pub icon: Option<ItemId>,
+    /// An image of the client that already shows what the button does. Such buttons
+    /// belong into a row. Where images are missing, the label is shown.
+    pub picture: Option<&'static str>,
     pub enabled: bool,
     pub tone: Tone,
     /// Checked when the button is pressed, in addition to the dialog's permission.
@@ -243,6 +246,7 @@ impl Button {
             label: label.into(),
             kind,
             icon: None,
+            picture: None,
             enabled: true,
             tone: Tone::Unset,
             permission: None,
@@ -250,6 +254,10 @@ impl Button {
     }
     pub fn icon(mut self, item: ItemId) -> Self {
         self.icon = Some(item);
+        self
+    }
+    pub fn picture(mut self, path: &'static str) -> Self {
+        self.picture = Some(path);
         self
     }
     pub fn tone(mut self, tone: Tone) -> Self {

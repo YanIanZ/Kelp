@@ -275,5 +275,12 @@ avatar. Buttons in dialogs stand on lines of their own, because custom ones cove
 After a failed save every kind of item is corrected in the bag, not only dirt and rock. Rebuild
 the helper.
 
+The player menu has the sixteen picture buttons of Wureta in the same order, then world, home,
+backpack and credits. My worlds and trades work. The others say that their part is not here yet.
+The menu of another player follows the order of Wureta. All dialogs share the colors of Kelp UI
+unless a player has chosen their own.
+
+With `KELP_QA_REMEMBER_DAYS` browser logins last for days and survive a restart.
+
 Added control operation 7, a login that says why it was refused. Nemo uses it to tell a missing
 account from a wrong password.

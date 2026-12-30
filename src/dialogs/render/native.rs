@@ -173,6 +173,17 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
             text(out, title);
             body.iter().try_for_each(|c| component(c, out, close))?;
         }
+        // Pictures have a fixed share of the width, so the client breaks the lines.
+        Component::Row(body) if pictures(body).is_some() => {
+            out.push_str("set_custom_spacing|x:5;y:10|\n");
+            for (action, path) in pictures(body).unwrap_or_default() {
+                let _ = writeln!(
+                    out,
+                    "add_custom_button|{action}|image:{path};image_size:400,260;width:0.19;|"
+                );
+            }
+            out.push_str("add_custom_break|\nadd_spacer|small|\nset_custom_spacing|x:0;y:0|\n");
+        }
         Component::Row(body) | Component::Column(body) | Component::Grid { cells: body, .. } => {
             body.iter().try_for_each(|c| component(c, out, close))?
         }
@@ -196,6 +207,18 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
         }
     }
     Ok(())
+}
+
+/// Actions and images of a row in which every button is a picture.
+fn pictures(row: &[Component]) -> Option<Vec<(&str, &'static str)>> {
+    let all: Option<Vec<_>> = row
+        .iter()
+        .map(|c| match c {
+            Component::Button(b) if b.enabled => Some((b.action.as_str(), b.picture?)),
+            _ => None,
+        })
+        .collect();
+    all.filter(|all| !all.is_empty())
 }
 
 fn input(i: &Input, out: &mut String) -> ComfortResult<()> {

@@ -19,6 +19,10 @@ const REQUEST_EVERY_MS: u64 = 5_000;
 pub(super) const DOOR: u32 = 6;
 pub(super) const FIST: u32 = 18;
 pub(super) const WRENCH: u32 = 32;
+/// Pictures beside facts in the player menu.
+const HOME: u32 = 12;
+const LOCK: u32 = 242;
+const GEMS: u32 = 112;
 /// Shown for credits, which are no item.
 const CREDITS: u32 = 32;
 
@@ -60,6 +64,8 @@ pub(super) struct Person {
     pub world: String,
     pub role: &'static str,
     pub worlds: usize,
+    /// In the same world, this player included.
+    pub people: usize,
     pub own: Option<Own>,
     /// None without chat and friends.
     pub friend: Option<bool>,
@@ -73,6 +79,95 @@ pub(super) struct Own {
     pub rock: u32,
     pub credits: i32,
     pub friends: usize,
+    /// Slots of the bag that are in use.
+    pub kinds: usize,
+    pub home: Option<String>,
+    pub at: (i32, i32),
+}
+
+/// The buttons of the player menu, in the order of Wureta. Some features do not exist yet.
+/// Their buttons are there all the same and say so.
+const TILES: [(&str, &str, &str); 16] = [
+    (
+        "status",
+        "Online status",
+        "interface/large/gui_wrench_online_status_1green.rttex",
+    ),
+    (
+        "billboard",
+        "Billboard",
+        "interface/large/gui_wrench_edit_billboard.rttex",
+    ),
+    (
+        "wardrobe",
+        "Wardrobe",
+        "interface/large/gui_wrench_wardrobe.rttex",
+    ),
+    (
+        "diary",
+        "Seed diary",
+        "interface/large/gui_wrench_seed_diary.rttex",
+    ),
+    (
+        "notebook",
+        "Notebook",
+        "interface/large/gui_wrench_notebook.rttex",
+    ),
+    (
+        "goals",
+        "Goals and quests",
+        "interface/large/gui_wrench_goals_quests.rttex",
+    ),
+    (
+        "bonus",
+        "Daily bonus",
+        "interface/large/gui_wrench_daily_bonus_active.rttex",
+    ),
+    (
+        "worlds",
+        "My worlds",
+        "interface/large/gui_wrench_my_worlds.rttex",
+    ),
+    (
+        "achievements",
+        "Achievements",
+        "interface/large/gui_wrench_achievements.rttex",
+    ),
+    (
+        "growmojis",
+        "Growmojis",
+        "interface/large/gui_wrench_growmojis.rttex",
+    ),
+    (
+        "missions",
+        "Marvelous missions",
+        "interface/large/gui_wrench_marvelous_missions.rttex",
+    ),
+    ("titles", "Titles", "interface/large/gui_wrench_title.rttex"),
+    (
+        "market",
+        "Trades and market",
+        "interface/large/gui_wrench_trades.rttex",
+    ),
+    (
+        "pets",
+        "Battle pets",
+        "interface/large/gui_wrench_battle_pets.rttex",
+    ),
+    (
+        "style",
+        "Wrench style",
+        "interface/large/gui_wrench_customization.rttex",
+    ),
+    (
+        "bank",
+        "Lock storage",
+        "interface/large/gui_wrench_auction.rttex",
+    ),
+];
+/// The label of a button of the player menu.
+fn tile(action: &str) -> Option<&'static str> {
+    TILES.iter().find(|t| t.0 == action).map(|t| t.1)
 }
 
 fn item(raw: u32) -> ComfortResult<ItemId> {
@@ -95,57 +190,100 @@ fn row(name: &str, value: impl ToString, color: TextColor) -> RichText {
 }
 
 pub(super) fn profile(p: &Person) -> ComfortResult<Dialog> {
-    let relation = match (&p.own, p.friend) {
-        (Some(_), _) => "This is you.",
-        (None, Some(true)) => "Your friend.",
-        _ => "Playing in the same world as you.",
-    };
-    let mut d = card("card.profile", &p.name, FIST)?
-        .text(relation)
-        .text(row(&p.world, p.role, TextColor::Green))
-        .spacer()
-        .entry(item(DOOR)?, row("Worlds owned", p.worlds, TextColor::White));
-    if let Some(own) = &p.own {
-        d = d
-            .entry(item(2)?, row("Dirt", own.dirt, TextColor::White))
-            .entry(item(10)?, row("Rock", own.rock, TextColor::White))
-            .entry(
-                item(CREDITS)?,
-                row("Test credits", own.credits, TextColor::Yellow),
-            )
-            .when(p.friend.is_some(), |d| {
-                d.text(row("Friends", own.friends, TextColor::White))
-            });
+    match &p.own {
+        Some(own) => own_menu(p, own),
+        None => other_menu(p),
     }
-    let other = p.own.is_none();
-    d.spacer()
-        .when(other && p.friend == Some(false), |d| {
-            d.push_button(act("friend", "Add friend", Tone::Primary))
+}
+
+/// The player menu, with the parts and the order of Wureta.
+fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
+    let (x, y) = own.at;
+    let people = match p.people {
+        1 => "only you".into(),
+        n => format!("{n} players"),
+    };
+    let tiles = |d: DialogBuilder| {
+        TILES.iter().fold(d, |d, (action, label, image)| {
+            d.push_button(act(action, label, Tone::Unset).picture(image))
         })
-        .when(other && p.trades, |d| {
-            let tone = match p.friend {
-                Some(false) => Tone::Plain,
-                _ => Tone::Primary,
-            };
-            d.push_button(act("trade", "Trade", tone))
+    };
+    let value = |name: &str, value: String| row(name, value, TextColor::White);
+    card("card.profile", &p.name, FIST)?
+        .text(row("This is you. Here you are", p.role, TextColor::Green))
+        .spacer()
+        .row(tiles)
+        .entry(
+            item(DOOR)?,
+            value("World", format!("{} ({x}, {y}), {people}", p.world)),
+        )
+        .entry(
+            item(HOME)?,
+            value(
+                "Home",
+                own.home.clone().unwrap_or("none, type /sethome".into()),
+            ),
+        )
+        .entry(item(LOCK)?, value("Worlds owned", p.worlds.to_string()))
+        .entry(
+            item(2)?,
+            value(
+                "Backpack",
+                format!("{} of {} slots used", own.kinds, ledger::SLOTS),
+            ),
+        )
+        .entry(
+            item(GEMS)?,
+            row("Test credits", own.credits, TextColor::Yellow),
+        )
+        .when(p.friend.is_some(), |d| {
+            d.text(value("Friends", own.friends.to_string()))
         })
-        .when(other && p.friend == Some(true), |d| {
+        .spacer()
+        .when(p.friend.is_some(), |d| {
+            d.push_button(act("friends", "Friends", Tone::Plain))
+        })
+        .push_button(act("menu", "Kelp menu", Tone::Plain))
+        .close_button("Continue")
+        .build()
+}
+
+fn other_menu(p: &Person) -> ComfortResult<Dialog> {
+    let relation = match p.friend {
+        Some(true) => "Your friend",
+        _ => "Player in your world",
+    };
+    let plain = |d: DialogBuilder, action: &str, label: &str| {
+        d.push_button(act(action, label, Tone::Plain))
+    };
+    card("card.profile", &p.name, FIST)?
+        .text(row(relation, p.role, TextColor::Green))
+        .entry(item(LOCK)?, row("Worlds owned", p.worlds, TextColor::White))
+        .spacer()
+        .when(p.trades, |d| {
+            d.push_button(act("trade", "Trade", Tone::Primary))
+        })
+        .when(p.friend.is_some(), |d| plain(d, "message", "Send Message"))
+        .when(p.manages, |d| {
+            let d = d.push_button(act("kick", "Kick", Tone::Danger));
+            plain(d, "pull", "Pull").push_button(act("worldban", "World Ban", Tone::Danger))
+        })
+        .when(p.friend == Some(false), |d| {
+            d.push_button(act("friend", "Add as friend", Tone::Primary))
+        })
+        .when(p.friend == Some(true), |d| {
             d.push_button(act("unfriend", "Remove friend", Tone::Danger))
         })
-        .when(other && p.friend.is_some(), |d| {
-            d.push_button(act("message", "Send a message", Tone::Plain))
+        .when(p.friend.is_some(), |d| {
+            plain(d, "ignore", "Ignore Player").push_button(act(
+                "report",
+                "Report Player",
+                Tone::Danger,
+            ))
         })
-        .when(other && p.manages, |d| {
-            d.push_button(act("pull", "Pull to me", Tone::Plain))
-                .push_button(act("kick", "Send to the entrance", Tone::Plain))
-                .push_button(act("worldban", "Ban from this world", Tone::Danger))
-        })
-        .when(other && p.friend.is_some(), |d| {
-            d.push_button(act("ignore", "Ignore", Tone::Plain))
-                .push_button(act("report", "Report", Tone::Danger))
-        })
-        .push_button(act("menu", "Menu", Tone::Plain))
-        .close_button("Close")
+        .spacer()
+        .push_button(act("menu", "Kelp menu", Tone::Plain))
+        .close_button("Continue")
         .build()
 }
 
@@ -301,7 +439,8 @@ impl Connections {
 
     pub(super) fn own(&self, state: &EngineState, slot: usize) -> Option<Own> {
         let (player, _) = self.here(state, slot)?;
-        let bag = &state.players.get(&player)?.inventory;
+        let actor = state.players.get(&player)?;
+        let (bag, body) = (&actor.inventory, &actor.body);
         let count = |raw| ItemId::new(raw).map_or(0, |id| bag.count_of(id));
         let account = self.writers[slot]?;
         Some(Own {
@@ -309,6 +448,12 @@ impl Connections {
             rock: count(10),
             credits: self.shops[slot].credits,
             friends: self.hub.friends(account),
+            kinds: bag.slots().iter().flatten().count(),
+            home: self.points[slot].as_ref().map(|p| p.world.as_str().into()),
+            at: (
+                (body.x + body.width / 2.) as i32,
+                (body.y + body.height / 2.) as i32,
+            ),
         })
     }
 
@@ -346,6 +491,11 @@ impl Connections {
             world: world.as_str().into(),
             role,
             worlds: self.directory.owned(them, myself),
+            people: state
+                .players
+                .values()
+                .filter(|p| p.world_id == world)
+                .count(),
             own: self.own(state, slot).filter(|_| myself),
             friend: self
                 .hub
@@ -491,6 +641,9 @@ impl Connections {
                 "message" => Some(Place::Message(name.clone())),
                 "report" => Some(Place::Report(name.clone())),
                 "menu" => Some(Place::Home),
+                "friends" => Some(Place::Friends(0)),
+                "worlds" => Some(Place::Worlds(0)),
+                "market" if self.hub.features.market => Some(Place::Market),
                 _ => None,
             };
             if let Some(place) = place {
@@ -500,6 +653,9 @@ impl Connections {
                         .await,
                 );
             }
+        }
+        if let (View::Profile(_), Some(label)) = (&view, tile(&sent.action)) {
+            return Some(menus::later(label).and_then(|sheet| self.turn_to(slot, sheet)));
         }
         let line = match (&view, sent.action.as_str()) {
             (View::Profile(name), "pull") => format!("/pull {name}"),
@@ -573,11 +729,15 @@ mod tests {
             world: "HARBOR".into(),
             role: "builder",
             worlds: 2,
+            people: 1,
             own: own.then_some(Own {
                 dirt: 7,
                 rock: 3,
                 credits: 85,
                 friends: 1,
+                kinds: 4,
+                home: None,
+                at: (3, 4),
             }),
             friend,
             trades: true,
@@ -588,12 +748,19 @@ mod tests {
     #[test]
     fn profiles_of_others_hide_bag_and_balance() {
         let own = drawn(profile(&person(true, Some(false))));
-        for shown in ["Dirt", "`985``", "This is you.", "Friends"] {
+        for shown in ["4 of 36", "`985``", "This is you.", "Friends", "(3, 4)"] {
             assert!(own.contains(shown), "{shown}: {own}");
         }
         assert!(!own.contains("|trade|") && !own.contains("|friend|"));
         let other = drawn(profile(&person(false, Some(false))));
-        for hidden in ["Dirt", "Rock", "credits", "`985", "Friends"] {
+        // Every tile is a picture in one row and has a page behind it.
+        for (action, label, image) in TILES {
+            let button = format!("add_custom_button|{action}|image:{image};image_size:400,260;");
+            assert!(own.contains(&button), "{button}: {own}");
+            assert_eq!(tile(action), Some(label));
+            assert!(drawn(menus::later(label).unwrap().finish().map(|p| p.0)).contains("|back|"));
+        }
+        for hidden in ["Backpack", "Home", "credits", "`985", "Friends", "(3, 4)"] {
             assert!(!other.contains(hidden), "{hidden}: {other}");
         }
         assert!(other.contains("add_button|friend|") && other.contains("|trade|"));
