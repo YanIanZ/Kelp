@@ -10,6 +10,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - `dev ledger-migrate` moves the ledger of an earlier build. It compares both first and
   leaves the old file as it was.
 - Items on the ground: drop, trash and pick up. They survive a crash.
+- Auctions and offers for everything that can change hands. The menu lists the backpack.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
@@ -21,6 +22,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   bag no longer stops the last punch.
 - Comfort 1.7 at 30e76a9, which is not published yet.
 - The server waits until its database is closed before it ends.
+
+### Fixed
+
+- Clothes come off for everyone when they leave the bag, also after a sale or a drop.
 
 ### Removed
 

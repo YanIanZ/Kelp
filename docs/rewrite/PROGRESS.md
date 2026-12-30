@@ -16,9 +16,9 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R6 | Items | Bag, store, [the ground](GROUND.md), trash. No consumables |
 | R7 | Farming | Seeds, trees, mixing, harvests and gems on the ground. No gems in blocks |
 | R8 | Ownership | Whole worlds. No locks, no areas |
-| R9 | Economy | Gems, 1:1 from test credits. **Goods of auctions next** |
-| R10 | Trade, store, vending | Trades and offers behind a switch. No vending |
-| R11 | Auctions | Behind a switch, with recovery |
+| R9 | Economy | Gems, 1:1 from test credits |
+| R10 | Trade, store, vending | Trades and offers for all goods, behind a switch. No vending |
+| R11 | Auctions | For all goods, behind a switch, with recovery |
 | R12 | Commands and blocks | 20 of 279 commands, 3 of 78 kinds of blocks |
 | R13 | Social | Friends and ignoring behind a switch. No guilds |
 | R14 to R16 | Quests, events, moderation | Bans, sanctions and reports only |

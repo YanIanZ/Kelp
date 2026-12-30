@@ -38,8 +38,7 @@ no test client types a command that is listed as verified.
 
 ## Next
 
-1. Auctions and fixed offers: goods are still dirt and rock only.
-2. W10, signs and doors that players place.
+1. W10, signs and doors that players place.
 
 ## Files
 

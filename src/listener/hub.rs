@@ -167,17 +167,17 @@ fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
         .fold(Definition::new(name, about), Definition::subcommand)
 }
 fn goods() -> [Argument; 2] {
-    [
-        Argument::one_of("item", &["dirt", "rock"]),
-        Argument::integer("count", 1, 200),
-    ]
+    [Argument::word("item"), Argument::integer("count", 1, 200)]
 }
 fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
     T::try_from(call.integer(name)?).map_err(|_| ComfortError::validation("number out of range"))
 }
 fn picked(call: &crate::commands::Call) -> ComfortResult<(u64, u32)> {
-    let id = if call.text("item")? == "dirt" { 2 } else { 10 };
-    Ok((id, small(call, "count")?))
+    let item = blocks::named(call.text("item")?);
+    let item = item.ok_or_else(|| {
+        ComfortError::not_found("no such item. Write its number, or its name like wood_block")
+    })?;
+    Ok((item.into(), small(call, "count")?))
 }
 
 fn world_commands() -> Definitions {
@@ -949,6 +949,7 @@ impl Connections {
         let frame = logon::inventory_frame(&actor.inventory)?;
         self.shops[i].credits = credits;
         self.shops[i].history = history;
+        self.undress(state, i);
         Ok(Some((i, frame)))
     }
 

@@ -13,7 +13,9 @@ database.
 **Waits for the owner:** whether broken blocks are lost and leave gems, see
 [the ground](GROUND.md#gems). The prices have to change with it.
 
-**Next:** auctions and offers for all items, not only dirt and rock. Then signs and doors.
+Auctions and offers take all goods that can change hands, by number or by name.
+
+**Next:** signs, then doors (W10).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of

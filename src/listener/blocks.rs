@@ -252,6 +252,34 @@ pub(super) fn seeds() -> impl Iterator<Item = ComfortResult<ItemDefinition>> {
     })
 }
 
+/// An item by its number, or by its name in lower case with `_` for spaces.
+pub(super) fn named(text: &str) -> Option<u32> {
+    if let Ok(raw) = text.parse() {
+        return Some(raw).filter(|raw| exists(*raw));
+    }
+    let same = |name: &str| {
+        let letters = name.bytes().map(|b| match b {
+            b' ' => b'_',
+            b => b.to_ascii_lowercase(),
+        });
+        letters.eq(text.bytes().map(|b| b.to_ascii_lowercase()))
+    };
+    let blocks = all().iter().map(|b| (u32::from(b.id), b.name));
+    let clothes = clothes().iter().map(|c| (u32::from(c.id), c.name));
+    let mut all = [(2, "Dirt"), (10, "Rock")]
+        .into_iter()
+        .chain(blocks)
+        .chain(clothes);
+    if let Some((raw, _)) = all.find(|(_, name)| same(name)) {
+        return Some(raw);
+    }
+    let block = named(
+        text.strip_suffix("_seed")
+            .filter(|t| t.parse::<u32>().is_err())?,
+    )?;
+    Some(block + 1).filter(|raw| is_seed(*raw))
+}
+
 /// Whether players can hold it.
 pub(super) fn exists(raw: u32) -> bool {
     matches!(raw, 2 | 10 | 18 | 32) || find(raw).is_some() || is_seed(raw) || cloth(raw).is_some()

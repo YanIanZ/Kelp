@@ -769,8 +769,10 @@ def menus(a, b, c):
     a.type("/market")
     opens(a, "Market", "Gems")
     a.press("newoffer")
-    opens(a, "Sell at a fixed price")
-    a.press("dirt", count=1, price=3, packs=1)
+    row = re.search(r"button\|(row\.\d)\|[^\n]*Dirt, you have", opens(a, "What do you want to sell"))[1]
+    a.press(row)
+    opens(a, "How many together")
+    a.press("sell", count=1, price=3, packs=1)
     a.hears(r"Offer \d+ is listed")
     # Clients hear of their balance when it changes. Everybody starts with 100.
     before = 100 if b.credits is None else b.credits
@@ -1090,6 +1092,15 @@ def clothing(a, b, c):
         a.press(f"buy.{item}")
         a.wait(lambda: a.bag.get(item) == 1, name)
         a.sees("You bought 1")
+    # Everything that can change hands can also be sold, by name or by number.
+    a.ask("/auction sell wrench 1 5 1h", "no such item")
+    a.ask("/offer sell 32 1 5 1", "cannot be sold")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell big_arrow 4 3 2", "is listed"))[1]
+    b.ask("/offer list", rf"{offer} v1: 4 Big Arrow for 3 gems", panel=True)
+    b.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    b.wait(lambda: b.bag.get(arrow) == 4, "goods from the item file")
+    a.ask(f"/offer close {offer}", "closed")
+    a.wait(lambda: a.bag.get(arrow) == 6, "the rest of the goods")
 
     def wears(*players, **places):
         outfit = [places.get(k, 0) for k in ("hair", "shirt", "pants", "feet", "face", "hand", "back", "mask", "neck")]
@@ -1119,7 +1130,11 @@ def clothing(a, b, c):
     a.join("HARBOR")
     me = int(a.ids["Alpha"])
     wears(a, b, hand=pickaxe)
-    print("Clothes: search, purchase, wearing, others, later visitors and return passed.")
+    # What is worn stays in the bag, so it comes off when it leaves the bag.
+    a.sees_new(lambda: a.text(f"action|drop\n|itemID|{pickaxe}"))
+    a.press("part", count=1)
+    wears(a, b, c)
+    print("Clothes: search, purchase, sale, wearing, others, later visitors, return and dropping passed.")
 
 
 def pages(transport, binary):

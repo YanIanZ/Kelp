@@ -13,8 +13,6 @@ use std::collections::BTreeMap;
 
 /// Rows on one page of a list.
 const ROWS: usize = 8;
-const DIRT: u32 = 2;
-const ROCK: u32 = 10;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
@@ -44,10 +42,13 @@ pub(super) enum Place {
     Market,
     Auctions(usize),
     Auction(String),
-    NewAuction,
+    /// What to sell, then how.
+    NewAuction(usize),
+    AuctionOf(u32),
     Offers(usize),
     Offer(String),
-    NewOffer,
+    NewOffer(usize),
+    OfferOf(u32),
     Reports(usize),
     Case(u64),
 }
@@ -519,8 +520,8 @@ fn market(credits: i32) -> ComfortResult<Sheet> {
         .go("offers", "Fixed prices", Place::Offers(0))
         .go("auctions", "Auctions", Place::Auctions(0))
         .space()
-        .go("newoffer", "Sell at a fixed price", Place::NewOffer)
-        .go("newauction", "Start an auction", Place::NewAuction)
+        .go("newoffer", "Sell at a fixed price", Place::NewOffer(0))
+        .go("newauction", "Start an auction", Place::NewAuction(0))
         .types("claim", "Fetch waiting goods", Tone::Plain, "/claim")
         .back(Place::Home))
 }
@@ -532,7 +533,7 @@ fn auctions(all: &[Auctioned], page: usize) -> ComfortResult<Sheet> {
             (a.line(), Some(Step::Go(Place::Auction(a.id.clone()))))
         })
         .space()
-        .go("new", "Start an auction", Place::NewAuction)
+        .go("new", "Start an auction", Place::NewAuction(0))
         .back(Place::Market))
 }
 
@@ -566,40 +567,67 @@ fn auction(a: &Auctioned, credits: i32) -> ComfortResult<Sheet> {
     Ok(s.back(Place::Auctions(0)))
 }
 
-/// Both ways to sell ask for the same goods.
-fn selling(s: Sheet, own: (u32, u32), fields: impl FnOnce(Sheet) -> Sheet, line: &str) -> Sheet {
-    let (dirt, rock) = own;
-    let most = dirt.max(rock).min(200);
-    let s = s.text(format!("You have {dirt} Dirt and {rock} Rock."));
-    if most == 0 {
-        return s.text("Dig something first, then you can sell it.");
-    }
-    let s = fields(s.number("count", "How many together", 1, i64::from(most)));
-    let line = |item: &str| line.replace("ITEM", item);
-    s.when(dirt > 0, |s| {
-        s.submit("dirt", "Sell Dirt", Tone::Primary, line("dirt"))
-    })
-    .when(rock > 0, |s| {
-        s.submit("rock", "Sell Rock", Tone::Primary, line("rock"))
-    })
+/// The first step of a sale: everything in the bag that can change hands.
+fn goods(bag: &[(u32, u32)], page: usize, auction: bool) -> ComfortResult<Sheet> {
+    let (key, title) = match auction {
+        true => ("auctiongoods", "Start an auction"),
+        false => ("offergoods", "Sell at a fixed price"),
+    };
+    let to = match auction {
+        true => Place::NewAuction,
+        false => Place::NewOffer,
+    };
+    let empty = "Your backpack has nothing to sell. Break a block, then come back.";
+    Ok(Sheet::new(key, title, WRENCH)?
+        .text("What do you want to sell?")
+        .when(bag.is_empty(), |s| s.text(empty))
+        .rows(bag, page, to, |(raw, count)| {
+            let name = blocks::name(*raw).unwrap_or("item".into());
+            let next = match auction {
+                true => Place::AuctionOf(*raw),
+                false => Place::OfferOf(*raw),
+            };
+            (format!("{name}, you have {count}"), Some(Step::Go(next)))
+        })
+        .back(Place::Market))
 }
-fn new_auction(own: (u32, u32)) -> ComfortResult<Sheet> {
-    let s = Sheet::new("newauction", "Start an auction", ROCK)?;
+/// The second step. Both ways to sell ask for a number of things first.
+fn selling(
+    s: Sheet,
+    (raw, held): (u32, u32),
+    fields: impl FnOnce(Sheet) -> Sheet,
+    line: &str,
+) -> Sheet {
+    let name = blocks::name(raw).unwrap_or("item".into());
+    let s = s.text(format!("You have {held} {name}."));
+    if held == 0 {
+        return s.text("Pick something else from your backpack.");
+    }
+    let count = i64::from(held.min(200));
+    fields(s.number("count", "How many together", 1, count)).submit(
+        "sell",
+        "Sell",
+        Tone::Primary,
+        line.replace("ITEM", &raw.to_string()),
+    )
+}
+fn new_auction(raw: u32, held: u32) -> ComfortResult<Sheet> {
+    let s = Sheet::new("newauction", "Start an auction", raw)?;
     let fields = |s: Sheet| {
         s.number("minimum", "First bid in gems", 10, 1_000_000)
             .number("hours", "Hours", 1, 24)
     };
     let line = "/auction sell ITEM {count} {minimum} {hours}h";
-    Ok(selling(s, own, fields, line).back(Place::Market))
+    Ok(selling(s, (raw, held), fields, line).back(Place::NewAuction(0)))
 }
-fn new_offer(own: (u32, u32)) -> ComfortResult<Sheet> {
-    let s = Sheet::new("newoffer", "Sell at a fixed price", DIRT)?;
+fn new_offer(raw: u32, held: u32) -> ComfortResult<Sheet> {
+    let s = Sheet::new("newoffer", "Sell at a fixed price", raw)?;
     let fields = |s: Sheet| {
         s.number("price", "Price of one pack", 10, 1_000_000)
             .number("packs", "Number of packs", 1, 200)
     };
     let line = "/offer sell ITEM {count} {price} {packs}";
-    Ok(selling(s, own, fields, line).back(Place::Market))
+    Ok(selling(s, (raw, held), fields, line).back(Place::NewOffer(0)))
 }
 
 fn offers(all: &[Offered], page: usize) -> ComfortResult<Sheet> {
@@ -609,7 +637,7 @@ fn offers(all: &[Offered], page: usize) -> ComfortResult<Sheet> {
             (o.line(), Some(Step::Go(Place::Offer(o.id.clone()))))
         })
         .space()
-        .go("new", "Sell something", Place::NewOffer)
+        .go("new", "Sell something", Place::NewOffer(0))
         .back(Place::Market))
 }
 
@@ -683,6 +711,21 @@ pub(super) fn plain(place: &Place) -> ComfortResult<Sheet> {
 }
 
 impl Connections {
+    /// What is in the bag, except for the tools that nobody can lose.
+    fn for_sale(&self, state: &EngineState, slot: usize) -> Vec<(u32, u32)> {
+        let actor = self.here(state, slot);
+        let Some(actor) = actor.and_then(|(player, _)| state.players.get(&player)) else {
+            return Vec::new();
+        };
+        let mut all = BTreeMap::new();
+        for stack in actor.inventory.slots().iter().flatten() {
+            let raw = u32::try_from(stack.item_id.get()).unwrap_or(0);
+            *all.entry(raw).or_default() += u32::from(stack.count);
+        }
+        all.retain(|raw, _| !matches!(raw, 18 | 32));
+        all.into_iter().collect()
+    }
+
     /// Describes a page as of now. Names that are not known yet are noted in `names`, and
     /// the page is made again once they are.
     pub(super) async fn sheet(
@@ -698,7 +741,11 @@ impl Connections {
         let (_, here) = self.here(state, slot).ok_or_else(gone)?;
         let mut sight = self.hub.sight(account, now);
         sight.items = self.ledger.sells_blocks();
-        let bag = || self.own(state, slot).map_or((0, 0), |o| (o.dirt, o.rock));
+        let bag = || self.for_sale(state, slot);
+        let held = |raw| {
+            let bag = bag();
+            bag.iter().find(|(id, _)| *id == raw).map_or(0, |(_, n)| *n)
+        };
         let credits = self.shops[slot].credits;
         let ledger = &self.ledger;
         let relations = self.hub.relations.newest();
@@ -827,18 +874,22 @@ impl Connections {
             Place::Market
             | Place::Auctions(_)
             | Place::Auction(_)
-            | Place::NewAuction
+            | Place::NewAuction(_)
+            | Place::AuctionOf(_)
             | Place::Offers(_)
             | Place::Offer(_)
-            | Place::NewOffer => {
+            | Place::NewOffer(_)
+            | Place::OfferOf(_) => {
                 if !sight.market {
                     return Err(ComfortError::not_found("this is switched off"));
                 }
                 self.hub.may_trade(account, now)?;
                 match place {
                     Place::Market => market(credits),
-                    Place::NewAuction => new_auction(bag()),
-                    Place::NewOffer => new_offer(bag()),
+                    Place::NewAuction(page) => goods(&bag(), *page, true),
+                    Place::AuctionOf(raw) => new_auction(*raw, held(*raw)),
+                    Place::NewOffer(page) => goods(&bag(), *page, false),
+                    Place::OfferOf(raw) => new_offer(*raw, held(*raw)),
                     Place::Auctions(page) => auctions(&ledger.auctions(account).await, *page),
                     Place::Offers(page) => offers(&ledger.offers(account).await, *page),
                     Place::Auction(id) => {
@@ -985,11 +1036,11 @@ mod tests {
             assert!(bid(wrong).is_none(), "{wrong}");
         }
         let sell = pressed(
-            new_auction((7, 0)).unwrap(),
-            "dirt",
+            new_auction(2, 7).unwrap(),
+            "sell",
             "count|7\nminimum|10\nhours|2",
         );
-        assert_eq!(sell.unwrap(), "/auction sell dirt 7 10 2h");
+        assert_eq!(sell.unwrap(), "/auction sell 2 7 10 2h");
     }
 
     #[test]
@@ -1000,8 +1051,11 @@ mod tests {
         assert!(!has(auction(&sale(false, true, true), 100), "bid"));
         assert!(has(auction(&sale(true, false, false), 100), "cancel"));
         assert!(!has(auction(&sale(true, false, true), 100), "cancel"));
-        assert!(!has(new_auction((7, 0)), "rock") && has(new_auction((7, 0)), "dirt"));
-        assert!(!has(new_offer((0, 0)), "dirt"));
+        assert!(has(new_auction(10, 7), "sell") && !has(new_offer(10, 0), "sell"));
+        let (markup, steps) = drawn(goods(&[(3, 4), (100, 9)], 0, false));
+        assert!(markup.contains("Dirt Seed, you have 4") && markup.contains("Wood Block"));
+        assert_eq!(steps["row.1"], Step::Go(Place::OfferOf(100)));
+        assert!(!has(goods(&[], 0, true), "row.0"));
         let plain = Sight {
             items: false,
             social: false,

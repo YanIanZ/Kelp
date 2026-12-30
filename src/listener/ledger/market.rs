@@ -1,5 +1,6 @@
 //! Auctions, offers and trades on the live ledger. Selected with
 //! `KELP_QA_MARKET=toolkit`, which also makes test credits transferable.
+use super::super::blocks;
 use super::*;
 use crate::base::ContainerId;
 use crate::gameplay::{Auction, AuctionStep, AuctionTerms, Fee, Offer, Trade};
@@ -16,12 +17,9 @@ pub(in crate::listener) struct Notice {
     pub text: String,
 }
 
-fn label(item: ItemId) -> &'static str {
-    match item.get() {
-        2 => "Dirt",
-        10 => "Rock",
-        _ => "item",
-    }
+fn label(item: ItemId) -> std::borrow::Cow<'static, str> {
+    let raw = u32::try_from(item.get()).unwrap_or(0);
+    blocks::name(raw).unwrap_or("item".into())
 }
 /// A running auction as one player sees it.
 pub(in crate::listener) struct Auctioned {
@@ -76,10 +74,12 @@ impl Offered {
         )
     }
 }
-fn sellable(raw: u64) -> ComfortResult<ItemId> {
-    match raw {
-        2 | 10 => Ok(item(raw)),
-        _ => Err(ComfortError::validation("this item cannot be sold")),
+/// Everything that may change hands otherwise can also be sold.
+fn sellable(catalog: &ItemCatalog, raw: u64) -> ComfortResult<ItemId> {
+    let kind = ItemId::new(raw).and_then(|id| catalog.get(id));
+    match kind.filter(|k| k.tradable) {
+        Some(kind) => Ok(kind.id),
+        None => Err(ComfortError::validation("this item cannot be sold")),
     }
 }
 fn ready(state: &State) -> ComfortResult<()> {
@@ -276,7 +276,7 @@ impl Ledger {
         duration_ms: u64,
     ) -> ComfortResult<String> {
         self.market()?;
-        let kind = sellable(kind)?;
+        let kind = sellable(&self.catalog, kind)?;
         let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
@@ -414,7 +414,7 @@ impl Ledger {
         bundles: u32,
     ) -> ComfortResult<String> {
         self.market()?;
-        let kind = sellable(kind)?;
+        let kind = sellable(&self.catalog, kind)?;
         let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;

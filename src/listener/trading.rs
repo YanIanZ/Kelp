@@ -500,9 +500,6 @@ impl Connections {
         for party in [account, other] {
             self.close_window(party);
             self.refresh(state, party).await?;
-            if let Some(i) = self.slot_of(party) {
-                self.undress(state, i);
-            }
         }
         if result.is_err() {
             let text = "The trade failed and nothing was exchanged.";

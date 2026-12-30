@@ -73,8 +73,6 @@ pub(super) struct Person {
 }
 /// Only for the player's own profile.
 pub(super) struct Own {
-    pub dirt: u32,
-    pub rock: u32,
     pub credits: i32,
     pub friends: usize,
     /// Slots of the bag that are in use.
@@ -410,11 +408,8 @@ impl Connections {
         let (player, _) = self.here(state, slot)?;
         let actor = state.players.get(&player)?;
         let (bag, body) = (&actor.inventory, &actor.body);
-        let count = |raw| ItemId::new(raw).map_or(0, |id| bag.count_of(id));
         let account = self.writers[slot]?;
         Some(Own {
-            dirt: count(2),
-            rock: count(10),
             credits: self.shops[slot].credits,
             friends: self.hub.friends(account),
             kinds: bag.slots().iter().flatten().count(),
@@ -681,8 +676,6 @@ mod tests {
             worlds: 2,
             people: 1,
             own: own.then_some(Own {
-                dirt: 7,
-                rock: 3,
                 credits: 85,
                 friends: 1,
                 kinds: 4,
