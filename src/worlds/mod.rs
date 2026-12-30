@@ -17,4 +17,5 @@ pub use manager::WorldManager;
 pub use stamp::Stamp;
 pub use tile::{flags, Liquid, Tile, TileDetail, TileFlags};
 pub use transaction::{Authority, TileChange, WorldChange, WorldEdit, WorldTransaction};
+pub(crate) use world::Header;
 pub use world::{Policy, PolicyRecord, World, WorldCategory, WorldRegion, WorldSettings};

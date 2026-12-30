@@ -93,6 +93,17 @@ impl Tile {
     pub const fn is_hazard(self) -> bool {
         self.has(flags::HAZARD) || matches!(self.liquid(), Liquid::Lava(_))
     }
+    pub(crate) const fn raw_liquid(self) -> u8 {
+        self.liquid
+    }
+    /// `None` for a value that [`Self::with_liquid`] never produces.
+    pub(crate) const fn with_raw_liquid(mut self, raw: u8) -> Option<Self> {
+        if raw != 0 && (raw & 15 == 0 || !matches!(raw >> 4, 1 | 2)) {
+            return None;
+        }
+        self.liquid = raw;
+        Some(self)
+    }
     pub(super) fn to_bytes(self) -> [u8; 8] {
         let mut b = [0; 8];
         b[..2].copy_from_slice(&self.fg.0.to_le_bytes());

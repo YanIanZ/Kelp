@@ -1,0 +1,40 @@
+# Kelp and Comfort 1.7
+
+Comfort 1.7.0-dev.1 at 30e76a9, branch `engineering/v1.7-storage`. Comfort itself calls it a
+local checkpoint and holds its release candidate back.
+
+| Capability | In 1.7 | Kelp | Decision |
+|---|---|---|---|
+| Engine, tick, movement, shutdown | Yes | Used | KEEP |
+| Sessions, tickets, `AuthGuardVault` | Yes | Used | KEEP |
+| Limits before every packet, `ShieldEngine` | Yes | Used | KEEP |
+| Passwords | Yes | Used | KEEP |
+| redb, `RedbStorage` | Yes | Used for the ledger | REPLACE_WITH_COMFORT, done |
+| Import of a file log | Yes | Used by `dev ledger-migrate` | REPLACE_WITH_COMFORT, done |
+| Online backup and restore | Yes | Not used yet | ADAPT_TO_COMFORT |
+| `AtomicStore`, several records at once | Yes, each call leaves a receipt | Not used | UPSTREAM_REQUIREMENT |
+| Compact Format, integer grids, LZ4 | Yes | Used for `.kwrld` | REPLACE_WITH_COMFORT, done |
+| `DirtyRecords`, `Migrations` | Yes | Own journal and schemas, with tests | KEEP |
+| Money ledger | Yes, money only | Own economy with items | GAME_SPECIFIC |
+| ENet adapter | Another variant | Own helper process | GAME_SPECIFIC |
+| Cutting the audit table | No | Needed for long runs | UPSTREAM_REQUIREMENT |
+| Counters of game events, exporter | No | Printed at the end | UPSTREAM_REQUIREMENT |
+| PostgreSQL adapter | Removed | Removed | Done |
+
+Details of what is missing are in [gaps](../engineering/COMFORT_GAPS.md).
+
+## The database compared with the file log
+
+Apple M2, 16 GiB, release build, 2026-12-30, 32 players that build with changes collected for
+10 ms, two runs each of `storage_mixed`. The machine was in use, so values are rough.
+
+| | File log | redb |
+|---|--:|--:|
+| Until an edit is confirmed, p50 | 23 ms | 23 ms |
+| Until an edit is confirmed, p99 | 36 and 38 ms | 55 and 71 ms |
+| Simulation step, p99 | 0.5 and 1.6 ms | 4.3 and 5.1 ms |
+| Steps over 50 ms | 0 | 0 |
+| Processor, share of one core | 1.8 and 3.2 % | 5.7 and 6.1 % |
+
+The slowest confirmations take longer and the step costs more, but stays far below 50 ms.
+In return the database needs no pause for compaction and does not read its history at a start.

@@ -221,7 +221,7 @@ mod tests {
         let mut table = Table {
             slots,
             engine: ComfortEngine::new(ComfortConfig::default())?,
-            store: Store::Files(root),
+            store: Store(root),
             ids,
             now: 0,
             _dir: dir,

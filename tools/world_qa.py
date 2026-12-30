@@ -1,7 +1,6 @@
 """Several players on a private loopback server: rights, chat and the market.
 
-Uses synthetic accounts in a temporary directory, or the disposable database that
-tools/postgres_qa.sh provides. Shows that the listener behaves as described. It
+Uses synthetic accounts in a temporary directory. Shows that the listener behaves as described. It
 does not show how a stock client displays any of it.
 """
 from concurrent.futures import ThreadPoolExecutor
@@ -1024,7 +1023,6 @@ def run(transport, binary):
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
     names = ["Alpha", "Bravo", "Charlie"]
-    local = "KELP_PG_SOCKET" not in os.environ
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve() / "accounts"
         subprocess.run([binary, "init-accounts", root], check=True)
@@ -1109,11 +1107,10 @@ def run(transport, binary):
             require(known > 0, "no experience for all the digging")
             a.quit()
             c.quit()
-        if local:
-            report = subprocess.check_output(
-                [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
-            require("reconciled" in report and "Transfer" in report, report)
-            require(f"auction {auction}" in report, "running auction in the ledger")
+        report = subprocess.check_output(
+            [binary, "dev", "ledger-inspect", "--in", root / "database/kelp.redb"], text=True)
+        require("reconciled" in report and "Transfer" in report, report)
+        require(f"auction {auction}" in report, "running auction in the ledger")
         # Without any switch owned worlds are protected all the same, and commands for
         # them work. Chat does not, so other lines are ignored.
         plain = {k: v for k, v in env.items() if k not in ON}
@@ -1129,16 +1126,6 @@ def run(transport, binary):
             a.read(0.5)
             require(len(a.lines) == lines, "chat without a flag")
             a.quit()
-        older = os.environ.get("KELP_QA_OLDER")
-        if older and local:
-            # A build without permissions must not silently ignore them.
-            before = (root / "ledger.wal").read_bytes()
-            old = subprocess.run([older, "loopback", root, host], env=plain, timeout=10,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            require(old.returncode != 0 and b"invalid kelp-" in old.stderr, f"{old.stderr[-300:]}")
-            require((root / "ledger.wal").read_bytes() == before, "older build changed the ledger")
-            (root / "control.sock").unlink(missing_ok=True)
-            print("Older build refuses stored permissions without changing them.")
         # Protection cannot be switched off, not even by mistake.
         broken = dict(env, KELP_QA_PERMISSIONS="off")
         refused = subprocess.run([binary, "loopback", root, host], env=broken, timeout=10,
@@ -1157,8 +1144,7 @@ if __name__ == "__main__":
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
-    # Both at the same time, or only the one that is named. Two servers cannot share the
-    # disposable database, so tools/postgres_qa.sh names them one after the other.
+    # Both at the same time, or only the one that is named.
     parts = [part for part in (run, pages) if part.__name__ in (sys.argv[2:] or ["run", "pages"])]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:

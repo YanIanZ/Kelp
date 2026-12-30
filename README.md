@@ -36,7 +36,7 @@ result. It runs as one process with a confined helper for the network.
 | Accounts | Registration, single-use tickets, sessions, logout and bans. Browser logins through the Nemo gateway |
 | Worlds | Generated on the first visit, stored, with owners, roles and rights that are always enforced |
 | Economy | Items, test credits and purchases in one ledger that recovers after a crash |
-| Storage | File log, or PostgreSQL with the `postgres` feature |
+| Storage | Embedded database (redb) through Comfort. Worlds as `.kwrld` files |
 | Networking | ENet in a separate helper process, confined by the operating system on Linux and macOS |
 | Admission | Limits on connections and login attempts by address |
 | Remote access | WireGuard on Linux, for invited players |
@@ -84,7 +84,7 @@ flowchart TD
     Control --> Listener
     Listener --> Sim["Simulation on Comfort"]
     Listener --> Ledger["Ledger: credits, bags, worlds"]
-    Ledger --> Store["File log or PostgreSQL"]
+    Ledger --> Store["Embedded database"]
 ```
 
 | Component | Responsibility |
@@ -146,7 +146,7 @@ python3 -B -m unittest discover -s tools
 ```
 
 CI runs these checks and the complete server with real clients on Linux x86-64, Linux ARM64
-and macOS, also with PostgreSQL. It also checks dependencies, secrets, the oldest supported
+and macOS. It also checks dependencies, secrets, the oldest supported
 compiler and the links in all documents. See [testing](TESTING.md#in-ci).
 
 ## Documentation

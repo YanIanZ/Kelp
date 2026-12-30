@@ -41,7 +41,7 @@ def sample_udp(port, stop):
 
 
 def run(target, maximum, burst):
-    for key in ("KELP_PG_SOCKET", "KELP_QA_ITEMS", "KELP_QA_PORT", "KELP_QA_TRACE"):
+    for key in ("KELP_QA_ITEMS", "KELP_QA_PORT", "KELP_QA_TRACE"):
         os.environ.pop(key, None)
     os.environ["KELP_QA_SHIELD_METRICS"] = "1"
     server = target / "release/kelp-server"

@@ -268,7 +268,7 @@ mod tests {
         wire.extend(token.unwrap().expose_bytes());
         slots.event(state, 1, 0, &[], 0)?;
         slots.event(state, 3, 0, &wire, 0)?;
-        let store = Store::Files(std::path::PathBuf::new());
+        let store = Store(std::path::PathBuf::new());
         let reef = WorldId::parse("REEF")?;
         let map = slots.travel(&store, state, 0, reef.clone(), 1).await?;
         // The public worlds may have to be made first, which is answered later.

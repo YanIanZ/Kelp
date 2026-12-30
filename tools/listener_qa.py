@@ -172,23 +172,36 @@ def impaired_world(client, port, token, env):
             require(fragments >= 4 and held is None and duplicates, "faults not exercised")
 
 
-def audit(binary, root):
-    return subprocess.check_output(
-        [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
+def audit(binary, ledger):
+    return subprocess.check_output([binary, "dev", "ledger-inspect", "--in", ledger], text=True)
+
+
+def move(binary, root, host, env):
+    """Takes over the log of an older server, first only as a trial."""
+    refused = subprocess.run([binary, "loopback", root, host], env=env, timeout=15,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    require(refused.returncode != 0 and b"ledger-migrate" in refused.stderr, "started with a log")
+    (root / "control.sock").unlink(missing_ok=True)
+    database = root / "database/kelp.redb"
+    command = [binary, "dev", "ledger-migrate", "--root", root]
+    tried = subprocess.check_output(command, text=True)
+    require("85 credits" in tried and not database.exists(), "the trial changed something")
+    subprocess.run([*command, "--apply"], check=True, stdout=subprocess.DEVNULL)
+    require(database.exists(), "nothing was moved")
 
 
 def refuses_downgrade(old, root, host, env):
-    """An older server must neither open nor change a log in the newer format."""
-    log = root / "ledger.wal"
+    """An older server must neither start nor change anything once the ledger was moved."""
+    log = root / "database/kelp.redb"
     before = log.read_bytes()
     result = subprocess.run([old, "loopback", root, host], env=env, timeout=15,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    require(result.returncode != 0, "older server opened the upgraded log")
+    require(result.returncode != 0, "older server started beside the database")
     # Any other startup failure would prove nothing about the format.
-    known = (b"KvVersionFloor", b"unknown variant", b"ledger has format")
+    known = (b"ledger has format",)
     require(any(reason in result.stderr for reason in known),
             f"unexpected refusal: {result.stderr[-300:]!r}")
-    require(log.read_bytes() == before, "older server changed the upgraded log")
+    require(log.read_bytes() == before, "older server changed the database")
     (root / "control.sock").unlink(missing_ok=True)
 
 
@@ -229,35 +242,33 @@ def run(transport):
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(secrets.token_bytes(128 * 1024))
         env = dict(os.environ, KELP_QA_ITEMS=str(catalog), KELP_QA_EXPECT_NAME="LocalTester")
-        local = "KELP_PG_SOCKET" not in os.environ
         with listener(binary, root, host, env, crash=True) as port:
             # Disconnect at the first menu, before requesting items or joining a world.
             ticket, refresh = control_v1(root, 3, password, b"LocalTester")
             subprocess.run([client, port, "logon"], input=ticket, env=env, check=True, timeout=7)
             token, _ = control_v1(root, 4, refresh)
             impaired_world(client, port, token, dict(env, KELP_QA_CREATE_WORLD="1"))
-        if local:
-            # The session's changes exist only in the journal at this point.
-            report = audit(binary, root)
-            require("reconciled" in report and "85 credits" in report, "ledger after SIGKILL")
+        # The session's changes exist only in the journal at this point.
+        log = root / "ledger.wal"
+        kept = log.read_bytes() if older else None
+        report = audit(binary, log) if older else audit(binary, root / "database/kelp.redb")
+        require("reconciled" in report and "85 credits" in report, "ledger after SIGKILL")
+        if older:
+            move(newest, root, host, env)
         with listener(newest, root, host, env) as port:
             token = request(root, 2, password)
             subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
-        if local:
-            require("reconciled" in audit(newest, root), "final ledger")
-            if older and os.environ.get("KELP_QA_DOWNGRADE") == "opens":
-                with listener(binary, root, host, env):
-                    pass
-                require("reconciled" in audit(newest, root), "ledger after downgrade")
-                print("Upgrade and downgrade after a clean stop passed.")
-            elif older:
-                refuses_downgrade(binary, root, host, env)
-                with listener(newest, root, host, env):
-                    pass
-                require("reconciled" in audit(newest, root), "ledger after refusal")
-                print("Upgrade from an older server passed, downgrade refused without changes.")
-            print("Purchases and dug block recovered after SIGKILL.")
+        database = root / "database/kelp.redb"
+        require("reconciled" in audit(newest, database), "final ledger")
+        if older:
+            refuses_downgrade(binary, root, host, env)
+            with listener(newest, root, host, env):
+                pass
+            require("reconciled" in audit(newest, database), "ledger after refusal")
+            require(log.read_bytes() == kept, "the old log was changed")
+            print("Moved the ledger of an older server, which then refused to start.")
+        print("Purchases and dug block recovered after SIGKILL.")
     print("Store tabs, receipts, dialog preview, save and theme restore passed.")
     print("Store purchase, replay rejection, balance and grant after restart passed.")
     print("Wrench inspection, harvest, inventory restore, placement and checkpoint respawn passed.")

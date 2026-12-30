@@ -61,14 +61,14 @@ def main(binary, transport, minutes):
             while (elapsed := time.monotonic() - begin) < minutes * 60:
                 if elapsed >= report:
                     memory, cpu = usage(pid)
-                    log = (root / "ledger.wal").stat().st_size
+                    log = (root / "database/kelp.redb").stat().st_size
                     print(f"{elapsed / 60:6.1f} min  {memory:6.1f} MiB  cpu {cpu}  "
                           f"log {log / 1024:.0f} KiB  edits {edits}  logins {logins}", flush=True)
                     report += max(60.0, minutes * 60 / 24)
                 stayer.edits(DIRT, *spot, True)
                 stayer.edits(FIST, *spot, True)
                 edits += 2
-                largest = max(largest, (root / "ledger.wal").stat().st_size)
+                largest = max(largest, (root / "database/kelp.redb").stat().st_size)
                 rounds += 1
                 # Keeps lists of received packets from growing in this script.
                 for p in (stayer, returner, traveler):
@@ -92,7 +92,7 @@ def main(binary, transport, minutes):
             for p in (stayer, returner, traveler):
                 p.quit()
         text = subprocess.check_output(
-            [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
+            [binary, "dev", "ledger-inspect", "--in", root / "database/kelp.redb"], text=True)
         require("reconciled" in text, "ledger")
         t = time.monotonic()
         with listener(binary, root, transport / "enet_host", env) as port:

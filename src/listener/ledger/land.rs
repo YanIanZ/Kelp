@@ -261,7 +261,7 @@ mod tests {
         assert!(land.audit.iter().all(|r| r.actor == who(1)));
         assert_eq!(build(&ledger, 1, &id, 4).await, no);
         ledger.close().await?;
-        let report = inspect(&dir.0.join("ledger.wal")).await?;
+        let report = inspect(&super::database::file(&dir.0)).await?;
         assert!(report.contains("policy 6") && report.contains("Transfer"));
         Ok(())
     }

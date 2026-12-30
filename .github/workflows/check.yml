@@ -21,7 +21,6 @@ jobs:
           persist-credentials: false
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --all-targets --features postgres -- -D warnings
       - run: cargo test --locked
       - run: cargo doc --locked --no-deps
         env:
@@ -56,24 +55,6 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: cargo +1.95.0 check --locked --all-targets --all-features
-  database:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Find PostgreSQL
-        run: |
-          bin=$(find /usr/lib/postgresql -maxdepth 2 -name bin | sort -V | tail -1)
-          "$bin/postgres" --version
-          echo "$bin" >> "$GITHUB_PATH"
-      - run: bash tools/fetch_enet.sh
-      - run: bash tools/build_transport.sh target/enet target/transport
-      - name: Server on PostgreSQL, backup and restore
-        run: bash tools/postgres_qa.sh
-      - name: Recovery after a crash of the database
-        run: bash tools/postgres_recovery.sh
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -124,7 +105,7 @@ jobs:
   # One name for all of the above, for the protection of branches.
   complete:
     if: always()
-    needs: [offline, hygiene, minimum-rust, database, macos, server]
+    needs: [offline, hygiene, minimum-rust, macos, server]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

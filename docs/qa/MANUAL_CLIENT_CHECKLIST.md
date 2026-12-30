@@ -56,7 +56,7 @@ result, date and client version next to each item. The order is in the
 After C, audit the log. It must say `reconciled`:
 
 ```sh
-cargo run --locked -- dev ledger-inspect --in "$KELP_QA_ROOT/ledger.wal"
+cargo run --locked -- dev ledger-inspect --in "$KELP_QA_ROOT/database/kelp.redb"
 ```
 
 ## D. Login

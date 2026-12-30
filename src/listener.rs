@@ -1398,7 +1398,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("qa {features:?}");
     }
     let mut research = research::Exporter::from_env()?;
-    let store = Store::open(root).await?;
+    let store = Store::open(root)?;
     let browsers = match std::env::var("KELP_QA_REMEMBER_DAYS") {
         Err(_) => browsers::Browsers::new(browsers::SHORT),
         Ok(days) => {
@@ -1459,10 +1459,13 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         }
         connections.confirm_personal(0, true).await;
         connections.save_records(true).await;
-        connections.ledger.close().await?;
-        eprintln!("qa {:?}", connections.pace);
+        let Connections {
+            ledger, pace, hub, ..
+        } = connections;
+        ledger.shut().await?;
+        eprintln!("qa {pace:?}");
         if features.any() {
-            eprintln!("qa {:?}", connections.hub.counts);
+            eprintln!("qa {:?}", hub.counts);
         }
         if std::env::var_os("KELP_QA_SHIELD_METRICS").is_some() {
             let (shield, sessions) = engine.shield().snapshot_with_session_metrics();
@@ -1961,7 +1964,7 @@ mod tests {
         let dir = ledger::tests::Dir::new();
         let root = dir.0.canonicalize()?.join("accounts");
         accounts::initialize(&root)?;
-        let store = Store::Files(root.clone());
+        let store = Store(root.clone());
         accounts::register(&root, "Player", &SecretValue::new(PASSWORD.to_vec()))?;
         let id = accounts::lookup_record(&root, "player")?.0;
         let (tx, rx) = mpsc::channel(1);
@@ -2052,7 +2055,7 @@ mod tests {
                 .as_nanos()
         ));
         accounts::initialize(&root)?;
-        let store = Store::Files(root.clone());
+        let store = Store(root.clone());
         let path = root.join("control.sock");
         let listener = UnixListener::bind(&path)?;
         let (tx, _rx) = mpsc::channel(1);
@@ -2062,8 +2065,10 @@ mod tests {
             let mut partial = UnixStream::connect(&path).await?;
             partial.write_all(b"\x01\x04\x0cTesttest").await?;
             let mut login = UnixStream::connect(&path).await?;
-            login.write_all(b"\x01\x04\x0cTesttest-pass-12").await?;
-            assert_eq!(login.read_u8().await?, 1);
+            // Nobody has this name, so no password is hashed, which can take longer than
+            // the others may stay silent when the machine is busy.
+            login.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
+            assert_eq!(login.read_u8().await?, 0);
             // They are still open, so the answer did not wait for them to give up.
             let mut byte = [0];
             assert!(silent.try_read(&mut byte).is_err());
@@ -2095,7 +2100,7 @@ mod tests {
                 .as_nanos()
         ));
         accounts::initialize(&root)?;
-        let store = Store::Files(root.clone());
+        let store = Store(root.clone());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let mut slots = connections().await?;

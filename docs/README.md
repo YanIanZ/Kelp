@@ -48,6 +48,7 @@ Start with the [README](../README.md) for an overview and a first run.
 | [Progress](engineering/FOUNDATION_PROGRESS.md) | Work on the foundation |
 | [Features of Wureta](migration/WURETA_FEATURE_MATRIX.md) | What comes from the previous server, and in which order |
 | [Kelp UI](ui/DESIGN_SYSTEM.md), [client](ui/CLIENT_CAPABILITY_MATRIX.md), [tracker](ui/DIALOG_REDESIGN_TRACKER.md) | Redesign of the dialogs |
+| [Rewrite](rewrite/PROGRESS.md) | Milestones R0 to R20, coverage, Comfort 1.7 and `.kwrld` |
 | [Handoff](engineering/SESSION_HANDOFF.md) | Where work stopped and what is next |
 
 ## Release state

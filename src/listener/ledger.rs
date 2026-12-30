@@ -5,11 +5,12 @@
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
-mod format;
+mod database;
 mod land;
 #[cfg(test)]
 mod load;
 pub(super) mod market;
+pub(crate) use database::{export, import, inspect, migrate};
 pub(super) use land::Land;
 
 use super::{gauge, generated, records, shop::History, store::Bag};
@@ -27,7 +28,8 @@ use crate::social::{Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
 use crate::worlds::{Authority, TileDetail, World};
 use comfort::prelude::{
-    AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, TileCell, WalStorage, WorldId,
+    AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, RedbStorage, TileCell,
+    WalStorage, WorldId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,8 +48,6 @@ const SAVE_INTERVAL_MS: u64 = 5_000;
 const SNAPSHOT_EVERY: u64 = 64;
 /// Most entries deleted per step, because each deletion is synced to disk.
 const TRIM: u64 = 8;
-/// A log below this size is left alone while running.
-const LOG_BYTES: u64 = 16 * 1024 * 1024;
 /// Edits in one journal entry. A step rarely has more than one per player.
 const MAX_BATCH: usize = 256;
 /// How long changes are collected before they are written, unless a step comes first.
@@ -58,9 +58,9 @@ const MAX_BIRTHS: usize = 4;
 const DAILY: &str = "daily deal ";
 
 enum Backend {
-    Wal(Box<WalStorage>),
-    #[cfg(feature = "postgres")]
-    Postgres(comfort::adapters::postgres::PostgresStorage),
+    Redb(RedbStorage),
+    /// The file of earlier builds, only for copies that are inspected or moved.
+    Log(Box<WalStorage>),
     #[cfg(test)]
     Faulty(Box<tests::Faulty>),
 }
@@ -68,9 +68,8 @@ enum Backend {
 impl Backend {
     fn kv(&self) -> &dyn KeyValueStore {
         match self {
-            Self::Wal(store) => store.as_ref(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(store) => store,
+            Self::Redb(store) => store,
+            Self::Log(store) => store.as_ref(),
             #[cfg(test)]
             Self::Faulty(store) => store.as_ref(),
         }
@@ -134,7 +133,6 @@ enum Chore {
         task: Task<()>,
     },
     Trim(Task<u64>),
-    Shrink(Task<Option<u64>>),
 }
 impl Chore {
     fn is_finished(&self) -> bool {
@@ -142,7 +140,6 @@ impl Chore {
             Self::World { task, .. } => task.is_finished(),
             Self::Economy { task, .. } => task.is_finished(),
             Self::Trim(task) => task.is_finished(),
-            Self::Shrink(task) => task.is_finished(),
         }
     }
 }
@@ -184,8 +181,6 @@ struct State {
     round: Option<Round>,
     trim_to: u64,
     trimmed: u64,
-    /// Size of the log after it was last compacted.
-    compacted: u64,
     worlds: BTreeMap<WorldId, Live>,
     births: BTreeMap<WorldId, Task<(World, Version)>>,
     auctions: BTreeMap<String, StoredAuction>,
@@ -409,40 +404,9 @@ fn history(economy: &Economy, account: AccountId) -> History {
 }
 
 impl Ledger {
-    /// Opens the store beside the accounts, or in the configured database.
+    /// Opens the database beside the accounts.
     pub async fn open(root: &Path, options: Options) -> super::Result<Self> {
-        Ok(Self::start(Self::connect(root).await?, options).await?)
-    }
-    async fn connect(root: &Path) -> super::Result<Backend> {
-        Ok(match std::env::var("KELP_PG_SOCKET") {
-            Err(_) => {
-                format::prepare(root)?;
-                Backend::Wal(Box::new(WalStorage::open_wal(root.join("ledger.wal"))?))
-            }
-            #[cfg(not(feature = "postgres"))]
-            Ok(_) => return Err("KELP_PG_SOCKET requires the postgres feature".into()),
-            #[cfg(feature = "postgres")]
-            Ok(socket) => {
-                use comfort::adapters::postgres::{PostgresConfig, PostgresStorage};
-                let user = std::env::var("PGUSER")?;
-                if [&socket, &user]
-                    .iter()
-                    .any(|s| s.contains([' ', '\'', '\\']))
-                {
-                    return Err("unsupported PostgreSQL socket or user".into());
-                }
-                Backend::Postgres(
-                    PostgresStorage::connect_and_migrate(PostgresConfig {
-                        connection_url: format!(
-                            "host={socket} user={user} dbname=kelp_qa sslmode=disable"
-                        ),
-                        max_concurrency: 4,
-                        query_timeout_ms: 2_000,
-                    })
-                    .await?,
-                )
-            }
-        })
+        Ok(Self::start(database::open(root).await?, options).await?)
     }
 
     async fn start(backend: Backend, options: Options) -> ComfortResult<Self> {
@@ -465,7 +429,6 @@ impl Ledger {
                 round: None,
                 trim_to: 0,
                 trimmed: 0,
-                compacted: 0,
                 worlds: BTreeMap::new(),
                 births: BTreeMap::new(),
                 auctions: BTreeMap::new(),
@@ -502,7 +465,6 @@ impl Ledger {
             }
             ledger.fold(state).await?;
         }
-        ledger.compact()?;
         Ok(ledger)
     }
 
@@ -518,16 +480,6 @@ impl Ledger {
     async fn recover(&self) -> ComfortResult<Recovered> {
         recover(&self.backend, self.options.market).await
     }
-    fn compact(&self) -> ComfortResult<()> {
-        match &*self.backend {
-            Backend::Wal(store) => store.compact().map(drop),
-            #[cfg(feature = "postgres")]
-            Backend::Postgres(_) => Ok(()),
-            #[cfg(test)]
-            Backend::Faulty(_) => Ok(()),
-        }
-    }
-
     /// Runs storage work on a thread that may wait for the disk.
     fn background<T: Send + 'static>(
         &self,
@@ -1317,16 +1269,6 @@ impl Ledger {
             }
             state.trim_to = round.from.min(state.snapshot);
             state.round = None;
-            let (compacted, gauges) = (state.compacted, self.gauges.clone());
-            state.chore = Some(Chore::Shrink(self.background(move |_, backend| {
-                let _quiet = ready()?;
-                let begun = Instant::now();
-                let result = shrink(backend, compacted, LOG_BYTES);
-                if let (Ok(Some(_)), Ok(mut gauges)) = (&result, gauges.lock()) {
-                    gauges.compaction.note(begun.elapsed());
-                }
-                result
-            })));
             return;
         }
         if now >= state.next_save {
@@ -1387,9 +1329,6 @@ impl Ledger {
                     n => state.trimmed + n,
                 };
             }),
-            Chore::Shrink(task) => outcome(task)
-                .await
-                .map(|size| state.compacted = size.unwrap_or(state.compacted)),
         };
         state.chore = None;
         if result.is_err() {
@@ -1407,6 +1346,16 @@ impl Ledger {
         self.finish_flight(&mut state).await
     }
 
+    /// Folds everything and waits until the database is closed. Without it the next start
+    /// only takes longer.
+    pub async fn shut(self) -> ComfortResult<()> {
+        let result = self.close().await;
+        if let Some(Backend::Redb(store)) = Arc::into_inner(self.backend) {
+            store.shutdown().await?;
+        }
+        result
+    }
+
     /// Folds everything on shutdown. Skipping it loses nothing but time.
     pub async fn close(&self) -> ComfortResult<()> {
         // A world whose creation failed is simply not there.
@@ -1415,8 +1364,7 @@ impl Ledger {
         if state.failed {
             return Err(ComfortError::storage("ledger was not folded"));
         }
-        self.fold(&mut state).await?;
-        self.compact()
+        self.fold(&mut state).await
     }
 }
 
@@ -1530,78 +1478,49 @@ async fn store_world(
     }
 }
 
-/// Compacts a log that is larger than `least` and four times its size after the
-/// last time, and returns the new size.
-fn shrink(backend: &Backend, compacted: u64, least: u64) -> ComfortResult<Option<u64>> {
-    match backend {
-        Backend::Wal(store) if store.wal_bytes() > least.max(compacted.saturating_mul(4)) => {
-            store.compact().map(Some)
-        }
-        _ => Ok(None),
-    }
-}
-
-/// Audits a copy of a log file, so a running server is never disturbed.
-pub(crate) async fn inspect(path: &Path) -> ComfortResult<String> {
+/// Everything a ledger holds, for people and for comparing two of them.
+async fn audit(ledger: &Ledger) -> ComfortResult<String> {
     use std::fmt::Write;
-    let io = |e: std::io::Error| ComfortError::storage(e.to_string());
-    let bytes = std::fs::read(path).map_err(io)?;
-    let dir = std::env::temp_dir().join(format!(
-        "kelp-ledger-{:016x}",
-        crate::accounts::random_id()?.get()
-    ));
-    std::fs::DirBuilder::new().create(&dir).map_err(io)?;
-    let result = async {
-        std::fs::write(dir.join("copy.wal"), bytes).map_err(io)?;
-        let ledger = Ledger::start(
-            Backend::Wal(Box::new(WalStorage::open_wal(dir.join("copy.wal"))?)),
-            Options::default(),
-        )
-        .await?;
-        let state = ledger.state.lock().await;
-        let e = &state.economy;
-        // Recovery has already failed if either total did not match.
-        let mut out = format!(
-            "revision {}, credits issued {}, reconciled\n",
-            e.revision(),
-            e.wallets().issued(&credit())
+    let state = ledger.state.lock().await;
+    let e = &state.economy;
+    // Recovery has already failed if either total did not match.
+    let mut out = format!(
+        "revision {}, credits issued {}, reconciled\n",
+        e.revision(),
+        e.wallets().issued(&credit())
+    );
+    for c in e.containers().iter() {
+        let owner = c.owner().map_or(0, AccountId::get);
+        let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
+        let _ = writeln!(
+            out,
+            "account {owner}: {credits} credits, bag {:?}",
+            contents(c)?
         );
-        for c in e.containers().iter() {
-            let owner = c.owner().map_or(0, AccountId::get);
-            let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
-            let _ = writeln!(
-                out,
-                "account {owner}: {credits} credits, bag {:?}",
-                contents(c)?
-            );
-        }
-        for (id, l) in &state.worlds {
-            let owner = l.world.access().owner().map_or(0, AccountId::get);
-            let _ = writeln!(
-                out,
-                "world {id}: revision {}, owner {owner}, terrain {:016x}",
-                l.world.revision(),
-                l.world.terrain_hash()
-            );
-            for r in l.world.audit() {
-                let _ = writeln!(
-                    out,
-                    "  policy {} at {} by {}: {:?}",
-                    r.number,
-                    r.at,
-                    r.actor.get(),
-                    r.change
-                );
-            }
-        }
-        for (id, a) in &state.auctions {
-            let _ = writeln!(out, "auction {id}: leader {:?}", a.leader());
-        }
-        Ok(out)
     }
-    .await;
-    let _ = std::fs::remove_dir_all(dir);
-    result
+    for (id, l) in &state.worlds {
+        let owner = l.world.access().owner().map_or(0, AccountId::get);
+        let _ = writeln!(
+            out,
+            "world {id}: revision {}, owner {owner}, terrain {:016x}",
+            l.world.revision(),
+            l.world.terrain_hash()
+        );
+        for r in l.world.audit() {
+            let _ = writeln!(
+                out,
+                "  policy {} at {} by {}: {:?}",
+                r.number,
+                r.at,
+                r.actor.get(),
+                r.change
+            );
+        }
+    }
+    for (id, a) in &state.auctions {
+        let _ = writeln!(out, "auction {id}: leader {:?}", a.leader());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1761,10 +1680,15 @@ pub(super) mod tests {
             self.open_with(Options::default()).await
         }
         pub async fn open_with(&self, options: Options) -> Ledger {
-            let wal = WalStorage::open_wal(self.0.join("ledger.wal")).unwrap();
-            Ledger::start(Backend::Wal(Box::new(wal)), options)
-                .await
-                .unwrap()
+            // The thread of a ledger that was just dropped may still hold the file.
+            // Closing syncs, which takes seconds while other tests do the same.
+            for _ in 0..3_000 {
+                if let Ok(backend) = database::open(&self.0).await {
+                    return Ledger::start(backend, options).await.unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("{:?}", database::open(&self.0).await.err())
         }
     }
     impl Drop for Dir {
@@ -2016,7 +1940,7 @@ pub(super) mod tests {
                 _ => ledger.close().await?,
             }
         }
-        let report = inspect(&dir.0.join("ledger.wal")).await?;
+        let report = inspect(&database::file(&dir.0)).await?;
         assert!(
             report.contains("reconciled") && report.contains("COVE42: revision 11"),
             "{report}"
@@ -2578,30 +2502,17 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// Leaves a log as after a crash, for `tools/journal_compat.py`.
+    /// The power fails while a commit is on its way to the disk, so any of its pages may
+    /// be missing. What was confirmed before is always there, and nothing is there by half.
     #[tokio::test]
-    #[ignore = "writes a file for another program"]
-    async fn journal_fixture() -> ComfortResult<()> {
-        let path = std::path::PathBuf::from(std::env::var_os("KELP_FIXTURE").expect("path"));
-        let store = WalStorage::open_wal(&path)?;
-        let ledger = Ledger::start(Backend::Wal(Box::new(store)), Options::default()).await?;
-        for page in 1..4 {
-            for n in 1..3 {
-                ledger.purchase_later(who(n), order(page, 1, 1, 7)).await?;
-            }
-        }
-        assert!(ledger.store_edits().await.is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_torn_log_gives_a_state_that_existed() -> ComfortResult<()> {
+    async fn a_torn_commit_gives_a_state_that_existed() -> ComfortResult<()> {
+        const PAGE: usize = 4096;
         let dir = Dir::new();
         let ledger = dir.open_with(Options::default()).await;
         let id = owned(&ledger).await?;
-        let path = dir.0.join("ledger.wal");
+        let path = database::file(&dir.0);
         let mut states = vec![ledger.state.lock().await.economy.clone()];
-        let safe = std::fs::metadata(&path).unwrap().len();
+        let mut files = vec![std::fs::read(&path).unwrap()];
         for (n, x) in (0..3u16).zip(5..) {
             let (_, ticket) = ledger
                 .purchase_later(who(3), order(10 + u64::from(n), 1, 0, 1))
@@ -2609,56 +2520,82 @@ pub(super) mod tests {
             place(&ledger, 1, &id, x, 4 - n).await?;
             assert!(ticket.is_some() && ledger.store_edits().await.is_empty());
             states.push(ledger.state.lock().await.economy.clone());
+            files.push(std::fs::read(&path).unwrap());
         }
         drop(ledger);
-        let whole = std::fs::read(&path).unwrap();
         let mut seen = BTreeSet::new();
-        // The power fails at 40 places within the last three entries.
-        for part in 0..=40 {
-            let cut = safe + (whole.len() as u64 - safe) * part / 40;
-            let torn = Dir::new();
-            std::fs::write(torn.0.join("ledger.wal"), &whole[..cut as usize]).unwrap();
-            let ledger = torn.open_with(Options::default()).await;
-            let economy = ledger.state.lock().await.economy.clone();
-            let n = states.iter().position(|s| *s == economy);
-            let n = n.unwrap_or_else(|| panic!("unknown state after {cut} bytes"));
-            for (k, x) in (0..3).zip(5..) {
-                let there = ledger.tile(&id, (x, 0)).await.unwrap().fg_raw;
-                assert_eq!(there, if k < n { 2 } else { 0 });
+        for n in 0..3 {
+            let (old, new) = (&files[n], &files[n + 1]);
+            let page = |file: &[u8], i: usize| {
+                let end = file.len().min((i + 1) * PAGE);
+                file.get(i * PAGE..end).unwrap_or_default().to_vec()
+            };
+            let count = new.len().div_ceil(PAGE);
+            let changed: Vec<usize> = (0..count)
+                .filter(|i| page(old, *i) != page(new, *i))
+                .collect();
+            assert!(changed.len() > 1, "a commit changes data and the header");
+            // Each page alone missing, each alone arrived, and random halves.
+            let mut seed = 0x9e37_79b9_7f4a_7c15_u64 ^ n as u64;
+            let mut cuts: Vec<Vec<bool>> = Vec::new();
+            for k in 0..changed.len() {
+                cuts.push((0..changed.len()).map(|i| i != k).collect());
+                cuts.push((0..changed.len()).map(|i| i == k).collect());
             }
-            seen.insert(n);
+            for _ in 0..12 {
+                cuts.push(
+                    changed
+                        .iter()
+                        .map(|_| {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 7;
+                            seed ^= seed << 17;
+                            seed & 1 == 1
+                        })
+                        .collect(),
+                );
+            }
+            cuts.push(vec![true; changed.len()]);
+            let mut checks = tokio::task::JoinSet::new();
+            let here = tokio::task::LocalSet::new();
+            for cut in cuts {
+                let mut file = old.clone();
+                file.resize(new.len().max(old.len()), 0);
+                for (i, _) in changed.iter().zip(&cut).filter(|(_, there)| **there) {
+                    let bytes = page(new, *i);
+                    file[i * PAGE..i * PAGE + bytes.len()].copy_from_slice(&bytes);
+                }
+                let (states, id) = (states.clone(), id.clone());
+                checks.spawn_local_on(
+                    async move {
+                        let torn = Dir::new();
+                        std::fs::create_dir(torn.0.join("database")).unwrap();
+                        std::fs::write(database::file(&torn.0), file).unwrap();
+                        // What a start reads, without the writes that follow it.
+                        let backend = database::open(&torn.0).await.map_err(|e| e.to_string());
+                        let backend = backend.unwrap_or_else(|e| panic!("{e}, {n} {cut:?}"));
+                        let recovered = recover(&backend, false).await.unwrap();
+                        let world = read(&backend, &recovered, &id).await.unwrap().world;
+                        let found = states.iter().position(|s| *s == recovered.economy);
+                        let found = found.unwrap_or_else(|| panic!("unknown state, {n} {cut:?}"));
+                        assert!(found == n || found == n + 1, "{n} became {found}, {cut:?}");
+                        for (k, x) in (0..3).zip(5..) {
+                            let there = world.tile(TilePos::new(x, 0)).unwrap().fg.0;
+                            assert_eq!(there, if k < found { 2 } else { 0 });
+                        }
+                        found
+                    },
+                    &here,
+                );
+            }
+            here.run_until(async {
+                while let Some(found) = checks.join_next().await {
+                    seen.insert(found.unwrap());
+                }
+            })
+            .await;
         }
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_log_shrinks_while_running_and_loses_nothing() -> ComfortResult<()> {
-        let dir = Dir::new();
-        let ledger = dir.open().await;
-        let id = two_players(&ledger).await?;
-        for r in batch(&ledger, &id).await {
-            r?;
-        }
-        let size = || std::fs::metadata(dir.0.join("ledger.wal")).unwrap().len();
-        let mut state = ledger.settled().await;
-        // Entries that are in a snapshot are outdated, but still in the log.
-        ledger.fold(&mut state).await?;
-        let before = size();
-        assert_eq!(shrink(&ledger.backend, state.compacted, before)?, None);
-        assert_eq!(size(), before, "not larger than the limit");
-        state.compacted = shrink(&ledger.backend, state.compacted, 1)?.unwrap();
-        assert!(size() < before && state.compacted == size());
-        let after = size();
-        assert_eq!(shrink(&ledger.backend, state.compacted, 1)?, None);
-        assert_eq!(size(), after, "nothing to gain yet");
-        drop(state);
-        // Writing goes on in the new file and a crash finds everything.
-        ledger.purchase(who(1), order(9, 1, 0, 1)).await?;
-        drop(ledger);
-        let ledger = dir.open().await;
-        assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (6, 4));
-        assert_eq!(ledger.tile(&id, (1, 0)).await.unwrap().fg_raw, 2);
         Ok(())
     }
 }

@@ -1,6 +1,6 @@
 //! Measures what durable commits cost the simulation. Not part of the normal run:
 //! `cargo test --release --lib storage_load -- --ignored --nocapture`
-//! `KELP_LOAD_DIR` selects the disk. `tools/postgres_load.sh` measures PostgreSQL.
+//! `KELP_LOAD_DIR` selects the disk, `KELP_LOAD_STORE=log` the file log of earlier builds.
 use super::tests::{order, who};
 use super::*;
 use comfort::prelude::{ComfortConfig, ComfortEngine};
@@ -46,26 +46,17 @@ impl Digger {
 }
 
 fn wal(store: WalStorage) -> Backend {
-    Backend::Wal(Box::new(store))
+    Backend::Log(Box::new(store))
 }
 
-/// An empty durable store. With `KELP_LOAD_PG`, the socket directory of a disposable
-/// cluster, it is the database `load_<run>`, which the script has created.
+/// An empty durable store. `KELP_LOAD_STORE=log` measures the file log of earlier builds.
 async fn durable(dir: &Path, run: u32) -> ComfortResult<Backend> {
-    #[cfg(feature = "postgres")]
-    if let Ok(socket) = std::env::var("KELP_LOAD_PG") {
-        use comfort::adapters::postgres::{PostgresConfig, PostgresStorage};
-        let user = std::env::var("PGUSER").expect("PGUSER");
-        // Limits as in `Ledger::connect`.
-        let store = PostgresStorage::connect_and_migrate(PostgresConfig {
-            connection_url: format!("host={socket} user={user} dbname=load_{run} sslmode=disable"),
-            max_concurrency: 4,
-            query_timeout_ms: 2_000,
-        })
-        .await?;
-        return Ok(Backend::Postgres(store));
+    if std::env::var("KELP_LOAD_STORE").is_ok_and(|s| s == "log") {
+        return Ok(wal(WalStorage::open_wal(dir.join(format!("{run}.wal")))?));
     }
-    Ok(wal(WalStorage::open_wal(dir.join(format!("{run}.wal")))?))
+    let path = dir.join(format!("{run}.redb"));
+    let config = super::database::config(path);
+    Ok(Backend::Redb(RedbStorage::open(config).await?))
 }
 
 async fn prepare(backend: Backend, players: u64) -> ComfortResult<(Ledger, Vec<Digger>)> {
@@ -398,9 +389,8 @@ async fn storage_requests() -> ComfortResult<()> {
     use crate::worlds::Policy;
     let dir = super::tests::Dir::new();
     for (run, waiting) in [true, false, true, false].into_iter().enumerate() {
-        let file = dir.0.join(format!("{run}.wal"));
         let options = Options::default();
-        let ledger = Ledger::start(wal(WalStorage::open_wal(file)?), options).await?;
+        let ledger = Ledger::start(durable(&dir.0, run as u32).await?, options).await?;
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let id = WorldId::parse("MINE")?;
         ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
@@ -479,41 +469,32 @@ async fn a_long_session_can_be_recovered_after_a_crash() -> ComfortResult<()> {
     Ok(())
 }
 
+/// How the file grows when nothing is added to the game, 64 edits per commit.
 #[tokio::test]
 #[ignore = "measurement"]
-async fn storage_log() -> ComfortResult<()> {
+async fn storage_growth() -> ComfortResult<()> {
     let dir = super::tests::Dir::new();
-    // Growth of the log, and the pause for compacting it at the usual size.
-    let (ledger, mut players) =
-        prepare(wal(WalStorage::open_wal(dir.0.join("log.wal"))?), 64).await?;
-    let Backend::Wal(log) = &*ledger.backend else {
-        unreachable!()
+    let (ledger, mut players) = prepare(durable(&dir.0, 0).await?, 64).await?;
+    let Backend::Redb(store) = &*ledger.backend else {
+        panic!("only for the database")
     };
-    let start = log.wal_bytes();
-    for _ in 0..100 {
-        for p in &mut players {
-            p.step(&ledger).await?;
+    let size = || std::fs::metadata(dir.0.join("0.redb")).unwrap().len();
+    for round in 0..=8u64 {
+        let used = store.usage().await?;
+        println!(
+            "{:>5} commits, revision {:>6}: file {:>6} KiB, pages in use {:>6} KiB",
+            round * 250,
+            used.revision,
+            size() / 1024,
+            used.pages * used.page_size as u64 / 1024
+        );
+        for n in 0..250u64 {
+            for p in &mut players {
+                p.step(&ledger).await?;
+            }
+            assert!(ledger.store_edits().await.is_empty());
+            ledger.work((round * 250 + n) * 1_000).await?;
         }
-        assert!(ledger.store_edits().await.is_empty());
     }
-    println!("log: {} bytes per edit", (log.wal_bytes() - start) / 6400);
-    let filler = bytes::Bytes::from(vec![7; 1024 * 1024]);
-    while log.wal_bytes() <= LOG_BYTES {
-        log.put_cas(
-            comfort::prelude::StorageActor::System,
-            "filler",
-            "x",
-            filler.clone(),
-            None,
-        )
-        .await?;
-    }
-    let (t, before) = (Instant::now(), log.wal_bytes());
-    shrink(&ledger.backend, 0, LOG_BYTES)?;
-    println!(
-        "compacting {before} to {} bytes took {:?}",
-        log.wal_bytes(),
-        t.elapsed()
-    );
     Ok(())
 }

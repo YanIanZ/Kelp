@@ -76,7 +76,6 @@ pub(super) struct Storage {
     pub waited: Histogram,
     /// Writing one batch durably.
     pub commit: Histogram,
-    pub compaction: Histogram,
     /// Most changes in one batch.
     pub deepest: usize,
 }
@@ -108,7 +107,6 @@ impl Gauges {
         self.event.write("event", &mut out);
         storage.waited.write("batch_wait", &mut out);
         storage.commit.write("commit", &mut out);
-        storage.compaction.write("compaction", &mut out);
         let _ = write!(
             out,
             ",\"batch_max\":{},\"pending_max\":{}",

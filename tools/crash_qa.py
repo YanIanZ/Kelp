@@ -1,6 +1,6 @@
 """Failures of the server and its network helper, on macOS and Linux.
 
-Usage: crash_qa.py SERVER TRANSPORT
+Usage: crash_qa.py SERVER TRANSPORT_DIRECTORY
 """
 import json
 import os
@@ -104,7 +104,7 @@ def main(binary, transport):
         require(server.wait(timeout=10) == 0, "SIGTERM is not a clean stop")
         require(gone(helper) and not (root / "control.sock").exists(), "leftovers after SIGTERM")
         text = subprocess.check_output(
-            [binary, "dev", "ledger-inspect", "--in", root / "ledger.wal"], text=True)
+            [binary, "dev", "ledger-inspect", "--in", root / "database/kelp.redb"], text=True)
         require("reconciled" in text, "ledger")
         # Something that answers like a helper, but is not confined like one.
         fake = root.parent / "fake"

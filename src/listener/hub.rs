@@ -1721,7 +1721,7 @@ mod tests {
         slots.hub.load(&ledger).await.unwrap();
         slots.hub.add_operator(ids[0]).unwrap();
         slots.ledger = ledger;
-        (slots, Store::Files(root), ids)
+        (slots, Store(root), ids)
     }
     fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
         slots.admit(Verified(id, "Player".into()), Default::default(), now)

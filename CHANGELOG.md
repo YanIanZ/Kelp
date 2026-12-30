@@ -2,6 +2,30 @@
 
 Kelp follows [semantic versioning](https://semver.org). Nothing has been released yet.
 
+## Unreleased
+
+### Added
+
+- Credits, bags and worlds are in an embedded database, `database/kelp.redb`.
+- `dev ledger-migrate` moves the ledger of an earlier build. It compares both first and
+  leaves the old file as it was.
+- `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
+
+### Changed
+
+- Comfort 1.7 at 30e76a9, which is not published yet.
+- The server waits until its database is closed before it ends.
+
+### Removed
+
+- PostgreSQL, the feature `postgres` and `KELP_PG_SOCKET`. The start stops if it is set.
+- The file log as a store. It is only read to move it.
+
+### Upgrading
+
+- Stop the server, back up the account directory and run `dev ledger-migrate --root DIR`,
+  then again with `--apply`. Earlier builds refuse to start afterwards.
+
 ## 0.9.0-beta (2026-12-30, not published)
 
 The foundation of versions 0.1 to 0.8, which were not released separately. The

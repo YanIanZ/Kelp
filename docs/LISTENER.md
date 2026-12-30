@@ -234,8 +234,7 @@ the saved card. The Wrench inspector uses these same colors.
 
 There is one implementation of each and no switch.
 
-- Credits, bags and worlds are in one ledger, `ledger.wal` or Comfort's tables in
-  `kelp_qa`. Every account starts with 100 credits. See
+- Credits, bags and worlds are in one ledger, `database/kelp.redb`. Every account starts with 100 credits. See
   [persistence](engineering/PERSISTENCE_STATUS.md), also for upgrades and going back.
 - Worlds come from `kelp_server::worlds::generation`. `KELP_QA_TERRAIN=features` adds
   dungeons and islands to new ones. A stored world keeps the shape it was made with.

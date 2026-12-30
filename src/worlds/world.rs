@@ -76,20 +76,20 @@ pub struct PolicyRecord {
 /// Everything stored besides tiles.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Header {
-    pub id: WorldId,
-    pub dimensions: Dimensions,
-    pub category: WorldCategory,
-    pub settings: WorldSettings,
-    pub access: AccessList,
-    pub regions: BTreeMap<DefId, WorldRegion>,
-    pub spawn: TilePos,
+pub(crate) struct Header {
+    pub(crate) id: WorldId,
+    pub(crate) dimensions: Dimensions,
+    pub(crate) category: WorldCategory,
+    pub(crate) settings: WorldSettings,
+    pub(crate) access: AccessList,
+    pub(crate) regions: BTreeMap<DefId, WorldRegion>,
+    pub(crate) spawn: TilePos,
     /// Seed and generator version that produced the original terrain.
-    pub origin: Option<(Seed, u32)>,
-    pub revision: u64,
-    pub details: Vec<(TilePos, TileDetail)>,
+    pub(crate) origin: Option<(Seed, u32)>,
+    pub(crate) revision: u64,
+    pub(crate) details: Vec<(TilePos, TileDetail)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub audit: Vec<PolicyRecord>,
+    pub(crate) audit: Vec<PolicyRecord>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,7 +135,7 @@ impl World {
             grid,
         }
     }
-    pub(super) fn header(&self) -> Header {
+    pub(crate) fn header(&self) -> Header {
         Header {
             id: self.id.clone(),
             dimensions: self.grid.dimensions(),
@@ -150,7 +150,7 @@ impl World {
             audit: self.audit.clone(),
         }
     }
-    pub(super) fn from_header(h: Header, grid: TileGrid) -> ComfortResult<Self> {
+    pub(crate) fn from_header(h: Header, grid: TileGrid) -> ComfortResult<Self> {
         let world = Self {
             id: h.id,
             category: h.category,

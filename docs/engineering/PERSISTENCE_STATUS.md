@@ -35,15 +35,14 @@ them afterwards. Writing begins after 10 ms or with the next step.
   is unknown, and all changes are refused until a restart.
 - At most 256 changes wait. Further ones are refused with "Storage is busy".
 
-Files: `ledger.wal` in the account directory. PostgreSQL: Comfort's own tables in
-`kelp_qa`, created on first use. Old records are never read or changed, so moving to
-this store needed no reset and no migration. Every account starts with 100 credits.
+The store is `database/kelp.redb` in the account directory, opened through Comfort. A write
+is confirmed once it is synced to the disk. Every account starts with 100 credits.
 
 ## Coverage
 
 | State | Stored | Live | Evidence |
 |---|---|---|---|
-| Credits, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py`, `tools/postgres_qa.sh` |
+| Credits, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py` |
 | Foreground, background, flags | Yes | Yes | Same, plus `bags_and_tiles_agree_after_a_crash_at_every_log_position` |
 | World ownership and list of worlds | Yes | Yes | `worlds_owners_and_edits_survive_crash_autosave_and_shutdown` |
 | Spawn, settings, weather, access, regions | Yes | Stored, not used by the listener | `all_world_state_is_restored_exactly` |
@@ -66,57 +65,36 @@ this store needed no reset and no migration. Every account starts with 100 credi
   took 0.1 ms with 1,000 receipts, 0.8 ms with 10,000 and 3.7 ms with 50,000.
 - One journal entry can hold several receipts. Builds before this one refuse to start
   on such an entry. A clean shutdown folds the journal and leaves none.
-- `ledger.wal` is compacted above 16 MiB while running.
-- Two servers cannot share a store. The second one's writes are rejected.
+- Comfort notes every write in an audit table that is never cut, about 0.1 KiB each. With 40
+  commits a second that is close to 1 GiB a day. Kelp allows 64 GiB. Comfort has to offer a
+  way to cut it before a long run.
+- After a storage error the thread of the database ends. Kelp then refuses changes until a
+  restart.
+- Two servers cannot share a store. The second one does not start.
 - `Repository::archive_receipts` keeps receipts that stored auctions rely on. The
   listener never archives, because purchase lists and daily deals read old receipts.
-- `ledger-inspect` reads files only, not PostgreSQL.
+- `ledger-inspect` copies the file. Stop the server first or use a backup.
 
 ## Versions and rollback
 
-Every document names its kind and version. The journal is still version 1. An entry with
-several receipts has the additional field `later`. Builds up to 874ab72 do not know it.
-Raising the version instead would have made every entry unreadable for them, also after
-a clean stop.
+`ledger.format` names the format of the store: 1 to 3 are file logs of earlier builds, 4 is
+the database. Every build stops at a number it does not know.
 
 | Case | Result |
 |---|---|
-| Older ledger, also after a crash, newer build | Opens, after making a copy |
-| Newer ledger after a clean stop, 874ab72 | Opens, the journal is folded and empty |
-| Newer ledger after a crash, 874ab72 | Refuses to start with `unknown field later`. The file is unchanged |
-| The same ledger, newer build | Recovers everything |
-| Copy of the file from after the crash | Restores the same state |
+| New directory | A database is created |
+| `ledger.wal` of an earlier build | Refuses to start and names the command |
+| `dev ledger-migrate --root DIR` | Tries it on copies and shows the content. Changes nothing |
+| The same with `--apply` | Moves it, if log and database agree. `ledger.wal` stays unchanged |
+| Interrupted while moving | No build starts until the command is repeated |
+| Database is gone | Refuses to start. An empty one would look like a reset |
+| Earlier build after moving | Refuses with `ledger has format 4` |
 
-Checked with `tools/journal_compat.py` against a real build of 874ab72, with the file
-log. PostgreSQL uses the same entries, but this was not run there. Ledgers from before
-Comfort 1.6 and worlds with roles have older limits, see the
-[integration status](../reports/INTEGRATION_STATUS.md#migration).
+`KELP_QA_UPGRADE_FROM` with `tools/listener_qa.py` checked this on 2026-12-30 with a build of
+11b3ed0 that was killed after purchases and digging.
 
-To go back to an older build:
+To go back, stop Kelp, put 3 into `ledger.format` and start the earlier build. It continues
+with `ledger.wal` as it was before moving. **What happened since then is not in it.** Move
+`database/` away first, because this build refuses a directory with both.
 
-1. Stop with SIGINT and wait for the end. After a crash, start and stop the newer build
-   once.
-2. Copy `ledger.wal`, or run `pg_dump`. Do not copy the file while Kelp runs.
-3. Start the older build. If it refuses, nothing was changed. Continue with the newer.
-
-## Change to the single store
-
-The ledger is now the only store of value. Bags in the account directory and the tables
-`kelp.inventory` and `kelp.player.store_credits` are neither read nor changed.
-
-- **Reset.** Every account starts with 100 test credits and the two tools. This concerns
-  disposable QA accounts only. Passwords, names, checkpoints and dialog styles stay.
-  The credits are bound to the account while `KELP_QA_MARKET` is off, which is the default.
-- **Copy before an upgrade.** `ledger.format` names the format of `ledger.wal`. If it is
-  missing or older, the file is copied to `ledger-format1.wal` before it is opened, and
-  later copies get a number. Copies are never overwritten. A newer format is refused
-  before anything is read. PostgreSQL has no such copy, use `pg_dump` first.
-- **Going back.** Stop Kelp and restore the whole directory from a backup with
-  `tar -xpf`. Without `-p` the store is refused because of its permissions. If only the
-  ledger is to go back, put the copy in place of `ledger.wal` and delete
-  `ledger.format`, so that the next upgrade makes a copy again.
-
-Rehearsed on 2026-12-30 with a copy of the QA data. The new build started without any
-switch and added only `ledger.format`. The previous live build started on the upgraded
-copy and on the restored backup. That ledger was still empty, so this shows nothing
-about its contents. `tools/journal_compat.py` covers those.
+A backup is a copy of the whole account directory while the server is stopped.
