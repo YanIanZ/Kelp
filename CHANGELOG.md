@@ -267,3 +267,6 @@ trees by the clock, also while the server is down, two seeds mix into the one th
 names, and a ripe tree gives its fruit with a single punch. A tree uses the detail that a tile
 could always have, so the format of worlds is unchanged. Older builds do not know seeds and
 cannot open a bag with them.
+
+Added control operation 7, a login that says why it was refused. Nemo uses it to tell a missing
+account from a wrong password.

@@ -146,6 +146,11 @@ Transport notification follows asynchronously. Replays fail (0).
 A lost response leaves the caller uncertain. Discard browser credentials
 and require fresh authentication. No public logout route is added here.
 
+Operation 7 is v1 only. It is operation 3 with a reason after the zero of a refusal:
+1 for an account that does not exist, 2 for a wrong password and 0 for anything else, such
+as a busy password worker. Nemo counts wrong passwords, because only it knows the network of
+a player. Kelp itself does not lock accounts.
+
 ## Native terrain and player entry
 
 The first successful world allocation uses the normalized name as its seed.

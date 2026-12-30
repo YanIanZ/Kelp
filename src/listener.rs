@@ -161,10 +161,17 @@ async fn game_ticket(
     Ok(recv.await?.ok_or("login rejected")?)
 }
 
+/// Like operation 3, but says why it refuses.
+const EXPLAINED: u8 = 7;
+const UNKNOWN_ACCOUNT: u8 = 1;
+const WRONG_PASSWORD: u8 = 2;
+
 enum Request {
     Password {
         register: bool,
         remember: bool,
+        /// A refusal is followed by one byte with its reason.
+        explain: bool,
         name: String,
         password: SecretValue,
     },
@@ -207,7 +214,10 @@ async fn read_request(socket: &mut UnixStream) -> Result<Request> {
             SecretValue::new(grant),
         ));
     }
-    if !matches!(op, 1..=3) || !(3..=20).contains(&n) || !(12..=128).contains(&p) {
+    if !(matches!(op, 1..=3) || versioned && op == EXPLAINED)
+        || !(3..=20).contains(&n)
+        || !(12..=128).contains(&p)
+    {
         return Err("bad request".into());
     }
     let mut name = vec![0; n as usize];
@@ -216,7 +226,8 @@ async fn read_request(socket: &mut UnixStream) -> Result<Request> {
     socket.read_exact(&mut password).await?;
     Ok(Request::Password {
         register: op == 1,
-        remember: op == 3,
+        remember: matches!(op, 3 | EXPLAINED),
+        explain: op == EXPLAINED,
         password: SecretValue::new(password),
         name: String::from_utf8(name)?,
     })
@@ -241,13 +252,14 @@ struct Desk<'a> {
 // Browser tokens, remembered grants and game tickets belong to separate vaults.
 async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) -> Result<()> {
     let (store, tx) = (desk.store, &desk.tx);
-    let (register, remember, name, password) = match request {
+    let (register, remember, explain, name, password) = match request {
         Request::Password {
             register,
             remember,
+            explain,
             name,
             password,
-        } => (register, remember, name, password),
+        } => (register, remember, explain, name, password),
         Request::Logout(token) => {
             let (id, login) = desk.browsers.ending(&token)?;
             desk.unconfirmed = true;
@@ -280,9 +292,21 @@ async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) 
             return write_ticket(socket, &desk.browsers.remember(id, login)?).await;
         }
     };
-    let account = store
+    if explain && !store.exists(&name).await? {
+        socket.write_all(&[0, UNKNOWN_ACCOUNT]).await?;
+        return Ok(());
+    }
+    let account = match store
         .authenticate(register, name, password, &desk.worker)
-        .await?;
+        .await
+    {
+        // A busy or broken store says nothing about the password.
+        Err(e) if explain && store::is_wrong_password(e.as_ref()) => {
+            socket.write_all(&[0, WRONG_PASSWORD]).await?;
+            return Ok(());
+        }
+        other => other?,
+    };
     if let Some(verified) = account {
         let id = verified.id();
         if let Some(vault) = &desk.remembered {
@@ -310,9 +334,11 @@ async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) 
 /// cannot know what happened, which is the truth about an unconfirmed logout.
 async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, limit: Duration) {
     desk.unconfirmed = false;
+    let explain = matches!(request, Request::Password { explain: true, .. });
     let result = timeout(limit, answer(&mut socket, request, desk)).await;
     if !desk.unconfirmed && !matches!(result, Ok(Ok(()))) {
-        let _ = socket.try_write(&[0]);
+        let refusal: &[u8] = if explain { &[0, 0] } else { &[0] };
+        let _ = socket.try_write(refusal);
     }
 }
 
@@ -1916,12 +1942,24 @@ mod tests {
         assert_eq!(h.call(6, "Other", &kept).await?, [0]);
         let answer = h.call(6, "pLAYER", &kept).await?;
         assert_eq!(h.call(6, "Player", &kept).await?, [0]);
-        let (ticket, browser) = House::split(&h.call(4, "", &answer[1..]).await?);
+        let (ticket, _) = House::split(&h.call(4, "", &answer[1..]).await?);
         assert!(h.play(0, &ticket));
         let kept = grant(&h)?;
         h.slots.revoke(id);
         assert!(!h.plays(0));
         assert_eq!(h.call(6, "Player", &kept).await?, [0]);
+
+        // The reason comes only with the operation that asks for it.
+        let wrong = b"a wrong passphrase";
+        assert_eq!(h.call(7, "Nobody", PASSWORD).await?, [0, 1]);
+        assert_eq!(h.call(7, "Player", wrong).await?, [0, 2]);
+        assert_eq!(h.call(3, "Nobody", PASSWORD).await?, [0]);
+        let (ticket, browser) = House::split(&h.call(7, "Player", PASSWORD).await?);
+        assert!(h.play(0, &ticket));
+        // Somebody else's password check does not make this one wrong.
+        let busy = h.desk.worker.clone().try_acquire_owned()?;
+        assert_eq!(h.call(7, "Player", wrong).await?, [0, 0]);
+        drop(busy);
 
         // Without the game nobody can confirm a logout, so nobody claims to.
         h.rx.close();

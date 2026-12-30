@@ -9,6 +9,13 @@ pub(super) enum Store {
     Postgres(Arc<tokio_postgres::Client>),
 }
 
+/// Whether a password did not fit, as opposed to a store that is busy or broken.
+pub(super) fn is_wrong_password(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.downcast_ref::<ComfortError>().is_some_and(|e| {
+        e.kind() == ErrorKind::Unauthorized && e.message() == "invalid credentials"
+    })
+}
+
 impl Store {
     pub(super) async fn open(root: &Path) -> Result<Self> {
         let Some(socket) = std::env::var_os("KELP_PG_SOCKET") else {
@@ -66,6 +73,19 @@ impl Store {
                     .await?
                     .try_get(0)?)
             }
+        }
+    }
+
+    /// Whether an account has this name. An error of the store is an error, so nobody hears
+    /// that an account is missing only because it could not be read.
+    pub(super) async fn exists(&self, name: &str) -> Result<bool> {
+        match self {
+            Self::Files(root) => {
+                let path = root.join(format!("user-{}", accounts::key(name)?));
+                Ok(tokio::task::spawn_blocking(move || path.try_exists()).await??)
+            }
+            #[cfg(feature = "postgres")]
+            Self::Postgres(_) => Ok(self.find(name).await?.is_some()),
         }
     }
 
