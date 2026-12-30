@@ -34,7 +34,7 @@ class Player:
         # Player, strength and place of every punch that did not break a block.
         self.hits = []
         # Foreground and background of each changed tile, by place.
-        self.layers = {}
+        self.layers, self.trees = {}, {}
         self.process = subprocess.Popen([*prefix, pipe, port, str(life), *host], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, bufsize=0)
         self.wait(lambda: self.hello, "hello")
@@ -112,21 +112,27 @@ class Player:
             place, layers = struct.unpack_from("<II", b, 48), struct.unpack_from("<HH", b, 60)
             self.tiles.append((*place, layers[0]))
             self.layers[place] = layers
+            self.trees[place] = self.tree(b, 64)
         elif b[0] == 4 and b[4] == 4:
             self.read_map(b[60:])
+
+    @staticmethod
+    def tree(b, at):
+        """Seconds since a tree was planted and its fruit, if there is one."""
+        flags, kind, age, fruit = struct.unpack_from("<IBiB", b.ljust(at + 10, b"\0"), at)
+        return (age, fruit) if flags == 0x100000 and kind == 4 else None
 
     def read_map(self, b):
         n = struct.unpack_from("<H", b, 6)[0]
         at = 8 + n
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
-        self.map, self.width, self.layers = [], width, {}
+        self.map, self.width, self.layers, self.trees = [], width, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
             self.layers[len(self.map) % width, len(self.map) // width] = fg, bg
-            at += 8
-            if extra:
-                at += 8
+            tree = self.trees[len(self.map) % width, len(self.map) // width] = self.tree(b, at + 4)
+            at += 14 if tree else 16 if extra else 8
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
 
@@ -681,6 +687,10 @@ def essentials(a, b, c):
     c.wait(lambda: len(c.puts) == 2, "entrance")
     require(entrance, "a first place")
     c.ask("/sethome", "Checkpoint saved")
+    time.sleep(1)
+    c.puts = []
+    c.type("/respawn")
+    c.wait(lambda: c.puts, "safe ground")
     # Typing errors neither create a world nor end the visit.
     c.ask("/warp NOSUCHWORLD", "no such world")
     c.ask("/warp HARBOR", "already there")
@@ -717,17 +727,20 @@ def essentials(a, b, c):
 
 
 def item_file():
-    """An item file with only the names and the strength of blocks."""
+    """An item file with only the names, strength and growth of blocks and their seeds."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
     rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)"', source.read_text(), re.M)
     require(len(rows) > 40, "block table")
     key, out = b"PBG892FXX982ABC*", bytearray(6)
-    for number, name in [("2", "Dirt"), ("10", "Rock"), *rows]:
-        n = int(number)
+    rows = [(int(n), name) for n, name in [("2", "Dirt"), ("10", "Rock"), *rows]]
+    for n, name in (one for n, name in rows for one in ((n, name), (n + 1, f"{name} Seed"))):
         out += struct.pack("<IIH", n, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
-        # No texture, 14 bytes nobody reads, three punches, eight seconds until it heals.
-        out += bytes(16) + struct.pack("<Bi", 18, 8) + bytes(11)
+        # Three punches, eight seconds until it heals, a rarity of one. Trees take four
+        # seconds, and two seeds of dirt make one of grass. Texts are empty.
+        out += bytes(16) + struct.pack("<BiBh", 18, 8, 0, 1) + bytes(1 + 2 + 8 + 8 + 16)
+        out += struct.pack("<i", 4 * (n % 2)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0)))
     return bytes(out)
 
 
@@ -793,6 +806,60 @@ def blocks(a, b, c):
     print("Blocks: store, both layers, cracks, healing, refusals, rights, later visitors and return passed.")
 
 
+def farming(a, b, c):
+    """Seeds from blocks, planting, mixing, growth and harvest. Alpha owns the world."""
+    dirt_seed, grass, grass_seed = 3, 16, 17
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+
+    def step(item, front, times=1):
+        for _ in range(times):
+            a.use(item, x, y)
+        for p in (a, b):
+            p.wait(lambda: p.layers[x, y][0] == front, f"{front} after {item}")
+    for _ in range(40):
+        if a.bag.get(dirt_seed, 0) >= 3:
+            break
+        step(DIRT, DIRT)
+        step(FIST, 0, 3)
+        a.drain()
+    seeds, dirt = a.bag.get(dirt_seed, 0), a.bag[DIRT]
+    require(seeds >= 3, f"only {seeds} seeds")
+    step(dirt_seed, dirt_seed)
+    age, fruit = b.trees[x, y]
+    require(age == 0 and 1 <= fruit <= 4, f"tree {b.trees[x, y]}")
+    a.wait(lambda: a.bag.get(dirt_seed, 0) == seeds - 1, "a seed that was spent")
+    # A block does not fit into a tree, and nobody else may touch it.
+    at = len(a.lines)
+    a.use(DIRT, x, y)
+    a.hears("already here", at)
+    time.sleep(4.2)
+    at = len(b.lines)
+    b.use(FIST, x, y)
+    b.hears("You may not do this in this world", at)
+    c.leave()
+    c.join("HARBOR")
+    require(c.trees[x, y] == (4, fruit), f"a visitor sees {c.trees[x, y]}")
+    a.use(dirt_seed, x, y)
+    a.hears("too big", at)
+    # Ripe trees need one punch.
+    step(FIST, 0)
+    a.wait(lambda: 1 <= a.bag[DIRT] - dirt <= fruit + 1, "a harvest")
+    a.drain()
+    before = a.bag[dirt_seed]
+    require(before - seeds in (-1, 0), f"{before} seeds after the harvest")
+    step(dirt_seed, dirt_seed)
+    step(dirt_seed, grass_seed)
+    a.wait(lambda: a.bag.get(dirt_seed, 0) == before - 2, "two seeds that were spent")
+    if a.bag.get(dirt_seed):
+        a.use(dirt_seed, x, y)
+        a.hears("Three seeds", at)
+    time.sleep(4.2)
+    step(FIST, 0)
+    a.wait(lambda: a.bag.get(grass, 0) >= 1, "grass")
+    print("Farming: seeds, trees, refusals, visitors, harvest and mixing passed.")
+
+
 def pages(transport, binary):
     """The menus on a server of their own, at the same time as everything else."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
@@ -816,6 +883,7 @@ def pages(transport, binary):
             b.ask("/friend Alpha", "your friend now")
             menus(a, b, c)
             blocks(a, b, c)
+            farming(a, b, c)
             for p in players:
                 p.quit()
 

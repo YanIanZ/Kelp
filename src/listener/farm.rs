@@ -1,0 +1,181 @@
+//! Seeds and trees. A tree is a tile with the time it was planted, so it needs no timer and
+//! grows while the server is down. Every number comes from the item file or from Wureta.
+use super::ledger::{Extra, Plant};
+use crate::base::{GameRng, Seed};
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher};
+
+/// What an item file says about a seed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Kind {
+    pub seconds: u32,
+    /// Of the block that grows.
+    pub rarity: u8,
+    /// Two seeds that make this one when they are planted together.
+    pub parents: Option<(u32, u32)>,
+}
+
+pub(super) struct Farm {
+    seeds: BTreeMap<u32, Kind>,
+    rng: GameRng,
+}
+
+/// Extra bytes of a tile with a tree, as clients read them.
+pub(crate) type Sprout = [u8; 6];
+/// Flag of a tile that has them.
+pub(crate) const SPROUT: u32 = 0x0010_0000;
+
+impl Farm {
+    pub fn new(seeds: BTreeMap<u32, Kind>) -> Self {
+        // Players must not be able to compute what the next block will drop.
+        let secret = std::hash::RandomState::new().build_hasher().finish();
+        Self {
+            seeds,
+            rng: Seed(secret).rng(),
+        }
+    }
+    pub fn is_seed(&self, raw: u32) -> bool {
+        self.seeds.contains_key(&raw)
+    }
+
+    fn roll(&mut self, percent: u64) -> bool {
+        self.rng.below(100) < percent
+    }
+
+    /// What a broken block leaves: itself, and sometimes its seed.
+    pub fn broken(&mut self, block: u32) -> Vec<(u32, u32)> {
+        let mut gains = vec![(block, 1)];
+        if let Some(kind) = self.seeds.get(&(block + 1)) {
+            let chance = 38u64.saturating_sub(u64::from(kind.rarity) / 8).max(21);
+            if self.roll(chance) {
+                gains.push((block + 1, 1));
+            }
+        }
+        gains
+    }
+
+    /// What a tree leaves that was broken before it was ripe.
+    pub fn uprooted(&mut self, seed: u32) -> Vec<(u32, u32)> {
+        match self.roll(50) {
+            true => vec![(seed, 1)],
+            false => vec![],
+        }
+    }
+
+    pub fn harvested(&mut self, seed: u32, plant: Plant) -> Vec<(u32, u32)> {
+        let most = u64::from(plant.fruit.clamp(1, 4));
+        let fruit = 1 + self.rng.below(most) as u32 + u32::from(self.roll(2));
+        let mut gains = vec![(seed - 1, fruit)];
+        if self.roll(21) {
+            gains.push((seed, 1));
+        }
+        gains
+    }
+
+    pub fn planted(&mut self, seed: u32, now: u64) -> Extra {
+        Extra {
+            gains: Some(vec![]),
+            spends: Some(seed),
+            plant: Some(Plant {
+                at: now,
+                fruit: 1 + self.rng.below(4) as u8,
+                spliced: false,
+            }),
+        }
+    }
+
+    /// The seed that grows if `added` is planted on a tree of `there`.
+    pub fn spliced(&self, there: u32, added: u32) -> Option<u32> {
+        let fits = |k: &Kind| {
+            k.parents
+                .is_some_and(|p| p == (there, added) || p == (added, there))
+        };
+        self.seeds
+            .iter()
+            .find(|(_, k)| fits(k))
+            .map(|(raw, _)| *raw)
+    }
+
+    fn age(&self, seed: u32, plant: Plant, now: u64) -> (u32, u32) {
+        let whole = self.seeds.get(&seed).map_or(0, |k| k.seconds);
+        let age = now.saturating_sub(plant.at) / 1000;
+        (age.min(whole.into()) as u32, whole)
+    }
+    /// Seconds until a tree is ripe. Zero if it is.
+    pub fn left(&self, seed: u32, plant: Plant, now: u64) -> u32 {
+        let (age, whole) = self.age(seed, plant, now);
+        whole - age
+    }
+    pub fn sprout(&self, seed: u32, plant: Plant, now: u64) -> Sprout {
+        let age = self.age(seed, plant, now).0.to_le_bytes();
+        [4, age[0], age[1], age[2], age[3], plant.fruit]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn farm() -> Farm {
+        let kind = |seconds, rarity, parents| Kind {
+            seconds,
+            rarity,
+            parents,
+        };
+        Farm::new(
+            [
+                (3, kind(31, 1, None)),
+                (11, kind(31, 1, None)),
+                (17, kind(68, 2, Some((3, 11)))),
+                (187, kind(43_925, 200, Some((183, 61)))),
+            ]
+            .into(),
+        )
+    }
+    const PLANT: Plant = Plant {
+        at: 10_000,
+        fruit: 4,
+        spliced: false,
+    };
+
+    #[test]
+    fn trees_ripen_by_the_clock_and_never_by_a_clock_that_runs_back() {
+        let f = farm();
+        assert_eq!(f.left(3, PLANT, 10_000), 31);
+        assert_eq!(f.left(3, PLANT, 40_999), 1);
+        assert_eq!(f.left(3, PLANT, 41_000), 0);
+        assert_eq!((f.left(3, PLANT, 0), f.left(3, PLANT, u64::MAX)), (31, 0));
+        assert_eq!(f.sprout(3, PLANT, u64::MAX), [4, 31, 0, 0, 0, 4]);
+    }
+
+    #[test]
+    fn two_seeds_splice_in_any_order_and_strangers_do_not() {
+        let f = farm();
+        assert_eq!((f.spliced(3, 11), f.spliced(11, 3)), (Some(17), Some(17)));
+        assert_eq!((f.spliced(3, 3), f.spliced(17, 3)), (None, None));
+    }
+
+    #[test]
+    fn rewards_stay_in_their_bounds_and_near_their_chance() {
+        let mut f = farm();
+        const N: u32 = 20_000;
+        let mut seeds = [0u32; 4];
+        for _ in 0..N {
+            for (n, block) in [(0, 2), (1, 186)] {
+                let gains = f.broken(block);
+                assert_eq!(gains[0], (block, 1));
+                seeds[n] += gains.len() as u32 - 1;
+            }
+            let ripe = f.harvested(3, PLANT);
+            assert!(ripe[0].0 == 2 && (1..=5).contains(&ripe[0].1));
+            seeds[2] += ripe.len() as u32 - 1;
+            seeds[3] += f.uprooted(3).len() as u32;
+        }
+        for (got, percent) in seeds.into_iter().zip([38, 21, 21, 50]) {
+            let wanted = N * percent / 100;
+            assert!(got.abs_diff(wanted) < N / 50, "{got} instead of {wanted}");
+        }
+        // Without an item file nothing is a seed.
+        assert_eq!(Farm::new(BTreeMap::new()).broken(2), [(2, 1)]);
+    }
+}

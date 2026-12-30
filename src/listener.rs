@@ -8,6 +8,7 @@ mod dialogs;
 mod door;
 mod essentials;
 mod exposure;
+mod farm;
 mod gauge;
 mod generated;
 mod helper;
@@ -51,6 +52,10 @@ use tokio::{
     task::JoinSet,
     time::timeout,
 };
+
+pub(crate) use farm::SPROUT;
+/// What clients have to know about the trees of a world.
+pub(crate) type Sprouts = std::collections::BTreeMap<(u32, u32), farm::Sprout>;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 64;
@@ -377,6 +382,8 @@ struct Connections {
     accounts: [Option<AccountId>; LIMIT],
     styles: [dialogs::Style; LIMIT],
     entering: store::Bag,
+    /// Trees of the world that is being entered.
+    sprouts: Sprouts,
     dialogs: [dialogs::Editor; LIMIT],
     cards: cards::Cards,
     hub: hub::Hub,
@@ -388,6 +395,7 @@ struct Connections {
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
     cracks: cracks::Cracks,
+    farm: farm::Farm,
     directory: Directory,
     /// Where clients connect a second time, if they have to.
     redirect: Option<std::net::SocketAddrV4>,
@@ -681,14 +689,14 @@ impl Connections {
                             &state.worlds[&world_id],
                             id,
                             account_name,
-                            x,
-                            y,
+                            (x, y),
                             state
                                 .players
                                 .values()
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
+                            &self.sprouts,
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -1225,7 +1233,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
     }
     let blocks = on("KELP_QA_BLOCKS");
-    let mut cracks = cracks::Cracks::default();
+    let mut facts = blocks::Facts::default();
     if blocks {
         // New items of a release are not activated, so these would contradict it.
         if std::env::var_os("KELP_QA_NEMO_COPY").is_some() {
@@ -1234,7 +1242,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         let file = catalog
             .as_ref()
             .ok_or("KELP_QA_BLOCKS needs KELP_QA_ITEMS")?;
-        cracks = cracks::Cracks::new(blocks::read(file.items())?);
+        facts = blocks::read(file.items())?;
     }
     let options = ledger::Options {
         blocks,
@@ -1272,6 +1280,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         accounts: [None; LIMIT],
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
+        sprouts: Sprouts::new(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
         cards: cards::Cards::default(),
         hub: hub::Hub::new(features)?,
@@ -1282,7 +1291,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
-        cracks,
+        cracks: cracks::Cracks::new(facts.tough),
+        farm: farm::Farm::new(facts.seeds),
         directory: Directory::default(),
         redirect: None,
         door: door::Door::new(limits, local),
@@ -1431,6 +1441,7 @@ mod tests {
             accounts: [None; LIMIT],
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
+            sprouts: Sprouts::new(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
             cards: cards::Cards::default(),
             hub: hub::Hub::new(hub::Features::default())?,
@@ -1442,6 +1453,7 @@ mod tests {
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],
             cracks: cracks::Cracks::default(),
+            farm: farm::Farm::new(Default::default()),
             directory: Directory::default(),
             redirect: None,
             door: door::Door::new(door::Limits::read(|_| None, true)?, true),

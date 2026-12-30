@@ -1,0 +1,13 @@
+# Where Kelp differs from Wureta on purpose
+
+| Feature | Wureta | Kelp | Reason |
+|---|---|---|---|
+| Broken block | Is usually lost. Leaves a seed, gems, or rarely itself | Always returns to the bag, sometimes with a seed | Kelp has no gems, so most blocks would leave nothing. **The owner may want the original rule** |
+| Rewards | Lie on the ground | Go into the bag | Drops do not exist yet |
+| Full bag | Rewards stay on the ground | The last punch is refused. Block and tree stay | Nothing may be lost |
+| Damage | Heals 30 seconds after the first punch at the earliest | Heals after the last punch, by the time of the item file | Clients draw cracks by that time |
+| Rights | Checked before a punch | Checked for each punch, and again when the edit is stored | Rights can change in between |
+| Clock runs back | A tree gets a negative age | The tree is as young as when it was planted | |
+
+Chances for seeds, amounts of fruit and rules for mixing are the same as in Wureta. They were
+read there and written new.

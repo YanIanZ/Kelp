@@ -1398,7 +1398,7 @@ impl Connections {
             later(Change::Tile {
                 world: world.clone(),
                 place: (x, y),
-                frame: tools::tile_frame(x, y, cell),
+                frame: tools::tile_frame(x, y, cell, None),
             });
             let live = state.worlds.get_mut(world);
             live.ok_or_else(|| ComfortError::not_found("live world"))?

@@ -1,0 +1,13 @@
+# Regressions
+
+Newest first. macOS, Apple silicon, debug build.
+
+| Date | Change | Result |
+|---|---|---|
+| 2026-12-30 | W07 and W08 | 281 Rust tests, Clippy, `listener_qa.py`, both parts of `world_qa.py`, `crash_qa.py`, `retro_qa.py` passed. Start with the item file of client 5.63 passed. PostgreSQL, Linux and load were not run |
+
+## Found on the way
+
+| Defect | Effect | Now |
+|---|---|---|
+| The network helper stops at a kind of packet that it does not know | The first new kind of packet ended the server for everyone | Such packets are dropped and counted before the helper. A test compares both lists |

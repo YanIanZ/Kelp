@@ -75,7 +75,8 @@ impl History {
 
 fn contents(goods: &Goods) -> String {
     let some = goods.iter().filter(|(_, n)| *n > 0);
-    let named = some.map(|&(id, n)| format!("{n} {}", blocks::name(id.into()).unwrap_or("item")));
+    let named =
+        some.map(|&(id, n)| format!("{n} {}", blocks::name(id.into()).unwrap_or("item".into())));
     named.collect::<Vec<_>>().join(" + ")
 }
 

@@ -1,0 +1,47 @@
+# Progress of the migration
+
+Reference: Wureta a8616c1. Started on 2026-12-30. Begin here, then read the
+[feature matrix](WURETA_FEATURE_MATRIX.md) with the decision for each of the 42 systems.
+
+<!-- counts: begin -->
+| | Found | Eligible | Verified by programs | Partial | Not started | Share verified |
+|---|--:|--:|--:|--:|--:|--:|
+| Systems | 42 | 39 | 7 | 15 | 17 | 17.9 % |
+| Commands | 279 | 279 | 18 | 0 | 261 | 6.5 % |
+| Screens | 566 | 566 | 6 | 0 | 560 | 1.1 % |
+| Kinds of blocks | 78 | 78 | 3 | 6 | 69 | 3.8 % |
+<!-- counts: end -->
+
+- **Systems** are the 42 groups of the matrix. **Commands** are the entries of the table of
+  commands. **Kinds of blocks** are the categories of items. **Screens** are dialogs, counted
+  for each function that builds one.
+- Eligible leaves out what waits for the owner and what belongs to Nemo.
+- Verified means that programs with real connections checked it. **Nothing here was seen in a
+  stock client yet**, so the number of features verified in a client is 0.
+- Partial means that players can use some of it. The groups overlap, so there is no total.
+- "Not started" includes entries that nobody has read in detail. Their fields are null in the
+  JSON.
+
+The numbers come from `tools/wureta_migration.py`. It stops if it cannot read a command, or if
+no test client types a command that is listed as verified.
+
+## Done in this phase
+
+| System | Players can | Missing |
+|---|---|---|
+| W07 Break and place | Break 49 blocks with the number of punches of the item file, with cracks that heal | Tools that help, sounds, blocks with functions |
+| W08 Seeds and trees | Find, plant, mix and harvest seeds of 49 blocks | Gems, experience, farmable blocks, a tree that others see ripen without entering again |
+
+## Next
+
+1. W09, drops: throw items away, pick them up. They must survive a crash without a new format.
+2. Trades and the market: goods are still dirt and rock only.
+3. W20, clothing. Others have to see it.
+4. W10, signs and doors that players place.
+
+## Files
+
+| File | In Git |
+|---|---|
+| [Behavioral changes](BEHAVIORAL_CHANGES.md), [deferred](DEFERRED_FEATURES.md), [dependencies](DEPENDENCY_GRAPH.md), [regressions](REGRESSION_REPORT.md) | Yes |
+| Complete, command, dialog and block inventory | No, they describe a private repository. Make them with the tool and `--write` |

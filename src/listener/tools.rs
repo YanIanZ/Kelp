@@ -12,7 +12,12 @@ fn storage_error() -> ComfortError {
     ComfortError::validation("inventory unavailable")
 }
 
-pub(super) fn tile_frame(x: u32, y: u32, cell: TileCell) -> [u8; TILE_SIZE] {
+pub(super) fn tile_frame(
+    x: u32,
+    y: u32,
+    cell: TileCell,
+    sprout: Option<farm::Sprout>,
+) -> [u8; TILE_SIZE] {
     let mut update = [0u8; TILE_SIZE];
     update[0] = 4;
     update[4] = 5;
@@ -21,6 +26,10 @@ pub(super) fn tile_frame(x: u32, y: u32, cell: TileCell) -> [u8; TILE_SIZE] {
     update[52..56].copy_from_slice(&y.to_le_bytes());
     update[60..62].copy_from_slice(&(cell.fg_raw as u16).to_le_bytes());
     update[62..64].copy_from_slice(&cell.bg_raw.to_le_bytes());
+    if let Some(sprout) = sprout {
+        update[64..68].copy_from_slice(&SPROUT.to_le_bytes());
+        update[68..74].copy_from_slice(&sprout);
+    }
     update
 }
 
@@ -62,9 +71,7 @@ pub(super) fn snapshot(inv: &Inventory) -> ComfortResult<store::Bag> {
     let mut bag = Vec::new();
     for stack in inv.slots().iter().flatten() {
         let raw = stack.item_id.get();
-        if !(matches!(raw, 2 | 10 | 18 | 32) || blocks::find(raw as u32).is_some())
-            || inv.count_of(stack.item_id) > 200
-        {
+        if !blocks::exists(raw as u32) || inv.count_of(stack.item_id) > 200 {
             return Err(storage_error());
         }
         bag.push((raw as u16, stack.count));
@@ -173,14 +180,21 @@ impl Connections {
                         return Ok(self.await_world(state, i, id, owner, wire).await);
                     }
                     self.ledger.enter(state, &id, owner).await?;
+                    let now = ledger::now_ms();
+                    let plants = self.ledger.plants(&id).await.into_iter();
+                    let sprouts = plants
+                        .map(|(place, seed, plant)| (place, self.farm.sprout(seed, plant, now)))
+                        .collect();
                     self.directory.entered(id, account);
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
                     };
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
+                    self.sprouts = sprouts;
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
+                    self.sprouts.clear();
                     if result.is_ok() && self.native_spawned[i] {
                         self.writers[i] = Some(account);
                     }
@@ -210,6 +224,8 @@ impl Connections {
                         Hand {
                             style: &self.dialogs[i].style,
                             cracks: &mut self.cracks,
+                            farm: &mut self.farm,
+                            clock: ledger::now_ms(),
                             now: tick.saturating_mul(1000)
                                 / u64::from(state.config.engine.tick_rate_hz.max(1)),
                         },
@@ -273,7 +289,10 @@ impl Connections {
                         if let (Some(cell), Some(map)) = (cell, state.worlds.get_mut(&world)) {
                             let _ = map.set_tile(place.0, place.1, cell);
                             // Someone may have entered in between and seen it.
-                            frame = tile_frame(place.0, place.1, cell);
+                            let plant = ledger.plant(&world, place).await;
+                            let sprout =
+                                plant.map(|p| self.farm.sprout(cell.fg_raw, p, ledger::now_ms()));
+                            frame = tile_frame(place.0, place.1, cell, sprout);
                         }
                     }
                     shown.push((world, frame));
@@ -377,6 +396,9 @@ impl Connections {
 struct Hand<'a> {
     style: &'a dialogs::Style,
     cracks: &'a mut cracks::Cracks,
+    farm: &'a mut farm::Farm,
+    /// Time of day in milliseconds, by which trees grow.
+    clock: u64,
     /// Milliseconds of the simulation.
     now: u64,
 }
@@ -420,66 +442,46 @@ async fn use_tool(
     if actor.inventory.count_of(item) == 0 {
         return Ok(notice("Item unavailable.").into());
     }
+    let place = (x, y);
+    let front = tile.fg_raw;
+    let tree = match hand.farm.is_seed(front) {
+        true => ledger.plant(&actor.world_id, place).await,
+        false => None,
+    };
+    let ripens = tree.map(|t| hand.farm.left(front, t, hand.clock));
     if tool == 32 {
-        let label = blocks::name(tile.fg_raw).unwrap_or("Block");
+        let label = blocks::name(front).unwrap_or("Block".into());
         let behind = match tile.bg_raw {
-            0 => "nothing",
-            raw => blocks::name(raw.into()).unwrap_or("another block"),
+            0 => "nothing".into(),
+            raw => blocks::name(raw.into()).unwrap_or("another block".into()),
         };
-        return Ok(hand
-            .style
-            .panel(
-                "Block inspector",
-                &format!("{label} ({x}, {y}), behind it {behind}"),
-                32,
-            )
-            .into());
+        let growth = match ripens {
+            Some(0) => ". The tree is ripe".into(),
+            Some(s) => format!(
+                ". Ripe in {}",
+                crate::text::format::duration(u64::from(s) * 1000)
+            ),
+            None => String::new(),
+        };
+        let text = format!("{label} ({x}, {y}), behind it {behind}{growth}");
+        return Ok(hand.style.panel("Block inspector", &text, 32).into());
     }
-    let mut next = actor.inventory.clone();
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
     let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();
-    let replacement = match (tool, tile.fg_raw) {
-        // The block in front goes first, then the wall behind it.
-        (18, front) if known(front) || (front == 0 && more(tile.bg_raw.into()).is_some()) => {
-            let raw = if front == 0 {
-                tile.bg_raw.into()
-            } else {
-                front
-            };
-            let block = ItemId::new(raw.into()).ok_or_else(storage_error)?;
-            if next.count_of(block) >= 200 || next.try_add(&state.items, block, 1).is_err() {
-                return Ok(notice("Inventory full.").into());
-            }
-            TileCell {
-                bg_raw: if front == 0 { 0 } else { tile.bg_raw },
-                ..TileCell::AIR
-            }
-        }
-        (raw, _) if known(raw) => {
-            let placed = match blocks::find(raw) {
-                Some(block) => block.placed(tile),
-                None => (tile.fg_raw == 0).then_some(TileCell {
-                    bg_raw: tile.bg_raw,
-                    ..TileCell::solid(item)
-                }),
-            };
-            let Some(placed) = placed else {
-                return Ok(notice("Something is already here.").into());
-            };
-            if !placed.is_solid() || tile.is_solid() {
-                // Nobody can get stuck in it.
-            } else if state
-                .players
-                .values()
-                .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
-            {
-                return Ok(notice("Tile occupied.").into());
-            }
-            next.try_remove(item, 1)?;
-            placed
-        }
-        _ => return Ok(notice("Cannot edit this tile.").into()),
+    let sowing = hand.farm.is_seed(tool);
+    // The block in front goes first, then the wall behind it.
+    let target = match front {
+        0 => tile.bg_raw.into(),
+        front => front,
     };
+    let breaks = tool == 18
+        && match front {
+            0 => more(target).is_some(),
+            _ => known(front) || tree.is_some(),
+        };
+    if !breaks && !known(tool) && !sowing {
+        return Ok(notice("Cannot edit this tile.").into());
+    }
     if tile.flags.0 & TileFlags::PROTECTED.0 != 0
         || (x == world.width_tiles() / 2
             && world
@@ -488,22 +490,92 @@ async fn use_tool(
     {
         return Ok(notice("Protected tile.").into());
     }
-    if tool == 18 {
-        ledger.may_break(account, &actor.world_id, (x, y)).await?;
-        let block = match tile.fg_raw {
-            0 => tile.bg_raw.into(),
-            front => front,
-        };
-        if !hand.cracks.strike(&actor.world_id, (x, y), block, hand.now) {
-            let frame = cracks::frame(id, (x, y));
+    let mut extra = ledger::Extra::default();
+    let replacement = if breaks {
+        ledger.may_break(account, &actor.world_id, place).await?;
+        // Ripe trees are plucked with a single punch.
+        if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
+            let frame = cracks::frame(id, place);
             return Ok(Used::Damaged(actor.world_id.clone(), frame));
         }
+        extra.gains = Some(match tree {
+            Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
+            Some(_) => hand.farm.uprooted(front),
+            None => hand.farm.broken(target),
+        });
+        TileCell {
+            bg_raw: if front == 0 { 0 } else { tile.bg_raw },
+            ..TileCell::AIR
+        }
+    } else if sowing {
+        extra = hand.farm.planted(tool, hand.clock);
+        let grows = match tree {
+            None if front == 0 => tool,
+            None => return Ok(notice("Something is already here.").into()),
+            Some(t) if t.spliced => {
+                return Ok(notice("Three seeds do not mix. This tree has two already.").into())
+            }
+            Some(_) if ripens == Some(0) => {
+                return Ok(notice("This tree is too big to add another seed.").into())
+            }
+            Some(_) => {
+                let Some(grows) = hand.farm.spliced(front, tool) else {
+                    return Ok(notice("These two seeds do not mix.").into());
+                };
+                if let Some(plant) = &mut extra.plant {
+                    plant.spliced = true;
+                }
+                grows
+            }
+        };
+        TileCell {
+            fg_raw: grows,
+            bg_raw: tile.bg_raw,
+            ..TileCell::AIR
+        }
+    } else {
+        let placed = match blocks::find(tool) {
+            Some(block) => block.placed(tile),
+            None => (front == 0).then_some(TileCell {
+                bg_raw: tile.bg_raw,
+                ..TileCell::solid(item)
+            }),
+        };
+        let Some(placed) = placed else {
+            return Ok(notice("Something is already here.").into());
+        };
+        // Nobody can get stuck in a block that is not solid.
+        if placed.is_solid()
+            && !tile.is_solid()
+            && state
+                .players
+                .values()
+                .any(|p| p.world_id == actor.world_id && building::overlaps(p.body, x, y))
+        {
+            return Ok(notice("Tile occupied.").into());
+        }
+        placed
+    };
+    let mut next = actor.inventory.clone();
+    for &(raw, count) in extra.gains.iter().flatten() {
+        let one = ItemId::new(raw.into()).ok_or_else(storage_error)?;
+        if next.count_of(one) + count > ledger::CAPACITY
+            || next.try_add(&state.items, one, count as u16).is_err()
+        {
+            return Ok(notice("Inventory full.").into());
+        }
     }
-    let update = tile_frame(x, y, replacement);
+    if !breaks {
+        next.try_remove(item, 1)?;
+    }
+    let sprout = extra
+        .plant
+        .map(|p| hand.farm.sprout(replacement.fg_raw, p, hand.clock));
+    let update = tile_frame(x, y, replacement, sprout);
     let mut bag = snapshot(&next)?;
     bag.sort_unstable();
     let ticket = ledger
-        .edit_later(account, &actor.world_id, (x, y), replacement, &bag)
+        .change_later(account, &actor.world_id, place, replacement, &bag, extra)
         .await?;
     hand.cracks.forget(&actor.world_id, (x, y));
     // The reply comes from `confirm_edits`, once this is stored.
@@ -533,9 +605,19 @@ async fn use_tool(
 mod tests {
     use super::*;
 
-    fn bare<'a>(style: &'a dialogs::Style, cracks: &'a mut cracks::Cracks) -> Hand<'a> {
-        let now = 0;
-        Hand { style, cracks, now }
+    fn bare<'a>(
+        style: &'a dialogs::Style,
+        cracks: &'a mut cracks::Cracks,
+        farm: &'a mut farm::Farm,
+    ) -> Hand<'a> {
+        let (now, clock) = (0, 0);
+        Hand {
+            style,
+            cracks,
+            farm,
+            clock,
+            now,
+        }
     }
 
     #[tokio::test]
@@ -568,6 +650,7 @@ mod tests {
         };
         let mut unconfirmed = Vec::new();
         let mut cracks = cracks::Cracks::default();
+        let mut farm = farm::Farm::new(Default::default());
         give(state)?;
         for h in [
             request(18, x, y),
@@ -584,7 +667,7 @@ mod tests {
                 account,
                 id,
                 &h,
-                bare(&style, &mut cracks),
+                bare(&style, &mut cracks, &mut farm),
             )
             .await?;
         }
@@ -597,7 +680,7 @@ mod tests {
             account,
             id,
             &h,
-            bare(&style, &mut cracks),
+            bare(&style, &mut cracks, &mut farm),
         )
         .await;
         assert!(place.is_err() && unconfirmed.is_empty());

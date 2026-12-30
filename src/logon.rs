@@ -236,10 +236,10 @@ pub(crate) fn world_entry(
     world: &comfort::prelude::WorldInstance,
     player: u32,
     account_name: &str,
-    x: f32,
-    y: f32,
+    (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
+    sprouts: &crate::listener::Sprouts,
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
     let (width, height) = (world.width_tiles(), world.height_tiles());
@@ -270,6 +270,9 @@ pub(crate) fn world_entry(
             if tile.fg_raw == crate::listener::terrain::EXIT {
                 map.extend_from_slice(&0x0001_0000u32.to_le_bytes());
                 map.extend_from_slice(b"\x01\x04\x00EXIT\x00");
+            } else if let Some(sprout) = sprouts.get(&(tx, ty)) {
+                map.extend_from_slice(&crate::listener::SPROUT.to_le_bytes());
+                map.extend_from_slice(sprout);
             } else {
                 map.extend_from_slice(&[0; 4]);
             }

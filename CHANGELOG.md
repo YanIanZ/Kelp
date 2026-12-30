@@ -261,3 +261,9 @@ dirt and 10 for rock, and heals when nobody hits it for the time given there. Ev
 world sees the cracks. They are only in memory, and only the last punch is stored. Every punch
 is checked for rights. The server now drops packets of a kind that the network helper does not
 know, which had stopped both. Rebuild the helper.
+
+Added farming with `KELP_QA_BLOCKS`. Breaking a block sometimes leaves its seed. Seeds grow into
+trees by the clock, also while the server is down, two seeds mix into the one that the item file
+names, and a ripe tree gives its fruit with a single punch. A tree uses the detail that a tile
+could always have, so the format of worlds is unchanged. Older builds do not know seeds and
+cannot open a bag with them.

@@ -25,7 +25,7 @@ use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
 use crate::permissions::WorldAction;
 use crate::social::{Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
-use crate::worlds::{Authority, World};
+use crate::worlds::{Authority, TileDetail, World};
 use comfort::prelude::{
     AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, TileCell, WalStorage, WorldId,
 };
@@ -254,13 +254,56 @@ fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     })?;
     Ok(all)
 }
+/// A tree in a world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Plant {
+    /// Milliseconds of the clock.
+    pub at: u64,
+    pub fruit: u8,
+    pub spliced: bool,
+}
+impl Plant {
+    fn detail(self, seed: u32) -> TileDetail {
+        let mut data = BTreeMap::from([("fruit".into(), self.fruit.to_string())]);
+        if self.spliced {
+            data.insert("spliced".into(), "1".into());
+        }
+        TileDetail {
+            planted: Some((item(seed.into()), self.at)),
+            data,
+            ..TileDetail::default()
+        }
+    }
+    fn read(detail: &TileDetail) -> Option<Self> {
+        Some(Self {
+            at: detail.planted?.1,
+            fruit: detail
+                .data
+                .get("fruit")
+                .map_or(1, |n| n.parse().unwrap_or(1)),
+            spliced: detail.data.contains_key("spliced"),
+        })
+    }
+}
+
+/// How an edit differs from exchanging blocks one for one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Extra {
+    /// Goes into the bag instead of the blocks that were taken away.
+    pub gains: Option<Vec<(u32, u32)>>,
+    /// Leaves the bag instead of the blocks that were placed.
+    pub spends: Option<u32>,
+    pub plant: Option<Plant>,
+}
+
 /// Everything the live listener knows.
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
     let more = super::blocks::BLOCKS.iter().map(|b| b.definition());
     collect(
         basics()?
             .into_iter()
-            .chain(more.collect::<ComfortResult<Vec<_>>>()?),
+            .chain(more.collect::<ComfortResult<Vec<_>>>()?)
+            .chain(super::blocks::seeds().collect::<ComfortResult<Vec<_>>>()?),
     )
 }
 fn collect(items: impl IntoIterator<Item = ItemDefinition>) -> ComfortResult<ItemCatalog> {
@@ -902,11 +945,8 @@ impl Ledger {
         self.stored(Some(ticket)).await
     }
 
-    /// Exchanges one block between a bag and a world. `after` is the bag the
-    /// caller expects, so the engine's copy cannot drift from this one.
-    ///
-    /// Nobody may be told about the edit until [`Self::progress`] says that the
-    /// batch with the returned number was stored.
+    /// Exchanges one block between a bag and a world.
+    #[cfg(test)]
     pub async fn edit_later(
         &self,
         account: AccountId,
@@ -914,6 +954,25 @@ impl Ledger {
         (x, y): (u32, u32),
         replacement: TileCell,
         after: &Bag,
+    ) -> ComfortResult<u64> {
+        let extra = Extra::default();
+        self.change_later(account, id, (x, y), replacement, after, extra)
+            .await
+    }
+
+    /// Changes one tile together with a bag, block for block unless `extra` says otherwise.
+    /// `after` is the bag the caller expects, so the engine's copy cannot drift from this one.
+    ///
+    /// Nobody may be told about the edit until [`Self::progress`] says that the batch with
+    /// the returned number was stored.
+    pub async fn change_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        (x, y): (u32, u32),
+        replacement: TileCell,
+        after: &Bag,
+        extra: Extra,
     ) -> ComfortResult<u64> {
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
@@ -945,18 +1004,29 @@ impl Ledger {
         }
         let containers = state.economy.containers();
         let mut items = containers.begin();
-        for (block, _) in taken {
-            let stack = ItemStack::new(item(block.0.into()), 1);
+        let gains = extra
+            .gains
+            .unwrap_or_else(|| taken.iter().map(|l| (l.0 .0.into(), 1)).collect());
+        for (block, count) in gains {
+            let stack = ItemStack::new(item(block.into()), count);
             items.add(containers, &self.catalog, bag, stack)?;
         }
-        for (_, block) in placed {
-            items.remove(containers, bag, item(block.0.into()), 1)?;
+        let spends = match extra.spends {
+            Some(one) => vec![one],
+            None => placed.iter().map(|l| l.1 .0.into()).collect(),
+        };
+        for block in spends {
+            items.remove(containers, bag, item(block.into()), 1)?;
         }
         if contents(items.view(containers, bag)?)? != *after {
             return Err(ComfortError::conflict("bag is out of date"));
         }
         let mut tx = world.begin(1);
         tx.set(world, p, new)?;
+        if let Some(plant) = extra.plant {
+            let detail = plant.detail(new.fg.0.into());
+            tx.set_detail(world, p, Some(detail))?;
+        }
         // The caller has checked reach, protection and occupancy.
         let edit = world.stage(&tx, Authority::Server)?;
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
@@ -986,6 +1056,26 @@ impl Ledger {
         let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
         let tile = state.worlds.get(id)?.world.tile(p)?;
         Some(comfort_world::cell(tile))
+    }
+
+    /// All trees of a world, with their seed.
+    pub async fn plants(&self, id: &WorldId) -> Vec<((u32, u32), u32, Plant)> {
+        let state = self.state.lock().await;
+        let Some(live) = state.worlds.get(id) else {
+            return Vec::new();
+        };
+        let details = live.world.details().iter();
+        details
+            .filter_map(|(p, d)| {
+                let seed = live.world.tile(*p)?.fg.0.into();
+                Some(((p.x as u32, p.y as u32), seed, Plant::read(d)?))
+            })
+            .collect()
+    }
+    pub async fn plant(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<Plant> {
+        let state = self.state.lock().await;
+        let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
+        Plant::read(state.worlds.get(id)?.world.detail(p)?)
     }
 
     /// Whether a world can be entered without creating it first.
@@ -1767,6 +1857,71 @@ pub(super) mod tests {
         ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
         ledger.edit(a, &id, at, TileCell::AIR, &bag(2, 2)).await?;
         assert_eq!(ledger.bag(a).await?.2.rows[0].goods, [(52, 2), (0, 0)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn trees_survive_a_restart_and_a_harvest_happens_once() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id, at) = (who(1), WorldId::parse("FARM1")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        let bag = |dirt: u16, seeds: u16| -> Bag {
+            let all = [(2, dirt), (3, seeds), (18, 1), (32, 1)];
+            all.into_iter().filter(|(_, n)| *n > 0).collect()
+        };
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        let extra = |gains: &[(u32, u32)]| Extra {
+            gains: Some(gains.to_vec()),
+            ..Extra::default()
+        };
+        let plant = Plant {
+            at: 7,
+            fruit: 3,
+            spliced: true,
+        };
+        let sow = Extra {
+            spends: Some(3),
+            plant: Some(plant),
+            ..extra(&[])
+        };
+        ledger.edit(a, &id, at, cell(2), &bag(4, 0)).await?;
+        ledger
+            .change_later(a, &id, at, cell(0), &bag(5, 1), extra(&[(2, 1), (3, 1)]))
+            .await?;
+        ledger
+            .change_later(a, &id, at, cell(3), &bag(5, 0), sow.clone())
+            .await?;
+        // A seed that is not in the bag cannot be planted, and nothing changes.
+        let place = (1, 0);
+        assert!(ledger
+            .change_later(a, &id, place, cell(3), &bag(5, 0), sow)
+            .await
+            .is_err());
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.plants(&id).await, [(at, 3, plant)]);
+        assert_eq!(ledger.plant(&id, place).await, None);
+        // The bag has to be what the harvest makes of it.
+        let fruit = extra(&[(2, 3)]);
+        assert!(ledger
+            .change_later(a, &id, at, cell(0), &bag(9, 0), fruit.clone())
+            .await
+            .is_err());
+        ledger
+            .change_later(a, &id, at, cell(0), &bag(8, 0), fruit)
+            .await?;
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.bag(a).await?.0, bag(8, 0));
+        assert!(ledger.plants(&id).await.is_empty());
         Ok(())
     }
 
