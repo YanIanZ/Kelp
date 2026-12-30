@@ -127,6 +127,7 @@ fn purpose(o: &Offer) -> &'static str {
             Kind::Checkpoint => "Players who touch it come back to it.",
             Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",
             Kind::Gate => "Stops players. Punch it to open or close it.",
+            Kind::Weather(_) => "Punch it to give your world this weather. One at a time.",
             Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
         };
     }

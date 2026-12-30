@@ -436,6 +436,9 @@ struct Connections {
     entering: store::Bag,
     /// Trees and signs of the world that is being entered.
     attachments: Attachments,
+    /// The weather of a world that somebody enters, and what the players in each one see.
+    sky: u8,
+    skies: std::collections::BTreeMap<WorldId, u8>,
     /// What lies in that world.
     objects: Objects,
     grounds: ground::Grounds,
@@ -782,7 +785,7 @@ impl Connections {
                                 .filter(|p| p.world_id == world_id)
                                 .count(),
                             &state.players[&player].inventory,
-                            (&self.attachments, &self.objects, &self.worn[i]),
+                            (&self.attachments, &self.objects, &self.worn[i], self.sky),
                         )?;
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
@@ -1411,6 +1414,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         styles: std::array::from_fn(|_| dialogs::Style::default()),
         entering: Vec::new(),
         attachments: Attachments::new(),
+        sky: 0,
+        skies: Default::default(),
         objects: Objects::default(),
         grounds: ground::Grounds::default(),
         dialogs: std::array::from_fn(|_| dialogs::Editor::default()),
@@ -1590,6 +1595,8 @@ mod tests {
             styles: std::array::from_fn(|_| dialogs::Style::default()),
             entering: Vec::new(),
             attachments: Attachments::new(),
+            sky: 0,
+            skies: Default::default(),
             objects: Objects::default(),
             grounds: ground::Grounds::default(),
             dialogs: std::array::from_fn(|_| dialogs::Editor::default()),

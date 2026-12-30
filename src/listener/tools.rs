@@ -245,6 +245,10 @@ impl Connections {
                     self.attachments = attachments;
                     self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
+                    self.sky = self.ledger.sky(&id).await;
+                    // Whoever is here already hears of a new one from `confirm_edits`.
+                    self.skies.retain(|w, _| state.worlds.contains_key(w));
+                    self.skies.entry(id.clone()).or_insert(self.sky);
                     let result = self.event(state, action, i, wire, tick);
                     self.entering.clear();
                     self.attachments.clear();
@@ -462,6 +466,7 @@ impl Connections {
         self.unconfirmed = waiting;
         let (mut shown, mut answers) = (Vec::new(), Vec::new());
         let mut gained = Vec::new();
+        let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
             ticket,
@@ -497,6 +502,7 @@ impl Connections {
                             frame = tile_frame(place.0, place.1, cell, there.as_ref());
                         }
                     }
+                    touched.insert(world.clone());
                     shown.push((world, frame));
                     shown.extend(left);
                 }
@@ -547,6 +553,12 @@ impl Connections {
         }
         for (world, frame) in &shown {
             self.show(state, world, frame);
+        }
+        for world in touched {
+            let sky = self.ledger.sky(&world).await;
+            if self.skies.insert(world.clone(), sky).unwrap_or(0) != sky {
+                self.show(state, &world, &logon::weather(sky));
+            }
         }
         for (account, experience) in gained.into_iter().filter(|(_, n)| *n > 0) {
             self.learn(state, account, experience);
@@ -957,7 +969,11 @@ async fn use_tool(
                 if let Some(signs::Words::Board(board)) = ledger.words(&here, place).await {
                     told = board.count(&blocks::name(front).unwrap_or("Mailbox".into()));
                 }
-                flip(ledger, unconfirmed, state, account, &here, place).await?;
+                let rests =
+                    blocks::weather(front).is_some() && !hand.cracks.turns(&here, place, hand.now);
+                if !rests {
+                    flip(ledger, unconfirmed, state, account, &here, place).await?;
+                }
             }
             return Ok(Used::Damaged(here, frame, told));
         }

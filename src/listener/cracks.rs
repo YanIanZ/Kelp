@@ -13,6 +13,8 @@ struct Crack {
     block: u32,
     left: u8,
     heals_at: u64,
+    /// Until then another punch does not turn a machine again.
+    rests_until: u64,
 }
 
 #[derive(Default)]
@@ -40,19 +42,34 @@ impl Cracks {
         }
         let key = (world.clone(), place);
         let hurt = self.open.get(&key);
-        let left = hurt
-            .filter(|c| c.block == block && c.heals_at > now)
-            .map_or(tough.punches, |c| c.left);
+        let hit = hurt.filter(|c| c.block == block && c.heals_at > now);
+        let left = hit.map_or(tough.punches, |c| c.left);
+        let rests_until = hit.map_or(0, |c| c.rests_until);
         let last = left <= 1;
         if self.open.len() < LIMIT || hurt.is_some() {
             let crack = Crack {
                 block,
                 left: if last { 1 } else { left - 1 },
                 heals_at: now.saturating_add(u64::from(tough.heals_after) * 1000),
+                rests_until,
             };
             self.open.insert(key, crack);
         }
         last
+    }
+
+    /// Whether a machine that was just hit turns. After that it rests, so that whoever breaks
+    /// it does not make everything flicker.
+    pub fn turns(&mut self, world: &WorldId, place: (u32, u32), now: u64) -> bool {
+        const REST: u64 = 1000;
+        let Some(crack) = self.open.get_mut(&(world.clone(), place)) else {
+            return true;
+        };
+        let ready = crack.rests_until <= now;
+        if ready {
+            crack.rests_until = now.saturating_add(REST);
+        }
+        ready
     }
 
     pub fn forget(&mut self, world: &WorldId, place: (u32, u32)) {
@@ -94,6 +111,18 @@ mod tests {
         };
         let world = WorldId::parse("HARBOR").unwrap();
         (Cracks::new([(2, tough), (10, tough)].into()), world)
+    }
+
+    #[test]
+    fn a_machine_rests_between_two_turns() {
+        let (mut c, w) = cracks();
+        let mut hit = |now| {
+            c.strike(&w, (1, 2), 2, now);
+            c.turns(&w, (1, 2), now)
+        };
+        assert_eq!([hit(5), hit(900), hit(1005)], [true, false, true]);
+        // Once it is whole again nothing is left of that.
+        assert!(hit(20_000));
     }
 
     #[test]

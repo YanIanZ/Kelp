@@ -35,7 +35,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 [Providers](PROVIDERS.md) give goods over time. Those are the first items that players only hold,
 `blocks::goods`. [Ovens and meals](KITCHEN.md) use them, with fruit that grows on trees.
 
-**Next:** weather machines, and locks for areas. Then sewing, which
+[Weather machines](WEATHER.md) change the sky of a world, one at a time.
+
+**Next:** weather machines with settings, and locks for areas. Then sewing, which
 uses wool, and chemistry. The rest is in the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
@@ -75,3 +77,9 @@ changes nothing.
 
 **Limits:** local commits without trailers. No push, merge, tag or release without approval.
 Never push or change Comfort.
+
+## Owner's wish of 2026-12-31
+
+"All growtopia style harus masuk kedalem": everything in the style of Growtopia has to be in.
+Taken as features and look alike: blocks, machines and systems, with dialogs, texts and effects
+as players know them. Machines with settings count too, so nothing is left out because it is odd.

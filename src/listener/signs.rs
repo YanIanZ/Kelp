@@ -287,6 +287,8 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             (WRITTEN, out)
         }
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
+        // Clients hear of the weather in a packet of its own.
+        Words::Switch(_) if blocks::weather(raw).is_some() => (0, Vec::new()),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {

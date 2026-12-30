@@ -274,6 +274,14 @@ pub(crate) fn sound(player: i32, file: &str) -> Vec<u8> {
     packet
 }
 
+/// The weather that clients draw. Zero is the ordinary one.
+pub(crate) fn weather(number: u8) -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSetCurrentWeather"),
+        Argument::Signed(number.into()),
+    ])
+}
+
 pub(crate) fn console(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnConsoleMessage"), Argument::Text(text)])
 }
@@ -324,10 +332,11 @@ pub(crate) fn world_entry(
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
-    (attachments, objects, outfit): (
+    (attachments, objects, outfit, sky): (
         &crate::listener::Attachments,
         &crate::listener::Objects,
         &crate::inventory::Outfit,
+        u8,
     ),
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
     use comfort::prelude::ComfortError;
@@ -382,7 +391,11 @@ pub(crate) fn world_entry(
     let flags = features();
     let bag = inventory_frame(inventory)?;
     // The bag comes before the map. After it, the stock client showed empty slots.
-    let mut all = vec![&bag[..], &map, &flags, &spawn];
+    let sky = (sky != 0).then(|| weather(sky));
+    let mut all = vec![&bag[..], &map];
+    // The map has the ordinary weather, so any other comes behind it.
+    all.extend(sky.as_deref());
+    all.extend([&flags[..], &spawn]);
     all.extend(look.iter().map(Vec::as_slice));
     all.push(&notice);
     Ok(ordered_packets(&all))

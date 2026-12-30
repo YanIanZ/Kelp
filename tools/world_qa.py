@@ -109,6 +109,8 @@ class Player:
                 self.trading = None
             elif name == "OnTextOverlay":
                 self.over.append(values[1])
+            elif name == "OnSetCurrentWeather":
+                self.sky = struct.unpack("<i", values[1])[0]
             elif name == "OnSetFreezeState":
                 self.thawed += 1
             elif name == "OnSetPos":
@@ -232,6 +234,8 @@ class Player:
         width, height, count = struct.unpack_from("<III", b, at)
         at += 17
         self.on, self.dice, self.cases = set(), {}, {}
+        # A new map brings back the ordinary weather.
+        self.sky = 0
         self.map, self.width, self.layers, self.trees, self.signs, self.doors = [], width, {}, {}, {}, {}
         for _ in range(count):
             fg, bg, extra = struct.unpack_from("<HHI", b, at)
@@ -985,6 +989,8 @@ def item_file():
               4618: ("Home Oven", 98, 0, 0, 0), 5416: ("Gingerbread Dough", 37, 1, 0, 0), 4610: ("Baking Chocolate", 37, 0, 0, 0),
               5376: ("Chocolate Sprinkles Block", 17, 1, 0, 4), 3836: ("Honey", 8, 0, 0, 0), 4572: ("Sugar", 37, 0, 0, 0),
               5414: ("Gingerbread Man", 20, 1, 0, 0x80), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
+              932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
+              936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -999,8 +1005,9 @@ def item_file():
         # seconds, and two seeds of dirt make one of grass. Texts are empty.
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
-        rarity = 200 if n == 17 else 1
-        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 8 + 8 + 16)
+        weather = {932: 4, 934: 2, 936: 88}.get(n, 0)
+        rarity = 200 if n == 17 else 999 if weather else 1
+        out += bytes(15) + struct.pack("<BBiBh", collision, 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n == 872)) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
@@ -1783,6 +1790,76 @@ def doors(a, b):
     print("Doors: IDs, names, locks, two worlds, markers, refusals and breaking passed.")
 
 
+def clouding(a, b, c):
+    """Alpha has two weather machines. Bravo watches, and Charlie comes later."""
+    sunny, night, wrench = 932, 934, 32
+    # Enough gems for both.
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 60 2", "is listed"))[1]
+    for p in (b, c):
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    a.ask("/find weather machine", "2 items", panel=True)
+    for item in (sunny, night):
+        a.press(f"buy.{item}")
+        a.wait(lambda: a.bag.get(item), "a machine")
+        a.ask("/find weather machine", "2 items", panel=True)
+    middle = a.map.index(6)
+    y = middle // a.width
+    first, second = (middle % a.width - 1, y), (middle % a.width + 1, y)
+    require(a.layers[first] == a.layers[second] == (0, 0), "no free tiles")
+    for item, spot in ((sunny, first), (night, second)):
+        a.use(item, *spot)
+        for p in (a, b):
+            p.wait(lambda: p.layers[spot][0] == item, "a new machine")
+    c.leave()
+
+    def sky(number, *players):
+        for p in players:
+            p.wait(lambda: p.sky == number, f"weather {number}, not {p.sky}")
+
+    def state(spot, text):
+        a.sees_new(lambda: a.use(wrench, *spot))
+        require(text in a.panels[-1], a.panels[-1])
+    require(a.sky == b.sky == 0, "a machine that starts by itself")
+    a.crack(*first)
+    sky(4, a, b)
+    # It rests for a second, so that breaking it does not flicker. The night comes at once.
+    a.crack(*first)
+    a.drain(), b.drain()
+    require(a.sky == b.sky == 4, "a machine that did not rest")
+    a.crack(*second)
+    sky(2, a, b)
+    state(first, "It is off")
+    state(second, "It is on")
+    c.join("HARBOR")
+    sky(2, c)
+    # Strangers cannot turn it.
+    at = len(b.lines)
+    b.use(FIST, *second)
+    b.hears("You may not do this", at)
+    require(a.sky == b.sky == 2, "weather made by a stranger")
+    time.sleep(1)
+    a.crack(*second)
+    sky(0, a, b, c)
+    # Once it is whole again, turn it on and break it. The weather goes with it.
+    time.sleep(8.2)
+    a.crack(*second)
+    sky(2, a, b, c)
+    for _ in range(8):
+        a.use(FIST, *second)
+        a.drain()
+        if a.layers[second][0] == 0:
+            break
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[second][0] == 0, "a broken machine")
+    sky(0, a, b, c)
+    c.leave()
+    c.join("HARBOR")
+    c.drain()
+    require(c.sky == 0, "weather of a machine that is gone")
+    print("Weather: one at a time, rests, rights, later visitors and breaking passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -2437,6 +2514,11 @@ def kitchens(transport, binary):
         cooking(*players)
 
 
+def skies(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        clouding(*players)
+
+
 def gates(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         asking(*players)
@@ -2694,8 +2776,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

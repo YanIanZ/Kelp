@@ -57,6 +57,8 @@ pub(super) enum Kind {
     SolidSwitch,
     /// Stops players until a punch opens it.
     Gate,
+    /// Stands in front like [`Decor`]. A punch gives the world this weather, or takes it away.
+    Weather(u8),
 }
 use Kind::*;
 
@@ -73,7 +75,7 @@ impl Kind {
         }
     }
     pub fn switches(self) -> bool {
-        matches!(self, Switch | SolidSwitch | Gate)
+        matches!(self, Switch | SolidSwitch | Gate | Weather(_))
     }
 }
 
@@ -91,6 +93,8 @@ pub(super) const PACK: u8 = 10;
 /// Machines and their price. The item file calls them too rare for the store, and they always
 /// come back when they are broken.
 const MACHINES: [(u16, u16); 2] = [(2978, 150), (9268, 250)];
+/// Gems for any weather machine. They have no seed, and nearly all share one rarity.
+const WEATHER_PRICE: u16 = 100;
 
 const fn b(id: u16, key: &'static str, name: &'static str, kind: Kind, price: u16) -> Block {
     Block {
@@ -377,6 +381,13 @@ pub(super) fn named(text: &str) -> Option<u32> {
     Some(block + 1).filter(|raw| is_seed(*raw))
 }
 
+/// The number of the weather that a machine makes.
+pub(super) fn weather(raw: u32) -> Option<u8> {
+    match find(raw)?.kind {
+        Weather(number) => Some(number),
+        _ => None,
+    }
+}
 /// Whether players can hold it.
 pub(super) fn exists(raw: u32) -> bool {
     matches!(raw, 2 | 10 | 18 | 32)
@@ -430,6 +441,8 @@ struct Record {
     rarity: i16,
     seconds: i32,
     parents: (i16, i16),
+    /// What a weather machine does.
+    weather: i32,
 }
 /// One record of version 27.
 fn record(r: &mut Reader) -> Option<(u32, Record)> {
@@ -450,7 +463,8 @@ fn record(r: &mut Reader) -> Option<(u32, Record)> {
     let rarity = r.short()?;
     r.take(1)?;
     r.texts(1)?;
-    r.take(8)?;
+    r.take(4)?;
+    let weather = r.long()?;
     // Four texts about pets, then the look of the seed.
     r.texts(4)?;
     r.take(16)?;
@@ -480,6 +494,7 @@ fn record(r: &mut Reader) -> Option<(u32, Record)> {
         rarity,
         seconds,
         parents,
+        weather,
     };
     Some((id, record))
 }
@@ -504,6 +519,8 @@ impl Record {
     const PORTAL: u8 = 26;
     /// Signs that name a destination for doors instead of showing a text.
     const MARKERS: [u32; 4] = [1684, 1912, 4446, 4482];
+    /// For staff, tests or one player only.
+    const HIDDEN: u8 = 0x80 | 0x04 | 0x01;
     /// The picture of a letter, which is no board although the item file says so.
     const LETTER: u32 = 660;
     /// Called deadly or painful in the item file, but only for decoration.
@@ -512,10 +529,10 @@ impl Record {
     /// Not for staff, tests or one player only, not without a rarity, and not made up by
     /// another server, which shows in codes for colors.
     fn is_ordinary(&self) -> bool {
-        const HIDDEN: u8 = 0x80 | 0x04 | 0x01;
-        self.property & HIDDEN == 0
-            && (1..999).contains(&self.rarity)
-            && (1..=64).contains(&self.name.len())
+        self.property & Self::HIDDEN == 0 && (1..999).contains(&self.rarity) && self.is_named()
+    }
+    fn is_named(&self) -> bool {
+        (1..=64).contains(&self.name.len())
             && self
                 .name
                 .bytes()
@@ -589,6 +606,13 @@ impl Record {
             // Anything else works in its own way.
             _ => None,
         }
+    }
+    /// Weather machines that need nothing but a punch. Others have settings.
+    fn weather(&self) -> Option<Kind> {
+        let plain = (self.action, self.collision) == (41, 0);
+        let usable = plain && self.property & Self::HIDDEN == 0 && self.is_named();
+        let number = u8::try_from(self.weather).ok().filter(|n| *n != 0);
+        number.filter(|_| usable).map(Weather)
     }
     /// Clothes. Rare ones cost more, and nothing more than most players can ever pay.
     fn price(&self, least: i16) -> u16 {
@@ -686,6 +710,16 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             let (key, name) = (forever(&format!("block{id}")), forever(&item.name));
             blocks.insert(id, b(id, key, name, kind, price));
         }
+    }
+    for (raw, item) in &all {
+        let (Ok(id), Some(kind), Some(tough)) =
+            (u16::try_from(*raw), item.weather(), item.toughness())
+        else {
+            continue;
+        };
+        facts.tough.insert(*raw, tough);
+        let (key, name) = (forever(&format!("block{id}")), forever(&item.name));
+        blocks.insert(id, b(id, key, name, kind, WEATHER_PRICE));
     }
     let mut given = BTreeMap::new();
     for p in &PROVIDERS {
@@ -795,6 +829,7 @@ mod tests {
                 rarity: 1,
                 seconds: 1,
                 parents: (0, 0),
+                weather: 0,
             };
             item.kind(raw)
         };
@@ -824,6 +859,32 @@ mod tests {
         assert!(solid(Gate, false) && !solid(Gate, true));
         assert!(solid(SolidSwitch, true) && !solid(Switch, false) && solid(Hurts, false));
         assert!(hurts(4) && !hurts(2));
+    }
+
+    #[test]
+    fn a_weather_machine_needs_a_number_and_no_settings() {
+        let made = |action, weather, property| {
+            let item = Record {
+                name: "Weather Machine - Mt. Growmore".into(),
+                editable: 0,
+                property,
+                action,
+                collision: 0,
+                damage: 60,
+                heals: 2,
+                slot: 0,
+                rarity: 999,
+                seconds: 0,
+                parents: (0, 0),
+                weather,
+            };
+            item.weather()
+        };
+        assert_eq!(made(41, 64, 2), Some(Weather(64)));
+        for (action, weather, property) in [(41, 0, 2), (41, 400, 2), (41, 88, 0x82), (81, 4, 2)] {
+            assert_eq!(made(action, weather, property), None);
+        }
+        assert!(Weather(4).switches() && !Weather(4).flags(true).contains(TileFlags::SOLID));
     }
 
     /// Actions for which clients read more bytes than a plain tile has, whatever its flags say.
@@ -870,6 +931,7 @@ mod tests {
                     rarity: 1,
                     seconds: 1,
                     parents: (0, 0),
+                    weather: 0,
                 };
                 // A marker, and anything else.
                 for raw in [1684, 5000] {
@@ -888,6 +950,7 @@ mod tests {
         for (id, _) in OVENS {
             check(98, Oven, id.into());
         }
+        check(41, Weather(4), 932);
         assert!(seen > 20, "{seen}");
     }
 

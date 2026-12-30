@@ -1133,7 +1133,14 @@ impl Ledger {
         if let (Words::Switch(on), Some(block)) = (words, super::blocks::find(raw)) {
             tile.flags = block.kind.flags(*on);
         }
-        Ok(Some(self.keep(state, id, (p, tile), words)?))
+        // A world has one weather, so the machine before this one stops with the same entry.
+        let stops = match words {
+            Words::Switch(true) if super::blocks::weather(raw).is_some() => {
+                Self::weathers(world).map(|(p, _)| p).collect()
+            }
+            _ => Vec::new(),
+        };
+        Ok(Some(self.keep(state, id, (p, tile), (words, &stops))?))
     }
     /// Does something with a board or mailbox. Returns its tile, the batch and what is on it
     /// now, or nothing if that changes nothing.
@@ -1197,7 +1204,7 @@ impl Ledger {
         let Some((words, result)) = step(old, may.is_ok())? else {
             return Ok(None);
         };
-        let (cell, ticket) = self.keep(state, id, (p, tile), &words)?;
+        let (cell, ticket) = self.keep(state, id, (p, tile), (&words, &[]))?;
         Ok(Some((cell, ticket, result)))
     }
     /// Changes a tile and what it knows, in the next batch. The caller has checked everything.
@@ -1206,13 +1213,16 @@ impl Ledger {
         state: &mut State,
         id: &WorldId,
         (p, tile): (TilePos, Tile),
-        words: &Words,
+        (words, stops): (&Words, &[TilePos]),
     ) -> ComfortResult<(TileCell, u64)> {
         let gone = || ComfortError::not_found("live world");
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
-        let mut tx = world.begin(1);
+        let mut tx = world.begin(1 + stops.len());
         tx.set(world, p, tile)?;
         tx.set_detail(world, p, Some(words.detail()))?;
+        for other in stops {
+            tx.set_detail(world, *other, Some(Words::Switch(false).detail()))?;
+        }
         let edit = world.stage(&tx, Authority::Server)?;
         let nothing = state.economy.containers().begin();
         let prepared = state.economy.prepare_terrain(nothing, edit.clone())?;
@@ -1220,6 +1230,22 @@ impl Ledger {
         let live = state.worlds.get_mut(id).ok_or_else(gone)?;
         live.world.apply_edit(&edit)?;
         Ok((comfort_world::cell(tile), ticket))
+    }
+    /// Weather machines that are on.
+    fn weathers(world: &World) -> impl Iterator<Item = (TilePos, u8)> + '_ {
+        let on = |d: &TileDetail| d.data.get("switch").is_some_and(|s| s == "on");
+        let all = world.details().iter().filter(move |(_, d)| on(d));
+        all.filter_map(|(p, _)| {
+            let raw = world.tile(*p)?.fg.0;
+            Some((*p, super::blocks::weather(raw.into())?))
+        })
+    }
+    /// The weather of a world. Zero is the ordinary one.
+    pub async fn sky(&self, id: &WorldId) -> u8 {
+        let state = self.state.lock().await;
+        let live = state.worlds.get(id);
+        let on = live.and_then(|live| Self::weathers(&live.world).next());
+        on.map_or(0, |(_, number)| number)
     }
     /// The door or marker with an ID. Without one there is nothing to find.
     fn found(world: &World, id: &str) -> Option<TilePos> {
