@@ -76,7 +76,8 @@ pub(super) enum Change {
     },
     /// All gems of a player.
     Purse(i32),
-    Trashed(String),
+    /// The bag changed without a tile, so it is shown again with this text.
+    Bag(String),
     /// Something for everyone in a world to read.
     News {
         world: WorldId,
@@ -348,6 +349,33 @@ impl Connections {
                             Ok(Arc::from([]))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
+                        Ok(used @ (Used::Opens(_) | Used::Stores(..))) => {
+                            let done = match used {
+                                Used::Opens(place) => {
+                                    self.open_locker(i, account, place, String::new(), 0).await
+                                }
+                                Used::Stores(place, raw) => {
+                                    self.ask_to_store(state, i, account, place, raw).await
+                                }
+                                _ => Ok(()),
+                            };
+                            match done {
+                                Ok(()) => Ok(Arc::from([])),
+                                Err(e) if e.kind() == ErrorKind::Forbidden => {
+                                    let text = "This storage belongs to the owner of the world.";
+                                    Ok(logon::overlay(text).into())
+                                }
+                                Err(e)
+                                    if matches!(
+                                        e.kind(),
+                                        ErrorKind::Storage | ErrorKind::Internal
+                                    ) =>
+                                {
+                                    Err(e)
+                                }
+                                Err(e) => Ok(logon::overlay(e.message()).into()),
+                            }
+                        }
                         Ok(Used::Reads(sign, words, manages)) => {
                             match words {
                                 signs::Words::Board(board) => {
@@ -480,7 +508,7 @@ impl Connections {
                         shown.push((world, logon::console(&text)));
                     }
                 }
-                Change::Trashed(text) if kept => {
+                Change::Bag(text) if kept => {
                     stored.insert(account);
                     answers.push((account, Change::Answer(text)));
                 }
@@ -496,7 +524,7 @@ impl Connections {
                         self.hub.push(1 << i, logon::purchase_result(text));
                     }
                 }
-                Change::Rights(_) | Change::Answer(_) | Change::Trashed(_) | Change::Purse(_) => {}
+                Change::Rights(_) | Change::Answer(_) | Change::Bag(_) | Change::Purse(_) => {}
             }
             if !kept {
                 failed.insert(account);
@@ -528,7 +556,7 @@ impl Connections {
                 Change::Tile { .. }
                 | Change::Ground { .. }
                 | Change::News { .. }
-                | Change::Trashed(_) => {}
+                | Change::Bag(_) => {}
                 Change::Purchase {
                     credits,
                     message,
@@ -636,6 +664,9 @@ enum Used {
     Puts((signs::Sign, cases::Form), u32),
     /// An item on a vending machine by somebody who may fill it.
     Fills(signs::Sign, u32),
+    /// The wrench on a storage box, and an item on one.
+    Opens(signs::Sign),
+    Stores(signs::Sign, u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -682,6 +713,17 @@ async fn use_tool(
         false => None,
     };
     let ripens = tree.map(|t| hand.farm.left(front, t, hand.clock));
+    if tool != 18 && blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Locker) {
+        let there = signs::Sign {
+            world: actor.world_id.clone(),
+            place,
+            raw: front,
+        };
+        return Ok(match tool {
+            32 => Used::Opens(there),
+            _ => Used::Stores(there, tool),
+        });
+    }
     if tool == 32 {
         let words = ledger.words(&actor.world_id, place).await;
         let state = match (&words, blocks::find(front).map(|b| b.kind)) {
@@ -779,6 +821,14 @@ async fn use_tool(
         let words = ledger.words(&actor.world_id, place).await;
         if matches!(words, Some(signs::Words::Vend(v)) if v.stock > 0) {
             let name = blocks::name(front).unwrap_or("machine".into());
+            let text = format!("Empty the {name} before breaking it!");
+            return Ok(Used::Answered(logon::overlay(&text).into()));
+        }
+    }
+    if tool == 18 && blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Locker) {
+        let words = ledger.words(&actor.world_id, place).await;
+        if matches!(words, Some(signs::Words::Locker(l)) if l.full) {
+            let name = blocks::name(front).unwrap_or("box".into());
             let text = format!("Empty the {name} before breaking it!");
             return Ok(Used::Answered(logon::overlay(&text).into()));
         }

@@ -48,6 +48,11 @@ pub(super) enum View {
     Filling(signs::Sign, u32),
     /// Whether to buy so many packs.
     Paying(signs::Sign, vending::Offer, u32),
+    /// A box, the words that were looked for, and the page.
+    Locker(signs::Sign, String, usize),
+    /// How much of an item to put into a box, or to take out.
+    Storing(signs::Sign, u32),
+    Taking(signs::Sign, u32),
     /// Whether to take this off a board.
     Unpost(signs::Sign, boards::Post),
     /// The last question of a trade, with the version whose content was shown.
@@ -706,6 +711,22 @@ impl Connections {
             View::Paying(place, offer, packs) => {
                 let act = vending::Act::Buy(*offer, *packs, self.name_of(slot), now);
                 let done = self.change_vend(state, slot, account, place.clone(), act);
+                Some(done.await)
+            }
+            View::Locker(place, find, at) => {
+                let shown = (place.clone(), find.clone(), *at);
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_locker(state, slot, account, shown, pressed);
+                Some(done.await)
+            }
+            View::Storing(place, raw) | View::Taking(place, raw) => {
+                let count = sent.values.number("count").unwrap_or(0);
+                let count = u32::try_from(count).unwrap_or(0);
+                let act = match view {
+                    View::Taking(..) => lockers::Act::Take(*raw, count),
+                    _ => lockers::Act::Put(*raw, count),
+                };
+                let done = self.change_locker(state, slot, account, place.clone(), act);
                 Some(done.await)
             }
             View::Dice(place) => {

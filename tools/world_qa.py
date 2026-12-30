@@ -963,6 +963,7 @@ def item_file():
               456: ("Dice Block", 36, 1, 0, 0), 1300: ("Roshambo Block", 36, 1, 0, 0),
               1452: ("Donation Box", 47, 1, 0, 0), 2946: ("Display Block", 61, 1, 0, 0), 3794: ("Display Shelf", 83, 2, 0, 0),
               1420: ("Mannequin", 49, 0, 0, 0), 2978: ("Vending Machine", 62, 0, 0, 0), 9268: ("DigiVend Machine", 62, 0, 0, 0),
+              6286: ("Storage Box Xtreme - Level 1", 97, 1, 0, 0), 6288: ("Storage Box Xtreme - Level 2", 97, 1, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -1962,6 +1963,110 @@ def vending(a, b, c):
     print("Vending: stock, prices, sales, old offers, upgrade, search, travel, selling out and breaking passed.")
 
 
+def storing(a, b, c):
+    """Alpha keeps goods in a box, Bravo becomes a co-owner, and Charlie stays a visitor."""
+    small, big, wrench = 6286, 6288, 32
+    door = a.map.index(6)
+    x, y = door % a.width + 2, door // a.width - 1
+    a.buy("dirt")
+    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 60 2", "is listed"))[1]
+    for p in (b, c):
+        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    a.ask("/find level 1", "1 items", panel=True)
+    a.press(f"buy.{small}")
+    a.wait(lambda: a.bag.get(small) == 1, "a box")
+    have = a.bag[DIRT]
+
+    def use(p, item):
+        time.sleep(0.4)
+        p.use(item, x, y)
+
+    def look(p):
+        time.sleep(0.4)
+        p.sees_new(lambda: p.use(wrench, x, y))
+        return p.panels[-1]
+
+    def refused(p, item, text):
+        p.over.clear()
+        use(p, item)
+        p.wait(lambda: any(text in s for s in p.over), f"{text!r} in {p.over}")
+
+    def moves(p, button, old=None, **fields):
+        """The page comes back after every move."""
+        p.sees_new(lambda: p.press(button, old, **fields))
+        return p.panels[-1]
+    use(a, small)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == small, "a box in the world")
+    require("0 of 20 places" in look(a), a.panels[-1])
+    for p in (b, c):
+        refused(p, wrench, "belongs to the owner")
+        refused(p, DIRT, "belongs to the owner")
+    time.sleep(0.4)
+    a.sees_new(lambda: a.use(DIRT, x, y))
+    a.sees("Store Dirt")
+    question = a.panels[-1]
+    page = moves(a, "move", count=4)
+    require("1 of 20 places" in page and "4 Dirt" in page and "Alpha put in 4 Dirt" in page, page)
+    a.wait(lambda: a.bag.get(DIRT) == have - 4, "dirt that left the bag")
+    # The same answer again moves nothing.
+    a.press("move", question, count=4)
+    a.drain()
+    require(a.bag[DIRT] == have - 4, "stored twice")
+    refused(a, FIST, "Empty the Storage Box")
+    # A co-owner may open it. Administrators and visitors may not.
+    a.ask("/world role Bravo administrator", "administrator")
+    refused(b, wrench, "belongs to the owner")
+    a.ask("/world role Bravo co-owner", "co-owner")
+    mine = b.bag.get(DIRT, 0)
+    require("4 Dirt" in look(b), b.panels[-1])
+    b.sees_new(lambda: b.press(f"take.{DIRT}"))
+    page = moves(b, "move", count=3)
+    require("1 Dirt" in page and "Bravo took 3 Dirt" in page, page)
+    b.wait(lambda: b.bag.get(DIRT) == mine + 3, "dirt from the box")
+    refused(c, wrench, "belongs to the owner")
+    # Alpha still sees the old page. More than there is does not come out.
+    a.sees_new(lambda: a.use(wrench, x, y))
+    a.sees_new(lambda: a.press(f"take.{DIRT}"))
+    old = a.panels[-1]
+    look(b)
+    page = moves(b, "empty")
+    require("0 of 20 places" in page, page)
+    b.wait(lambda: b.bag.get(DIRT) == mine + 4, "the last dirt")
+    a.over.clear()
+    a.press("move", old, count=1)
+    a.wait(lambda: any("gone" in s for s in a.over), f"a refusal, not {a.over}")
+    # Everything of a kind that is there already goes in at once.
+    time.sleep(0.4)
+    a.sees_new(lambda: a.use(DIRT, x, y))
+    moves(a, "move", count=1)
+    page = moves(a, "stash")
+    require(f"{have - 4} Dirt" in page, page)
+    a.wait(lambda: not a.bag.get(DIRT), "an empty bag")
+    gems = a.credits
+    page = moves(a, "upgrade")
+    require("of 40 places" in page and f"{have - 4} Dirt" in page, page)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == big, "the next level")
+    a.wait(lambda: a.credits == gems - 100, "gems of the upgrade")
+    # Somebody who comes later sees the same.
+    c.leave()
+    c.join("HARBOR")
+    require(c.layers[x, y][0] == big, "the box after entering")
+    require("Nothing in here" not in look(a), a.panels[-1])
+    moves(a, "empty")
+    a.wait(lambda: a.bag.get(DIRT) == have - 4, "dirt that came back")
+    time.sleep(0.4)
+    for _ in range(2):
+        a.crack(x, y)
+    use(a, FIST)
+    for p in (a, b, c):
+        p.wait(lambda: p.layers[x, y][0] == 0, "nothing there")
+    a.gather(x, y)
+    a.wait(lambda: a.bag.get(big) == 1, "a box that came back")
+    print("Storage: rights, moves, old pages, filling up, upgrade, entering and breaking passed.")
+
+
 @contextmanager
 def played(transport, binary, *names):
     """Players in a world of the first of them, on a server of their own."""
@@ -2021,6 +2126,11 @@ def stands(transport, binary):
 def shops(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         vending(*players)
+
+
+def boxes(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+        storing(*players)
 
 
 def games(transport, binary):
@@ -2275,8 +2385,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

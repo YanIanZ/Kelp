@@ -78,7 +78,7 @@ these at most:
 | Otherwise gems | 0 up to a quarter of the rarity, at least up to 1 |
 
 This is true for walls, signs, doors and everything else that can be placed. Blocks that the
-item file marks for it come back every time. Of the 720 only the vending machines do.
+item file marks for it come back every time. Of the 725 only vending machines and storage boxes do.
 
 **Without an item file** the rarity is unknown. Blocks come back and leave no gems.
 

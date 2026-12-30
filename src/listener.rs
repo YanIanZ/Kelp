@@ -18,6 +18,7 @@ mod ground;
 mod helper;
 mod hub;
 pub(crate) mod ledger;
+mod lockers;
 mod menus;
 mod observers;
 mod passage;

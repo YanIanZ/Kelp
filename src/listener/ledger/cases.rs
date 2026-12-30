@@ -14,7 +14,7 @@ pub(super) struct Spot {
     pub words: Words,
     pub container: Option<ContainerId>,
     pub owner: AccountId,
-    /// The owner of the world and admins. Builders may not take what others put there.
+    /// The owner of the world and co-owners. Builders may not take what others put there.
     pub manages: bool,
 }
 struct Found {

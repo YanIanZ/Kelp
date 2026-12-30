@@ -7,14 +7,14 @@ stock client.
 |---|---|---|---|
 | Items | Action 61 | Action 83. Players stand on it | Action 47 |
 | Holds | 1 item | 4 items | 20 gifts of up to 200 |
-| Who puts in | Owner and admins | The same | Everyone, 3 gifts each at a time |
-| Who takes out | Owner and admins | The same | The same |
+| Who puts in | Owner and co-owners | The same | Everyone, 3 gifts each at a time |
+| Who takes out | Owner and co-owners | The same | The same |
 | How | Use an item on it | The same | The same, then a question for the number and a note |
 | The wrench | Shows what is there, to everyone | The same | The owner reads gifts and notes. Others see how many there are |
 
 - **Gifts** need a rarity of 2 or more. Everyone in the world hears who gave what. Whoever is muted
   cannot give. The last ten are thanked by name on the page.
-- **Notes** are only for the owner and admins.
+- **Notes** are only for the owner and co-owners.
 - **Breaking** one needs it to be empty. The same goes for `/fill` and anything else that changes
   tiles: `World::preview` refuses a change after which no tile names the container. Moving an area
   can carry it along.
@@ -26,7 +26,7 @@ Action 49: the mannequin and four with faces. Players walk past them, and walls 
 
 | What | How |
 |---|---|
-| Dress | The owner or an admin uses clothes on it. It wears one thing in each of the nine places. What was there comes back to the bag |
+| Dress | The owner or a co-owner uses clothes on it. It wears one thing in each of the nine places. What was there comes back to the bag |
 | Undress | A punch takes off what was put on last. The wrench takes off one thing or everything |
 | Sign | Up to 128 characters, with the wrench. It stays when the clothes go |
 | **Swap** | New in Kelp. One button exchanges everything the player wears with everything it wears |
@@ -53,12 +53,12 @@ compares. The tile names it as long as something is in it. Bag, container and th
 
 | Wureta | Kelp | Reason |
 |---|---|---|
-| Whoever has access takes items from shelves | Owner and admins | Builders could take what others put there |
+| Whoever has access takes items from shelves | Owner and co-owners | Builders could take what others put there |
 | Breaking a display block gives its item to whoever breaks it | Refused while something is in it | One rule for all of them |
 | One visitor can fill a box alone | 3 gifts each | Others could give nothing |
 | Everyone hears who took what | Only whoever took it | Nobody else is concerned |
 | A question before clothes go on a mannequin | None | One punch takes them off again |
 | The items of a shelf are chosen in a list | Used on it | Kelp's dialogs have no such list yet |
 
-[Vending machines](VENDING.md) have a page of their own. Not built: storage boxes, colors of mannequins. An item that only moves on screen, as in
+[Vending machines](VENDING.md) have a page of their own, and [storage boxes](STORAGE.md) as well. Not built: colors of mannequins. An item that only moves on screen, as in
 Wureta, is not sent.

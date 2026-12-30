@@ -53,10 +53,11 @@ KINDS = {
     "Pain_Block": PARTIAL, "Bouncy": PARTIAL, "Trampoline_Block": PARTIAL, "SFX_Foreground": PARTIAL,
     "Animated_Foreground_Block": PARTIAL, "Chest": PARTIAL, "Mailbox": VERIFIED, "Bulletin_Board": VERIFIED, "Random_Block": VERIFIED,
     "Display": VERIFIED, "Display_Shelf": VERIFIED, "Donation_Box": VERIFIED, "Mannequin": VERIFIED, "Vending": VERIFIED,
+    "Safe_Vault": VERIFIED, "Untrade_A_Box": PARTIAL,
 }
 # Screens of the first families that were built again, counted in the redesign tracker, and the
-# questions for dropping, for trashing, for a sign and for a door, the page of a board and its question, the page of a dice, the page of a block with goods, the question for a gift, the page of a mannequin, both pages of a vending machine with their two questions, and status, titles and notebook.
-SCREENS_DONE = 23
+# questions for dropping, for trashing, for a sign and for a door, the page of a board and its question, the page of a dice, the page of a block with goods, the question for a gift, the page of a mannequin, both pages of a vending machine with their two questions, the page of a storage box and its question, and status, titles and notebook.
+SCREENS_DONE = 25
 AUDIT = ("required_items", "dependencies", "persistent_state", "legacy_behavior", "known_defects",
          "improvements", "strategy", "performance_status", "blockers")
 

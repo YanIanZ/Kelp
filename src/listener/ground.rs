@@ -185,7 +185,7 @@ impl Connections {
             let ticket = self.ledger.trash_later(account, (raw, count)).await?;
             (
                 ticket,
-                tools::Change::Trashed(format!("{count} {name} trashed.")),
+                tools::Change::Bag(format!("{count} {name} trashed.")),
             )
         } else {
             let body = state.players.get(&player).ok_or_else(gone)?.body;

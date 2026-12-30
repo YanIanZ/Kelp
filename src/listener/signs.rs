@@ -4,6 +4,7 @@ use super::boards::Board;
 use super::cards::{card, View};
 use super::cases::{Case, Form};
 use super::dice::{self, Dice};
+use super::lockers::Locker;
 use super::passage::{self, Passage};
 use super::vending::Vend;
 use super::*;
@@ -36,6 +37,8 @@ pub(super) enum Words {
     Case(Case),
     /// The same for a vending machine.
     Vend(Vend),
+    /// The same for a storage box, which only its container knows the goods of.
+    Locker(Locker),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -50,6 +53,7 @@ impl Words {
             blocks::Kind::Dice => Some(Self::Dice(Dice::new(raw == dice::ROSHAMBO))),
             blocks::Kind::Case(form) => Some(Self::Case(Case::new(form))),
             blocks::Kind::Vending => Some(Self::Vend(Vend::default())),
+            blocks::Kind::Locker => Some(Self::Locker(Locker::default())),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -59,9 +63,12 @@ impl Words {
             Self::Sign(text) => RULES.check(text),
             Self::Passage(door) => door.check(),
             // Each change of a board or a dice was checked when it was made.
-            Self::Switch(_) | Self::Board(_) | Self::Dice(_) | Self::Case(_) | Self::Vend(_) => {
-                Ok(())
-            }
+            Self::Switch(_)
+            | Self::Board(_)
+            | Self::Dice(_)
+            | Self::Case(_)
+            | Self::Vend(_)
+            | Self::Locker(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -98,6 +105,13 @@ impl Words {
                 let all = serde_json::to_string(vend).unwrap_or_default();
                 return TileDetail {
                     data: [("vend".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Locker(locker) => {
+                let all = serde_json::to_string(locker).unwrap_or_default();
+                return TileDetail {
+                    data: [("locker".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -140,6 +154,11 @@ impl Words {
                 vend.stock = 0;
             }
             return Some(Self::Vend(vend));
+        }
+        if let Some(all) = detail.data.get("locker") {
+            let mut locker: Locker = serde_json::from_str(all).ok()?;
+            locker.full = detail.container.is_some();
+            return Some(Self::Locker(locker));
         }
         let label = detail.label.clone()?;
         let Some(state) = detail.data.get("door") else {
@@ -213,6 +232,7 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             out.extend(price.to_le_bytes());
             (WRITTEN | if raw != 0 { ON } else { 0 }, out)
         }
+        Words::Locker(_) => (0, Vec::new()),
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
         // Clients take a marker for a sign. Its ID is only for those who may build.
@@ -262,9 +282,12 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .field(id("ID of this door", door))
             .toggle("open", "Everyone may use it", !door.closed),
         // A punch is enough for a switch, and the others have pages of their own.
-        Words::Switch(_) | Words::Board(_) | Words::Dice(_) | Words::Case(_) | Words::Vend(_) => {
-            return Err(ComfortError::validation("nothing to write here"))
-        }
+        Words::Switch(_)
+        | Words::Board(_)
+        | Words::Dice(_)
+        | Words::Case(_)
+        | Words::Vend(_)
+        | Words::Locker(_) => return Err(ComfortError::validation("nothing to write here")),
     };
     card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
         .close_button("Cancel")

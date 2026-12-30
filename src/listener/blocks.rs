@@ -4,6 +4,7 @@
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
 use super::farm;
+use super::lockers::BOXES;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
@@ -38,6 +39,8 @@ pub(super) enum Kind {
     Case(Form),
     /// Sells goods for gems. Players walk past it.
     Vending,
+    /// Stores goods for the owner. Stops players.
+    Locker,
     /// Stops players and sends those who stand on it back.
     Hurts,
     /// Players who touch it come back to it.
@@ -55,7 +58,7 @@ impl Kind {
     /// How players move at it. Only a [`Gate`] cares whether it is on, which means open.
     pub fn flags(self, on: bool) -> TileFlags {
         match self {
-            Solid | Hurts | SolidSwitch | SolidMailbox | Dice => TileFlags::SOLID,
+            Solid | Hurts | SolidSwitch | SolidMailbox | Dice | Locker => TileFlags::SOLID,
             Gate if !on => TileFlags::SOLID,
             Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
             Case(Form::Mannequin) => TileFlags::NONE,
@@ -226,7 +229,7 @@ impl Block {
     /// How many the store sells at once.
     pub fn pack(&self) -> u8 {
         match self.kind {
-            Vending => 1,
+            Vending | Locker => 1,
             _ => PACK,
         }
     }
@@ -624,15 +627,17 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             }
         }
     }
-    for (id, price) in MACHINES {
+    let machines = MACHINES.map(|(id, price)| (id, price, Vending, (62, 0)));
+    let boxes = BOXES.map(|(id, price, _, action)| (id, price, Locker, (action, 1)));
+    for (id, price, kind, acts) in machines.into_iter().chain(boxes) {
         let item = all
             .get(&id.into())
-            .filter(|i| (i.action, i.collision) == (62, 0));
+            .filter(|i| (i.action, i.collision) == acts);
         if let Some((item, tough)) = item.and_then(|i| Some((i, i.toughness()?))) {
             // Without a kind in the farm nothing of it is a matter of chance.
             facts.tough.insert(id.into(), tough);
             let (key, name) = (forever(&format!("block{id}")), forever(&item.name));
-            blocks.insert(id, b(id, key, name, Vending, price));
+            blocks.insert(id, b(id, key, name, kind, price));
         }
     }
     facts.table = Table {

@@ -9,13 +9,13 @@ client. Needs the switches for blocks and for the market.
 | Sells | One kind of item, up to 4,000 of it | The same |
 | Found | By whoever walks past | Also with `/shops`, from every world |
 
-- **Filling**: the owner of the world or an admin uses an item on it and says how many.
+- **Filling**: the owner of the world or a co-owner uses an item on it and says how many.
 - **Price**: gems for a pack of 1 to 200 items. A price of 0 stops the sale.
 - **Buying**: the wrench shows price, stock and how the price compares with the store. Buyers choose
   how many packs and are asked once more. An offer that changed meanwhile is refused.
 - **Gems** go to the owner of the world at once, also while away. Nothing has to be fetched.
 - **Sold out** machines remember item and price, so they only need to be filled again.
-- **The last ten sales** with names are for the owner and admins.
+- **The last ten sales** with names are for the owner and co-owners.
 - **Breaking** one needs it to be empty. It always comes back, because the item file says so.
 - **`/shops NAME`** lists DigiVends with something to sell, the cheapest of each item first. A press
   goes there. Worlds that the player may not enter are left out.

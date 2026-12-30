@@ -85,7 +85,7 @@ impl Case {
         let worn = self.things.iter().find(|t| t.slot == thing.slot);
         worn.filter(|_| self.form == Form::Mannequin)
     }
-    /// After somebody put something in. `manages` is true for the owner and admins.
+    /// After somebody put something in. `manages` is true for the owner and co-owners.
     pub fn with(&self, thing: Thing, manages: bool) -> ComfortResult<Self> {
         let refuse = |why: &str| Err(ComfortError::conflict(why));
         NOTE.check(&thing.note)?;
@@ -410,7 +410,7 @@ impl Connections {
         self.dress(state, slot, account, outfit)
     }
 
-    fn near(&self, state: &EngineState, slot: usize, place: &Sign) -> ComfortResult<()> {
+    pub(super) fn near(&self, state: &EngineState, slot: usize, place: &Sign) -> ComfortResult<()> {
         let away = || ComfortError::conflict("You are too far away.");
         let (player, here) = self.here(state, slot).ok_or_else(away)?;
         let body = state.players.get(&player).ok_or_else(away)?.body;

@@ -182,7 +182,7 @@ impl Vend {
     }
 }
 
-/// For the owner and admins.
+/// For the owner and co-owners.
 fn manage(raw: u32, vend: &Vend, held: u32, now: u64) -> ComfortResult<Dialog> {
     let Offer {
         raw: what,

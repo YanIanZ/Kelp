@@ -30,7 +30,9 @@ any more. `Records` in the ledger gives access without keeping the database open
 
 [Vending machines](VENDING.md) sell for gems, and `/shops` finds DigiVends.
 
-**Next:** the rest of R5 and R6, starting with storage boxes, which can use the containers of `ledger::cases`, by the
+[Storage boxes](STORAGE.md) keep goods, with upgrades and a log of moves.
+
+**Next:** the rest of R5 and R6, by the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
@@ -55,6 +57,8 @@ changes nothing.
 - A tile whose detail names a container cannot be changed until it is empty. Whoever moves the
   goods calls `WorldTransaction::empties`.
 - `Kind`s of Wureta have other names than the bytes: dice are `Random_Block`. Search for both.
+- `WorldAction::ManageSettings` starts at co-owner. Administrators do not have it.
+- A client only hears of a changed bag with `Change::Tile`, `Ground`, `Purchase` or `Bag`.
 - redb closes with a full sync, which takes seconds on a busy disk. Wait for
   `Ledger::shut` before opening the same file again.
 - Comfort hides the reason of storage errors. A lock looks like damage.

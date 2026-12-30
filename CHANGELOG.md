@@ -27,6 +27,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Mannequins wear clothes and have a sign. One button swaps clothes with them.
 - Vending machines sell goods for gems while their owner is away. `/shops` finds DigiVends in all
   worlds.
+- Storage boxes, the Safe Vault and the Dynasty Vase keep goods. Levels can be upgraded with
+  everything inside, and one button puts away all that is there already.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
 - `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
 
