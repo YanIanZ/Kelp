@@ -19,6 +19,7 @@ pub(super) mod locks;
 pub(super) mod market;
 mod sewing;
 pub(super) mod vending;
+mod worms;
 pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
 pub(super) use land::Land;
@@ -1113,7 +1114,8 @@ impl Ledger {
                 | Words::Lock(_)
                 | Words::Sewing(_)
                 | Words::Tank(_)
-                | Words::Forge(_) => "It is gone.",
+                | Words::Forge(_)
+                | Words::Worm(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1133,6 +1135,7 @@ impl Ledger {
                 | Words::Sewing(_)
                 | Words::Tank(_)
                 | Words::Forge(_)
+                | Words::Worm(_)
         ) {
             return Err(gone());
         }

@@ -218,6 +218,11 @@ class Player:
             return ("oven",)
         if flags == 0x10000 and kind == 74:
             return ("vault",)
+        if flags == 0x10000 and kind == 31:
+            n = struct.unpack_from("<H", b, at + 6)[0]
+            age, _, dance, state, food, water, color, ill = struct.unpack_from("<IIIBII4sI", b, at + 8 + n)
+            require(state in (0, 2) and color[0] == 255, "bytes of a silkworm")
+            return "worm", b[at + 8:at + 8 + n].decode(), bool(b[at + 5]), age, state == 2, food, water, tuple(color[1:]), ill
         if flags == 0x10000 and kind == 27:
             return "forge", struct.unpack_from("<I", b, at + 5)[0]
         if flags == 0x10000 and kind == 53:
@@ -285,6 +290,7 @@ class Player:
                    else 9 + len(case[2]) if case and case[0] == "sky"
                    else 30 + 4 * case[2] if case and case[0] == "lock"
                    else 17 if case and case[0] == "tank"
+                   else 41 + len(case[1]) if case and case[0] == "worm"
                    else 13 + 4 * len(case[1]) if case and case[0] == "sewing"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
@@ -292,6 +298,7 @@ class Player:
             require(fg != 4618 or case == ("oven",), "oven without its bytes")
             require(fg != 4432 or case and case[0] == "tank", "tank without its bytes")
             require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
+            require(fg != 3316 or case and case[0] == "worm", "silkworm without its bytes")
             require(fg not in (3832, 5958, 10058) or case and case[0] == "sky", "machine without its bytes")
             self.map.append(fg)
         require(len(self.map) == width * height, "map size")
@@ -1011,6 +1018,10 @@ def essentials(a, b, c):
     print("Essentials: private answers, home, warp, pull, kick and world bans passed.")
 
 
+# Seconds of a day in the life of a silkworm here.
+WORM_DAY = 25
+
+
 def item_file():
     """A small item file of version 27: blocks with seeds, clothes and things to leave out."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
@@ -1046,6 +1057,11 @@ def item_file():
               3196: ("Nuclear Fuel", 8, 1, 0, 0), 3180: ("Crystal Smithing Tools", 37, 1, 0, 0), 3744: ("Shark-Tooth Necklace", 20, 1, 8, 0),
               # A block here as well, because it is hidden in sand and nobody can wait for that.
               3762: ("Shark Tooth", 17, 0, 0, 0),
+              3316: ("Silkworm", 72, 0, 0, 0), 782: ("Antidote", 8, 0, 0, 0), 3410: ("Silkworm Toy", 8, 0, 0, 0), 3406: ("Sweet Lollipop", 8, 0, 0, 0),
+              2798: ("Well", 38, 0, 0, 0), 822: ("Water Bucket", 8, 0, 0, 0), 3320: ("Silk Thread - Green", 8, 1, 0, 0), 3328: ("Silk Thread - Grey", 8, 1, 0, 0),
+              3338: ("Silk Bolt - Green", 8, 1, 0, 0), 3634: ("Leashed Silkworm - Green", 20, 1, 5, 0x14),
+              # A block here, because sewing one needs a high level.
+              3628: ("Silkworm Leash", 17, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1064,9 +1080,9 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744) else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
-        out += struct.pack("<i", 4 * (seed or n in (872, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
@@ -2093,7 +2109,7 @@ def sewing(a, *others):
     for p in others:
         p.ask(f"/offer buy {offer} 1 1", "Bought 1")
     # What is only made has no price.
-    a.ask("/find silk", "2 items", panel=True)
+    a.ask("/find silk vest", "0 items", panel=True)
     for item, name in ((machine, "sewing"), (sheep, "sheep"), (red, "red silk"), (white, "white silk")):
         a.ask(f"/find {name}", rf"buy\.{item}\|", panel=True)
         a.press(f"buy.{item}")
@@ -2381,6 +2397,95 @@ def forging(a, b, *others):
     for p in (a, b):
         p.wait(lambda: 950 < p.cases[right][1] <= 1000, f"a cooler forge, not {p.cases[right]}")
     print("Forge: heat, cooling, the apron, a missing forge, visitors and a necklace passed.")
+
+
+def worming(a, b, *others):
+    """Alpha raises a silkworm whose days last some seconds. Bravo watches and may not."""
+    worm, antidote, toy, sweet, well, water, leash, wrench = 3316, 782, 3410, 3406, 2798, 822, 3628, 32
+    machine, bolt, pet, threads = 3354, 3338, 3634, (3320, 3328)
+    purse(a, (b, *others))
+    names = {worm: "silkworm", antidote: "antidote", toy: "toy", sweet: "lollipop", well: "well", leash: "leash", machine: "sewing"}
+    for item, name in names.items():
+        order(a, item, name)
+    a.ask("/find leashed", "0 items", panel=True)
+    door = a.map.index(6)
+    x, y = door % a.width, door // a.width
+    spot, spring, sewer = (x - 1, y), (x + 1, y), (x + 1, y - 1)
+    for item, at in ((well, spring), (machine, sewer)):
+        require(a.layers[at] == (0, 0), "no free tile")
+        a.use(item, *at)
+        a.wait(lambda: a.layers[at][0] == item, f"item {item}")
+
+    def told(p, text, act):
+        p.over.clear()
+        at = len(p.lines)
+        act()
+        p.wait(lambda: any(text in s for s in p.over + p.lines[at:]), f"{text!r} in {p.over + p.lines[at:]}")
+
+    def fetch():
+        """Waits for the well, whose water comes every four seconds."""
+        held, end = a.bag.get(water, 0), time.monotonic() + 15
+        while a.bag.get(water, 0) == held:
+            require(time.monotonic() < end, "a dry well")
+            a.use(FIST, *spring)
+            a.drain()
+            if a.at(*spring):
+                a.gather(*spring)
+                a.drain()
+    a.use(worm, *spot)
+    began = time.monotonic()
+    for p in (a, b):
+        p.wait(lambda: p.layers[spot][0] == worm and p.cases[spot], "a silkworm")
+        require(p.cases[spot][7:] == ((128, 128, 128), 0) and not p.cases[spot][2], f"a new one: {p.cases[spot]}")
+    a.sees_new(lambda: a.use(wrench, *spot))
+    a.sees("It has thread in", "young", "Rename", "Green: Sweet Lollipop")
+    a.press("write", name="Anna 2")
+    for p in (a, b):
+        p.wait(lambda: p.cases[spot][1] == "Anna 2", "a new name")
+    # Strangers may look, and nothing else.
+    b.sees_new(lambda: b.use(wrench, *spot))
+    require("Rename" not in b.sees("Anna 2"), "a button for a stranger")
+    told(a, "grown and healthy", lambda: a.use(leash, *spot))
+    told(a, "isn't sick", lambda: a.use(antidote, *spot))
+    a.use(toy, *spot)
+    for p in (a, b):
+        p.wait(lambda: p.cases[spot][4], "a dance")
+    # Without water it falls ill after a day, and is cured only with some in it.
+    for _ in range(3):
+        a.use(sweet, *spot)
+    a.wait(lambda: a.cases[spot][7][1] > a.cases[spot][7][0] + 40, f"a greener one, not {a.cases[spot]}")
+    fetch()
+    time.sleep(max(0, began + WORM_DAY + 1 - time.monotonic()))
+    b.leave(), b.join("HARBOR")
+    require(b.cases[spot][1] == "Anna 2" and b.cases[spot][8] > 0, f"a visitor sees {b.cases[spot]}")
+    told(a, "is thirsty", lambda: a.use(antidote, *spot))
+    held = a.bag[water]
+    a.use(water, *spot)
+    a.wait(lambda: a.bag.get(water, 0) == held - 1, "a bucket less")
+    a.use(sweet, *spot)
+    told(a, "feels better", lambda: a.use(antidote, *spot))
+    a.wait(lambda: a.cases[spot][8] == 0 and a.bag[antidote] == 4, f"a cure, not {a.cases[spot]}")
+    # Grown after two days. A punch takes the thread, and the next one only hits.
+    fetch()
+    a.use(water, *spot)
+    time.sleep(max(0, began + 2 * WORM_DAY + 0.5 - time.monotonic()))
+    told(b, "isn't yours", lambda: b.use(FIST, *spot))
+    told(a, "made", lambda: a.use(FIST, *spot))
+    a.wait(lambda: any(a.bag.get(t) for t in threads), f"thread, not {a.bag}")
+    require(a.bag.get(threads[0], 0) in range(1, 11), f"green thread, not {a.bag}")
+    a.crack(*spot)
+    require(a.layers[spot][0] == worm, "a worm that is gone")
+    if a.bag[threads[0]] >= 4:
+        held = a.bag[threads[0]]
+        a.use(threads[0], *sewer)
+        a.wait(lambda: a.bag.get(bolt) == 1 and a.bag.get(threads[0], 0) == held - 4, f"a green bolt, not {a.bag}")
+    held = a.bag[leash]
+    a.use(leash, *spot)
+    for p in (a, b):
+        p.wait(lambda: p.layers[spot][0] == 0, "no worm")
+    a.gather(*spot)
+    a.wait(lambda: a.bag.get(pet) == 1 and a.bag[leash] == held - 1, f"a worm on a leash, not {a.bag}")
+    print("Silkworm: name, strangers, toy, food, illness, cure, thread, a bolt and a leash passed.")
 
 
 def asking(a, b, c):
@@ -2971,7 +3076,7 @@ def played(transport, binary, *names):
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(item_file())
-        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog))
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_WORM_DAY=str(WORM_DAY))
         with listener(binary, root, host, env) as port:
             players = []
             for name in names:
@@ -3055,6 +3160,11 @@ def fences(transport, binary):
 def tailors(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie", "Delta") as players:
         sewing(*players)
+
+
+def silks(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        worming(*players)
 
 
 CREW = ("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot")
@@ -3332,8 +3442,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

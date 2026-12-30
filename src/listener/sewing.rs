@@ -24,7 +24,6 @@ const WOOL: u16 = 3892;
 const WOOD: u16 = 8938;
 /// What sheep give, and how much of it makes a bolt.
 const FLEECE: u16 = 3890;
-pub(super) const FLEECE_RAW: u32 = FLEECE as u32;
 const FLEECES: u32 = 4;
 /// What becomes of pieces that belong to no pattern.
 const MESS: u16 = 3358;
@@ -76,7 +75,7 @@ impl Stitch {
 type Pattern = (u16, u8, u16, (Stitch, u16), (Stitch, u16));
 /// In the order of the item file.
 #[rustfmt::skip]
-const PATTERNS: [Pattern; 104] = [
+const PATTERNS: [Pattern; 105] = [
     (3356, 1, YELLOW, (Triple, YELLOW), (Blind, GREY)),
     (3360, 1, RED, (Straight, WHITE), (Straight, RED)),
     (3362, 1, GREEN, (Straight, WHITE), (Straight, GREEN)),
@@ -97,6 +96,7 @@ const PATTERNS: [Pattern; 104] = [
     (3392, 1, PURPLE, (Saddle, PURPLE), (Triple, GREY)),
     (3514, 1, RED, (Triple, PURPLE), (Blind, BLACK)),
     (3516, 1, WHITE, (Zigzag, GREY), (Straight, YELLOW)),
+    (worms::LEASH, 1, RED, (Locking, GREY), (Saddle, BLACK)),
     (3776, 1, PURPLE, (Saddle, PURPLE), (Blind, GREY)),
     (3778, 1, YELLOW, (Triple, WHITE), (Saddle, YELLOW)),
     (3780, 1, GREEN, (Blind, GREEN), (Locking, WHITE)),
@@ -191,7 +191,17 @@ fn patterns() -> impl Iterator<Item = &'static Pattern> {
 }
 /// What players only hold.
 pub(super) fn goods() -> impl Iterator<Item = u16> {
-    BOLTS.iter().map(|b| b.0).chain([WOOL, FLEECE])
+    let cloth = BOLTS.iter().map(|b| b.0);
+    cloth.chain([WOOL, FLEECE]).chain(worms::threads())
+}
+/// The bolt that wool or the thread of silkworms becomes.
+pub(super) fn spun(raw: u16) -> Option<u16> {
+    let thread = worms::threads().position(|t| t == raw);
+    match raw {
+        FLEECE => Some(WOOL),
+        // Bolts have the colors in the same order.
+        _ => thread.map(|n| RED + 2 * n as u16),
+    }
 }
 /// Everything that comes out of a machine. The store does not sell it.
 pub(super) fn made() -> impl Iterator<Item = u16> {
@@ -210,8 +220,8 @@ pub(super) struct Sewing(pub Vec<(Stitch, u16)>);
 pub(super) enum Act {
     /// Another piece, with a stitch unless it is the first.
     Add(u16, Option<Stitch>),
-    /// Wool becomes a bolt.
-    Spin,
+    /// Wool or thread becomes a bolt.
+    Spin(u16),
     /// Takes the pieces out again.
     Undo,
 }
@@ -229,11 +239,14 @@ impl Sewing {
         let refuse = |why: &str| Err(ComfortError::conflict(why));
         let mut next = self.clone();
         match act {
-            Act::Spin => Ok(Step {
-                next,
-                takes: (FLEECE, FLEECES),
-                gives: vec![(WOOL, 1)],
-            }),
+            Act::Spin(raw) => match spun(raw) {
+                Some(bolt) => Ok(Step {
+                    next,
+                    takes: (raw, FLEECES),
+                    gives: vec![(bolt, 1)],
+                }),
+                None => refuse("Nobody can spin that."),
+            },
             Act::Undo if self.0.is_empty() => refuse("Nothing is in this machine."),
             Act::Undo => Ok(Step {
                 next: Self::default(),
@@ -241,7 +254,7 @@ impl Sewing {
                 gives: self.0.iter().map(|p| (p.1, 1)).collect(),
             }),
             Act::Add(raw, stitch) => {
-                if raw == FLEECE || !sewable(raw.into()) {
+                if spun(raw).is_some() || !sewable(raw.into()) {
                     return refuse("Nobody can sew that.");
                 }
                 let stitch = match (self.0.is_empty(), stitch) {
@@ -296,7 +309,9 @@ fn book(sewing: &Sewing, level: u32, page: usize) -> ComfortResult<Dialog> {
     if sewing.0.is_empty() {
         new = new
             .text("Use a bolt of cloth on it, then two more and choose a stitch for each.")
-            .text(format!("{FLEECES} wool become a wool bolt."));
+            .text(format!(
+                "{FLEECES} wool or {FLEECES} silk threads of a color become a bolt."
+            ));
     }
     for one in &sewing.0 {
         new = new.entry(item(one.1.into())?, piece(*one));
@@ -445,7 +460,7 @@ impl Connections {
             .await?;
         self.sync(state, account).await?;
         let (text, experience) = match (act, sewn.gives.first()) {
-            (Act::Spin, _) => (format!("You spun {}.", named(WOOL)), 0),
+            (Act::Spin(_), Some((bolt, _))) => (format!("You spun {}.", named(*bolt)), 0),
             (Act::Undo, _) => ("You take the pieces out.".into(), 0),
             (_, None) => ("Now add the next bolt!".into(), 0),
             (_, Some((MESS, _))) => {
@@ -512,7 +527,7 @@ mod tests {
             (back.takes.1, &back.gives[..]),
             (0, &[(RED, 1), (WHITE, 1)][..])
         );
-        let spun = after(&two, Act::Spin, 1).unwrap();
+        let spun = after(&two, Act::Spin(FLEECE), 1).unwrap();
         assert_eq!((spun.next.0.len(), spun.takes), (2, (FLEECE, FLEECES)));
         for (act, level) in [
             (Act::Add(RED, None), 99),

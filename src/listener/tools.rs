@@ -376,12 +376,14 @@ impl Connections {
                             | Used::Synthesizes(..)
                             | Used::Fuels(_)
                             | Used::Forges(_)
+                            | Used::Tends(..)
                             | Used::Eats(_)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
                                 Used::Sews(..) => "That sewing machine isn't yours!",
                                 Used::Fuels(_) | Used::Forges(_) => "That Forge isn't yours!",
+                                Used::Tends(..) => "That silkworm isn't yours!",
                                 Used::Synthesizes(..) => "That Chemsynth Processor isn't yours!",
                                 _ => "This storage belongs to the owner of the world.",
                             };
@@ -401,6 +403,9 @@ impl Connections {
                                 Used::Fuels(place) => {
                                     let act = forging::Act::Fuel;
                                     self.forge(state, i, account, place, act).await
+                                }
+                                Used::Tends(place, act) => {
+                                    self.tend(state, i, account, place, act).await
                                 }
                                 Used::Forges(place) => self.show_forge(i, account, place).await,
                                 Used::Synthesizes(place, act) => {
@@ -438,6 +443,7 @@ impl Connections {
                                 signs::Words::Sewing(sewing) => {
                                     self.show_sewing(i, sign, &sewing, 0)
                                 }
+                                signs::Words::Worm(worm) => self.show_worm(i, sign, &worm, manages),
                                 signs::Words::Oven(oven) => self.show_oven(i, sign, &oven),
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
                                 signs::Words::Case(case) => self.show_case(i, sign, case, manages),
@@ -762,6 +768,8 @@ enum Used {
     Fuels(signs::Sign),
     /// The wrench on a forge or an anvil, and a material on an anvil.
     Forges(signs::Sign),
+    /// Food and the like on a silkworm, or a punch on one that has thread.
+    Tends(signs::Sign, worms::Act),
     Eats(u32),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
@@ -900,6 +908,7 @@ async fn use_tool(
                     | signs::Words::Vend(_)
                     | signs::Words::Oven(_)
                     | signs::Words::Sewing(_)
+                    | signs::Words::Worm(_)
             );
             if may.is_ok() || public {
                 let sign = signs::Sign {
@@ -1014,8 +1023,10 @@ async fn use_tool(
         let busy = matches!(words, Some(signs::Words::Sewing(s)) if !s.0.is_empty());
         let act = match tool {
             18 => busy.then_some(sewing::Act::Undo),
-            sewing::FLEECE_RAW => Some(sewing::Act::Spin),
-            raw if sewing::sewable(raw) => Some(sewing::Act::Add(raw as u16, None)),
+            raw if sewing::sewable(raw) => match sewing::spun(raw as u16) {
+                Some(_) => Some(sewing::Act::Spin(raw as u16)),
+                None => Some(sewing::Act::Add(raw as u16, None)),
+            },
             _ => None,
         };
         if let Some(act) = act {
@@ -1027,6 +1038,33 @@ async fn use_tool(
             return Ok(Used::Sews(there, act));
         }
     }
+    let mut worm = None;
+    if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Worm) {
+        if let Some(signs::Words::Worm(found)) = ledger.words(&actor.world_id, place).await {
+            let act = match tool {
+                18 if found.ready(hand.clock) => Some(worms::Act::Harvest),
+                raw if worms::is_care(raw) => Some(worms::Act::Use(raw as u16)),
+                _ => None,
+            };
+            if let Some(act) = act {
+                let there = signs::Sign {
+                    world: actor.world_id.clone(),
+                    place,
+                    raw: front,
+                };
+                return Ok(Used::Tends(there, act));
+            }
+            worm = Some(found);
+        }
+    }
+    // A leash or a saddle takes the worm away, and leaves one to wear.
+    let caught = match &worm {
+        Some(worm) if worms::catches(tool) => match worm.caught(tool, hand.clock) {
+            Ok(pet) => Some(pet),
+            Err(e) => return Ok(Used::Answered(logon::overlay(e.message()).into())),
+        },
+        _ => None,
+    };
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
     }
@@ -1038,11 +1076,12 @@ async fn use_tool(
         0 => tile.bg_raw.into(),
         front => front,
     };
-    let breaks = tool == 18
-        && match front {
-            0 => more(target).is_some(),
-            _ => known(front) || tree.is_some(),
-        };
+    let breaks = caught.is_some()
+        || tool == 18
+            && match front {
+                0 => more(target).is_some(),
+                _ => known(front) || tree.is_some(),
+            };
     if !breaks && !known(tool) && !sowing {
         return Ok(notice("Cannot edit this tile.").into());
     }
@@ -1096,7 +1135,8 @@ async fn use_tool(
         let action = WorldAction::Break;
         ledger.may(account, &actor.world_id, action, place).await?;
         // Ripe trees and providers are plucked with a single punch.
-        if ripens != Some(0) && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
+        let whole = ripens != Some(0) && caught.is_none();
+        if whole && !hand.cracks.strike(&actor.world_id, place, target, hand.now) {
             let frame = cracks::frame(id, place);
             let here = actor.world_id.clone();
             let mut told = None;
@@ -1118,10 +1158,15 @@ async fn use_tool(
             Some(_) if provides => hand.farm.broken(front),
             Some(plant) if ripens == Some(0) => hand.farm.harvested(front, plant),
             Some(_) => hand.farm.uprooted(front),
-            None => hand.farm.broken(target),
+            None => match (caught, &worm) {
+                (Some(pet), _) => vec![(pet.into(), 1)],
+                // Or a dead one would be as good as new.
+                (_, Some(worm)) if worm.is_dead(hand.clock) => Vec::new(),
+                _ => hand.farm.broken(target),
+            },
         };
         // Only for blocks that are lost, or one that always comes back would make gems for ever.
-        let lost = tree.is_none() && goods.iter().all(|g| g.0 != target);
+        let lost = tree.is_none() && worm.is_none() && goods.iter().all(|g| g.0 != target);
         if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
             goods.push((crate::entities::GEMS.get() as u32, 1));
         }
@@ -1134,6 +1179,7 @@ async fn use_tool(
         }
         // A lock goes back into the bag, or strangers could take it.
         extra.leaves = (!locked).then(|| hand.farm.scatter(goods, place));
+        extra.spends = caught.map(|_| tool);
         extra.plant = ready.then(|| farm::Farm::tended(hand.clock));
         match ready {
             true => tile,
@@ -1199,6 +1245,17 @@ async fn use_tool(
     if replacement.fg_raw != front {
         extra.words = signs::Words::blank(replacement.fg_raw);
         let places = blocks::find(replacement.fg_raw).map(|b| b.kind);
+        if places == Some(blocks::Kind::Worm) {
+            let tiles = (0..world.height_tiles())
+                .flat_map(|y| (0..world.width_tiles()).map(move |x| (x, y)));
+            let is_worm = |raw: u32| raw == u32::from(worms::WORM);
+            let there =
+                tiles.filter(|(x, y)| world.get_tile(*x, *y).is_some_and(|t| is_worm(t.fg_raw)));
+            if there.count() >= worms::MOST {
+                let text = "This world has 40 silkworms already.";
+                return Ok(Used::Answered(logon::overlay(text).into()));
+            }
+        }
         if places == Some(blocks::Kind::Lock) {
             let may = ledger.may_lock(account, &actor.world_id, place).await;
             if let Err(e) = may {
@@ -1209,7 +1266,7 @@ async fn use_tool(
         }
     }
     let mut next = actor.inventory.clone();
-    if !breaks {
+    if !breaks || caught.is_some() {
         next.try_remove(item, 1)?;
     } else if locked {
         let back = ItemId::new(front.into()).ok_or_else(storage_error)?;

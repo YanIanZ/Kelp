@@ -46,6 +46,7 @@ mod store;
 mod studio;
 mod synth;
 pub(crate) mod terrain;
+mod worms;
 use crate::logon::directory::{destination, Directory, Page};
 use crate::{
     accounts,
@@ -1367,6 +1368,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             &std::env::var("KELP_QA_NEMO_KEY")?,
         )?;
         eprintln!("{}", nemo_release(Path::new(&copy), &pin)?);
+    }
+    if let Ok(seconds) = std::env::var("KELP_QA_WORM_DAY") {
+        worms::set_day(&seconds)?;
     }
     let blocks = on("KELP_QA_BLOCKS");
     let mut facts = blocks::Facts::default();

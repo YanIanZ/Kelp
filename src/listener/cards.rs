@@ -63,6 +63,8 @@ pub(super) enum View {
     Mixer(signs::Sign, usize),
     /// The page of an anvil or a forge.
     Anvil(signs::Sign),
+    /// The page of a silkworm.
+    Worm(signs::Sign),
     /// The page of a Chemsynth Processor.
     Synth(signs::Sign),
     /// A lock as it was shown, and the players who could be added.
@@ -788,6 +790,10 @@ impl Connections {
             View::Anvil(place) => {
                 let act = forging::Act::Make(forging::chosen(&sent.action)?);
                 Some(self.forge(state, slot, account, place.clone(), act).await)
+            }
+            View::Worm(place) if sent.action == "write" => {
+                let done = self.answer_worm(state, slot, account, place.clone(), &sent.values);
+                Some(done.await)
             }
             View::Synth(place) => {
                 let act = match sent.action.as_str() {

@@ -13,6 +13,7 @@ use super::providers::{self, PROVIDERS};
 use super::sewing;
 use super::sky;
 use super::synth;
+use super::worms;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
@@ -81,6 +82,8 @@ pub(super) enum Kind {
     Forge,
     /// The same, to the left of a forge. Players work on it.
     Anvil,
+    /// Stands in front as well. It lives, and gives thread.
+    Worm,
 }
 use Kind::*;
 
@@ -294,7 +297,7 @@ impl Block {
     pub fn pack(&self) -> u8 {
         match self.kind {
             Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing | Mixer
-            | Synth | Forge | Anvil => 1,
+            | Synth | Forge | Anvil | Worm => 1,
             _ => PACK,
         }
     }
@@ -747,6 +750,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             Anvil,
             (Record::BLOCK, 0),
         ),
+        (worms::WORM, worms::PRICE, Worm, (72, 0)),
     ];
     let machines = machines.into_iter().chain(processor);
     for (id, price, kind, acts) in machines.chain(boxes).chain(locks) {
@@ -822,9 +826,13 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             machine.price = price;
         }
     }
-    for id in sewing::made().chain(mixing::made()).chain(forging::made()) {
+    let made = sewing::made().chain(mixing::made()).chain(forging::made());
+    for id in made.chain(worms::pets()) {
         let item = all.get(&id.into());
-        let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
+        // The item file marks these like things for staff.
+        let hidden =
+            |i: &&Record| i.property & Record::HIDDEN != 0 && !worms::pets().any(|p| p == id);
+        let item = item.filter(|i| i.is_named() && !hidden(i));
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
             continue;
         };
@@ -861,7 +869,10 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     let shelves = kitchen::goods()
         .chain(sewing::goods())
         .chain(synth::goods());
-    let shelves = shelves.chain(forging::goods()).chain(held);
+    let shelves = shelves
+        .chain(forging::goods())
+        .chain(worms::goods())
+        .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
         if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
@@ -1059,6 +1070,7 @@ mod tests {
         check(73, Sewing, sewing::MACHINE.into());
         check(96, Tank, synth::TANK.into());
         check(66, Forge, forging::FORGE.into());
+        check(72, Worm, worms::WORM.into());
         for (id, ..) in LOCKS {
             check(3, Lock, id.into());
         }

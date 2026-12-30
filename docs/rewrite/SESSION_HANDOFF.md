@@ -48,7 +48,9 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [The forge](FORGE.md) uses what some blocks hide.
 
-**Next:** silkworms, which make silk. The rest is in the
+[Silkworms](SILKWORMS.md) make silk, with days that `KELP_QA_WORM_DAY` shortens for tests.
+
+**Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only

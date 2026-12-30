@@ -21,6 +21,10 @@ const SEAWEED: u16 = 846;
 const BREAD: u16 = 950;
 const STEEL: u16 = 186;
 const REDWOOD: u16 = 888;
+const HONEY: u16 = 3836;
+/// White thread of silkworms, and the leash that is sewn for them.
+const THREAD: u16 = 3326;
+const LEASH: u16 = worms::LEASH;
 const GOLD: u16 = 260;
 const CRYSTAL: u16 = 262;
 const RED: u16 = 916;
@@ -33,7 +37,7 @@ const SYNTHETIC: u16 = synth::SYNTHETIC;
 /// Those that need only what players can get, sorted by result. The ones with a synthetic
 /// chemical or something forged are Kelp's own, because Wureta wants things that nobody finds.
 #[rustfmt::skip]
-const MIXTURES: [Mixture; 29] = [
+const MIXTURES: [Mixture; 31] = [
     ([(EGG, 1), (868, 1), (DOUGH, 4)], (BREAD, 1)),
     ([(EGG, 1), (CANE, 1), (WHEAT, 4)], (DOUGH, 1)),
     ([(CANE, 2), (DOUGH, 2), (196, 6)], (958, 1)),
@@ -47,7 +51,9 @@ const MIXTURES: [Mixture; 29] = [
     ([(SEAWEED, 1), (FISH, 3), (RICE, 10)], (3474, 1)),
     ([(3614, 2), (STEEL, 10), (100, 10)], (3588, 1)),
     ([(CHEESE, 1), (WHEAT, 2), (FISH, 3)], (3600, 1)),
+    ([(LEASH, 1), (STEEL, 2), (REDWOOD, 5)], (3630, 1)),
     ([(SEAWEED, 1), (EGG, 3), (RICE, 10)], (3816, 1)),
+    ([(THREAD, 10), (HONEY, 5), (SYNTHETIC, 1)], (3896, 1)),
     ([(822, 1), (RICE, 2), (WHEAT, 2)], (4410, 1)),
     ([(SYNTHETIC, 5), (YELLOW, 20), (GREEN, 20)], (4508, 1)),
     ([(SYNTHETIC, 5), (RED, 20), (YELLOW, 20)], (4510, 1)),

@@ -42,7 +42,7 @@ impl Ledger {
             let what = item(what.into());
             if !all.get(bag)?.contains(what, count) {
                 let text = match act {
-                    Act::Spin => "You need 4 wool for a bolt.",
+                    Act::Spin(_) => "You need 4 of it for a bolt.",
                     _ => "You don't have that any more.",
                 };
                 return Err(ComfortError::conflict(text));
