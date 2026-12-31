@@ -9,8 +9,8 @@ R01.04,domain,,Kelp fab1285,commands.rs,,,,,BELUM,,,Kode penukaran belum ada
 R01.04,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,,,,,BELUM,,,Kode penukaran belum ada
 R02.01,domain,src/listener/ledger/land.rs,Kelp fab1285,locks.rs,src/listener/ledger/land.rs,,,a_world_is_made_once_whatever_the_store_answers,SELESAI,fab1285,tools/run_tests.sh,
 R02.01,runtime,tools/world_qa.py,Kelp fab1285,locks.rs,world_qa run,client uji lokal,,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
-R02.02,domain,src/listener/locks.rs,Kelp fab1285,locks_dialog.rs,src/listener/locks.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,a_lock_its_members_and_tiles_survive_a_crash,SEBAGIAN,fab1285,tools/run_tests.sh,Hak sementara pada area belum ada
-R02.02,runtime,tools/world_qa.py,Kelp fab1285,locks_dialog.rs,world_qa fences,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fences,SELESAI,fab1285,world_qa fences,Client asli belum melihatnya. Hak sementara pada area belum ada
+R02.02,domain,src/listener/locks.rs,Kelp fab1285,locks_dialog.rs,src/listener/locks.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,a_lock_its_members_and_tiles_survive_a_crash; areas_do_not_overlap_and_their_rules_replace_those_of_the_world,SELESAI,84e49d4,tools/run_tests.sh,
+R02.02,runtime,tools/world_qa.py,Kelp fab1285,locks_dialog.rs,world_qa fences,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fences,SELESAI,84e49d4,world_qa fences,Client asli belum melihatnya. 
 R02.03,domain,src/listener/door.rs,Kelp fab1285,block_doors_ports_door.rs,src/listener/door.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,doors_are_found_by_an_id_that_only_one_of_them_has,SELESAI,fab1285,tools/run_tests.sh,
 R02.03,runtime,tools/world_qa.py,Kelp fab1285,block_doors_ports_door.rs,"world_qa ways, gates",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa ways, gates",SELESAI,fab1285,"world_qa ways, gates",Client asli belum melihatnya. 
 R02.04,domain,src/listener/hub.rs,Kelp fab1285,locks.rs,src/listener/hub.rs,,,rights_cannot_be_gained_through_others,SELESAI,fab1285,tools/run_tests.sh,
@@ -83,8 +83,8 @@ R11.01,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderatio
 R11.01,runtime,tools/world_qa.py,Kelp fab1285,reports,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R11.02,domain,src/social/chat.rs,Kelp fab1285,mute,src/social/chat.rs,,KELP_QA_SOCIAL,chat_limits_repeats_floods_and_mutes,SELESAI,fab1285,tools/run_tests.sh,
 R11.02,runtime,tools/world_qa.py,Kelp fab1285,mute,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
-R11.03,domain,src/social/moderation.rs,Kelp fab1285,punish,src/social/moderation.rs,,KELP_QA_SOCIAL,actors_cannot_escalate,SEBAGIAN,fab1285,tools/run_tests.sh,Banding belum ada
-R11.03,runtime,tools/world_qa.py,Kelp fab1285,punish,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. Banding belum ada
+R11.03,domain,src/social/moderation.rs,Kelp fab1285,punish,src/social/moderation.rs,,KELP_QA_SOCIAL,actors_cannot_escalate; tests/gameplay.rs,SELESAI,84e49d4,tools/run_tests.sh,"Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
+R11.03,runtime,tools/world_qa.py,Kelp fab1285,punish,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,84e49d4,world_qa run,"Client asli belum melihatnya. Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
 R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderation.rs,,KELP_QA_SOCIAL,records_count_once_stored_and_unknown_results_are_looked_up,SEBAGIAN,fab1285,tools/run_tests.sh,Uji beban antrean laporan belum
 R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,,,KELP_QA_SOCIAL,,BELUM,,,Uji beban antrean laporan belum
 R12.01,domain,src/worlds/generation,Kelp fab1285,worldgen,src/worlds/generation,,KELP_QA_TERRAIN,tests/terrain_features.rs,SELESAI,fab1285,tools/run_tests.sh,
@@ -115,7 +115,7 @@ R15.01,domain,src/listener/door.rs; src/logon,Kelp fab1285,login,src/listener/do
 R15.01,runtime,tools/world_qa.py,Kelp fab1285,login,listener_qa,client uji lokal,,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
 R15.02,domain,src/listener/observers.rs,Kelp fab1285,join,src/listener/observers.rs,,,tests/loopback.rs,SELESAI,fab1285,tools/run_tests.sh,
 R15.02,runtime,tools/world_qa.py,Kelp fab1285,join,"listener_qa, world_qa run",client uji lokal,,"listener_qa, world_qa run",SELESAI,fab1285,"listener_qa, world_qa run",Client asli belum melihatnya. 
-R15.03,domain,src/listener/exposure.rs,Kelp fab1285,queue,src/listener/exposure.rs,,,admission tests,SEBAGIAN,fab1285,tools/run_tests.sh,Antrean berurutan belum ada
-R15.03,runtime,tools/world_qa.py,Kelp fab1285,queue,listener_qa,client uji lokal,,listener_qa,SEBAGIAN,fab1285,listener_qa,Client asli belum melihatnya. Antrean berurutan belum ada
+R15.03,domain,src/listener/lines.rs,Kelp fab1285,queue,src/listener/lines.rs,,,both_lines_move_and_neither_grows_without_end; a_flood_of_passwords_does_not_hold_up_a_token,SELESAI,84e49d4,tools/run_tests.sh,"Beban sintetis baru lewat tes di dalam proses, belum lewat server yang dijalankan"
+R15.03,runtime,tools/world_qa.py,Kelp fab1285,queue,listener_qa,client uji lokal,,listener_qa,SEBAGIAN,84e49d4,listener_qa,"Client asli belum melihatnya. Beban sintetis baru lewat tes di dalam proses, belum lewat server yang dijalankan"
 R15.04,domain,tools,Kelp fab1285,,,,,,BELUM,,,100 sampai 5000 pemain aktif belum diukur
 R15.04,runtime,tools/world_qa.py,Kelp fab1285,,,,,,BELUM,,,100 sampai 5000 pemain aktif belum diukur
