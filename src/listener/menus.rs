@@ -36,6 +36,7 @@ pub(super) enum Place {
     /// About oneself, see `persona`.
     Status,
     Titles,
+    Missions,
     Notebook(usize),
     Writing(usize),
     World,
@@ -815,6 +816,7 @@ impl Connections {
             return sheet;
         }
         match place {
+            Place::Missions => self.missions_page(account, now),
             // Drawn above.
             Place::Status | Place::Titles | Place::Notebook(_) | Place::Writing(_) => Err(gone()),
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),

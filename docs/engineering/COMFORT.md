@@ -1,6 +1,6 @@
 # Comfort Framework
 
-This branch uses Comfort 1.7.0-dev.1 at 53ce424b85c61b2dceb42e7996911b999f5e6328. It is **not
+This branch uses Comfort 1.8.0-dev.1 at 511cea432f371fb83519cb963d8ba78a016d396b. It is **not
 published**, so Cargo on another machine and in CI cannot fetch it. With a checkout of
 Comfort that has the commit, fetch it once. Later builds need nothing else:
 

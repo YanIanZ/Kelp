@@ -3,7 +3,7 @@
 //! Until then it is a draft, and later changes are made on top of it.
 use super::ledger::{outcome, Ledger, Task};
 use crate::base::{AccountId, ComfortError, ComfortResult};
-use crate::gameplay::Progress;
+use crate::gameplay::{Progress, QuestLogs};
 use crate::inventory::{Kennels, Looks};
 use crate::social::{Moderation, Relations};
 use crate::storage::{Repository, Version};
@@ -47,6 +47,14 @@ impl Record for Progress {
     }
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_progress(self, version).await
+    }
+}
+impl Record for QuestLogs {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_quests().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_quests(self, version).await
     }
 }
 impl Record for Relations {

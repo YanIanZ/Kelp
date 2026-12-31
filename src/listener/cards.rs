@@ -684,6 +684,7 @@ impl Connections {
                 "worlds" => Some(Place::Worlds(0)),
                 "status" => Some(Place::Status),
                 "titles" => Some(Place::Titles),
+                "missions" => Some(Place::Missions),
                 "notebook" => Some(Place::Notebook(0)),
                 "pets" if self.ledger.sells_blocks() => Some(Place::Pets(pets::Page::Team)),
                 "petbattle" => Some(Place::Pets(pets::Page::Duel(name.clone()))),
@@ -770,7 +771,12 @@ impl Connections {
             View::Paying(place, offer, packs) => {
                 let act = vending::Act::Buy(*offer, *packs, self.name_of(slot), now);
                 let done = self.change_vend(state, slot, account, place.clone(), act);
-                Some(done.await)
+                let done = done.await;
+                if done.is_err() {
+                    // Whoever saw an old offer sees the one of now, and can press again.
+                    self.offer_again(state, slot, place, *offer).await;
+                }
+                Some(done)
             }
             View::Locker(place, find, at) => {
                 let shown = (place.clone(), find.clone(), *at);

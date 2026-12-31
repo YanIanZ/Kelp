@@ -21,13 +21,13 @@ pub use crafting::{Recipe, RecipeBuilder};
 pub use dialogue::{
     DialogueChoice, DialogueNode, DialogueTree, DialogueTreeBuilder, NpcBuilder, NpcDefinition,
 };
-pub use growth::{growth_percent, harvest, plant};
+pub use growth::{growth_percent, Field, Work};
 pub use interaction::{Attempt, Interaction, InteractionBuilder, Interactions, Trigger};
 pub use leaderboard::Leaderboard;
 pub use loot::{LootEntry, LootTable, LootTableBuilder};
 pub use market::{Auction, AuctionStep, AuctionTerms, Fee, Offer};
 pub use progress::{Progress, Standing};
-pub use quest::{Goal, Objective, Quest, QuestBuilder, QuestLog, QuestStatus, Repeat};
+pub use quest::{Goal, Objective, Quest, QuestBuilder, QuestLog, QuestLogs, QuestStatus, Repeat};
 pub use rounds::{Round, RoundPhase, RoundRules};
 pub use season::GameEvent;
 pub use trade::Trade;

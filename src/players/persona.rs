@@ -34,26 +34,35 @@ pub enum Title {
     Badge,
     /// The name in black.
     BlackName,
+    /// Words after the name, for a mission.
+    GardenKeeper,
 }
 impl Title {
-    pub const ALL: [Self; 2] = [Self::Badge, Self::BlackName];
-    /// What it takes, as in Wureta.
-    pub fn level(self) -> u32 {
+    pub const ALL: [Self; 3] = [Self::Badge, Self::BlackName, Self::GardenKeeper];
+    /// The level it takes, as in Wureta. None if a mission gives it.
+    pub fn level(self) -> Option<u32> {
         match self {
-            Self::Badge => 125,
-            Self::BlackName => 250,
+            Self::Badge => Some(125),
+            Self::BlackName => Some(250),
+            Self::GardenKeeper => None,
         }
+    }
+    /// Words that stand after the name. Only one title of this kind can be worn.
+    pub fn suffix(self) -> Option<&'static str> {
+        (self == Self::GardenKeeper).then_some("the Garden Keeper")
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::Badge => "badge",
             Self::BlackName => "black",
+            Self::GardenKeeper => "gardener",
         }
     }
     pub fn label(self) -> &'static str {
         match self {
             Self::Badge => "Level 125",
             Self::BlackName => "Black Name",
+            Self::GardenKeeper => "Garden Keeper",
         }
     }
     pub fn parse(name: &str) -> Option<Self> {
@@ -78,18 +87,20 @@ impl Persona {
     /// does not come back from a form, since dialogs may not hold these brackets.
     pub const BREAK: &str = "(CR)";
 
-    /// The level is checked here as well, so a title can never be shown without it.
-    pub fn shows(&self, title: Title, level: u32) -> bool {
-        level >= title.level() && self.worn.contains(&title)
+    /// Whether it was earned is asked every time, so a title can never be shown without it.
+    pub fn shows(&self, title: Title, earned: impl Fn(Title) -> bool) -> bool {
+        self.worn.contains(&title) && earned(title)
     }
     /// Puts a title on or takes it off, and tells which.
-    pub fn toggle(&mut self, title: Title, level: u32) -> ComfortResult<bool> {
-        if level < title.level() {
-            let text = format!("this title needs level {}", title.level());
-            return Err(ComfortError::forbidden(text));
+    pub fn toggle(&mut self, title: Title, earned: impl Fn(Title) -> bool) -> ComfortResult<bool> {
+        if !earned(title) {
+            return Err(ComfortError::forbidden("you have not earned this title"));
         }
         let on = !self.worn.remove(&title);
         if on {
+            if title.suffix().is_some() {
+                self.worn.retain(|t| t.suffix().is_none());
+            }
             self.worn.insert(title);
         }
         Ok(on)
@@ -114,12 +125,14 @@ mod tests {
     #[test]
     fn titles_need_their_level_and_are_worn_by_choice() {
         let mut p = Persona::default();
-        assert!(p.toggle(Title::Badge, 124).is_err());
-        assert!(!p.shows(Title::Badge, 200), "earned, but not chosen");
-        assert!(p.toggle(Title::Badge, 125).unwrap());
-        assert!(p.shows(Title::Badge, 125) && !p.shows(Title::Badge, 124));
-        assert!(p.toggle(Title::BlackName, 249).is_err());
-        assert!(!p.toggle(Title::Badge, 125).unwrap());
+        let at = |level: u32| move |t: Title| t.level().is_some_and(|n| level >= n);
+        assert!(p.toggle(Title::Badge, at(124)).is_err());
+        assert!(!p.shows(Title::Badge, at(200)), "earned, but not chosen");
+        assert!(p.toggle(Title::Badge, at(125)).unwrap());
+        assert!(p.shows(Title::Badge, at(125)) && !p.shows(Title::Badge, at(124)));
+        assert!(p.toggle(Title::BlackName, at(249)).is_err());
+        assert!(p.toggle(Title::GardenKeeper, at(1000)).is_err());
+        assert!(!p.toggle(Title::Badge, at(125)).unwrap());
         assert_eq!(p, Persona::default());
         for t in Title::ALL {
             assert_eq!(Title::parse(t.name()), Some(t));

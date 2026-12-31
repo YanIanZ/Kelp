@@ -1,0 +1,42 @@
+# State of the assignment R01 to R15
+
+Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1.7`.
+
+| | |
+|---|---|
+| Before | fab1285, Comfort 1.7 at 53ce424, 415 tests, 40 scenarios |
+| Now | Comfort 1.8 at 511cea4, 420 tests, 41 scenarios |
+| Matrix | [feature-matrix.csv](feature-matrix.csv), two rows for each of the 60 IDs |
+| Sounds | [audio-qa.md](audio-qa.md) |
+| Videos | [footage.csv](../research/footage.csv), [observations.jsonl](../research/observations.jsonl) |
+
+## Done
+
+1. Comfort 1.8. A database written with 1.7 is taken over, checked with a real build of fab1285.
+2. **R04.** The library lost seeds and harvests in a crash, shown by a test that failed at four
+   places of the log. Both are one commit now. The server was never affected, because its
+   ledger stores tile and bag together.
+3. **Pilot**, `world_qa.py garden`: plant, harvest, sell, refuse an old price and show the new one, buy
+   once, finish a mission, take the reward once, wear the title, one sound, a late visitor, and
+   a killed server.
+4. [Missions](../rewrite/MISSIONS.md) and the first title that is not for a level.
+5. **R13.01, E01.** One effect can have several sources, each with its own end. In the library only. The
+   server keeps clothes, potions and meals apart already.
+6. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
+   sound was heard. No pictures were kept.
+
+## Next, in this order
+
+1. **R05.04** mail of accounts: attachments in containers of the ledger, one record for each account.
+2. **R14.03** backup and restore with Comfort, on a copy. **R14.04** a full disk.
+3. **R02.02** rights in areas with an end. **R11.03** appeals. **R15.03** a fair queue.
+4. **R01.01** favorite worlds, **R01.04** codes. **R10.02** saved outfits.
+5. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
+6. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
+7. X06: 10, 100 and more active players.
+
+## Waits for the owner
+
+- Checks F35 to F43 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
+- The bank in R05.04, payments and the casino.
+- Any push, merge, tag or release.

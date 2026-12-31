@@ -37,17 +37,36 @@ fn status(p: &Persona) -> ComfortResult<Sheet> {
     Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
 }
 
-fn titles(p: &Persona, level: u32) -> ComfortResult<Sheet> {
+/// A name with titles as others see it.
+fn styled(p: &Persona, name: &str, earned: impl Fn(Title) -> bool) -> String {
+    let name = match p.shows(Title::BlackName, &earned) {
+        true => format!("`b{name}``"),
+        false => name.into(),
+    };
+    let worn = Title::ALL.into_iter().filter(|t| p.shows(*t, &earned));
+    match worn.filter_map(Title::suffix).next() {
+        Some(words) => format!("{name} `6{words}``"),
+        None => name,
+    }
+}
+
+fn titles(p: &Persona, level: u32, earned: impl Fn(Title) -> bool) -> ComfortResult<Sheet> {
     let s = Sheet::new("titles", "Title", cards::FIST)?
         .text("Everyone in your world sees the titles you wear.")
         .space();
     let s = Title::ALL.into_iter().fold(s, |s, one| {
         let (name, label) = (one.name(), one.label());
-        if level < one.level() {
-            let text = format!("{label}: from level {}, you have {level}", one.level());
+        if !earned(one) {
+            let text = match one.level() {
+                Some(needs) => format!("{label}: from level {needs}, you have {level}"),
+                None => {
+                    let mission = missions::mission_of(one).unwrap_or("a mission");
+                    format!("{label}: for the mission {mission}")
+                }
+            };
             return s.text(RichText::default().colored(text, TextColor::Gray));
         }
-        let (verb, tone) = match p.shows(one, level) {
+        let (verb, tone) = match p.shows(one, &earned) {
             true => ("Take off", Tone::Danger),
             false => ("Wear", Tone::Primary),
         };
@@ -112,12 +131,19 @@ impl Connections {
     /// The name for the space above an avatar, and whether it has the badge.
     pub(super) fn tag(&self, slot: usize) -> Option<(String, bool)> {
         let name = self.native_names[slot].as_deref()?;
-        let (persona, level) = (&self.personas[slot], self.level_of(slot));
-        let name = match persona.shows(Title::BlackName, level) {
-            true => format!("`b{name}``"),
-            false => name.into(),
-        };
-        Some((name, persona.shows(Title::Badge, level)))
+        let (persona, earned) = (&self.personas[slot], self.earned(slot));
+        let badge = persona.shows(Title::Badge, &earned);
+        Some((styled(persona, name, earned), badge))
+    }
+    /// Which titles a player may wear now.
+    fn earned(&self, slot: usize) -> impl Fn(Title) -> bool + '_ {
+        let level = self.level_of(slot);
+        let account = self.accounts[slot].or(self.writers[slot]);
+        let log = account.map(|a| self.hub.quests.of(a));
+        move |title| match title.level() {
+            Some(needs) => level >= needs,
+            None => log.is_some_and(|l| missions::has_earned(l, title, ledger::now_ms())),
+        }
     }
 
     /// One of the pages of this module, or nothing if it is another page.
@@ -125,7 +151,7 @@ impl Connections {
         let p = &self.personas[slot];
         Some(match place {
             Place::Status => status(p),
-            Place::Titles => titles(p, self.level_of(slot)),
+            Place::Titles => titles(p, self.level_of(slot), self.earned(slot)),
             Place::Notebook(page) => notebook(p, *page),
             Place::Writing(page) => writing(p, *page),
             _ => return None,
@@ -145,7 +171,7 @@ impl Connections {
                 (Some(format!("You are {} now.", presence.name())), None)
             }
             Wish::Title(title) => {
-                persona.toggle(title, self.level_of(slot))?;
+                persona.toggle(title, self.earned(slot))?;
                 (None, Some(Place::Titles))
             }
             Wish::Note(page, text) => {
@@ -174,6 +200,9 @@ impl Connections {
                 let id = player.get() as u32;
                 self.show(state, &world, &crate::logon::renamed(id, name));
                 self.show(state, &world, &crate::logon::country(id, *badge));
+                if let Some(account) = self.accounts[slot] {
+                    self.sound(account, sounds::Cue::Title);
+                }
             }
         }
         if let Some(text) = turned.told {
@@ -203,11 +232,12 @@ mod tests {
         assert!(
             !shown.contains("|online|") && shown.contains("|busy|") && shown.contains("|away|")
         );
-        let shown = drawn(titles(&p, 124));
+        let at = |level: u32| move |t: Title| t.level().is_some_and(|n| level >= n);
+        let shown = drawn(titles(&p, 124, at(124)));
         assert!(!shown.contains("|badge|") && shown.contains("from level 125, you have 124"));
-        assert!(drawn(titles(&p, 130)).contains("Wear: Level 125"));
-        p.toggle(Title::Badge, 130).unwrap();
-        let shown = drawn(titles(&p, 130));
+        assert!(drawn(titles(&p, 130, at(130))).contains("Wear: Level 125"));
+        p.toggle(Title::Badge, at(130)).unwrap();
+        let shown = drawn(titles(&p, 130, at(130)));
         assert!(shown.contains("Take off: Level 125") && !shown.contains("|black|"));
     }
 

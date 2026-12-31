@@ -45,6 +45,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   older. Blocks with two sides look where the player looks.
 - Eight skins to choose in the options, and dyes for hair, eyes and pupils.
 - Battle pets: cages, a leash for two, 172 powers, trainers, six gyms, a tournament and duels. `/pets` and `/petbattle`.
+- Missions with rewards in `/missions`, and the title Garden Keeper for one of them.
 - Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
 - Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.
 - Small, Big, Huge and Builder's Locks protect a part of a world, with a list of players.
@@ -59,11 +60,15 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   bag no longer stops the last punch.
 - With an item file, a broken block is lost. It leaves a seed, gems, or seldom itself, by the
   chances of Wureta. Blocks cost more in the store, at least what their gems are worth.
-- Comfort 1.7 at 53ce424, which is not published yet.
+- Comfort 1.8 at 511cea4, which is not published yet. Databases stay as they are.
 - The server waits until its database is closed before it ends.
 
 ### Fixed
 
+- Whoever pays an old price in a vending machine now sees the new offer at once.
+- In the library, planting and harvesting were two commits each. A crash between them lost the
+  seed or the fruit. The server was not affected. Both are one commit now, and a harvest draws
+  the same again when it is repeated.
 - A player is no longer reported as unknown when the account could not be read.
 - A wall that is put behind a tree no longer resets the tree on the screen.
 - Clothes come off for everyone when they leave the bag, also after a sale or a drop.

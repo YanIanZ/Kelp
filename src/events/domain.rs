@@ -31,6 +31,10 @@ events! {
     ItemGained { player: PlayerId, item: ItemId, count: u32 },
     ItemUsed { player: PlayerId, item: ItemId },
     Harvested { player: PlayerId, item: ItemId },
+    Planted { player: PlayerId, item: ItemId },
+    Bought { player: PlayerId, item: ItemId, count: u32 },
+    /// Somebody else paid for it.
+    Sold { player: PlayerId, item: ItemId, count: u32 },
     TransactionCommitted { id: TransactionId },
     DialogAnswered { player: PlayerId, dialog: DialogId, action: String },
     CommandExecuted { actor: Option<AccountId>, command: CommandId },

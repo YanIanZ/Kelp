@@ -1,4 +1,5 @@
 //! Gameplay packets are interpreted only after admission and Shield checks.
+use super::missions::Deed;
 use super::*;
 use crate::permissions::WorldAction;
 use crate::{building, logon, protocol::Payload};
@@ -81,6 +82,10 @@ pub(super) enum Change {
         /// All gems of whoever took some.
         purse: Option<i32>,
     },
+    /// Something that missions count.
+    Deed(WorldId, Deed),
+    /// The reward of a mission was paid.
+    Mission(crate::base::DefId),
     /// All gems of a player.
     Purse(i32),
     /// The bag changed without a tile, so it is shown again with this text.
@@ -577,7 +582,7 @@ impl Connections {
         let pending: BTreeSet<_> = waiting.iter().map(|e| e.account).collect();
         self.unconfirmed = waiting;
         let (mut shown, mut answers) = (Vec::new(), Vec::new());
-        let mut gained = Vec::new();
+        let (mut gained, mut deeds, mut paid) = (Vec::new(), Vec::new(), Vec::new());
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
@@ -639,6 +644,14 @@ impl Connections {
                         answers.extend(purse.map(|n| (account, Change::Purse(n))));
                     }
                 }
+                Change::Deed(world, deed) => {
+                    if kept {
+                        deeds.push((account, world, deed));
+                    }
+                }
+                Change::Mission(id) => {
+                    paid.push((account, id, kept));
+                }
                 Change::Frame { world, frame } => {
                     if kept {
                         shown.push((world, frame));
@@ -682,6 +695,12 @@ impl Connections {
         for (account, experience) in gained.into_iter().filter(|(_, n)| *n > 0) {
             self.learn(state, account, experience);
         }
+        for (account, id, kept) in paid {
+            self.rewarded(account, id, kept, ledger::now_ms());
+        }
+        for (account, world, deed) in deeds {
+            self.did(account, &world, deed, ledger::now_ms());
+        }
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
             // together with the last of them.
@@ -703,6 +722,8 @@ impl Connections {
                 | Change::Frame { .. }
                 | Change::Ground { .. }
                 | Change::News { .. }
+                | Change::Deed(..)
+                | Change::Mission(_)
                 | Change::Bag(_) => {}
                 Change::Purchase {
                     credits,
@@ -1426,6 +1447,17 @@ async fn use_tool(
         ticket: moved.ticket,
         account,
         change,
+    }));
+    let deed = match (breaks, tree) {
+        (false, _) if sowing => Some(Deed::Planted(tool)),
+        (true, Some(_)) if !provides && ripens == Some(0) => Some(Deed::Harvested(front)),
+        (true, None) if caught.is_none() => Some(Deed::Broke(target)),
+        _ => None,
+    };
+    unconfirmed.extend(deed.map(|deed| Unconfirmed {
+        ticket: moved.ticket,
+        account,
+        change: Change::Deed(actor.world_id.clone(), deed),
     }));
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {

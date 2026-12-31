@@ -1,7 +1,8 @@
 //! Durable commits and recovery through Comfort's write-ahead log.
 use comfort::prelude::*;
-use kelp_server::base::{ContainerId, Dimensions, TileId, TilePos, TileRect};
+use kelp_server::base::{ContainerId, Dimensions, Seed, TileId, TilePos, TileRect};
 use kelp_server::economy::*;
+use kelp_server::gameplay::{Field, LootTableBuilder};
 use kelp_server::integrations::{comfort_world, nemo::*};
 use kelp_server::inventory::*;
 use kelp_server::players::PlayerSnapshot;
@@ -512,4 +513,98 @@ async fn all_world_state_is_restored_exactly() {
     assert_eq!(loaded.to_snapshot().unwrap(), w.to_snapshot().unwrap());
     let ripening = loaded.detail(TilePos::new(90, 13)).unwrap().planted;
     assert_eq!(ripening, Some((item(1103), 123_456)));
+}
+
+fn field<'a>(
+    world: &'a World,
+    economy: &'a Economy,
+    catalog: &'a kelp_server::items::ItemCatalog,
+    bag: ContainerId,
+    now: u64,
+) -> Field<'a> {
+    Field {
+        world,
+        economy,
+        catalog,
+        bag,
+        now,
+        account: account(1),
+        at: TilePos::new(5, 9),
+    }
+}
+
+/// R04: planting and harvesting, killed at every position of the log.
+#[tokio::test]
+async fn a_seed_a_plant_and_its_harvest_are_never_lost_or_doubled() {
+    let wal = Wal::new("farm");
+    let catalog = testing::items();
+    let (seed, wrap) = (item(testing::KELP_SEED), item(testing::KELP_WRAP));
+    let id = WorldId::parse("FARM").unwrap();
+    let at = TilePos::new(5, 9);
+    let loot = LootTableBuilder::new("kelp-harvest")
+        .item(1, wrap, 1, 200)
+        .build()
+        .unwrap();
+    {
+        let store = wal.open();
+        let repo = Repository::new(&store);
+        let mut e = Economy::new(testing::currencies());
+        let (bag, p) = e.prepare_container(chest(1)).unwrap();
+        repo.commit(&mut e, p).await.unwrap();
+        let mut w = World::new(id.clone(), Dimensions::new(32, 32).unwrap());
+        w.claim(account(1)).unwrap();
+        let mut tx = w.begin(1);
+        tx.set(&w, TilePos::new(5, 10), Tile::solid(TileId(2)))
+            .unwrap();
+        w.commit(tx, Authority::Server).unwrap();
+        repo.save_world(&w, Version::NEW).await.unwrap();
+        w.mark_saved();
+        let gift = TransactionBuilder::new("seed", "test").unwrap();
+        let gift = gift.reward(account(1), bag, &Bundle::default().item(seed, 1));
+        let p = e.prepare(&catalog, gift, 0).unwrap();
+        repo.commit(&mut e, p).await.unwrap();
+        let work = field(&w, &e, &catalog, bag, 1000).plant(seed).unwrap();
+        repo.commit(&mut e, work.prepared).await.unwrap();
+        w.apply_edit(&work.edit).unwrap();
+        repo.save_world_delta(&w).await.unwrap();
+        let ripe = |w: &World, e: &Economy| {
+            field(w, e, &catalog, bag, 9_000_000).harvest(|_| Ok(&loot), Seed(1))
+        };
+        let (_, dropped) = ripe(&w, &e).unwrap();
+        let (work, taken) = ripe(&w, &e).unwrap();
+        assert_eq!(dropped, taken, "trying again draws the same");
+        repo.commit(&mut e, work.prepared).await.unwrap();
+        // The process may also die before the world hears of it.
+        w.apply_edit(&work.edit).unwrap();
+        assert!(ripe(&w, &e).is_err());
+    }
+    let log = std::fs::read(wal.file()).unwrap();
+    let cut = Wal::new("farm-cut");
+    let (mut seen, mut bad) = (Vec::new(), Vec::new());
+    for end in (0..log.len()).filter(|i| log[*i] == b'\n') {
+        std::fs::write(cut.file(), &log[..=end]).unwrap();
+        let store = cut.open();
+        let repo = Repository::new(&store);
+        let recovered = repo.recover(testing::currencies(), &catalog).await.unwrap();
+        let Some((mut w, _)) = repo.load_world(&id).await.unwrap() else {
+            continue;
+        };
+        recovered.replay(&mut w).unwrap();
+        let e = &recovered.economy;
+        let plant = u64::from(w.detail(at).is_some_and(|d| d.planted.is_some()));
+        let fruit = u64::from(e.issued_items(wrap) > 0);
+        let state = (e.issued_items(seed), plant, fruit);
+        if ![(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)].contains(&state)
+            || (state == (0, 0, 0) && seen.contains(&(1, 0, 0)))
+        {
+            bad.push(state);
+        }
+        seen.push(state);
+    }
+    assert!(
+        bad.is_empty(),
+        "seeds, plants, fruit after a crash: {bad:?}"
+    );
+    seen.dedup();
+    assert_eq!(seen, [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)]);
 }

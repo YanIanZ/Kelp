@@ -44,6 +44,8 @@ class Player:
         self.decor = {}
         # Effects that were drawn, and lines in the water by player.
         self.sparks, self.lines_out, self.pets = [], {}, {}
+        # Sounds the server asked for, and every name that changed, in order.
+        self.sounds, self.renames = [], []
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -103,6 +105,10 @@ class Player:
                 worn = [round(n) for v in values[1:4] for n in struct.unpack("<fff", v)]
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
                 self.skins[struct.unpack_from("<I", b, 8)[0]] = struct.unpack("<I", values[4])[0]
+            elif name == "OnPlayPositioned":
+                self.sounds.append(values[1])
+            elif name == "OnNameChanged":
+                self.renames.append((struct.unpack_from("<I", b, 8)[0], values[1]))
             elif name == "OnParticleEffect":
                 self.sparks.append(struct.unpack("<i", values[1])[0])
             elif name == "OnTalkBubble":
@@ -1211,7 +1217,7 @@ def about(a, b):
     a.hears("You are busy now")
     # Nobody in this test has the level for a title.
     a.ask("/title", "from level 125, you have", panel=True)
-    a.ask("/title badge", "needs level 125")
+    a.ask("/title badge", "have not earned this title")
     a.ask("/notes", "Nothing is written here", panel=True)
     a.sees_new(lambda: a.press("page.3"))
     a.sees_new(lambda: a.press("edit"))
@@ -2843,6 +2849,10 @@ def angling(a, b, *others):
     print("Fishing: water, a rod, casting, too early, a bite, a catch, moving, a visitor and the market passed.")
 
 
+class Unlucky(Exception):
+    """Fights are fair, so all of them can be lost. Nothing is wrong then."""
+
+
 def taming(a, b, c):
     """Alpha and Bravo make pets and fight a trainer, a gym and each other. Charlie watches."""
     cage, leash, trainer, whistle, medal, whale = 3548, 3552, 3554, 3676, 3672, 3674
@@ -2947,6 +2957,8 @@ def taming(a, b, c):
         if "You won!" in a.panels[-1]:
             break
         require("You lost" in a.panels[-1] or "Nobody won" in a.panels[-1], a.panels[-1])
+    else:
+        raise Unlucky("six lost fights, and no bandage left")
     a.sees("You won!", "You got a Pet Trainer Medal")
     for p in (a, b):
         p.wait(lambda: p.layers[stage][0] == 0 and not p.cases.get(stage), "a trainer who left")
@@ -3747,6 +3759,143 @@ def played(transport, binary, *names, **more):
                 p.quit()
 
 
+def garden(transport, binary):
+    """The whole way: Alpha plants, sells to Bravo, and wears the title of the mission. The
+    server is killed on the way. Charlie comes late."""
+    names, reward = ("Alpha", "Bravo", "Charlie"), "audio/achievement.wav"
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password, machine, seed = secrets.token_urlsafe(24).encode(), 2978, 3
+    title = "`6the Garden Keeper``"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            a.buy("dirt")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+
+            def grow():
+                """Plants and harvests one tree."""
+                a.use(seed, x, y)
+                a.wait(lambda: a.layers[x, y][0] == seed, "a tree")
+                time.sleep(4.3)
+                a.use(FIST, x, y)
+                a.wait(lambda: a.layers[x, y][0] == 0, "a harvest")
+                a.loot(x, y)
+            a.ask("/missions", "Finish First Furrow first", panel=True)
+            for _ in range(60):
+                if a.bag.get(seed, 0) >= 3:
+                    break
+                if a.bag.get(DIRT, 0) < 8:
+                    a.buy("soil", "locks")
+                a.edits(DIRT, x, y, True)
+                a.edits(FIST, x, y, True)
+            require(a.bag.get(seed, 0) >= 3, "three seeds")
+            grow()
+            a.hears("Mission done:`` First Furrow")
+            a.ask("/missions", "claim.first-furrow", panel=True)
+            a.drain()
+            gems = a.credits
+            a.press("claim.first-furrow")
+            a.wait(lambda: a.credits == gems + 10, "the first reward")
+            a.ask("/title gardener", "have not earned")
+            a.ask("/mission start garden-keeper", "Mission started")
+            grow(), grow()
+            # Bravo looks at an offer that changes meanwhile.
+            order(a, machine, "vending machine")
+            a.edits(machine, x, y, True)
+            time.sleep(0.5)
+            a.sees_new(lambda: a.use(DIRT, x, y))
+            a.press("stock", count=6)
+            a.wait(lambda: a.cases[x, y][1] == DIRT, "goods in the machine")
+
+            def look(p):
+                time.sleep(0.5)
+                p.sees_new(lambda: p.use(32, x, y))
+            look(a), a.press("save", pack=2, price=20)
+            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 10), "an offer")
+            look(b), b.sees_new(lambda: b.press("buy", packs=1))
+            b.sees("You give 20 gems")
+            look(a), a.press("save", pack=2, price=30)
+            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 15), "another offer")
+            had, earned = b.credits, a.credits
+            b.over.clear()
+            b.sees_new(lambda: b.press("pay"))
+            b.wait(lambda: any("offer changed" in s for s in b.over), "a refusal")
+            b.sees("2 .*Dirt.*30|30 gems")
+            require((b.credits, a.credits) == (had, earned), "gems for an old offer")
+            require("done:`` Garden" not in " ".join(a.lines), "a sale that never happened")
+            b.sees_new(lambda: b.press("buy", packs=1))
+            sure = b.panels[-1]
+            b.press("pay"), b.press("pay", sure)
+            a.hears("Mission done:`` Garden Keeper")
+            b.drain(), a.drain()
+            require((b.credits, a.credits) == (had - 30, earned + 30), f"gems {b.credits, a.credits} after {had, earned}")
+            require(not b.sounds and a.sounds == [reward], f"sounds {a.sounds}, {b.sounds}")
+            # Twice at once, and from an old page as well.
+            a.ask("/missions", "claim.garden-keeper", panel=True)
+            page, gems = a.panels[-1], a.credits
+            for _ in range(2):
+                a.type("/mission claim garden-keeper")
+            a.press("claim.garden-keeper", page)
+            a.hears("You may wear the title")
+            a.wait(lambda: a.credits == gems + 60, "the reward")
+            a.drain(), b.drain()
+            require(a.credits == gems + 60 and a.sounds == [reward] * 2 and not b.sounds, f"{a.credits - gems} gems, {a.sounds}, {b.sounds}")
+            # Others see the title once, and only after it is put on.
+            a.ask("/title", "Wear: Garden Keeper", panel=True)
+            require(not b.renames, "a title that nobody wears")
+            a.press("gardener")
+            me = int(b.ids["Alpha"])
+            b.wait(lambda: b.renames, "a title")
+            a.drain(), b.drain()
+            require(b.renames == [(me, f"Alpha {title}")], f"names {b.renames}")
+            (c,) = enter(port, "Charlie")
+            require(f"Alpha {title}" in c.ids, f"a visitor sees {list(c.ids)}")
+            require(not c.sounds and not c.renames, "an old sound for a visitor")
+            time.sleep(0.5)
+            money, bags = [p.credits for p in (a, b)], [dict(p.bag) for p in (a, b)]
+            for p in (a, b, c):
+                p.quit()
+        # The server was killed. Nothing is lost, paid again or played again.
+        with listener(binary, root, host, env) as port:
+            b, a = enter(port, "Bravo", "Alpha")
+            for p in (a, b):
+                # Stock clients get their gems with the menu of worlds, which this one skips.
+                p.text("action|store")
+                p.wait(lambda: p.credits is not None, "gems")
+            a.drain(), b.drain()
+            require([p.credits for p in (a, b)] == money, f"gems {[p.credits for p in (a, b)]}, not {money}")
+            require([p.bag for p in (a, b)] == bags, "bags after a restart")
+            require(b.cases[x, y] == ("machine", DIRT, 15), "the machine after a restart")
+            require(f"Alpha {title}" in b.ids, f"the title after a restart {list(b.ids)}")
+            a.ask("/mission claim garden-keeper", "not done")
+            a.ask("/missions", "Garden Keeper.*finished", panel=True)
+            a.drain(), b.drain()
+            require(a.credits == money[0] and not a.sounds and not b.sounds, "a reward for a restart")
+            a.press("back")
+            a.ask("/title gardener", "Wear: Garden Keeper", panel=True)
+            b.wait(lambda: b.renames[-1:] == [(int(b.ids[f"Alpha {title}"]), "Alpha")], "a name without a title")
+            for p in (a, b):
+                p.quit()
+    print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor and a killed server passed.")
+
+
 def pages(transport, binary):
     """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
@@ -3845,8 +3994,13 @@ def lakes(transport, binary):
 
 
 def kennels(transport, binary):
-    with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_ALLOWANCE="3000") as players:
-        taming(*players)
+    for left in (2, 1, 0):
+        try:
+            with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_ALLOWANCE="3000") as players:
+                return taming(*players)
+        except Unlucky as why:
+            require(left, f"three rounds of {why}")
+            print(f"Battle pets: {why}. Again with a new server.")
 
 
 def graves(transport, binary):
@@ -4129,8 +4283,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

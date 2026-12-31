@@ -152,8 +152,8 @@ dependencies = [
 
 [[package]]
 name = "comfort"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "comfort-core",
  "comfort-engine",
@@ -165,8 +165,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-core"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "bytes",
  "serde",
@@ -178,8 +178,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-engine"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -195,8 +195,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-net"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -206,8 +206,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-protocol"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "bytes",
  "comfort-core",
@@ -215,8 +215,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-security"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "argon2",
  "base64",
@@ -238,8 +238,8 @@ dependencies = [
 
 [[package]]
 name = "comfort-storage"
-version = "1.7.0-dev.1"
-source = "git+https://github.com/YanIanZ/Comfort.git?rev=53ce424b85c61b2dceb42e7996911b999f5e6328#53ce424b85c61b2dceb42e7996911b999f5e6328"
+version = "1.8.0-dev.1"
+source = "git+https://github.com/YanIanZ/Comfort.git?rev=511cea432f371fb83519cb963d8ba78a016d396b#511cea432f371fb83519cb963d8ba78a016d396b"
 dependencies = [
  "base64",
  "bytes",
@@ -770,7 +770,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -960,7 +960,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ mod lockers;
 pub(super) mod locks;
 pub(super) mod market;
 pub(super) mod pets;
+pub(super) mod rewards;
 mod sewing;
 pub(super) mod vending;
 mod worms;
@@ -272,6 +273,9 @@ fn item(id: u64) -> ItemId {
 /// Most gems of one player.
 const MOST_GEMS: u64 = 1_000_000;
 /// Gems. The name is older than they are and stands in every database.
+pub(super) fn gem() -> CurrencyId {
+    credit()
+}
 fn credit() -> CurrencyId {
     CurrencyId::parse("credit").expect("valid slug")
 }
@@ -1541,6 +1545,9 @@ impl Ledger {
     pub async fn progress_of_all(&self) -> ComfortResult<(crate::gameplay::Progress, Version)> {
         self.repo().load_progress().await
     }
+    pub async fn quests(&self) -> ComfortResult<(crate::gameplay::QuestLogs, Version)> {
+        self.repo().load_quests().await
+    }
     pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
         self.repo().load_looks().await
     }
@@ -2091,7 +2098,7 @@ pub(super) mod tests {
             std::fs::create_dir(&dir).unwrap();
             Self(dir)
         }
-        async fn open(&self) -> Ledger {
+        pub async fn open(&self) -> Ledger {
             self.open_with(Options::default()).await
         }
         pub async fn open_with(&self, options: Options) -> Ledger {

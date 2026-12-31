@@ -1,6 +1,6 @@
 # What Kelp uses from Comfort, and what is missing
 
-Pin: 53ce424, 1.7.0-dev.1. Nothing in Comfort was changed.
+Pin: 511cea4, 1.8.0-dev.1. Nothing in Comfort was changed.
 
 | Area | Used from Comfort | Kelp adds |
 |---|---|---|
@@ -13,11 +13,12 @@ Pin: 53ce424, 1.7.0-dev.1. Nothing in Comfort was changed.
 
 ## Missing capabilities
 
-1. Writing several keys at once without a receipt. `AtomicStore::transact` can write 128
-   records in one commit, but keeps a receipt for each call forever. An auction therefore
-   still stores its intent before the payment.
-2. `list_keys` does not say when its result was cut off. Kelp refuses at
-   10,000, except for the journal, which it reads by number.
+1. Solved in 1.8, not used yet: `RedbStorage::checkpoint_cas` writes 128 records in one
+   commit without a receipt. An auction still stores its intent before the payment, and
+   must keep doing so until its item side has the same contract.
+2. Solved in 1.8, not used yet: `RedbStorage::key_page` says whether more keys follow. Both
+   are methods of the database and not of `KeyValueStore`, which Kelp uses. Until then it
+   refuses at 10,000 keys, except for the journal, which it reads by number.
 3. Ownership lists with roles, single rights and an audit log.
 4. Counters for game events. Kelp prints its own at shutdown. An exporter is missing.
 5. The ENet adapter does not speak the client's variant, so Kelp keeps its helper

@@ -62,8 +62,10 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Battle pets](PETS.md) use packet kind 33, so rebuild the transport after pulling them.
 
-**Next:** choose the next feature from the
-[matrix](../migration/WURETA_FEATURE_MATRIX.md).
+[Missions](MISSIONS.md) count what is stored and pay once.
+
+**Next:** the owner gave the assignment R01 to R15 on 2026-12-31. Its order, state and next step are in
+[IMPLEMENTATION_STATE.md](../qa/IMPLEMENTATION_STATE.md). Kelp uses Comfort 1.8 now.
 
 **Assignment of the owner, 2026-12-30, in short:** Comfort 1.7 as the base, redb as the only
 store, `.kwrld` and further formats only through Comfort. Write every eligible feature of
@@ -82,7 +84,7 @@ changes nothing.
 
 - `Repository::put` is for one writer per key. Two that create the same key can overwrite each
   other's parts. Records that anyone may create need a single value, as in `storage/accounts.rs`.
-- `KELP_QA_UPGRADE_FROM` needs a build of 11b3ed0 and one of 1bfdfa4. Both are in
+- `KELP_QA_UPGRADE_FROM` needs a build of 11b3ed0, 1bfdfa4 or fab1285. They are in
   `/Volumes/Ext/DevCache/kelp-next/upgrade`.
 - Items are only made or destroyed together with a tile, or in a transaction of the economy.
 - A tile whose detail names a container cannot be changed until it is empty. Whoever moves the

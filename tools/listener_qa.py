@@ -261,7 +261,12 @@ def run(transport):
         # Older builds have another word for the same money.
         left = "85 credits" if kept else "85 gems"
         require("reconciled" in report and left in report, f"ledger after SIGKILL: {report}")
-        if older:
+        # Servers that have everything in the database only hand it over.
+        marks = (Path(tmp).resolve() / "fresh")
+        subprocess.run([newest, "init-accounts", marks], check=True)
+        mark = ".kelp-accounts"
+        moves = older and (root / mark).read_bytes() != (marks / mark).read_bytes()
+        if moves:
             move(newest, root, host, env)
         with listener(newest, root, host, env) as port:
             # The browser is still logged in, although the server was killed.
@@ -270,7 +275,9 @@ def run(transport):
                            env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
         database = root / "database/kelp.redb"
         require("reconciled" in audit(newest, database), "final ledger")
-        if older:
+        if older and not moves:
+            print("Took over the database of an older server.")
+        if moves:
             refuses_downgrade(binary, root, host, env)
             with listener(newest, root, host, env):
                 pass

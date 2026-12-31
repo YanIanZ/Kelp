@@ -8,8 +8,8 @@ pub use accounts::{Account, Point};
 
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
-use crate::gameplay::Progress;
 use crate::gameplay::{Auction, AuctionStep, Offer};
+use crate::gameplay::{Progress, QuestLogs};
 use crate::inventory::{Kennels, Looks};
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
@@ -66,6 +66,11 @@ const RELATIONS: Schema = Schema {
 };
 const PROGRESS: Schema = Schema {
     kind: "kelp-progress",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const QUESTS: Schema = Schema {
+    kind: "kelp-quests",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -629,6 +634,17 @@ impl<'a> Repository<'a> {
     pub async fn load_progress(&self) -> ComfortResult<(Progress, Version)> {
         let found = self.load_document(&PROGRESS, "all").await?;
         Ok(found.unwrap_or((Progress::default(), Version::NEW)))
+    }
+    pub async fn save_quests(
+        &self,
+        quests: &QuestLogs,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&QUESTS, "all", quests, expected).await
+    }
+    pub async fn load_quests(&self) -> ComfortResult<(QuestLogs, Version)> {
+        let found = self.load_document(&QUESTS, "all").await?;
+        Ok(found.unwrap_or((QuestLogs::default(), Version::NEW)))
     }
     pub async fn save_looks(&self, looks: &Looks, expected: Version) -> ComfortResult<Version> {
         self.save_document(&LOOKS, "all", looks, expected).await

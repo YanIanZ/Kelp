@@ -6,11 +6,12 @@ Part of W25 and of the player menu. Kept for each account as one record, see
 | Part | Command | Player menu | Who sees it |
 |---|---|---|---|
 | Status: online, busy or away | `/status busy` | Set Online Status | Friends in their list, and whoever opens the profile |
-| Titles | `/title`, `/title badge`, `/title black` | Title | Everyone in the world |
+| Titles | `/title`, `/title badge`, `/title black`, `/title gardener` | Title | Everyone in the world |
 | Notebook, 5 pages of 256 characters | `/notes` | Notebook | Nobody else |
 
-- **Titles** need a level: 125 for the badge, 250 for the black name, as in Wureta. The level is
-  checked when a title is put on and each time it is shown.
+- **Titles** need a level or a [mission](MISSIONS.md): 125 for the badge and 250 for the black name, as
+  in Wureta, and Garden Keeper for the words after a name. This is checked when a title is put
+  on and each time it is shown. Of titles with words only one is worn at a time.
 - **A change** counts once it is stored. Then the player gets an answer, and others in the
   world get a new name and badge. A second change before that is refused.
 - **A new line** in a note is written as `(CR)`. The `<CR>` of Wureta works as well. The sign
@@ -22,7 +23,7 @@ Part of W25 and of the player menu. Kept for each account as one record, see
 |---|---|---|
 | Three boxes to tick for the status | One button for each other status | Only one can be true |
 | Titles that are missing are left out | Shown with the level they need | Players know what to play for |
-| 18 titles | 2 | The others need quests, events, roles or purchases that Kelp does not have |
+| 18 titles | 3 | The others need quests, events, roles or purchases that Kelp does not have |
 
 Not here yet: the billboard, which needs vending, and other looks of the wrench.
 

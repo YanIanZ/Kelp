@@ -1,0 +1,21 @@
+{
+ "date": "2026-12-31",
+ "triggers": 190,
+ "decisions": {
+  "blocked": 141,
+  "intentional-silence": 12,
+  "client-native": 31,
+  "play": 6
+ },
+ "received_by_test_client": [
+  "S088",
+  "S138"
+ ],
+ "audible": null,
+ "av_offset_ms": null,
+ "duplicates_seen": 0,
+ "wrong_audience_seen": 0,
+ "server_loops": 0,
+ "orphan_loops": 0,
+ "note": "Counts of the scripted client. Nobody has listened yet."
+}

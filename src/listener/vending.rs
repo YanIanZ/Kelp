@@ -346,6 +346,22 @@ impl Connections {
         self.show_card(slot, dialog, View::Vend(place, vend));
     }
 
+    /// Shows the machine again if it sells something else than `shown` by now.
+    pub(super) async fn offer_again(
+        &mut self,
+        state: &EngineState,
+        slot: usize,
+        place: &Sign,
+        shown: Offer,
+    ) {
+        let words = self.ledger.words(&place.world, place.place).await;
+        if let Some(Words::Vend(vend)) = words {
+            if vend.offer != shown {
+                self.show_vend(state, slot, place.clone(), vend, false);
+            }
+        }
+    }
+
     /// Somebody who may do that uses an item on a machine.
     pub(super) fn ask_to_fill(&mut self, state: &EngineState, slot: usize, place: Sign, raw: u32) {
         let held = self.held(state, slot, raw).max(1);
@@ -410,12 +426,17 @@ impl Connections {
         if matches!(act, Act::Buy(..)) {
             self.hub.may_trade(account, ledger::now_ms())?;
         }
+        let bought = match &act {
+            Act::Buy(offer, packs, ..) => Some((offer.raw, offer.pack * packs)),
+            _ => None,
+        };
         let at = (place.place, place.raw);
         let done = self.ledger.vend_later(account, &here, at, act).await?;
         if let Some(map) = state.worlds.get_mut(&here) {
             map.set_tile(x, y, done.cell)?;
         }
         let there = signs::attachment(done.cell.fg_raw, &Words::Vend(done.vend));
+        let sold_in = here.clone();
         let tile = tools::Change::Tile {
             world: here,
             place: place.place,
@@ -427,6 +448,11 @@ impl Connections {
         let purse = tools::Change::Purse(self.shops[slot].credits);
         let answer = tools::Change::Answer(done.answer);
         let mut all = vec![(account, tile), (account, purse), (account, answer)];
+        if let (Some((owner, _)), Some((raw, count))) = (&done.owner, bought) {
+            let deed = |deed| tools::Change::Deed(sold_in.clone(), deed);
+            all.push((account, deed(missions::Deed::Bought(raw, count))));
+            all.push((*owner, deed(missions::Deed::Sold(raw, count))));
+        }
         if let Some((owner, text)) = done.owner {
             self.sync(state, owner).await?;
             if let Some(i) = self.slot_of(owner) {

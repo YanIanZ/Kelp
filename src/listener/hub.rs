@@ -13,7 +13,7 @@ use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
-use crate::gameplay::Progress;
+use crate::gameplay::{Progress, QuestLogs};
 use crate::logon;
 use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
@@ -84,6 +84,7 @@ pub(super) enum Ask {
     Stats,
     /// Something about oneself.
     Persona(Wish),
+    Mission(super::missions::Act, String),
     Global(String),
     Whisper(String, String),
     Answer(String),
@@ -134,6 +135,14 @@ pub(super) struct Hub {
     /// Changes with every block, so it is stored only now and then.
     pub(super) standings: Progress,
     progress: Document<Progress>,
+    /// Counted with every block as well.
+    pub(super) quests: QuestLogs,
+    quest_logs: Document<QuestLogs>,
+    pub(super) quests_due: Option<Instant>,
+    /// Rewards whose payment is not stored yet.
+    pub(super) claiming: BTreeSet<(AccountId, crate::base::DefId)>,
+    #[cfg(test)]
+    pub(super) cues: Vec<(AccountId, super::sounds::Cue)>,
     /// When the standings have to be stored. None if nothing has changed.
     pub(super) progress_due: Option<Instant>,
     next_purge: u64,
@@ -323,6 +332,29 @@ fn essential_commands() -> Vec<Definitions> {
                     Ok(Ask::Persona(Wish::Title(title)))
                 }
                 Err(_) => Ok(Ask::Show(Place::Titles)),
+            },
+        ),
+        plain(
+            "missions",
+            "What to do, and rewards",
+            Ask::Show(Place::Missions),
+        )
+        .alias("quests"),
+        command(
+            "mission",
+            "Start a mission, take its reward or give it up",
+            [
+                Argument::one_of("what", &["start", "claim", "drop"]),
+                Argument::one_of("mission", &super::missions::ids()),
+            ],
+            |c| {
+                use super::missions::Act;
+                let act = match c.text("what")? {
+                    "start" => Act::Start,
+                    "claim" => Act::Claim,
+                    _ => Act::Drop,
+                };
+                Ok(Ask::Mission(act, c.text("mission")?.into()))
             },
         ),
         plain("notes", "Your notebook", Ask::Show(Place::Notebook(0))),
@@ -772,6 +804,12 @@ impl Hub {
             standings: Progress::default(),
             progress: Document::default(),
             progress_due: None,
+            quests: QuestLogs::default(),
+            quest_logs: Document::default(),
+            quests_due: None,
+            claiming: BTreeSet::new(),
+            #[cfg(test)]
+            cues: Vec::new(),
             next_purge: 0,
             groups: Groups::default(),
             permissions,
@@ -828,6 +866,9 @@ impl Hub {
         self.looks = Document::new(looks, version);
         let (kennels, version) = ledger.kennels().await?;
         self.kennels = Document::new(kennels, version);
+        let (quests, version) = ledger.quests().await?;
+        self.quests = quests.clone();
+        self.quest_logs = Document::new(quests, version);
         let (progress, version) = ledger.progress_of_all().await?;
         self.standings = progress.clone();
         self.progress = Document::new(progress, version);
@@ -1300,6 +1341,21 @@ impl Connections {
                 self.essential(state, slot, account, intent, now).await
             }
             Persona(wish) => self.wish(slot, account, wish),
+            Mission(act, id) => {
+                let done = self
+                    .act_on_mission(account, act, &id, ledger::now_ms())
+                    .await?;
+                match act {
+                    super::missions::Act::Claim => Ok(done),
+                    _ => {
+                        if let Reply::Line(text) = done {
+                            self.tell(account, &text);
+                        }
+                        let page = self.missions_page(account, ledger::now_ms())?;
+                        Ok(Reply::Page(Box::new(page)))
+                    }
+                }
+            }
             Exclude(name) => {
                 let (target, name) = names.account(&name)?;
                 let change = AccessChange::SetLevel {
@@ -1606,11 +1662,19 @@ impl Connections {
                     .progress
                     .change(hub.standings.clone(), Follow::default());
             }
+            let due = hub
+                .quests_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.quest_logs.idle() {
+                hub.quests_due = None;
+                let _ = hub.quest_logs.change(hub.quests.clone(), Follow::default());
+            }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
+            done.extend(hub.quest_logs.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
             }
@@ -1621,6 +1685,7 @@ impl Connections {
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()
+                    && hub.quest_logs.idle()
             {
                 return;
             }

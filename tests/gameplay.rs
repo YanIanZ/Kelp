@@ -128,15 +128,48 @@ fn plants_ripen_and_pay_out_once() {
         .build()
         .unwrap();
     let seed = item(testing::KELP_SEED);
-    let sow = |w: &World, who, at, what| plant(w, &catalog, account(who), at, what, 1000);
+    let give = TransactionBuilder::new("seeds", "test").unwrap();
+    let give = give.reward(account(1), bag, &Bundle::default().item(seed, 2));
+    e.execute(&catalog, give, 0).unwrap();
+    fn field<'a>(
+        (world, economy, catalog): (&'a World, &'a Economy, &'a kelp_server::items::ItemCatalog),
+        bag: ContainerId,
+        (who, at, now): (u64, TilePos, u64),
+    ) -> Field<'a> {
+        Field {
+            world,
+            economy,
+            catalog,
+            bag,
+            at,
+            now,
+            account: account(who),
+        }
+    }
     assert!(
-        sow(&w, 2, pos, seed).is_err()
-            && sow(&w, 1, pos, item(2)).is_err()
-            && sow(&w, 1, TilePos::new(5, 3), seed).is_err()
+        field((&w, &e, &catalog), bag, (2, pos, 1000))
+            .plant(seed)
+            .is_err()
+            && field((&w, &e, &catalog), bag, (1, pos, 1000))
+                .plant(item(2))
+                .is_err()
+            && field((&w, &e, &catalog), bag, (1, TilePos::new(5, 3), 1000))
+                .plant(seed)
+                .is_err()
     );
-    let tx = sow(&w, 1, pos, seed).unwrap();
-    w.commit(tx, Authority::Player(account(1))).unwrap();
-    assert!(sow(&w, 1, pos, seed).is_err(), "occupied");
+    let held = |e: &Economy, what| e.containers().get(bag).unwrap().count(item(what));
+    let work = field((&w, &e, &catalog), bag, (1, pos, 1000))
+        .plant(seed)
+        .unwrap();
+    e.commit(work.prepared).unwrap();
+    w.apply_edit(&work.edit).unwrap();
+    assert_eq!(held(&e, testing::KELP_SEED), 1, "the seed is in the ground");
+    assert!(
+        field((&w, &e, &catalog), bag, (1, pos, 1000))
+            .plant(seed)
+            .is_err(),
+        "occupied"
+    );
     assert_eq!(
         [
             growth_percent(1000, 60_000, 31_000),
@@ -144,34 +177,17 @@ fn plants_ripen_and_pay_out_once() {
         ],
         [50, 0]
     );
-    let mut rng = Seed(1).rng();
-    let mut pick = |w: &World, who, now| {
-        harvest(
-            w,
-            &catalog,
-            |_| Ok(&loot),
-            &mut rng,
-            account(who),
-            bag,
-            pos,
-            now,
-        )
+    let pick = |w: &World, e: &Economy, who, now| {
+        field((w, e, &catalog), bag, (who, pos, now)).harvest(|_| Ok(&loot), Seed(1))
     };
-    assert!(pick(&w, 1, 60_999).is_err() && pick(&w, 2, 61_000).is_err());
-    let (first, reward, _) = pick(&w, 1, 61_000).unwrap();
-    let (second, again, _) = pick(&w, 1, 61_000).unwrap();
-    w.commit(first, Authority::Player(account(1))).unwrap();
-    assert!(w.commit(second, Authority::Player(account(1))).is_err());
-    e.execute(&catalog, reward, 0).unwrap();
-    e.execute(&catalog, again, 0).unwrap();
-    assert_eq!(
-        e.containers()
-            .get(bag)
-            .unwrap()
-            .count(item(testing::KELP_WRAP)),
-        2
-    );
-    assert!(w.detail(pos).is_none() && pick(&w, 1, 99_000).is_err());
+    assert!(pick(&w, &e, 1, 60_999).is_err() && pick(&w, &e, 2, 61_000).is_err());
+    let (first, _) = pick(&w, &e, 1, 61_000).unwrap();
+    let (second, _) = pick(&w, &e, 1, 61_000).unwrap();
+    e.commit(first.prepared).unwrap();
+    w.apply_edit(&first.edit).unwrap();
+    assert!(e.commit(second.prepared).is_err());
+    assert_eq!(held(&e, testing::KELP_WRAP), 2);
+    assert!(w.detail(pos).is_none() && pick(&w, &e, 1, 99_000).is_err());
 }
 
 #[test]

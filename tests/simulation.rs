@@ -387,6 +387,53 @@ fn players_reconnect_expire_and_save() {
     .is_err());
 }
 
+/// E01: shoes and a zone give the same speed. The shoes come off inside the zone.
+#[test]
+fn two_sources_of_one_effect_end_separately() {
+    let mut r = EffectRegistry::default();
+    let swift = EffectDefinition::new("swift", "Swift", EffectDuration::Permanent).unwrap();
+    let swift = swift.modify(Stat::WalkSpeed, 20);
+    r.register(swift.clone()).unwrap();
+    let (shoes, zone) = (def("shoes"), def("zone"));
+    let mut a = ActiveEffects::default();
+    let speed = |a: &ActiveEffects, now| a.percent(&r, Stat::WalkSpeed, now);
+    a.hold(&swift, shoes.clone(), 0);
+    a.hold(&swift, zone.clone(), 0);
+    assert_eq!(speed(&a, 1), 120, "the same effect does not add up");
+    a.release(&shoes);
+    assert_eq!(speed(&a, 1), 120, "the zone still gives it");
+    a.release(&shoes);
+    a.release(&zone);
+    assert_eq!((speed(&a, 1), a.clone()), (100, ActiveEffects::default()));
+    // A potion for a while and shoes. Neither ends the other.
+    let short = EffectDefinition {
+        duration: EffectDuration::Milliseconds(100),
+        ..swift.clone()
+    };
+    a.apply(&short, 0).unwrap();
+    a.hold(&swift, shoes.clone(), 0);
+    assert_eq!((speed(&a, 99), a.remaining(&swift.id, 50)), (120, None));
+    assert!(a.expire(100).is_empty());
+    assert_eq!(speed(&a, 100), 120, "shoes after the potion");
+    a.release(&shoes);
+    assert_eq!(
+        (speed(&a, 100), a.expire(100)),
+        (100, vec![swift.id.clone()])
+    );
+    a.apply(&short, 200).unwrap();
+    a.hold(&swift, shoes.clone(), 200);
+    a.release(&shoes);
+    assert_eq!(
+        (speed(&a, 299), a.remaining(&swift.id, 250)),
+        (120, Some(50))
+    );
+    // Snapshots of before have no sources, and are written the same without them.
+    let old = r#"{"swift":{"level":2,"until":300}}"#;
+    let read: ActiveEffects = serde_json::from_str(old).unwrap();
+    assert_eq!(speed(&read, 299), 140);
+    assert_eq!(serde_json::to_string(&read).unwrap(), old);
+}
+
 #[test]
 fn progression_and_effects() {
     let mut p = Progression::default();
