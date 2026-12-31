@@ -4759,14 +4759,86 @@ def run(transport, binary):
         print("Without switches: owned worlds stay protected.")
 
 
+def guilds(transport, binary):
+    """Guild membership: create, invite, unauthorized actions, rank changes, chat,
+    leadership transfer, late visitor, SIGKILL crash/restart, and leader leave succession."""
+    names = ("Alpha", "Bravo", "Charlie", "Delta")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            a.ask("/guild", "not in a guild", panel=True)
+            a.ask("/guild create Coral Reef", "Coral Reef \\(coral-reef\\) created")
+            b.ask("/guild invite Charlie", "not in a guild")
+            a.ask("/guild invite Bravo", "Invited Bravo")
+            b.hears("Alpha invited you to guild Coral Reef")
+            b.ask("/guild invites", "Coral Reef \\(coral-reef\\)", panel=True)
+            b.press("accept.0")
+            b.hears("You joined Coral Reef")
+            a.hears("Bravo joined Coral Reef")
+            # Member Bravo cannot invite or kick.
+            b.ask("/guild invite Charlie", "only officers")
+            a.ask("/guild rank Bravo officer", "Bravo is now officer")
+            b.hears("Your rank in Coral Reef is now officer")
+            b.ask("/guild invite Charlie", "Invited Charlie")
+            c.ask("/guild accept coral-reef", "You joined Coral Reef")
+            # Revoked officer cannot kick Charlie.
+            a.ask("/guild rank Bravo member", "Bravo is now member")
+            b.ask("/guild kick Charlie", "cannot remove")
+            # Leadership transfer and guild chat.
+            a.ask("/guild transfer Bravo", "Bravo is now the leader")
+            b.hears("You are now the leader of Coral Reef")
+            b.ask("/guild chat hello crew", r"\[guild\] Bravo: hello crew")
+            a.hears(r"\[guild\] Bravo: hello crew")
+            c.hears(r"\[guild\] Bravo: hello crew")
+            # Late visitor sees the guild in directory and cannot use guild chat.
+            (d,) = enter(port, "Delta")
+            d.ask("/guild list", "Coral Reef \\(coral-reef\\) - 3 members", panel=True)
+            d.ask("/guild chat intruder", "not in a guild")
+            for p in (a, b, c, d):
+                p.quit()
+        # Server killed with SIGKILL. Membership, leader, and ranks must survive.
+        with listener(binary, root, host, env) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            b.ask("/guild", "Coral Reef(.|\\n)*Your rank: leader", panel=True)
+            b.ask("/guild members", "Bravo: leader(.|\\n)*Alpha: officer", panel=True)
+            # Leader Bravo leaves -> Officer Alpha becomes Leader.
+            b.ask("/guild leave", "You left Coral Reef")
+            a.hears("Bravo left Coral Reef. You are now the leader")
+            # Alpha leaves -> Member Charlie becomes Leader.
+            a.ask("/guild leave", "You left Coral Reef")
+            c.hears("Alpha left Coral Reef. You are now the leader")
+            # Charlie leaves -> guild dissolved.
+            c.ask("/guild leave", "dissolved")
+            c.ask("/guild list", "No guilds exist yet", panel=True)
+            for p in (a, b, c):
+                p.quit()
+    print("Guilds: membership, rights, revoked officer, transfer, chat, late visitor, crash and succession passed.")
+
+
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

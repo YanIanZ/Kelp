@@ -3,6 +3,9 @@ use crate::text::TextRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Maximum number of permanent guilds stored on one server.
+pub const MAX_GUILDS: usize = 256;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupKind {
@@ -13,7 +16,7 @@ pub enum GroupKind {
 }
 
 impl GroupKind {
-    fn capacity(self) -> usize {
+    pub fn capacity(self) -> usize {
         match self {
             Self::Party => 8,
             Self::Guild => 100,
@@ -29,6 +32,16 @@ pub enum Rank {
     Leader,
 }
 
+impl Rank {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Member => "member",
+            Self::Officer => "officer",
+            Self::Leader => "leader",
+        }
+    }
+}
+
 /// Always has exactly one leader.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
@@ -36,12 +49,27 @@ pub struct Group {
     pub kind: GroupKind,
     members: BTreeMap<AccountId, Rank>,
     /// Invited account and expiry.
+    #[serde(default)]
     invites: BTreeMap<AccountId, u64>,
 }
 
 impl Group {
     pub fn members(&self) -> &BTreeMap<AccountId, Rank> {
         &self.members
+    }
+    pub fn invites(&self) -> &BTreeMap<AccountId, u64> {
+        &self.invites
+    }
+    pub fn rank_of(&self, account: AccountId) -> Option<Rank> {
+        self.members.get(&account).copied()
+    }
+    pub fn leader(&self) -> Option<AccountId> {
+        self.members
+            .iter()
+            .find_map(|(id, rank)| (*rank == Rank::Leader).then_some(*id))
+    }
+    pub fn prune_invites(&mut self, now: u64) {
+        self.invites.retain(|_, until| now < *until);
     }
     fn rank(&self, account: AccountId) -> ComfortResult<Rank> {
         self.members
@@ -56,6 +84,36 @@ impl Group {
 pub struct Groups(BTreeMap<DefId, Group>);
 
 impl Groups {
+    /// Builds a valid slug from a group display name.
+    pub fn slug_for(name: &str) -> ComfortResult<DefId> {
+        let mut slug = String::new();
+        let mut dash = false;
+        for ch in name.chars() {
+            if ch.is_ascii_alphanumeric() {
+                slug.push(ch.to_ascii_lowercase());
+                dash = false;
+            } else if !slug.is_empty() && !dash {
+                slug.push('-');
+                dash = true;
+            }
+        }
+        while slug.ends_with('-') {
+            slug.pop();
+        }
+        if slug.len() < 2 {
+            return Err(ComfortError::validation(
+                "name must contain at least two letters or numbers",
+            ));
+        }
+        if slug.len() > 32 {
+            slug.truncate(32);
+            while slug.ends_with('-') {
+                slug.pop();
+            }
+        }
+        DefId::parse(&slug)
+    }
+
     pub fn get(&self, id: &DefId) -> ComfortResult<&Group> {
         self.0
             .get(id)
@@ -71,6 +129,26 @@ impl Groups {
             .iter()
             .find(|(_, g)| g.kind == kind && g.members.contains_key(&account))
     }
+    pub fn list(&self, kind: GroupKind) -> Vec<(&DefId, &Group)> {
+        self.0.iter().filter(|(_, g)| g.kind == kind).collect()
+    }
+    pub fn invites_for(
+        &self,
+        account: AccountId,
+        kind: GroupKind,
+        now: u64,
+    ) -> Vec<(&DefId, &Group, u64)> {
+        self.0
+            .iter()
+            .filter_map(|(id, g)| {
+                if g.kind != kind {
+                    return None;
+                }
+                let until = *g.invites.get(&account)?;
+                (now < until).then_some((id, g, until))
+            })
+            .collect()
+    }
     pub fn create(
         &mut self,
         id: DefId,
@@ -79,7 +157,21 @@ impl Groups {
         leader: AccountId,
     ) -> ComfortResult<()> {
         TextRules::line(2, 32).check(name)?;
-        if self.0.contains_key(&id) || self.of(leader, kind).is_some() {
+        if kind == GroupKind::Guild
+            && self
+                .0
+                .values()
+                .filter(|g| g.kind == GroupKind::Guild)
+                .count()
+                >= MAX_GUILDS
+        {
+            return Err(ComfortError::limit_exceeded("too many guilds"));
+        }
+        let taken = self
+            .0
+            .values()
+            .any(|g| g.kind == kind && g.name.eq_ignore_ascii_case(name));
+        if self.0.contains_key(&id) || taken || self.of(leader, kind).is_some() {
             return Err(ComfortError::conflict(
                 "group exists or you are already in one",
             ));
@@ -111,6 +203,47 @@ impl Groups {
             return Err(ComfortError::conflict("cannot invite this player"));
         }
         g.invites.insert(target, expires_at);
+        Ok(())
+    }
+    /// Prunes expired invitations first, and refuses targets already in a group of the same kind.
+    pub fn invite_at(
+        &mut self,
+        id: &DefId,
+        actor: AccountId,
+        target: AccountId,
+        now: u64,
+        expires_at: u64,
+    ) -> ComfortResult<()> {
+        if expires_at <= now {
+            return Err(ComfortError::validation(
+                "invitation expiry must be in the future",
+            ));
+        }
+        if actor == target {
+            return Err(ComfortError::validation("cannot invite yourself"));
+        }
+        let kind = self.get(id)?.kind;
+        if self.of(target, kind).is_some() {
+            return Err(ComfortError::conflict("player is already in a group"));
+        }
+        let g = self.edit(id)?;
+        if g.rank(actor)? < Rank::Officer {
+            return Err(ComfortError::forbidden("only officers can invite"));
+        }
+        g.prune_invites(now);
+        if g.members.contains_key(&target)
+            || (!g.invites.contains_key(&target) && g.invites.len() >= g.kind.capacity())
+        {
+            return Err(ComfortError::conflict("cannot invite this player"));
+        }
+        g.invites.insert(target, expires_at);
+        Ok(())
+    }
+    pub fn decline(&mut self, id: &DefId, account: AccountId) -> ComfortResult<()> {
+        let g = self.edit(id)?;
+        if g.invites.remove(&account).is_none() {
+            return Err(ComfortError::not_found("no invitation to decline"));
+        }
         Ok(())
     }
     /// An invitation is used up by the attempt to accept it.
@@ -171,5 +304,117 @@ impl Groups {
         }
         g.members.insert(target, rank);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn who(n: u64) -> AccountId {
+        AccountId::new(n).unwrap()
+    }
+    fn id(s: &str) -> DefId {
+        DefId::parse(s).unwrap()
+    }
+    fn leaders(g: &Group) -> usize {
+        g.members.values().filter(|r| **r == Rank::Leader).count()
+    }
+
+    #[test]
+    fn expired_invites_are_refused_and_pruned() {
+        let mut groups = Groups::default();
+        let gid = id("coral");
+        groups
+            .create(gid.clone(), GroupKind::Guild, "Coral", who(1))
+            .unwrap();
+        groups.invite_at(&gid, who(1), who(2), 10, 100).unwrap();
+        assert_eq!(groups.invites_for(who(2), GroupKind::Guild, 99).len(), 1);
+        assert!(groups.invites_for(who(2), GroupKind::Guild, 100).is_empty());
+        // Accepting at or after expiry fails and consumes the invite.
+        assert!(groups.accept(&gid, who(2), 100).is_err());
+        assert!(groups.get(&gid).unwrap().invites().is_empty());
+        // Expired invites do not permanently occupy invite capacity.
+        for n in 10..110 {
+            groups.invite_at(&gid, who(1), who(n), 10, 50).unwrap();
+        }
+        assert!(groups.invite_at(&gid, who(1), who(200), 10, 50).is_err());
+        groups.invite_at(&gid, who(1), who(200), 50, 200).unwrap();
+        assert_eq!(groups.get(&gid).unwrap().invites().len(), 1);
+    }
+
+    #[test]
+    fn leader_transfer_and_sequential_leaves_keep_exactly_one_leader() {
+        let mut groups = Groups::default();
+        let gid = id("reef");
+        groups
+            .create(gid.clone(), GroupKind::Guild, "Reef", who(1))
+            .unwrap();
+        for n in [2, 3, 4] {
+            groups.invite_at(&gid, who(1), who(n), 0, 100).unwrap();
+            groups.accept(&gid, who(n), 1).unwrap();
+        }
+        groups
+            .set_rank(&gid, who(1), who(3), Rank::Officer)
+            .unwrap();
+        // Transfer leadership to 2; 1 steps down to Officer.
+        groups.set_rank(&gid, who(1), who(2), Rank::Leader).unwrap();
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(leaders(g), 1);
+        assert_eq!(g.leader(), Some(who(2)));
+        assert_eq!(g.rank_of(who(1)), Some(Rank::Officer));
+
+        // Non-leader cannot transfer or change ranks.
+        assert!(groups.set_rank(&gid, who(1), who(3), Rank::Leader).is_err());
+        assert!(groups
+            .set_rank(&gid, who(2), who(2), Rank::Officer)
+            .is_err());
+
+        // Leader leaves: most senior remaining (lowest AccountId among Officers -> who(1)) succeeds.
+        groups.remove(&gid, who(2), who(2)).unwrap();
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(leaders(g), 1);
+        assert_eq!(g.leader(), Some(who(1)));
+
+        // New leader leaves immediately: next Officer (who(3)) succeeds.
+        groups.remove(&gid, who(1), who(1)).unwrap();
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(leaders(g), 1);
+        assert_eq!(g.leader(), Some(who(3)));
+
+        // Transfer to someone who already left fails and keeps current leader.
+        assert!(groups.set_rank(&gid, who(3), who(1), Rank::Leader).is_err());
+        assert_eq!(groups.get(&gid).unwrap().leader(), Some(who(3)));
+
+        // Remaining leader leaves -> Member who(4) succeeds; when who(4) leaves -> dissolved.
+        groups.remove(&gid, who(3), who(3)).unwrap();
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(leaders(g), 1);
+        assert_eq!(g.leader(), Some(who(4)));
+        groups.remove(&gid, who(4), who(4)).unwrap();
+        assert!(groups.get(&gid).is_err());
+    }
+
+    #[test]
+    fn duplicate_names_and_guild_cap_are_refused() {
+        let mut groups = Groups::default();
+        let slug = Groups::slug_for("Sea Stars!").unwrap();
+        assert_eq!(slug.as_str(), "sea-stars");
+        groups
+            .create(slug, GroupKind::Guild, "Sea Stars!", who(1))
+            .unwrap();
+        // Same name with different casing or different slug is refused.
+        assert!(groups
+            .create(id("other-id"), GroupKind::Guild, "sea stars!", who(2))
+            .is_err());
+        for n in 2..=MAX_GUILDS {
+            let gid = id(&format!("g{n}"));
+            groups
+                .create(gid, GroupKind::Guild, &format!("Guild {n}"), who(n as u64))
+                .unwrap();
+        }
+        assert!(groups
+            .create(id("overflow"), GroupKind::Guild, "Overflow", who(999))
+            .is_err());
     }
 }

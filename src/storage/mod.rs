@@ -14,7 +14,7 @@ use crate::inventory::{Kennels, Looks};
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
 use crate::players::PlayerSnapshot;
-use crate::social::{Moderation, Relations};
+use crate::social::{Groups, Moderation, Relations};
 use crate::worlds::{World, WorldEdit};
 use comfort::prelude::{KeyValueStore, StorageActor, VersionToken};
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,11 @@ const OFFERS: Schema = Schema {
 };
 const RELATIONS: Schema = Schema {
     kind: "kelp-relations",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const GROUPS: Schema = Schema {
+    kind: "kelp-groups",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -622,6 +627,13 @@ impl<'a> Repository<'a> {
     pub async fn load_relations(&self) -> ComfortResult<(Relations, Version)> {
         let found = self.load_document(&RELATIONS, "all").await?;
         Ok(found.unwrap_or((Relations::default(), Version::NEW)))
+    }
+    pub async fn save_groups(&self, groups: &Groups, expected: Version) -> ComfortResult<Version> {
+        self.save_document(&GROUPS, "all", groups, expected).await
+    }
+    pub async fn load_groups(&self) -> ComfortResult<(Groups, Version)> {
+        let found = self.load_document(&GROUPS, "all").await?;
+        Ok(found.unwrap_or((Groups::default(), Version::NEW)))
     }
     pub async fn save_progress(
         &self,

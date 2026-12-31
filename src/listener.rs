@@ -23,6 +23,7 @@ mod forging;
 mod gauge;
 mod generated;
 mod ground;
+mod guilds;
 mod helper;
 mod hub;
 mod kitchen;

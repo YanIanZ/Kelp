@@ -46,6 +46,15 @@ pub(super) enum Place {
     /// Something for this friend out of a page of the bag, and which item it is.
     Picking(String, usize),
     Packing(String, u32),
+    /// Guilds, see `guilds`.
+    Guild,
+    Guilds(usize),
+    GuildCreate,
+    GuildInvites(usize),
+    GuildMembers(usize),
+    GuildMember(AccountId),
+    GuildTransfer,
+    GuildLeave,
     Notebook(usize),
     Writing(usize),
     World,
@@ -248,6 +257,7 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
         .when(sight.social, |s| {
             s.go("friends", "Friends", Place::Friends(0))
                 .go("mail", "Mail", Place::Mail(0))
+                .go("guild", "Guild", Place::Guild)
         })
         .when(sight.market, |s| s.go("market", "Market", Place::Market))
         .types("world", "This world", Tone::Plain, "/world info")
@@ -946,7 +956,15 @@ impl Connections {
             | Place::Letter(_)
             | Place::WritingTo(_)
             | Place::Picking(..)
-            | Place::Packing(..) => Err(gone()),
+            | Place::Packing(..)
+            | Place::Guild
+            | Place::Guilds(_)
+            | Place::GuildCreate
+            | Place::GuildInvites(_)
+            | Place::GuildMembers(_)
+            | Place::GuildMember(_)
+            | Place::GuildTransfer
+            | Place::GuildLeave => Err(gone()),
             // Drawn above.
             Place::Status
             | Place::Titles

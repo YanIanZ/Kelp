@@ -87,6 +87,7 @@ pub(super) enum Ask {
     Outfit(String),
     Redeem(String),
     Mail(super::mail::Errand),
+    Guild(super::guilds::Act),
     Mission(super::missions::Act, String),
     Global(String),
     Whisper(String, String),
@@ -158,7 +159,7 @@ pub(super) struct Hub {
     /// When the standings have to be stored. None if nothing has changed.
     pub(super) progress_due: Option<Instant>,
     next_purge: u64,
-    groups: Groups,
+    pub(super) groups: Document<Groups>,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
     /// Recipient of a world, then world, owner and end of the offer.
@@ -476,6 +477,7 @@ fn social_commands() -> Vec<Definitions> {
             Ok(Ask::Show(Place::Friends(0)))
         }),
         mail_commands(),
+        super::guilds::commands(),
     ]
 }
 
@@ -971,7 +973,7 @@ impl Hub {
             #[cfg(test)]
             cues: Vec::new(),
             next_purge: 0,
-            groups: Groups::default(),
+            groups: Document::default(),
             permissions,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
@@ -1042,6 +1044,8 @@ impl Hub {
     pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
         let (relations, version) = ledger.relations().await?;
         self.relations = Document::new(relations, version);
+        let (groups, version) = ledger.groups().await?;
+        self.groups = Document::new(groups, version);
         let (moderation, version) = ledger.moderation().await?;
         self.moderation = Document::new(moderation, version);
         let (looks, version) = ledger.looks().await?;
@@ -1307,6 +1311,7 @@ impl Connections {
         let line = direct.as_deref().unwrap_or(line);
         let line = match line.trim_end() {
             "/mail" => "/mail list",
+            "/guild" => "/guild info",
             _ => line,
         };
         let result = if line.starts_with('/') {
@@ -1400,7 +1405,7 @@ impl Connections {
         }
     }
 
-    fn speak(
+    pub(super) fn speak(
         &mut self,
         state: &EngineState,
         slot: usize,
@@ -1429,6 +1434,7 @@ impl Connections {
         let tag = match channel {
             Channel::Global => "[all] ",
             Channel::Private(_) => "[private] ",
+            Channel::Group(_) => "[guild] ",
             _ => "",
         };
         let crate::messages::Content::Text(words) = &spoken.message.content else {
@@ -1533,6 +1539,9 @@ impl Connections {
                 if let Some(sheet) = mail {
                     return Ok(Reply::Page(Box::new(sheet?)));
                 }
+                if let Some(sheet) = self.guild_page(names, account, &place, now) {
+                    return Ok(Reply::Page(Box::new(sheet?)));
+                }
                 if let Some(sheet) = self.wares(state, slot, account, &place).await? {
                     return Ok(Reply::Page(Box::new(sheet)));
                 }
@@ -1547,6 +1556,10 @@ impl Connections {
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)
+                    .await
+            }
+            Guild(act) => {
+                self.act_on_guild(names, state, slot, account, act, now)
                     .await
             }
             Mission(act, id) => {
@@ -1907,6 +1920,7 @@ impl Connections {
             }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
+            done.extend(hub.groups.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
@@ -1919,6 +1933,7 @@ impl Connections {
             if !wait
                 || hub.moderation.idle()
                     && hub.relations.idle()
+                    && hub.groups.idle()
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()

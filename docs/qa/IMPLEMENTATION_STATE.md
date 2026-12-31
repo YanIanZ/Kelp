@@ -37,10 +37,12 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 11. **R01.04** [codes](../rewrite/CODES.md).
 12. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
    sound was heard. No pictures were kept.
+13. **R07.01** [guilds](../rewrite/GUILDS.md) membership, ranks, expiring invites, leadership transfer,
+    guild chat, and dialog pages (`/guild`, `world_qa.py guilds`).
 
 ## Next, in this order
 
-1. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
+1. **R07.02–R07.04** guild vault, contributions, leaderboard; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
 2. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
 3. X06: 10, 100 and more active players.
 

@@ -44,7 +44,7 @@ use crate::integrations::comfort_world;
 use crate::inventory::{Container, ContainerKind, ItemStack};
 use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
 use crate::permissions::{Access, WorldAction};
-use crate::social::{Moderation, Relations};
+use crate::social::{Groups, Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
 use crate::worlds::{Authority, Tile, TileDetail, World};
 use comfort::prelude::{
@@ -1562,6 +1562,9 @@ impl Ledger {
 
     pub async fn relations(&self) -> ComfortResult<(Relations, Version)> {
         self.repo().load_relations().await
+    }
+    pub async fn groups(&self) -> ComfortResult<(Groups, Version)> {
+        self.repo().load_groups().await
     }
     pub async fn progress_of_all(&self) -> ComfortResult<(crate::gameplay::Progress, Version)> {
         self.repo().load_progress().await
