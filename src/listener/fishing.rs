@@ -209,7 +209,7 @@ fn market(basket: &[(u16, u32)], told: Option<String>) -> ComfortResult<Sheet> {
     let s = s.space().when(all > 0, |s| {
         s.button("sell", &label, Tone::Primary, Step::Go(Place::Fish(true)))
     });
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 
 impl Connections {

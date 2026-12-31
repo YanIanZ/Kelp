@@ -951,7 +951,7 @@ impl Connections {
                 })
                 .space()
                 .go("leave", "Leave guild", Place::GuildLeave);
-            Ok(s.back(Place::Home))
+            Ok(s.back_to_profile())
         } else {
             let invites = groups.invites_for(account, GroupKind::Guild, now);
             let s = Sheet::new("guild", "Guild", FIST)?
@@ -971,7 +971,7 @@ impl Connections {
                     Place::GuildLeaderboard(None, 0),
                 )
                 .go("directory", "Browse guilds", Place::Guilds(0));
-            Ok(s.back(Place::Home))
+            Ok(s.back_to_profile())
         }
     }
 

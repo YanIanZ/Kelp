@@ -23,6 +23,7 @@ mod fishing;
 mod forging;
 mod gauge;
 mod generated;
+mod greeting;
 mod ground;
 mod guilds;
 mod helper;
@@ -835,11 +836,6 @@ impl Connections {
                             id,
                             (&account_name, badge),
                             (x, y),
-                            state
-                                .players
-                                .values()
-                                .filter(|p| p.world_id == world_id)
-                                .count(),
                             &state.players[&player].inventory,
                             (
                                 &self.attachments,
@@ -1334,6 +1330,7 @@ async fn pump(
                 }
             }
         }
+        connections.greet_step(engine.state(), ledger::now_ms());
         connections.hub.drain(&mut frames);
         let mut reply = [0u8; 12];
         reply[..8].copy_from_slice(&closed.to_le_bytes());

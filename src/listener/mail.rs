@@ -100,7 +100,7 @@ fn list(
                 "/mail pack {player}",
             )
         })
-        .back(Place::Home))
+        .back_to_profile())
 }
 
 fn letter(names: &Names, l: &Letter, waiting: &[Parcel], now: u64) -> ComfortResult<Sheet> {

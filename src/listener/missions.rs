@@ -139,6 +139,64 @@ pub(super) fn mission_of(title: Title) -> Option<&'static str> {
     found.map(|m| m.quest.name.as_str())
 }
 
+/// What a player should do next.
+pub(super) struct Hint {
+    pub text: String,
+    /// Whether it belongs to the first mission, for players who do not know the game yet.
+    pub first: bool,
+}
+/// The first reward that waits, or else a mission under way, or else a new one.
+pub(super) fn next_goal(log: &QuestLog, now: u64) -> Option<Hint> {
+    let with = |wanted: QuestStatus| ALL.iter().find(|m| log.status(&m.quest, now) == wanted);
+    let name = |m: &Mission| m.quest.name.clone();
+    let of = |m: &Mission, text| Hint {
+        text,
+        first: m.quest.automatic,
+    };
+    if let Some(m) = with(QuestStatus::Complete) {
+        let text = format!(
+            "`2{}`` is done. Type `w/missions`` to take your reward.",
+            name(m)
+        );
+        return Some(of(m, text));
+    }
+    if let Some(m) = with(QuestStatus::Active) {
+        let step = next_step(m, log, now)?;
+        return Some(of(m, format!("`9{}:`` {step}", name(m))));
+    }
+    let m = with(QuestStatus::Available)?;
+    let text = format!(
+        "New mission: `9{}``. Type `w/missions`` to start it.",
+        name(m)
+    );
+    Some(of(m, text))
+}
+/// The first part of a mission that is not done, with its count.
+fn next_step(m: &Mission, log: &QuestLog, now: u64) -> Option<String> {
+    let mut steps = m.quest.objectives.iter().zip(log.counts(&m.quest, now));
+    let (step, (done, of)) = steps.find(|(_, (done, of))| done < of)?;
+    Some(format!("{}, {done} of {of}", step.text))
+}
+/// Whether a count is worth a line on the screen: every one of a few, or each quarter of many.
+fn worth_telling(before: u32, after: u32, of: u32) -> bool {
+    let quarter = |n: u32| u64::from(n) * 4 / u64::from(of.max(1));
+    after > before && (of <= 5 || quarter(after) > quarter(before))
+}
+/// How far a deed has brought a mission, if that is worth a line.
+fn progress(m: &Mission, before: &QuestLog, log: &QuestLog, now: u64) -> Option<String> {
+    let counts = before.counts(&m.quest, now);
+    let steps = m.quest.objectives.iter().zip(log.counts(&m.quest, now));
+    let ((step, (done, of)), _) = steps
+        .zip(counts)
+        .find(|((_, (done, of)), old)| worth_telling(old.0, *done, *of))?;
+    let name = &m.quest.name;
+    if done < of {
+        return Some(format!("`9{name}:`` {}, {done} of {of}", step.text));
+    }
+    let next = next_step(m, log, now)?;
+    Some(format!("`9{name}:`` `2{}, done!`` Next: {next}", step.text))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Act {
     Start,
@@ -203,7 +261,7 @@ fn page(log: &QuestLog, now: u64) -> ComfortResult<Sheet> {
         }
     });
     let s = s.space().go("events", "Events", Place::Events(0));
-    Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
+    Ok(s.back_to_profile())
 }
 
 impl Connections {
@@ -228,7 +286,7 @@ impl Connections {
         };
         let log = self.hub.quests.log(account);
         let before = log.clone();
-        let mut done = Vec::new();
+        let (mut done, mut steps) = (Vec::new(), Vec::new());
         for m in ALL.iter() {
             let news = log.observe(&m.quest, event.0, &event.1, now);
             if news
@@ -236,6 +294,8 @@ impl Connections {
                 .any(|e| !matches!(e, DomainEvent::ObjectiveCompleted { .. }))
             {
                 done.push(m.quest.name.as_str());
+            } else {
+                steps.extend(progress(m, &before, log, now));
             }
         }
         if *log != before {
@@ -244,6 +304,11 @@ impl Connections {
                 let text =
                     format!("`2Mission done:`` {name}. Type `w/missions`` to take your reward.");
                 self.tell(account, &text);
+                steps = vec![text];
+            }
+            // One line fits the middle of the screen.
+            if let (Some(i), Some(text)) = (self.slot_of(account), steps.first()) {
+                self.hub.push(1 << i, crate::logon::overlay(text));
             }
         }
         self.record_guild_deed(account, deed, now);
@@ -339,6 +404,16 @@ mod tests {
     fn drawn(log: &QuestLog) -> String {
         let (dialog, _) = page(log, 5).unwrap().finish().unwrap();
         NativeRenderer.render(&dialog, "kd_1").unwrap()
+    }
+
+    #[test]
+    fn few_counts_are_told_each_and_many_by_quarters() {
+        assert!((0..3).all(|n| worth_telling(n, n + 1, 3)));
+        let told: Vec<_> = (0..40).filter(|n| worth_telling(*n, n + 1, 40)).collect();
+        assert_eq!(told, [9, 19, 29, 39]);
+        assert!(!worth_telling(3, 3, 3));
+        let hint = next_goal(&QuestLog::default(), 5).unwrap();
+        assert!(hint.first && hint.text.contains("Break blocks, 0 of 3"));
     }
 
     #[tokio::test]

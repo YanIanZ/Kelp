@@ -2,6 +2,10 @@
 //! clients play by themselves, such as steps, punches and doors, is not repeated here.
 use super::*;
 
+/// When others enter or leave a world. A client plays them for its own player only.
+pub(super) const DOOR_OPEN: &str = "audio/door_open.wav";
+pub(super) const DOOR_SHUT: &str = "audio/door_shut.wav";
+
 /// What happened. Never sent before it is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cue {

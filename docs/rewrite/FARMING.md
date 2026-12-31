@@ -10,7 +10,7 @@ Seeds, trees and the seed diary need `KELP_QA_BLOCKS` and `KELP_QA_ITEMS`.
 | Splice | Use a second seed on an unripe tree that was not spliced yet |
 | Inspect | Use the wrench on a tree to see when it ripens and which seeds were mixed |
 | Harvest | Punch a ripe tree once. What it leaves falls on the ground |
-| Seed diary | `/diary [NAME]`, `/splices`, Seed Diary in `/profile`, or Seed diary in `/menu` |
+| Seed diary | `/diary [NAME]`, `/splices`, or Seed Diary in `/profile` |
 
 ## Rules
 

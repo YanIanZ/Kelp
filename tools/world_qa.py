@@ -45,7 +45,7 @@ class Player:
         # Effects that were drawn, and lines in the water by player.
         self.sparks, self.lines_out, self.pets = [], {}, {}
         # Sounds the server asked for, and every name that changed, in order.
-        self.sounds, self.renames = [], []
+        self.sounds, self.door_sounds, self.renames = [], [], []
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -106,7 +106,7 @@ class Player:
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
                 self.skins[struct.unpack_from("<I", b, 8)[0]] = struct.unpack("<I", values[4])[0]
             elif name == "OnPlayPositioned":
-                self.sounds.append(values[1])
+                (self.door_sounds if "/door_" in values[1] else self.sounds).append(values[1])
             elif name == "OnNameChanged":
                 self.renames.append((struct.unpack_from("<I", b, 8)[0], values[1]))
             elif name == "OnParticleEffect":
@@ -360,7 +360,7 @@ class Player:
         self.wait(lambda: self.map or self.failed > before, f"answer to entering {world}")
         require(bool(self.map) == expect, f"{self.name} entering {world}: {bool(self.map)}")
         if expect:
-            self.hears("Welcome to", at)
+            self.hears("^World `w.*`` entered", at)
 
     def leave(self):
         self.text("action|quit_to_exit")
@@ -935,14 +935,15 @@ def menus(a, b, c):
         # Titles repeat the label of the button, so the old page would match too.
         player.wait(lambda: len(player.panels) > player.turned, f"page with {patterns}")
         return player.sees(*patterns)
-    a.type("/menu")
-    opens(a, "Kelp menu", "HARBOR", "3 players are here")
-    require("reports" not in a.panels[-1], "reports for a player")
-    require("redeem" not in a.panels[-1] and "Community" not in a.panels[-1], "something the operator has not set up")
-    a.press("people")
+    a.type("/profile")
+    opens(a, "Current world: .*HARBOR", "3.* people")
+    require("Kelp menu" not in a.panels[-1], "the old menu")
+    a.ask("/menu", "[Uu]nknown")
+    require(not any("Community" in s for s in a.lines), "something the operator has not set up")
+    a.type("/who")
     opens(a, "Players here", "Alpha, you", "Charlie")
     a.press("back")
-    opens(a, "Kelp menu")
+    opens(a, "Current world")
     # A friend, through names that are looked up beside the simulation.
     a.press("friends")
     opens(a, "Friends", "Bravo")
@@ -1046,7 +1047,7 @@ def essentials(a, b, c):
     c.map, at = None, len(c.lines)
     c.type("/warp reef")
     c.wait(lambda: c.map, "map of the next world")
-    c.hears("Welcome to", at)
+    c.hears("^World `w.*`` entered", at)
     c.ask("/world info", "Nobody owns")
     a.type("/who")
     require("Charlie" not in a.sees("Players here"), "a player who has left")
@@ -1058,9 +1059,7 @@ def essentials(a, b, c):
     c.ask("/home", r"wait 1?\d more seconds")
     time.sleep(15)
     c.map = None
-    c.type("/menu")
-    c.sees("Kelp menu", "REEF")
-    c.press("gohome")
+    c.type("/home")
     c.wait(lambda: c.map, "map of the home world")
     a.type("/who")
     a.sees("Players here", "Charlie")
@@ -3885,6 +3884,15 @@ def garden(transport, binary):
                 a.wait(lambda: a.layers[x, y][0] == 0, "a harvest")
                 a.loot(x, y)
             a.ask("/missions", "Finish First Furrow first", panel=True)
+            # What to do is told at the entrance and while playing, without any page.
+            a.hears("World `wHARBOR`` entered")
+            a.hears("First Furrow:`` Break blocks, 0 of 1")
+            b.leave()
+            a.hears("Bravo`` left, `w1 `5others here")
+            b.join("HARBOR")
+            a.hears("Bravo`` entered, `w2 `5others here")
+            b.hears("`w1`` other person is here, `w2`` online")
+            a.wait(lambda: a.door_sounds == [f"audio/door_{s}.wav" for s in ("open", "shut", "open")], f"doors {a.door_sounds}")
             for _ in range(60):
                 if a.bag.get(seed, 0) >= 3:
                     break
@@ -3893,6 +3901,7 @@ def garden(transport, binary):
                 a.edits(DIRT, x, y, True)
                 a.edits(FIST, x, y, True)
             require(a.bag.get(seed, 0) >= 3, "three seeds")
+            require(any("Break blocks, done!`` Next: Plant a seed, 0 of 1" in s for s in a.over), f"no progress in {a.over}")
             grow()
             a.hears("Mission done:`` First Furrow")
             a.ask("/missions", "claim.first-furrow", panel=True)
@@ -3956,11 +3965,9 @@ def garden(transport, binary):
             require(f"Alpha {title}" in c.ids, f"a visitor sees {list(c.ids)}")
             require(not c.sounds and not c.renames, "an old sound for a visitor")
             # One code for one player, who sees the same after the crash.
-            a.ask("/menu", "Community: https://example.org/kelp", panel=True)
-            a.press("redeem")
-            a.sees("A code works once")
+            c.hears("Community: https://example.org/kelp")
             gems = a.credits
-            a.press("send", code=code.lower())
+            a.type(f"/redeem {code.lower()}")
             a.hears("The code gave you 7 gems")
             a.wait(lambda: a.credits == gems + 7, "gems for a code")
             b.ask(f"/redeem {code}", "not valid, or it was used")

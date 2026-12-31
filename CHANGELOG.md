@@ -6,16 +6,19 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- Whoever enters a world reads how many are there, which events run and what to do next. The
+  others see and hear who enters and leaves.
+- Missions count along in the middle of the screen while you play.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
 - Steam: stompers and revolvers let it out, tubes, valves, collectors and others lead it, and it
   moves doors and spikes and lights lamps.
-- `/diary` (and Seed Diary in `/profile` and `/menu`) keeps each splice recipe a player has
+- `/diary` (and Seed Diary in `/profile`) keeps each splice recipe a player has
   discovered by mixing two seeds, with multi-word search and provenance in the block inspector.
 - `/redeem` for codes that an operator gives away, one payment for each, and an address of the
-  community in the menu. Both are hidden until they are set up.
+  community, which players read when they enter a world.
 - Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on
   with one button or `/outfit wear`.
 - `/restrictions` shows what an operator has forbidden you, and `/appeal` asks for another look,
@@ -101,6 +104,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Removed
 
+- The Kelp menu, `/menu`, and its buttons. Its pages have their own commands, see `/help`.
 - PostgreSQL, the feature `postgres` and `KELP_PG_SOCKET`. The start stops if it is set.
 - The file log as a store. It is only read to move it.
 

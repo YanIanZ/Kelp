@@ -1,6 +1,6 @@
 # Mail
 
-Part of W24. Letters reach players who are away. `/mail`, or Mail in the Kelp menu, shows them.
+Part of W24. Letters reach players who are away. `/mail` shows them.
 They need `KELP_QA_SOCIAL`, goods in them `KELP_QA_MARKET` as well.
 
 | | |

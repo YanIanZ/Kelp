@@ -1,8 +1,8 @@
 # Guilds
 
 Part of R07. Guilds let players form persistent groups with ranks, invitations, leadership
-transfer, guild chat, a shared guild vault, and cycle-based member contributions. `/guild`, or
-Guild in the Kelp menu, opens the guild pages. Needs `KELP_QA_SOCIAL`.
+transfer, guild chat, a shared guild vault, and cycle-based member contributions. `/guild`
+opens the guild pages. Needs `KELP_QA_SOCIAL`.
 
 | | |
 |---|---|

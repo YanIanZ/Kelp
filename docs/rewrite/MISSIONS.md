@@ -11,6 +11,12 @@ Part of W31. `/missions`, or the tile in the player menu, lists all of them with
 `/mission start NAME`, `/mission claim NAME` and `/mission drop NAME` do the same as the buttons.
 Giving up forgets the counts.
 
+## What players see without a page
+
+At the entrance of a world a line names the next goal: a reward that waits, a mission under way,
+or a new one. For First Furrow it is also in the middle of the screen. While playing, each step
+of a short count is shown there, and each quarter of a count above five.
+
 ## Rules
 
 - **Counting:** only what is stored counts. A sale that could not be saved is not a sale. Goods

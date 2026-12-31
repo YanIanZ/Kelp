@@ -430,6 +430,21 @@ impl Connections {
     }
 
     /// Begins and ends what is due.
+    /// A line for each event that runs now.
+    pub(super) fn going_on(&self, now: u64) -> Vec<String> {
+        let plans = self.hub.calendar.plans().iter();
+        let now_on = plans.filter(|(_, p)| (p.starts_at..p.ends_at).contains(&now));
+        now_on
+            .map(|(id, p)| {
+                format!(
+                    "`2{}`` goes on for {}. Type `w/event show {id}`` to see what to do.",
+                    self.event_name(*id),
+                    span(p.ends_at - now)
+                )
+            })
+            .collect()
+    }
+
     pub(super) async fn events_step(&mut self, state: &EngineState, now: u64) {
         let hub = &mut self.hub;
         let news = hub.calendar.step(&hub.packs, now);

@@ -1,4 +1,4 @@
-//! Pages of Kelp UI that players reach from `/menu`. A page shows what the server knows. Its
+//! Pages of Kelp UI that players reach from their profile and by commands. A page shows what the server knows. Its
 //! buttons open another page or type a command, so all rules stay with the commands.
 use super::cards::{act, card, View, DOOR, FIST, WRENCH};
 use super::hub::Ask;
@@ -19,7 +19,6 @@ const ROWS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Place {
-    Home,
     Commands(Vec<String>),
     People(usize),
     Friends(usize),
@@ -97,7 +96,6 @@ pub(super) enum Place {
     Reports(usize),
     Favorites,
     Outfits,
-    Redeem,
     /// What restricts the player now, and one form to appeal.
     Restrictions,
     Appeal(u64),
@@ -226,6 +224,10 @@ impl Sheet {
     pub(super) fn back(self, to: Place) -> Self {
         self.space().go("back", "Back", to)
     }
+    /// The way back from the first page of a feature.
+    pub(super) fn back_to_profile(self) -> Self {
+        self.space().types("back", "Back", Tone::Plain, "/profile")
+    }
     pub(super) fn finish(self) -> ComfortResult<(Dialog, View)> {
         let dialog = self.dialog.close_button("Close").build()?;
         Ok((dialog, View::Menu(self.steps)))
@@ -237,72 +239,6 @@ pub(super) struct Sight {
     pub items: bool,
     pub social: bool,
     pub market: bool,
-    pub staff: bool,
-    /// Something is forbidden to the player.
-    pub restricted: bool,
-    /// There are codes to redeem.
-    pub codes: bool,
-    pub community: Option<String>,
-}
-
-fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
-    let people = match people {
-        1 => "You are alone here.".into(),
-        n => format!("{n} players are here."),
-    };
-    let s = Sheet::new("home", "Kelp menu", FIST)?
-        .text(RichText::new("You are in ").colored(world, TextColor::Green))
-        .text(people)
-        .space()
-        .go("worlds", "Worlds", Place::Worlds(0))
-        .go("people", "Players here", Place::People(0))
-        .when(sight.items, |s| {
-            s.go(
-                "items",
-                "Items and clothes",
-                Place::Items(String::new(), 0, None),
-            )
-            .go("wardrobe", "Wardrobe", Place::Wardrobe(0, None))
-            .go("diary", "Seed diary", Place::Diary(String::new(), 0))
-        })
-        .types("profile", "My profile", Tone::Plain, "/profile")
-        .when(sight.social, |s| {
-            s.go("friends", "Friends", Place::Friends(0))
-                .go("mail", "Mail", Place::Mail(0))
-                .go("guild", "Guild", Place::Guild)
-        })
-        .when(sight.market, |s| s.go("market", "Market", Place::Market))
-        .types("world", "This world", Tone::Plain, "/world info")
-        .space()
-        .types("gohome", "Go home", Tone::Plain, "/home")
-        .types("sethome", "Make this spot my home", Tone::Plain, "/sethome")
-        .types("respawn", "Respawn", Tone::Plain, "/respawn")
-        .space()
-        .types("commands", "All commands", Tone::Plain, "/help")
-        .when(sight.codes, |s| {
-            s.go("redeem", "Redeem a code", Place::Redeem)
-        })
-        .when(sight.community.is_some(), |s| {
-            s.text(format!(
-                "Community: {}",
-                sight.community.as_deref().unwrap_or_default()
-            ))
-        })
-        .when(sight.restricted, |s| {
-            s.go("restrictions", "Restrictions", Place::Restrictions)
-        })
-        .when(sight.staff, |s| {
-            s.go("reports", "Reports", Place::Reports(0))
-        });
-    Ok(s)
-}
-
-fn redeem() -> ComfortResult<Sheet> {
-    Ok(Sheet::new("redeem", "Redeem a code", FIST)?
-        .text("A code works once, for one player.")
-        .write("code", "Code", 12, 48)
-        .submit("send", "Redeem", Tone::Primary, "/redeem {code}")
-        .back(Place::Home))
 }
 
 /// For a button of the player menu whose feature does not exist yet.
@@ -317,7 +253,7 @@ pub(super) fn later(label: &str) -> ComfortResult<Sheet> {
 fn commands(lines: &[String]) -> ComfortResult<Sheet> {
     let s = Sheet::new("commands", "Commands", WRENCH)?;
     let s = lines.iter().fold(s, |s, line| s.text(line.as_str()));
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 
 fn message(name: &str) -> ComfortResult<Sheet> {
@@ -360,7 +296,7 @@ fn worlds(rows: &[(&str, bool, usize)], here: &str, page: usize) -> ComfortResul
                 false => (line, Some(Step::Type(format!("/warp {name}")))),
             }
         });
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 
 fn world(
@@ -398,7 +334,7 @@ fn world(
         .when(list.owner() == Some(viewer), |s| {
             s.go("give", "Give this world away", Place::Give)
         });
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 
 fn settings(land: &ledger::Land, viewer: AccountId) -> ComfortResult<Sheet> {
@@ -614,7 +550,7 @@ fn market(credits: i32) -> ComfortResult<Sheet> {
         .go("newoffer", "Sell at a fixed price", Place::NewOffer(0))
         .go("newauction", "Start an auction", Place::NewAuction(0))
         .types("claim", "Fetch waiting goods", Tone::Plain, "/claim")
-        .back(Place::Home))
+        .back_to_profile())
 }
 
 fn shops(all: &[Found], here: &WorldId, find: &str, page: usize) -> ComfortResult<Sheet> {
@@ -860,7 +796,7 @@ fn restrictions(all: &[&crate::social::Sanction], now: u64) -> ComfortResult<She
             Some(Some((_, _, why))) => s.text(format!("Your appeal was refused: {why}")),
         }
     });
-    Ok(new.back(Place::Home))
+    Ok(new.back_to_profile())
 }
 fn appeal(id: u64) -> ComfortResult<Sheet> {
     Ok(
@@ -937,7 +873,7 @@ impl Connections {
     ) -> ComfortResult<Sheet> {
         let gone = || ComfortError::not_found("this is not there any more");
         let (_, here) = self.here(state, slot).ok_or_else(gone)?;
-        let mut sight = self.hub.sight(account, now);
+        let mut sight = self.hub.sight();
         sight.items = self.ledger.sells_blocks();
         let bag = || self.for_sale(state, slot);
         let held = |raw| {
@@ -994,7 +930,6 @@ impl Connections {
             | Place::Outfits
             | Place::Notebook(_)
             | Place::Writing(_) => Err(gone()),
-            Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
             Place::Commands(_) | Place::Offered(..) => plain(place),
             // These change something, so `wares` draws them.
             Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_) | Place::Pets(_) => Err(gone()),
@@ -1007,7 +942,7 @@ impl Connections {
                     let step = Step::Type(format!("/profile {name}"));
                     (format!("{name}{own}"), Some(step))
                 });
-                Ok(s.back(Place::Home))
+                Ok(s.back_to_profile())
             }
             Place::Friends(page) => {
                 let asking = relations.requests_to(account).map(|id| (id, true));
@@ -1039,7 +974,7 @@ impl Connections {
                         "/friend {player}",
                     )
                     .go("ignored", "Ignored players", Place::Ignored(0));
-                Ok(s.back(Place::Home))
+                Ok(s.back_to_profile())
             }
             Place::Ignored(page) => {
                 let all: Vec<_> = relations.ignored(account).collect();
@@ -1085,7 +1020,6 @@ impl Connections {
             }
             Place::Message(name) => message(name),
             Place::Report(name) => report(name),
-            Place::Redeem => redeem(),
             Place::Favorites => self.favorites(state, slot, account),
             Place::Worlds(page) => {
                 worlds(&self.directory.worlds(state, account), here.as_str(), *page)
@@ -1190,7 +1124,7 @@ impl Connections {
                             Some(step),
                         )
                     });
-                Ok(s.back(Place::Home))
+                Ok(s.back_to_profile())
             }
         }
     }
@@ -1325,18 +1259,6 @@ mod tests {
         assert!(markup.contains("Dirt Seed, you have 4") && markup.contains("Wood Block"));
         assert_eq!(steps["row.1"], Step::Go(Place::OfferOf(100)));
         assert!(!has(goods(&[], 0, true), "row.0"));
-        let plain = Sight {
-            items: false,
-            social: false,
-            market: false,
-            staff: false,
-            restricted: false,
-            codes: false,
-            community: None,
-        };
-        for key in ["friends", "market", "reports"] {
-            assert!(!has(home("HARBOR", 1, &plain), key), "{key}");
-        }
     }
 
     #[test]

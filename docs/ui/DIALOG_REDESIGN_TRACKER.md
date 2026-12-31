@@ -25,7 +25,7 @@ experimental dialogs cannot be told apart in the source and are unknown.
 
 ## Pages without a counterpart in the count
 
-Kelp has 26 more pages behind `/menu` in `src/listener/menus.rs`. They follow the features
+Kelp has 25 more pages, opened by commands, in `src/listener/menus.rs`. They follow the features
 of Kelp and not single screens of Wureta, so the table does not count them.
 All are AUTOMATED_TESTED, and **none was seen in a stock client**.
 
@@ -34,7 +34,7 @@ All are AUTOMATED_TESTED, and **none was seen in a stock client**.
 | World | World, settings, members, one member, single rights, changes, give away, accept, list of worlds |
 | Social | Players here, friends, ignored players, one contact, message, report |
 | Market | Overview, auctions, one auction, new auction, offers, one offer, new offer |
-| System | Menu, commands |
+| System | Commands |
 | Staff | Reports and one report with sanctions |
 
 The other screens wait for features that Kelp does not have. Most need the registry of items

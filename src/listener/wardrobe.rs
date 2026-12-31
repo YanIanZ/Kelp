@@ -193,7 +193,7 @@ fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> Comfort
         .when(!find.is_empty(), |s| {
             s.go("all", "All items", Place::Items(String::new(), 0, None))
         });
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 /// Adds what an item does when it is worn.
 fn able(line: RichText, raw: u16) -> RichText {

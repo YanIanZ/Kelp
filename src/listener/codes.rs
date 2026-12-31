@@ -69,9 +69,6 @@ impl Codes {
         }
         Ok(codes)
     }
-    pub fn are_there(&self) -> bool {
-        !self.gems.is_empty()
-    }
 }
 
 /// An address that players may see, or nothing if the operator has not set one.

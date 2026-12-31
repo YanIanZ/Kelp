@@ -161,7 +161,7 @@ fn page(diary: &Diary, farm: &farm::Farm, find: &str, page: usize) -> ComfortRes
         .when(!query.is_empty(), |s| {
             s.go("all", "All discoveries", Place::Diary(String::new(), 0))
         })
-        .back(Place::Home))
+        .back_to_profile())
 }
 
 impl Connections {

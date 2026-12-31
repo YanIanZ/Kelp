@@ -66,7 +66,7 @@ fn favorites(rows: &[(String, usize)]) -> ComfortResult<Sheet> {
             format!("/favorite remove {name}"),
         )
     });
-    Ok(s.back(Place::Home))
+    Ok(s.back_to_profile())
 }
 
 fn outfits(p: &Persona) -> ComfortResult<Sheet> {

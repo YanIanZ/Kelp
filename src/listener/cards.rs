@@ -319,7 +319,6 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
             let label = format!("Friends ({})", own.friends);
             d.push_button(act("friends", &label, Tone::Plain))
         })
-        .push_button(act("menu", "Kelp menu", Tone::Plain))
         .close_button("Continue")
         .build()
 }
@@ -362,7 +361,6 @@ fn other_menu(p: &Person) -> ComfortResult<Dialog> {
             ))
         })
         .spacer()
-        .push_button(act("menu", "Kelp menu", Tone::Plain))
         .close_button("Continue")
         .build()
 }
@@ -679,7 +677,6 @@ impl Connections {
             let place = match action {
                 "message" => Some(Place::Message(name.clone())),
                 "report" => Some(Place::Report(name.clone())),
-                "menu" => Some(Place::Home),
                 "friends" => Some(Place::Friends(0)),
                 "worlds" => Some(Place::Worlds(0)),
                 "status" => Some(Place::Status),

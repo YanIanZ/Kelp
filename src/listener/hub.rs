@@ -143,6 +143,7 @@ pub(super) struct Hub {
     pub(super) looks: Document<crate::inventory::Looks>,
     pub(super) kennels: Document<crate::inventory::Kennels>,
     /// Changes with every block, so it is stored only now and then.
+    pub(super) visits: super::greeting::Visits,
     pub(super) standings: Progress,
     progress: Document<Progress>,
     pub(super) mailings: Vec<super::mail::Mailing>,
@@ -329,7 +330,6 @@ fn essential_commands() -> Vec<Definitions> {
         })
     };
     vec![
-        plain("menu", "Everything in one place", Ask::Show(Place::Home)),
         plain(
             "worlds",
             "Worlds and who is there",
@@ -998,6 +998,7 @@ impl Hub {
             moderation: Document::default(),
             looks: Document::default(),
             kennels: Document::default(),
+            visits: Default::default(),
             standings: Progress::default(),
             progress: Document::default(),
             progress_due: None,
@@ -1042,16 +1043,11 @@ impl Hub {
             since: Instant::now(),
         })
     }
-    pub(super) fn sight(&self, account: AccountId, now: u64) -> Sight {
+    pub(super) fn sight(&self) -> Sight {
         Sight {
             items: false,
             social: self.features.social,
             market: self.features.market,
-            staff: self.reports(account, now).is_ok() && self.features.social,
-            codes: self.codes.are_there(),
-            community: self.community.clone(),
-            restricted: self.features.social
-                && !self.moderation.restrictions(account, now).is_empty(),
         }
     }
     /// Open reports, for those who may read them.

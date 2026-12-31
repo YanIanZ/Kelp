@@ -130,6 +130,14 @@ int main(int argc, char **argv) {
                          !memcmp(b + 67, "OnCountryState", 14) || !memcmp(b + 67, "OnSetRoleSkinsAndIcons", 22) ||
                          !memcmp(b + 67, "SetHasAccountSecured", 20) || (menu && !memcmp(b + 67, "OnSetBux", 8)))) ||
             (menu && len > 60 && b[0] == 4 && b[4] == 9)) {
+        } else if (world && variant && ((!memcmp(b + 67, "OnConsoleMessage", 16) &&
+                       (contains_text(b, len, "World `w") || contains_text(b, len, "First Furrow:"))) ||
+                   (!memcmp(b + 67, "OnTextOverlay", 13) && contains_text(b, len, "First Furrow:")) ||
+                   (!memcmp(b + 67, "OnPlayPositioned", 16) && contains_text(b, len, "audio/door_")) ||
+                   contains_text(b, len, "`5others here>``"))) {
+            /* The greeting may come at any step. Older servers have none. */
+            if (contains_text(b, len, "World `w"))
+                CHECK(contains_text(b, len, entrant ? "`w1`` other person is here, `w2`` online" : "Nobody else is here"));
         } else if (look) {
             uint32_t id;
             memcpy(&id, b + 8, 4);
@@ -154,7 +162,6 @@ int main(int argc, char **argv) {
         } else if (touched && contains_text(b, len, "Collected 1 Dirt.")) {
         } else if (step != CHECKPOINT && step != INSPECT && step != SAVED && step != NATIVE_MOVEMENT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
-            CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
             welcomed = 1;
         } else if (step == HELLO) {
             CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));

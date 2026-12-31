@@ -259,9 +259,8 @@ alone shows your own. Its buttons and those of a trade type the same commands as
 would, so rights, limits and sanctions apply. An offer that changes takes back both
 acceptances, and a confirmation counts only for the offer that was shown.
 
-`/menu` leads to everything else: worlds, players here, friends, the market, the current
-world with members, single rights, settings and changes, and for operators the reports.
-`/friends`, `/who`, `/world info`, `/auction list` and similar commands open their page.
+There is no menu of everything. The player menu, with the wrench on oneself, has the picture
+buttons of Wureta, and each other feature has its command, see `/help`. `/friends`, `/who`, `/world info`, `/auction list` and similar commands open their page.
 Pages show only what the player may do, and the commands behind them check again.
 
 | Command | Effect |

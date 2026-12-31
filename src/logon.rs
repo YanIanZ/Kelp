@@ -337,7 +337,6 @@ pub(crate) fn world_entry(
     player: u32,
     (account_name, badge): (&str, bool),
     (x, y): (f32, f32),
-    population: usize,
     inventory: &comfort::prelude::Inventory,
     (attachments, objects, outfit, mood, sky): (
         &crate::listener::Attachments,
@@ -391,11 +390,8 @@ pub(crate) fn world_entry(
     let length = (map.len() - 60) as u32;
     map[56..60].copy_from_slice(&length.to_le_bytes());
     let spawn = avatar(player, account_name, x, y, true);
-    let players = if population == 1 { "player" } else { "players" };
-    let notice=variant(&[
-        Argument::Text("OnConsoleMessage"),
-        Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
-    ]);
+    // How many are here is told by `greeting`.
+    let notice = console("Use the EXIT door to return to world selection.");
     let look = look(player, outfit, mood, badge);
     let flags = features();
     let bag = inventory_frame(inventory)?;

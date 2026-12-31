@@ -5,7 +5,7 @@ R01.04, written on 2026-12-31. State: verified by programs, not seen in a stock 
 | Setting | Meaning |
 |---|---|
 | `KELP_CODES` | A file with mode 600. Each line has a code and its gems: `SPRING-2026-ABCD 25`. `#` begins a comment |
-| `KELP_COMMUNITY_URL` | An address with https that `/menu` shows |
+| `KELP_COMMUNITY_URL` | An address with https that players read when they enter a world |
 
 Without them the menu has neither. The file is read when the server starts.
 
