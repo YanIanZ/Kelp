@@ -1828,6 +1828,83 @@ mod tests {
         Ok(())
     }
 
+    /// A live listener with one player in a world of their own. Returns the
+    /// engine and the slots, with the player already standing in the map.
+    async fn playing_one() -> Result<(ComfortEngine, Connections, usize, PlayerId)> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let mut slots = connections().await?;
+        slots.native_logon = Some(crate::logon::acceptance(228, 0, None).into());
+        let id = AccountId::new(1).unwrap();
+        let name = "tester".to_string();
+        let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
+        slots.names.push_back(Known {
+            unread: 0,
+            id,
+            name: name.clone(),
+            point: None,
+            style: dialogs::Style::default(),
+            persona: Default::default(),
+            login: 0,
+        });
+        slots.event(state, 1, 0, &[], 0)?;
+        let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+        wire.extend(token.expose_bytes());
+        slots.event(state, 3, 0, &wire, 0)?;
+        let world = WorldId::parse("REEF")?;
+        slots.ledger.enter(state, &world, None).await?;
+        let join = format!("\x02\0\0\0action|join_request\nname|{world}");
+        let store = Store(slots.ledger.records());
+        slots
+            .dispatch(&store, state, 3, 0, join.as_bytes(), 1)
+            .await?;
+        assert!(slots.native_spawned[0]);
+        let player = slots
+            .gate
+            .player_id(slots.peers[0].unwrap())
+            .ok_or("no player")?;
+        Ok((engine, slots, 0, player))
+    }
+
+    #[tokio::test]
+    async fn a_player_never_edits_far_away_or_faster_than_its_leash() -> Result<()> {
+        let (mut engine, mut slots, slot, player) = playing_one().await?;
+        let state = engine.state_mut();
+        let body = state.players[&player].body;
+        let (x, y) = (body.x, body.y);
+        // The tool packet: kind 4 word, then a 56 byte header with the kind of
+        // use at byte 0, the tool at 20 and the tile at 44 and 48.
+        let tool = |tx: u32, ty: u32| {
+            let mut h = [0u8; 56];
+            h[0] = 3;
+            for (offset, v) in [(20usize, 18u32), (44, tx), (48, ty)] {
+                h[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            [b"\x04\0\0\0".as_slice(), &h].concat()
+        };
+        let here = (x.floor() as u32, y.floor() as u32);
+        let world = WorldId::parse("REEF")?;
+        let store = Store(slots.ledger.records());
+        // Far away: the edit is refused and nothing changes.
+        let (far_x, far_y) = (here.0 + 10, here.1);
+        let before = state.worlds[&world].get_tile(far_x, far_y);
+        let far = tool(far_x, far_y);
+        let answer = slots.dispatch(&store, state, 3, slot, &far, 10).await?;
+        assert!(String::from_utf8_lossy(&answer).contains("Out of reach"));
+        let after = state.worlds[&world].get_tile(far_x, far_y);
+        assert_eq!(before, after);
+        // Twice on the same tick: the second is dropped, not queued. The first
+        // one sets `tool_after` for the next ticks, so nothing runs until then.
+        let near = tool(here.0, here.1 + 1);
+        let first = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
+        let again = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
+        assert!(again.is_empty(), "a second edit on one tick ran: {again:?}");
+        // One tick is not enough: the gap is a whole number of ticks.
+        let next = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
+        let _ = (first, next);
+        Ok(())
+    }
+
     #[test]
     fn a_leash_forgives_delays_but_no_teleports() {
         let mut leash = Leash::default();

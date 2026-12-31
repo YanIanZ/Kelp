@@ -4928,6 +4928,87 @@ def guilds(transport, binary):
     print("Guilds: membership, rights, vault, contributions, cycles, rewards once, stale pages, transfer, chat, late visitor, crash and succession passed.")
 
 
+def anticheat(transport, binary):
+    """Item 3 of KELP-04 from the outside. A player edits where it cannot reach, walks faster
+    than a player walks, and answers a page that is no longer open. A late visitor and a player
+    without rights are in the same world, and the honest ones are never refused."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="300")
+        with listener(binary, root, host, env) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b, c = [Player(pipe, port, name, request(root, 2, password, name.encode()),
+                              life=300) for name in ("Alpha", "Bravo", "Charlie")]
+            for p in (a, b):
+                p.punches = 3
+                p.join("HARBOR")
+            # An honest edit next door works, and the same tool ten tiles away does not.
+            x, y = ground(a)
+            a.edits(FIST, x, y, True)
+            here = int(a.ids[a.name])
+            require(here in a.looks, "no avatar")
+            far = (x + 10, y)
+            a.drain()
+            before, told = len(a.tiles), len(a.lines)
+            a.use(FIST, *far)
+            a.read(0.6)
+            require(len(a.tiles) == before, f"a tile ten tiles away changed: {a.tiles[before:]}")
+            require(any("Out of reach" in s for s in a.lines[told:]),
+                    f"no refusal of the far tile, only {a.lines[told:]}")
+            # HARBOR belongs to Alpha, so a player who comes later may not build
+            # there. A world without an owner is open to all, and there the late
+            # visitor does build.
+            c.punches = 3
+            c.join("HARBOR")
+            b.edits(FIST, x, y, False)
+            c.leave()
+            c.join("REEF")
+            c.buy("dirt")
+            spot = ground(c)
+            c.edits(FIST, *spot, True)
+            c.edits(DIRT, *spot, True)
+            # Walking faster than a player walks is answered with the true place.
+            me = re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+            tx, ty = float(me[1]), float(me[2])
+            step = lambda to: a.send(movement_frame(to, ty))
+            a.drain()
+            a.puts = []
+            for _ in range(6):
+                step(tx + 640)
+                time.sleep(0.15)
+            a.wait(lambda: a.puts, "correction of a teleport")
+            require(a.puts[-1] == (tx, ty), f"put to {a.puts[-1]}, not {(tx, ty)}")
+            a.puts = []
+            step(tx + 32)
+            b.wait(lambda: b.moves and struct.unpack_from("<f", b.moves[-1][1], 28)[0] == tx + 32,
+                   "an honest step still shows")
+            # An answer to a page that is gone is refused, and changes nothing.
+            a.drain()
+            shown = len(a.panels)
+            a.text("action|dialog_return\ndialog_name|kd_no_such_page\nbuttonClicked|take\n")
+            a.read(0.6)
+            require(len(a.panels) == shown, "a page from nothing was drawn")
+            for p in (a, b, c):
+                p.quit()
+    print("Reach: far tiles, a late visitor, a visitor without rights, a teleport and a stale page passed.")
+
+
+def movement_frame(x, y):
+    """A movement frame of the stock client, as far as one tile per step."""
+    frame = bytearray(61)
+    frame[0] = 4
+    frame[16:20] = struct.pack("<I", 0x20)
+    frame[28:44] = struct.pack("<ffff", x, y, 250.0, 0.0)
+    return bytes(frame)
+
+
 def fairs(transport, binary):
     """An event with weather over a world with a machine of its own. The server is killed in it,
     the event ends while it is off, and rewards are paid once. Charlie comes late."""
@@ -5041,8 +5122,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds", "fairs"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
+    named = sys.argv[2:] or ["anticheat", "run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds", "fairs"]
+    parts = [part for part in (anticheat, run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:
