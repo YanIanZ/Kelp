@@ -107,10 +107,10 @@ R14.01,domain,src/listener/ledger.rs,Kelp fab1285,,src/listener/ledger.rs,,,test
 R14.01,runtime,tools/world_qa.py,Kelp fab1285,,crash_qa.py; world_qa garden,client uji lokal,,crash_qa.py; world_qa garden,SELESAI,fab1285,crash_qa.py; world_qa garden,Client asli belum melihatnya. 
 R14.02,domain,src/formats/world.rs,Kelp fab1285,,src/formats/world.rs,,,tests/formats.rs,SELESAI,fab1285,tools/run_tests.sh,
 R14.02,runtime,tools/world_qa.py,Kelp fab1285,,dev world-export,client uji lokal,,dev world-export,SELESAI,fab1285,dev world-export,Client asli belum melihatnya. 
-R14.03,domain,,Kelp fab1285,,,,,,BELUM,,,Backup daring Comfort belum dipakai Kelp
-R14.03,runtime,tools/world_qa.py,Kelp fab1285,,,,,,BELUM,,,Backup daring Comfort belum dipakai Kelp
-R14.04,domain,src/storage/mod.rs,Kelp fab1285,,src/storage/mod.rs,,,every_write_may_fail_and_work_still_finishes_once,SEBAGIAN,fab1285,tools/run_tests.sh,Disk penuh belum disimulasikan
-R14.04,runtime,tools/world_qa.py,Kelp fab1285,,crash_qa.py,client uji lokal,,crash_qa.py,SEBAGIAN,fab1285,crash_qa.py,Client asli belum melihatnya. Disk penuh belum disimulasikan
+R14.03,domain,src/listener/ledger/backups.rs,Kelp fab1285,,src/listener/ledger/backups.rs,,,a_backup_of_a_running_server_becomes_a_server; a_backup_that_fails_leaves_nothing_and_stops_nobody,SELESAI,2235d8a,tools/run_tests.sh,Ban dan pencabutan hak sesudah cadangan ikut hilang
+R14.03,runtime,tools/world_qa.py,Kelp fab1285,,world_qa garden,client uji lokal,,world_qa garden,SELESAI,2235d8a,world_qa garden,Client asli belum melihatnya. Ban dan pencabutan hak sesudah cadangan ikut hilang
+R14.04,domain,src/storage/mod.rs,Kelp fab1285,,src/storage/mod.rs,,,every_write_may_fail_and_work_still_finishes_once; a_full_disk_refuses_changes_and_keeps_all_that_it_confirmed,SELESAI,2235d8a,tools/run_tests.sh,
+R14.04,runtime,tools/world_qa.py,Kelp fab1285,,crash_qa.py; disk_qa.py,client uji lokal,,crash_qa.py; disk_qa.py,SELESAI,2235d8a,crash_qa.py; disk_qa.py,Client asli belum melihatnya. 
 R15.01,domain,src/listener/door.rs; src/logon,Kelp fab1285,login,src/listener/door.rs; src/logon,,,tests/admission.rs,SELESAI,fab1285,tools/run_tests.sh,
 R15.01,runtime,tools/world_qa.py,Kelp fab1285,login,listener_qa,client uji lokal,,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
 R15.02,domain,src/listener/observers.rs,Kelp fab1285,join,src/listener/observers.rs,,,tests/loopback.rs,SELESAI,fab1285,tools/run_tests.sh,
