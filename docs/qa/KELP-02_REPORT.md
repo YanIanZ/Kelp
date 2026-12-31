@@ -9,18 +9,18 @@ Ronde 3: R06.01 diimplementasi, tes dan skenario lulus, dokumen diperbarui. Regr
 Ronde 4 (sesi ini): ditemukan 5 error clippy di `missions.rs` (`needless_borrow` pada
 `ComfortError::conflict(&format!(...))` dan `drawn(&...)` di tes) yang membuat clippy gagal.
 Sudah diperbaiki, `cargo clippy -D warnings` lokal hijau. Regresi `R06.01` dijalankan ulang
-(log `/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.01`);
-commit menyusul setelah seluruhnya `exit 0`.
+(log `/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.01`: semua 13 log `exit 0`,
+483 tes, `world_qa tutorial` lulus). Commit `40bfca1`.
 
 ## Ringkasan
 
-- Yang selesai: R06.01 (kode, tes, skenario, dokumen; commit menyusul)
-- Langkah berikutnya: commit R06.01 setelah regresi hijau, lalu R06.02
+- Yang selesai: R06.01 (`40bfca1`)
+- Langkah berikutnya: R06.02 (pergantian hari di server dan profesi)
 - Menunggu pemilik: tidak ada
 
 ## R06.01 · Tutorial bercabang
 
-Status: **SEBAGIAN** (menunggu commit setelah regresi hijau)
+Status: **SELESAI** (commit `40bfca1`)
 
 ### Yang dibuat
 
@@ -40,8 +40,10 @@ Status: **SEBAGIAN** (menunggu commit setelah regresi hijau)
 
 ### Commit dan regresi
 
-Belum ada commit. Regresi `R06.01` sedang berjalan (log `/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.01`).
-Hash commit dan hasil regresi ditulis di sini setelah selesai.
+Commit `40bfca1` "Split the tutorial into two branches taken once".
+Regresi `R06.01` (`/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.01`): build, clippy, fmt,
+docs, tests, world, listener, crash, disk, items, tiga upgrade: semua `exit 0`; 483 tes.
+`git log --oneline 83db6f7..HEAD`: `40bfca1 Split the tutorial into two branches taken once`.
 
 ### Yang sudah diketahui dari pembacaan
 
@@ -71,7 +73,6 @@ Hash commit dan hasil regresi ditulis di sini setelah selesai.
 
 ### Yang belum dibuktikan
 
-- Regresi penuh dan commit R06.01 (berlangsung).
 - Tampilan di client asli (F43a, pemilik yang memeriksa).
 
 
@@ -79,7 +80,7 @@ Hash commit dan hasil regresi ditulis di sini setelah selesai.
 
 | ID | Status | Commit |
 |---|---|---|
-| R06.01 | SEBAGIAN (menunggu commit) | |
+| R06.01 | SELESAI | `40bfca1` |
 | R06.02 | BELUM DIMULAI | |
 | R06.03 | BELUM DIMULAI | |
 | R06.04 | BELUM DIMULAI | |
