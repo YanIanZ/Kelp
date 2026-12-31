@@ -1080,7 +1080,7 @@ def essentials(a, b, c):
 WORM_DAY = 20
 
 
-def item_file():
+def item_file(mixes={17: (3, 3)}):
     """A small item file of version 27: blocks with seeds, clothes and things to leave out."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
     rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)", (\w+)', source.read_text(), re.M)
@@ -1152,7 +1152,7 @@ def item_file():
         rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 3494, 528, 752, 1368, 384, 3742, 1488, 3672, 3674) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
-        out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
+        out += struct.pack("<hh", *mixes.get(n, (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
 
@@ -3699,8 +3699,8 @@ def keeping(a, b, c):
     b.ask(f"/offer buy {offer} 1 1", "Bought 1")
     b.wait(lambda: b.bag.get(egg) == 1, "a bought egg")
     # A hen that has nothing ready breaks like any other block.
-    use(a, FIST)
-    young(a, b, c)
+    time.sleep(4.2)
+    collect(1, 4)
     a.crack(x, y)
     a.crack(x, y)
     a.use(FIST, x, y)
@@ -4020,6 +4020,130 @@ def garden(transport, binary):
             for p in (a, b):
                 p.quit()
     print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a code, a killed server and a restored backup passed.")
+
+
+def diary(transport, binary):
+    """Splice discovery journal: valid and invalid mixes, rights, multi-word search, a late visitor
+    and a killed server."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    dirt_seed, rock_seed, cave_seed, grass_seed = 3, 11, 15, 17
+    # A second recipe, for a name of two words.
+    raw = item_file({grass_seed: (dirt_seed, dirt_seed), cave_seed: (dirt_seed, rock_seed)})
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(raw)
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="600")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+            x2 = x + 1
+            for place in ((x, y), (x2, y)):
+                require(a.layers[place][0] == 0, f"occupied {place}")
+            # Farm enough Dirt Seed and Rock Seed for Alpha, and sell one Dirt Seed to Bravo.
+            for pack in ("soil", "rock"):
+                while a.bag.get(dirt_seed if pack == "soil" else rock_seed, 0) < 5:
+                    if a.bag.get(DIRT if pack == "soil" else ROCK, 0) < 5:
+                        time.sleep(0.6)
+                        a.buy(pack, "locks")
+                    a.edits(DIRT if pack == "soil" else ROCK, x, y, True)
+                    a.edits(FIST, x, y, True)
+            offer = re.search(r"Offer (\d+)", a.ask(f"/offer sell {dirt_seed} 1 1 1", "is listed"))[1]
+            b.ask(f"/offer buy {offer} 1 1", "Bought 1")
+            b.wait(lambda: b.bag.get(dirt_seed) == 1, "dirt seed for Bravo")
+            a.ask("/pull Bravo", "You pulled Bravo")
+
+            a.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)
+            # Plant Rock Seed; Bravo has a seed that fits but no rights, and Rock + Rock does not mix.
+            a.use(rock_seed, x, y)
+            a.wait(lambda: a.layers[x, y][0] == rock_seed, "rock tree")
+            b_seeds = b.bag[dirt_seed]
+            at = len(b.lines)
+            b.use(dirt_seed, x, y)
+            b.hears("You may not do this in this world", at)
+            b.drain()
+            require(b.bag[dirt_seed] == b_seeds, "stranger lost a seed")
+
+            a.drain()
+            a_rock, at = a.bag[rock_seed], len(a.lines)
+            a.use(rock_seed, x, y)
+            a.hears("do not mix", at)
+            a.drain()
+            require(a.bag[rock_seed] == a_rock, "invalid splice spent a seed")
+            a.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)
+
+            # Valid splice (Rock Seed + Dirt Seed -> Cave Background Seed).
+            a_dirt, at = a.bag[dirt_seed], len(a.lines)
+            a.use(dirt_seed, x, y)
+            for p in (a, b):
+                p.wait(lambda: p.layers[x, y][0] == cave_seed, "spliced cave background tree")
+            a.hears("New splice discovered:.*Cave Background", at)
+            a.wait(lambda: a.bag.get(dirt_seed, 0) == a_dirt - 1, "spent dirt seed")
+            a.sees_new(lambda: a.use(32, x, y))
+            a.sees("Block inspector", "Spliced from Dirt Seed and Rock Seed")
+
+            # A late visitor sees the growing spliced tree, and has an empty diary of their own.
+            (c,) = enter(port, "Charlie")
+            require(c.layers[x, y][0] == cave_seed and c.trees[x, y] is not None, "visitor sees spliced tree")
+            c.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)
+            b.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)
+
+            # Profile Seed Diary tile and multi-word search ("Cave Background").
+            a.sees_new(lambda: a.type("/profile"))
+            a.sees_new(lambda: a.press("diary"))
+            a.sees("Discovered 1 of 2 splice recipes", "Cave Background", "Dirt Seed \\+ Rock Seed")
+            a.sees_new(lambda: a.press("search", find="Cave Background"))
+            a.sees("1 entries with \"Cave Background\"", "Cave Background")
+
+            # Repeating the same recipe in reverse order (Dirt Seed + Rock Seed) does not duplicate it.
+            a.use(dirt_seed, x2, y)
+            a.wait(lambda: a.layers[x2, y][0] == dirt_seed, "dirt tree")
+            at = len(a.lines)
+            a.use(rock_seed, x2, y)
+            a.wait(lambda: a.layers[x2, y][0] == cave_seed, "second cave tree")
+            a.drain()
+            require(not any("New splice discovered" in s for s in a.lines[at:]), "duplicate discovery line")
+            a.ask("/diary", "Discovered 1 of 2 splice recipes", panel=True)
+
+            # Harvest the first tree once ripe, splice Grass (Dirt + Dirt), then kill the server with SIGKILL.
+            time.sleep(4.3)
+            a.use(FIST, x, y)
+            a.wait(lambda: a.layers[x, y][0] == 0, "harvested cave tree")
+            a.loot(x, y)
+            a.use(dirt_seed, x, y)
+            a.wait(lambda: a.layers[x, y][0] == dirt_seed, "dirt tree for grass")
+            a.use(dirt_seed, x, y)
+            a.wait(lambda: a.layers[x, y][0] == grass_seed, "grass tree")
+            a.hears("New splice discovered:.*Grass")
+            for p in (a, b, c):
+                p.quit()
+
+        with listener(binary, root, host, env) as port:
+            a, b = enter(port, "Alpha", "Bravo")
+            require(a.layers[x, y][0] == grass_seed, "spliced grass tree after SIGKILL")
+            a.ask("/diary", "Discovered 2 of 2 splice recipes", panel=True)
+            a.sees("Grass", "Cave Background")
+            a.ask("/diary Cave Background", "1 entries with \"Cave Background\"", panel=True)
+            require("Grass" not in a.panels[-1], "unfiltered row in multi-word search")
+            b.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)
+            for p in (a, b):
+                p.quit()
+    print("Diary: valid and invalid splices, rights, multi-word search, visitor and SIGKILL passed.")
 
 
 def letters(transport, binary):
@@ -4501,8 +4625,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

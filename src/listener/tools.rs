@@ -84,6 +84,11 @@ pub(super) enum Change {
     },
     /// Something that missions count.
     Deed(WorldId, Deed),
+    /// Two seeds were mixed into a new tree.
+    Splice {
+        seed: u32,
+        parents: (u32, u32),
+    },
     /// The reward of a mission was paid.
     Mission(crate::base::DefId),
     /// The goods of a letter are stored, so it can be sent.
@@ -585,6 +590,7 @@ impl Connections {
         self.unconfirmed = waiting;
         let (mut shown, mut answers) = (Vec::new(), Vec::new());
         let (mut gained, mut deeds) = (Vec::new(), Vec::new());
+        let mut splices = Vec::new();
         let (mut paid, mut posts) = (Vec::new(), Vec::new());
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
@@ -652,6 +658,11 @@ impl Connections {
                         deeds.push((account, world, deed));
                     }
                 }
+                Change::Splice { seed, parents } => {
+                    if kept {
+                        splices.push((account, seed, parents));
+                    }
+                }
                 Change::Post(post) => {
                     if kept {
                         posts.push((account, *post));
@@ -712,6 +723,9 @@ impl Connections {
         for (account, world, deed) in deeds {
             self.did(account, &world, deed, ledger::now_ms());
         }
+        for (account, seed, parents) in splices {
+            self.spliced(account, seed, parents);
+        }
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
             // together with the last of them.
@@ -734,6 +748,7 @@ impl Connections {
                 | Change::Ground { .. }
                 | Change::News { .. }
                 | Change::Deed(..)
+                | Change::Splice { .. }
                 | Change::Mission(_)
                 | Change::Post(_)
                 | Change::Bag(_) => {}
@@ -823,25 +838,25 @@ pub(super) async fn attached(
 }
 
 /// What a tool needs besides the player and the world.
-struct Hand<'a> {
-    style: &'a dialogs::Style,
-    cracks: &'a mut cracks::Cracks,
-    farm: &'a mut farm::Farm,
+pub(super) struct Hand<'a> {
+    pub style: &'a dialogs::Style,
+    pub cracks: &'a mut cracks::Cracks,
+    pub farm: &'a mut farm::Farm,
     /// Of the player.
-    name: &'a str,
+    pub name: &'a str,
     /// Time of day in milliseconds, by which trees grow.
-    clock: u64,
+    pub clock: u64,
     /// Milliseconds of the simulation.
-    now: u64,
+    pub now: u64,
     /// What the player ate.
-    meals: kitchen::Meals,
+    pub meals: kitchen::Meals,
     /// What the clothes of the player do.
-    able: abilities::Abilities,
+    pub able: abilities::Abilities,
     /// Whether a clover or the like still helps.
-    lucky: bool,
+    pub lucky: bool,
 }
 
-enum Used {
+pub(super) enum Used {
     Answered(Arc<[u8]>),
     /// The wrench on a sign by somebody who may write on it, or on a board by anyone. The
     /// last part tells whether they may change objects.
@@ -890,7 +905,7 @@ impl From<Arc<[u8]>> for Used {
     }
 }
 
-async fn use_tool(
+pub(super) async fn use_tool(
     ledger: &ledger::Ledger,
     unconfirmed: &mut Vec<Unconfirmed>,
     state: &mut EngineState,
@@ -1048,7 +1063,19 @@ async fn use_tool(
             ),
             None => String::new(),
         };
-        let text = format!("{label} ({x}, {y}), behind it {behind}{growth}{state}");
+        let mixed = match tree {
+            Some(t) if !provides => match t.splice {
+                Some((a, b, _)) => format!(
+                    ". Spliced from {} and {}",
+                    blocks::name(a).unwrap_or("a seed".into()),
+                    blocks::name(b).unwrap_or("a seed".into())
+                ),
+                None if t.spliced => ". Spliced".into(),
+                None => String::new(),
+            },
+            _ => String::new(),
+        };
+        let text = format!("{label} ({x}, {y}), behind it {behind}{mixed}{growth}{state}");
         return Ok(hand.style.panel("Block inspector", &text, 32).into());
     }
     if let Some(blocks::Kind::Case(form)) = blocks::find(front).map(|b| b.kind) {
@@ -1356,6 +1383,7 @@ async fn use_tool(
                 };
                 if let Some(plant) = &mut extra.plant {
                     plant.spliced = true;
+                    plant.splice = Some((front.min(tool), front.max(tool), account));
                 }
                 grows
             }
@@ -1471,6 +1499,16 @@ async fn use_tool(
         account,
         change: Change::Deed(actor.world_id.clone(), deed),
     }));
+    if !breaks && sowing && tree.is_some() {
+        unconfirmed.push(Unconfirmed {
+            ticket: moved.ticket,
+            account,
+            change: Change::Splice {
+                seed: replacement.fg_raw,
+                parents: (front, tool),
+            },
+        });
+    }
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {
         ticket: moved.ticket,

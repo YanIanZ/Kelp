@@ -1,0 +1,38 @@
+# Farming and the seed diary
+
+R04.01 to R04.03, updated on 2026-12-31. State: verified by programs, not seen in a stock client.
+
+Seeds, trees and the seed diary need `KELP_QA_BLOCKS` and `KELP_QA_ITEMS`.
+
+| Action | How |
+|---|---|
+| Plant | Use a seed on an empty foreground tile where you may place blocks |
+| Splice | Use a second seed on an unripe tree that was not spliced yet |
+| Inspect | Use the wrench on a tree to see when it ripens and which seeds were mixed |
+| Harvest | Punch a ripe tree once. What it leaves falls on the ground |
+| Seed diary | `/diary [NAME]`, `/splices`, Seed Diary in `/profile`, or Seed diary in `/menu` |
+
+## Rules
+
+- **Atomic edits:** planting, splicing and harvesting each change the tile and the backpack (or the
+  ground) in one commit of the [ledger](../engineering/PERSISTENCE_STATUS.md). A failed or
+  unconfirmed write changes neither.
+- **Splicing:** both parent seeds must exist, the player must hold the second seed and have build
+  rights on the tile, and the tree on the tile must neither be ripe nor already mixed. An invalid
+  pair says `These two seeds do not mix.` without spending the seed.
+- **Seed diary:** records each mixed recipe that a player discovers, once per resulting seed, with
+  the two parent seeds in numeric order (`Dirt Seed + Rock Seed` and `Rock Seed + Dirt Seed` are the
+  same entry). Up to 4,096 discoveries are kept per account, newest first, eight rows per page.
+- **Search:** `/diary NAME` and the search box on the page accept multi-word names up to 30
+  characters (such as `Cave Background`) and match the grown block or either parent seed.
+- **Crash recovery:** the spliced tile carries its parent seeds and who mixed them in the same
+  ledger commit as the spent seed. The diary document (`kelp-diaries`) is saved right after the
+  commit, and a restart also reconciles any spliced trees in the worlds, so stopping the server
+  between the two writes loses no discovery.
+
+## Different from Wureta
+
+Wureta sends a binary `OnSendSeedDiaryData` list for the client's RML window and modifies a copy
+of the item file so the client hides unobtainable entries. Kelp never alters the item file and draws
+its own paginated Seed Diary dialog showing only the splice recipes that exist on the server and
+that the player has actually discovered.

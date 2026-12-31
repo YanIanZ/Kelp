@@ -157,6 +157,7 @@ impl Farm {
                 at: now.saturating_sub(ahead),
                 fruit: 1 + self.rng.below(4) as u8,
                 spliced: false,
+                splice: None,
             }),
             words: None,
         }
@@ -168,6 +169,7 @@ impl Farm {
             at: now,
             fruit: 1,
             spliced: false,
+            splice: None,
         }
     }
     /// Everything that a provider has ready.
@@ -196,6 +198,15 @@ impl Farm {
             .iter()
             .find(|(_, k)| fits(k))
             .map(|(raw, _)| *raw)
+    }
+
+    /// Every seed that can actually be grown by mixing two known seeds.
+    pub fn recipes(&self) -> impl Iterator<Item = (u32, (u32, u32))> + '_ {
+        self.seeds.iter().filter_map(|(&seed, k)| {
+            let (a, b) = k.parents?;
+            let valid = self.is_seed(a) && self.is_seed(b) && self.spliced(a, b) == Some(seed);
+            valid.then_some((seed, (a.min(b), a.max(b))))
+        })
     }
 
     /// Seconds that a tree or a provider takes.
@@ -258,6 +269,7 @@ mod tests {
         at: 10_000,
         fruit: 4,
         spliced: false,
+        splice: None,
     };
 
     #[test]

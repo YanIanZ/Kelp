@@ -37,6 +37,8 @@ pub(super) enum Place {
     Status,
     Titles,
     Missions,
+    /// Search words and a page of the splice discovery journal.
+    Diary(String, usize),
     /// Letters, see `mail`. A page of the list, one letter, and who gets the next.
     Mail(usize),
     Letter(u64),
@@ -240,6 +242,7 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
                 Place::Items(String::new(), 0, None),
             )
             .go("wardrobe", "Wardrobe", Place::Wardrobe(0, None))
+            .go("diary", "Seed diary", Place::Diary(String::new(), 0))
         })
         .types("profile", "My profile", Tone::Plain, "/profile")
         .when(sight.social, |s| {
@@ -937,6 +940,7 @@ impl Connections {
         }
         match place {
             Place::Missions => self.missions_page(account, now),
+            Place::Diary(find, page) => self.diary_page(account, find, *page),
             // Drawn before.
             Place::Mail(_)
             | Place::Letter(_)

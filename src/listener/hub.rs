@@ -148,6 +148,9 @@ pub(super) struct Hub {
     pub(super) quests: QuestLogs,
     quest_logs: Document<QuestLogs>,
     pub(super) quests_due: Option<Instant>,
+    pub(super) diaries: super::diary::Diaries,
+    diary_logs: Document<super::diary::Diaries>,
+    pub(super) diaries_due: Option<Instant>,
     /// Rewards whose payment is not stored yet.
     pub(super) claiming: BTreeSet<(AccountId, crate::base::DefId)>,
     #[cfg(test)]
@@ -902,6 +905,18 @@ impl Hub {
             .alias("pb"),
         )?;
         commands.register(
+            command(
+                "diary",
+                "Splice recipes you have discovered",
+                [Argument::text("name").optional()],
+                |c| {
+                    let name = c.try_text("name").unwrap_or("").to_owned();
+                    Ok(Ask::Show(Place::Diary(name, 0)))
+                },
+            )
+            .alias("splices"),
+        )?;
+        commands.register(
             command("wardrobe", "Clothes to wear", [], |_| {
                 Ok(Ask::Show(Place::Wardrobe(0, None)))
             })
@@ -949,6 +964,9 @@ impl Hub {
             quests: QuestLogs::default(),
             quest_logs: Document::default(),
             quests_due: None,
+            diaries: Default::default(),
+            diary_logs: Document::default(),
+            diaries_due: None,
             claiming: BTreeSet::new(),
             #[cfg(test)]
             cues: Vec::new(),
@@ -1033,6 +1051,17 @@ impl Hub {
         let (quests, version) = ledger.quests().await?;
         self.quests = quests.clone();
         self.quest_logs = Document::new(quests, version);
+        let (mut diaries, version) = ledger.diaries().await?;
+        let stored_diaries = diaries.clone();
+        let mut recovered = false;
+        for (by, seed, parents) in ledger.splices().await {
+            recovered |= diaries.note(by, seed, parents);
+        }
+        self.diaries = diaries;
+        self.diary_logs = Document::new(stored_diaries, version);
+        if recovered {
+            self.diaries_due = Some(Instant::now());
+        }
         let (progress, version) = ledger.progress_of_all().await?;
         self.standings = progress.clone();
         self.progress = Document::new(progress, version);
@@ -1867,12 +1896,22 @@ impl Connections {
                 hub.quests_due = None;
                 let _ = hub.quest_logs.change(hub.quests.clone(), Follow::default());
             }
+            let due = hub
+                .diaries_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.diary_logs.idle() {
+                hub.diaries_due = None;
+                let _ = hub
+                    .diary_logs
+                    .change(hub.diaries.clone(), Follow::default());
+            }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
             done.extend(hub.quest_logs.step(ledger, wait).await);
+            done.extend(hub.diary_logs.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
             }
@@ -1884,6 +1923,7 @@ impl Connections {
                     && hub.kennels.idle()
                     && hub.progress.idle()
                     && hub.quest_logs.idle()
+                    && hub.diary_logs.idle()
             {
                 return;
             }

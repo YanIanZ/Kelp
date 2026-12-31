@@ -311,12 +311,16 @@ pub(super) struct Plant {
     pub at: u64,
     pub fruit: u8,
     pub spliced: bool,
+    pub splice: Option<(u32, u32, AccountId)>,
 }
 impl Plant {
     fn detail(self, seed: u32) -> TileDetail {
         let mut data = BTreeMap::from([("fruit".into(), self.fruit.to_string())]);
         if self.spliced {
             data.insert("spliced".into(), "1".into());
+        }
+        if let Some((a, b, by)) = self.splice {
+            data.insert("splice".into(), format!("{a},{b},{}", by.get()));
         }
         TileDetail {
             planted: Some((item(seed.into()), self.at)),
@@ -325,6 +329,13 @@ impl Plant {
         }
     }
     fn read(detail: &TileDetail) -> Option<Self> {
+        let splice = detail.data.get("splice").and_then(|s| {
+            let mut parts = s.split(',');
+            let a = parts.next()?.parse().ok()?;
+            let b = parts.next()?.parse().ok()?;
+            let by = AccountId::new(parts.next()?.parse().ok()?)?;
+            parts.next().is_none().then_some((a, b, by))
+        });
         Some(Self {
             at: detail.planted?.1,
             fruit: detail
@@ -332,6 +343,7 @@ impl Plant {
                 .get("fruit")
                 .map_or(1, |n| n.parse().unwrap_or(1)),
             spliced: detail.data.contains_key("spliced"),
+            splice,
         })
     }
 }
@@ -1551,6 +1563,25 @@ impl Ledger {
     pub async fn quests(&self) -> ComfortResult<(crate::gameplay::QuestLogs, Version)> {
         self.repo().load_quests().await
     }
+    pub async fn diaries(&self) -> ComfortResult<(super::diary::Diaries, Version)> {
+        <super::diary::Diaries as records::Record>::load(&self.repo()).await
+    }
+    /// Spliced trees in all stored worlds, to recover discoveries after a crash.
+    pub async fn splices(&self) -> Vec<(AccountId, u32, (u32, u32))> {
+        let state = self.settled().await;
+        let mut found = Vec::new();
+        for live in state.worlds.values() {
+            for (p, detail) in live.world.details() {
+                let Some(plant) = Plant::read(detail) else {
+                    continue;
+                };
+                if let (Some(tile), Some((a, b, by))) = (live.world.tile(*p), plant.splice) {
+                    found.push((by, tile.fg.0.into(), (a, b)));
+                }
+            }
+        }
+        found
+    }
     pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
         self.repo().load_looks().await
     }
@@ -2250,6 +2281,7 @@ pub(super) mod tests {
             at: 7,
             fruit: 3,
             spliced: true,
+            splice: None,
         };
         let sow = Extra {
             spends: Some(3),

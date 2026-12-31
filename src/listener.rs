@@ -11,6 +11,7 @@ mod colors;
 mod cracks;
 pub(crate) mod decor;
 mod dialogs;
+mod diary;
 mod dice;
 mod door;
 pub(crate) mod effects;

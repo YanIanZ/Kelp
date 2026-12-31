@@ -89,7 +89,7 @@ S087,R06,progress,tujuan tercapai,self,ONE_SHOT,"Jika satu transaksi memicu bany
 S088,R06,progress,hadiah diklaim,self,ONE_SHOT,"Jika satu transaksi memicu banyak cue, pilih ringkasan prioritas tertinggi.","TERKIRIM, BELUM DIDENGAR",,,,,,,,play,Cue::Reward,audio/achievement.wav,,,world_qa garden,1754ed5,
 S089,R06,progress,level naik,self,ONE_SHOT,"Jika satu transaksi memicu banyak cue, pilih ringkasan prioritas tertinggi.",BELUM DIUJI,,,,,,,,blocked,Belum diputuskan. Dengarkan dulu apakah client sudah berbunyi,,,,,,
 S090,R06,progress,achievement,self,ONE_SHOT,"Jika satu transaksi memicu banyak cue, pilih ringkasan prioritas tertinggi.",BELUM DIUJI,,,,,,,,blocked,Belum diputuskan. Dengarkan dulu apakah client sudah berbunyi,,,,,,
-S091,R06,progress,penemuan jurnal,self,ONE_SHOT,"Jika satu transaksi memicu banyak cue, pilih ringkasan prioritas tertinggi.",BELUM DIUJI,,,,,,,,blocked,Fitur atau pemicunya belum ada di Kelp,,,,,,
+S091,R06,progress,penemuan jurnal,self,ONE_SHOT,"Jika satu transaksi memicu banyak cue, pilih ringkasan prioritas tertinggi.",BELUM DIUJI,,,,,,,,blocked,Belum diputuskan. Dengarkan dulu apakah client sudah berbunyi,,,,,,
 S092,R07,guild,Undangan guild,group,ONE_SHOT,Snapshot audiens saat pengiriman. Hormati mute notifikasi.,BELUM DIUJI,,,,,,,,blocked,Fitur atau pemicunya belum ada di Kelp,,,,,,
 S093,R07,guild,anggota masuk,group,ONE_SHOT,Snapshot audiens saat pengiriman. Hormati mute notifikasi.,BELUM DIUJI,,,,,,,,blocked,Fitur atau pemicunya belum ada di Kelp,,,,,,
 S094,R07,guild,anggota keluar,group,ONE_SHOT,Snapshot audiens saat pengiriman. Hormati mute notifikasi.,BELUM DIUJI,,,,,,,,blocked,Fitur atau pemicunya belum ada di Kelp,,,,,,
