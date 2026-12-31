@@ -6,6 +6,7 @@ mod boards;
 mod browsers;
 mod cards;
 mod cases;
+mod codes;
 mod colors;
 mod cracks;
 pub(crate) mod decor;
@@ -1549,6 +1550,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             browsers::Browsers::restore(store.logins().await?.as_deref(), days * browsers::DAY)?
         }
     };
+    connections.hub.codes = codes::Codes::from_env()?;
+    connections.hub.community = codes::community()?;
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {
         let names = names.into_string().map_err(|_| "invalid operator name")?;
         for name in names.split(',') {

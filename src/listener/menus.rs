@@ -74,6 +74,7 @@ pub(super) enum Place {
     Reports(usize),
     Favorites,
     Outfits,
+    Redeem,
     /// What restricts the player now, and one form to appeal.
     Restrictions,
     Appeal(u64),
@@ -216,6 +217,9 @@ pub(super) struct Sight {
     pub staff: bool,
     /// Something is forbidden to the player.
     pub restricted: bool,
+    /// There are codes to redeem.
+    pub codes: bool,
+    pub community: Option<String>,
 }
 
 fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
@@ -250,6 +254,15 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
         .types("respawn", "Respawn", Tone::Plain, "/respawn")
         .space()
         .types("commands", "All commands", Tone::Plain, "/help")
+        .when(sight.codes, |s| {
+            s.go("redeem", "Redeem a code", Place::Redeem)
+        })
+        .when(sight.community.is_some(), |s| {
+            s.text(format!(
+                "Community: {}",
+                sight.community.as_deref().unwrap_or_default()
+            ))
+        })
         .when(sight.restricted, |s| {
             s.go("restrictions", "Restrictions", Place::Restrictions)
         })
@@ -257,6 +270,14 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
             s.go("reports", "Reports", Place::Reports(0))
         });
     Ok(s)
+}
+
+fn redeem() -> ComfortResult<Sheet> {
+    Ok(Sheet::new("redeem", "Redeem a code", FIST)?
+        .text("A code works once, for one player.")
+        .write("code", "Code", 12, 48)
+        .submit("send", "Redeem", Tone::Primary, "/redeem {code}")
+        .back(Place::Home))
 }
 
 /// For a button of the player menu whose feature does not exist yet.
@@ -1019,6 +1040,7 @@ impl Connections {
             }
             Place::Message(name) => message(name),
             Place::Report(name) => report(name),
+            Place::Redeem => redeem(),
             Place::Favorites => self.favorites(state, slot, account),
             Place::Worlds(page) => {
                 worlds(&self.directory.worlds(state, account), here.as_str(), *page)
@@ -1264,6 +1286,8 @@ mod tests {
             market: false,
             staff: false,
             restricted: false,
+            codes: false,
+            community: None,
         };
         for key in ["friends", "market", "reports"] {
             assert!(!has(home("HARBOR", 1, &plain), key), "{key}");

@@ -85,6 +85,7 @@ pub(super) enum Ask {
     /// Something about oneself.
     Persona(Wish),
     Outfit(String),
+    Redeem(String),
     Mail(super::mail::Errand),
     Mission(super::missions::Act, String),
     Global(String),
@@ -168,6 +169,9 @@ pub(super) struct Hub {
     pub(super) effects: BTreeMap<AccountId, super::effects::Effects>,
     pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
     pub(super) fights: super::pets::Fights,
+    pub(super) codes: super::codes::Codes,
+    /// Where players meet outside of the game.
+    pub(super) community: Option<String>,
     pub(super) guesses: super::passage::Guesses,
     pub(super) since: Instant,
 }
@@ -359,6 +363,12 @@ fn essential_commands() -> Vec<Definitions> {
                 let add = c.text("what")? == "add";
                 Ok(Ask::Persona(Wish::Favorite(name, add)))
             },
+        ),
+        command(
+            "redeem",
+            "Use a code that an operator gave you",
+            [Argument::word("code")],
+            |c| Ok(Ask::Redeem(c.text("code")?.into())),
         ),
         plain(
             "outfits",
@@ -953,6 +963,8 @@ impl Hub {
             effects: BTreeMap::new(),
             lines: BTreeMap::new(),
             fights: Default::default(),
+            codes: super::codes::Codes::none()?,
+            community: None,
             guesses: Default::default(),
             since: Instant::now(),
         })
@@ -963,6 +975,8 @@ impl Hub {
             social: self.features.social,
             market: self.features.market,
             staff: self.reports(account, now).is_ok() && self.features.social,
+            codes: self.codes.are_there(),
+            community: self.community.clone(),
             restricted: self.features.social
                 && !self.moderation.restrictions(account, now).is_empty(),
         }
@@ -1500,6 +1514,7 @@ impl Connections {
                 self.essential(state, slot, account, intent, now).await
             }
             Persona(wish) => self.wish(state, slot, account, wish),
+            Redeem(code) => self.redeem(account, &code, now).await,
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)

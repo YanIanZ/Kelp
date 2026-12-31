@@ -351,7 +351,7 @@ class Player:
         while not done():
             left = deadline - time.monotonic()
             if left <= 0 or (self.closed and not done()):
-                raise RuntimeError(f"{self.name}: no {what}; last lines {self.lines[-3:]}, over {self.over[-2:]}")
+                raise RuntimeError(f"{self.name}{' (disconnected)' if self.closed else ''}: no {what}; last lines {self.lines[-3:]}, over {self.over[-2:]}")
             self.read(min(left, 0.2))
 
     def join(self, world, expect=True):
@@ -938,6 +938,7 @@ def menus(a, b, c):
     a.type("/menu")
     opens(a, "Kelp menu", "HARBOR", "3 players are here")
     require("reports" not in a.panels[-1], "reports for a player")
+    require("redeem" not in a.panels[-1] and "Community" not in a.panels[-1], "something the operator has not set up")
     a.press("people")
     opens(a, "Players here", "Alpha, you", "Charlie")
     a.press("back")
@@ -2477,6 +2478,10 @@ def synthesizing(a, b, *others):
             if not a.bag.get(had):
                 order(a, had, colors[had])
             held, uses = a.bag[had], uses + 1
+            # A client stands still and is disconnected if nobody reads what it says for long.
+            for p in (b, *others):
+                while p.read(0):
+                    pass
             a.over.clear()
             a.use(solvent, *at)
 
@@ -3001,12 +3006,14 @@ def taming(a, b, c):
     require("critter" not in c.panels[-1], "a cage that a visitor may use")
 
     def choose(p):
-        """Presses the power that hits hardest, or waits. False once it is over."""
+        """Presses the power that hits hardest. If all of them rest, the other pet takes over.
+        Every trainer loses at least half of the fights against this, and one of them nearly
+        none against somebody who waits instead. False once it is over."""
         page = p.panels[-1]
         if not re.search(r"\|forfeit\|", page):
             return False
         best = [(int(n or 0), key) for key, n in re.findall(r"add_button\|(use\.\d)\|[^|]*?: (?:(\d+) damage)?", page)]
-        p.sees_new(lambda: p.press(max(best)[1] if best else "wait"))
+        p.sees_new(lambda: p.press(max(best)[1] if best else "swap" if "|swap|" in page else "wait"))
         return True
 
     # A trainer comes for a whistle and leaves a medal.
@@ -3845,7 +3852,11 @@ def garden(transport, binary):
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(item_file())
         env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
-                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1")
+                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1",
+                   KELP_CODES=str(root.parent / "codes"), KELP_COMMUNITY_URL="https://example.org/kelp")
+        code = secrets.token_hex(8).upper()
+        (root.parent / "codes").write_text(f"{code} 7\n")
+        (root.parent / "codes").chmod(0o600)
 
         def enter(port, *who):
             out = []
@@ -3941,6 +3952,16 @@ def garden(transport, binary):
             (c,) = enter(port, "Charlie")
             require(f"Alpha {title}" in c.ids, f"a visitor sees {list(c.ids)}")
             require(not c.sounds and not c.renames, "an old sound for a visitor")
+            # One code for one player, who sees the same after the crash.
+            a.ask("/menu", "Community: https://example.org/kelp", panel=True)
+            a.press("redeem")
+            a.sees("A code works once")
+            gems = a.credits
+            a.press("send", code=code.lower())
+            a.hears("The code gave you 7 gems")
+            a.wait(lambda: a.credits == gems + 7, "gems for a code")
+            b.ask(f"/redeem {code}", "not valid, or it was used")
+            b.ask("/redeem WRONGCODE12345", "not valid, or it was used")
             time.sleep(0.5)
             money, bags = [p.credits for p in (a, b)], [dict(p.bag) for p in (a, b)]
             for p in (a, b, c):
@@ -3972,6 +3993,7 @@ def garden(transport, binary):
             require([p.bag for p in (a, b)] == bags, "bags after a restart")
             require(b.cases[x, y] == ("machine", DIRT, 15), "the machine after a restart")
             require(f"Alpha {title}" in b.ids, f"the title after a restart {list(b.ids)}")
+            a.ask(f"/redeem {code}", "used this code already")
             a.ask("/mission claim garden-keeper", "not done")
             a.ask("/missions", "Garden Keeper.*finished", panel=True)
             a.drain(), b.drain()
@@ -3991,12 +4013,13 @@ def garden(transport, binary):
             require([p.bag for p in (a, b)] == bags, "bags from the backup")
             require(b.cases[x, y] == ("machine", DIRT, 15), "the machine from the backup")
             require(f"Alpha {title}" in b.ids, f"the title from the backup {list(b.ids)}")
+            a.ask(f"/redeem {code}", "used this code already")
             a.ask("/mission claim garden-keeper", "not done")
             a.drain()
             require(a.credits == money[0], "a reward from the backup")
             for p in (a, b):
                 p.quit()
-    print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a killed server and a restored backup passed.")
+    print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a code, a killed server and a restored backup passed.")
 
 
 def letters(transport, binary):
@@ -4100,8 +4123,9 @@ def pages(transport, binary):
 
 
 def goods(transport, binary):
-    """Everything that is bought, built, planted, dropped and worn."""
-    with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
+    """Everything that is bought, built, planted, dropped and worn.
+    A harvest gives gems by luck, so the first ones have to be enough for everything."""
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_ALLOWANCE="300") as (a, b, c):
         a.buy("dirt")
         for part in (blocks, farming, drops, signs, clothing):
             part(a, b, c)

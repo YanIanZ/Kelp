@@ -10,6 +10,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
+- `/redeem` for codes that an operator gives away, one payment for each, and an address of the
+  community in the menu. Both are hidden until they are set up.
 - Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on
   with one button or `/outfit wear`.
 - `/restrictions` shows what an operator has forbidden you, and `/appeal` asks for another look,
