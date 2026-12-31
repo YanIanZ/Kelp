@@ -367,6 +367,47 @@ pub(super) fn migrate(args: &Args) -> ComfortResult<()> {
     );
     Ok(())
 }
+#[cfg(unix)]
+pub(super) fn backup(args: &Args) -> ComfortResult<()> {
+    let root = std::path::PathBuf::from(args.required("root")?);
+    let to = std::path::PathBuf::from(args.required("to")?);
+    let made = block_on(async {
+        let made = crate::listener::ledger::backup(&root, &to).await;
+        made.map_err(|e| ComfortError::storage(e.to_string()))
+    })?;
+    println!("{}", made.display());
+    Ok(())
+}
+/// Never changes the backup, and never writes over a directory that exists.
+#[cfg(unix)]
+pub(super) fn restore(args: &Args) -> ComfortResult<()> {
+    let from = std::path::PathBuf::from(args.required("from")?);
+    let root = args.text("root")?.map(std::path::PathBuf::from);
+    let report = block_on(async {
+        let done = crate::listener::ledger::restore(&from, root.as_deref()).await;
+        done.map_err(|e| ComfortError::storage(e.to_string()))
+    })?;
+    print!("{report}");
+    println!(
+        "{}",
+        match root {
+            Some(root) => format!(
+                "Restored to {}. Everyone has to log in again.",
+                root.display()
+            ),
+            None => "The backup is good. Nothing was changed, repeat with --root DIR.".into(),
+        }
+    );
+    Ok(())
+}
+#[cfg(not(unix))]
+pub(super) fn backup(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
+#[cfg(not(unix))]
+pub(super) fn restore(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
 #[cfg(not(unix))]
 pub(super) fn migrate(_: &Args) -> ComfortResult<()> {
     Err(ComfortError::validation("the live ledger needs Unix"))

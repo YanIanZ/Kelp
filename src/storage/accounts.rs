@@ -180,6 +180,11 @@ impl Repository<'_> {
     pub async fn save_logins(&self, logins: &str) -> ComfortResult<()> {
         self.set(&LOGINS, "all", &logins, None).await
     }
+    /// Nobody is logged in any more.
+    pub async fn forget_logins(&self) -> ComfortResult<()> {
+        let gone = self.store.delete(StorageActor::System, LOGINS.kind, "all");
+        gone.await.map(drop)
+    }
     pub async fn load_logins(&self) -> ComfortResult<Option<String>> {
         self.find(&LOGINS, "all").await
     }

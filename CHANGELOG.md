@@ -10,6 +10,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
+- Backups while the server runs, with `KELP_BACKUP_DIR`, and `dev backup` and `dev restore`. A
+  restored server has the same goods, worlds and rights, and nobody is logged in.
 - Items on the ground: drop, trash and pick up. They survive a crash.
 - Auctions and offers for everything that can change hands. The menu lists the backpack.
 - Online status, two titles for high levels and a notebook, from the player menu or with

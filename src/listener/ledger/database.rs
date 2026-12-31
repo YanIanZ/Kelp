@@ -15,7 +15,7 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// 1 to 3: file logs of earlier builds. 4: redb.
-const FORMAT: u32 = 4;
+pub(super) const FORMAT: u32 = 4;
 const MARK: &str = "ledger.format";
 const LOG: &str = "ledger.wal";
 /// Comfort stops accepting writes when the file reaches this size. Its audit table
@@ -64,7 +64,7 @@ fn mark(root: &Path) -> Result<Mark> {
     }
 }
 
-fn set_mark(root: &Path, text: &str) -> std::io::Result<()> {
+pub(super) fn set_mark(root: &Path, text: &str) -> std::io::Result<()> {
     let partial = root.join("ledger.format.partial");
     let mut file = File::create(&partial)?;
     writeln!(file, "{text}")?;
@@ -81,7 +81,7 @@ fn has_log(root: &Path) -> std::io::Result<bool> {
     }
 }
 
-fn make_directory(root: &Path) -> std::io::Result<()> {
+pub(super) fn make_directory(root: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     match std::fs::DirBuilder::new()
         .mode(0o700)

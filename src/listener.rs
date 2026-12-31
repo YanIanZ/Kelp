@@ -448,6 +448,7 @@ struct Connections {
     pending: Option<(AccountId, Checkpoint)>,
     /// Checkpoints and dialog styles on their way to the store.
     saving: Vec<personal::Saving>,
+    backups: Option<ledger::backups::Backups>,
     arrivals: Vec<arrivals::Arrival>,
     /// Who has logged in, in a world or not.
     accounts: [Option<AccountId>; LIMIT],
@@ -1157,6 +1158,11 @@ async fn pump(
         if connections.ledger.hurry(now).await.is_err() {
             eprintln!("qa autosave failed");
         }
+        if let Some(mut backups) = connections.backups.take() {
+            let clock = ledger::now_ms();
+            backups.step(&connections.ledger, clock, false).await;
+            connections.backups = Some(backups);
+        }
         connections.confirm_edits(engine.state_mut()).await;
         connections.save_records(false).await;
         connections
@@ -1428,6 +1434,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         market: features.market,
         features: more_terrain,
     };
+    let backups = ledger::backups::Backups::from_env(root)?;
     let ledger = ledger::Ledger::open(root, options).await?;
     let remembered = match std::env::var("KELP_QA_NATIVE_RESUME").as_deref() {
         Ok("1") if native_logon.is_some() => Some(Remembered::new(Sessions::new(LIMIT)?.into())),
@@ -1456,6 +1463,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         save_after: [0; LIMIT],
         pending: None,
         saving: Vec::new(),
+        backups,
         arrivals: Vec::new(),
         accounts: [None; LIMIT],
         styles: std::array::from_fn(|_| dialogs::Style::default()),
@@ -1560,6 +1568,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         }
         connections.confirm_personal(engine.state(), 0, true).await;
         connections.save_records(true).await;
+        if let Some(mut backups) = connections.backups.take() {
+            backups.step(&connections.ledger, 0, true).await;
+        }
         let Connections {
             ledger, pace, hub, ..
         } = connections;
@@ -1637,6 +1648,7 @@ mod tests {
             save_after: [0; LIMIT],
             pending: None,
             saving: Vec::new(),
+            backups: None,
             arrivals: Vec::new(),
             accounts: [None; LIMIT],
             styles: std::array::from_fn(|_| dialogs::Style::default()),

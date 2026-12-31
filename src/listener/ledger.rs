@@ -5,6 +5,7 @@
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
+pub(super) mod backups;
 mod cases;
 mod chemistry;
 mod database;
@@ -23,6 +24,7 @@ pub(super) mod rewards;
 mod sewing;
 pub(super) mod vending;
 mod worms;
+pub(crate) use backups::{backup, restore};
 pub(crate) use database::{export, import, inspect, migrate};
 use ground::Moved;
 pub(super) use land::Land;

@@ -106,4 +106,29 @@ To go back, stop Kelp, write `kelp-local-accounts-v1` into `.kelp-accounts`, put
 with `ledger.wal` and the account files as they were before moving. **What happened since then is not in it.** Move
 `database/` away first, because this build refuses a directory with both.
 
-A backup is a copy of the whole account directory while the server is stopped.
+## Backups
+
+A backup is `kelp-TIME.redb` and `kelp-TIME.json`, which has size and SHA-256 of the first and
+is written last. Without it the backup is unfinished, and nothing restores it. It holds password
+hashes and private messages. Keep a copy on another disk.
+
+| Setting | Meaning |
+|---|---|
+| `KELP_BACKUP_DIR` | Existing directory with mode 700, outside of the account directory. Without it there are no backups |
+| `KELP_BACKUP_MINUTES` | 1 to 1440, normally 60. The first backup is made at the start |
+| `KELP_BACKUP_KEEP` | 1 to 1000, normally 24. Older ones are deleted after a success, other files never |
+
+- The server goes on meanwhile. The copy is one state that existed, never a mix of two.
+- `dev backup --root DIR --to DIR` makes one while the server is stopped.
+- `dev restore --from FILE` only checks it, on a copy.
+- `dev restore --from FILE --root NEW` makes a directory from which a server can start. It
+  refuses one that exists. Balances, bags, worlds and rights are compared with the backup.
+- Nobody is logged in after that. Otherwise a browser that was logged out later would be back.
+- **What happened after the backup is lost, also bans, removed rights and changed passwords.**
+  Look at them before players come back.
+- Never run the old and the restored directory side by side. Both would have the same goods.
+
+On a full disk a backup fails, leaves nothing and is tried again after the interval. The server
+goes on as long as the database has room inside its file. When it has to grow and cannot, all
+changes are refused until a restart. `tools/disk_qa.py` and a unit test check that nothing
+confirmed is lost.

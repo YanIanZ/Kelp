@@ -15,7 +15,7 @@ the upgrade check of `listener_qa.py`. Going back needs the backup of before.
 | Passwords | Yes | Used | KEEP |
 | redb, `RedbStorage` | Yes | Used for everything that is stored | REPLACE_WITH_COMFORT, done |
 | Import of a file log | Yes | Used by `dev ledger-migrate` | REPLACE_WITH_COMFORT, done |
-| Online backup and restore | Yes | Not used yet | ADAPT_TO_COMFORT |
+| Online backup and restore | Yes | Used, see [backups](../engineering/PERSISTENCE_STATUS.md#backups) | ADAPT_TO_COMFORT, done |
 | `AtomicStore`, several records at once | Yes, each call leaves a receipt | Not used | GAME_SPECIFIC |
 | `checkpoint_cas`, several records without a receipt | New | Not used yet | ADAPT_TO_COMFORT |
 | `key_page`, long lists of keys | New | Not used yet | ADAPT_TO_COMFORT |

@@ -130,6 +130,16 @@ const TOOLS: &[(&str, &str, Tool)] = &[
         checks::migrate,
     ),
     (
+        "backup",
+        "--root DIR --to DIR: copy the database of a stopped server",
+        checks::backup,
+    ),
+    (
+        "restore",
+        "--from FILE [--root DIR]: check a backup, and make a new directory from it",
+        checks::restore,
+    ),
+    (
         "recovery-test",
         "kill and recover the economy log",
         checks::recovery,

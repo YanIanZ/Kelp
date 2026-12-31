@@ -3872,8 +3872,23 @@ def garden(transport, binary):
             money, bags = [p.credits for p in (a, b)], [dict(p.bag) for p in (a, b)]
             for p in (a, b, c):
                 p.quit()
-        # The server was killed. Nothing is lost, paid again or played again.
-        with listener(binary, root, host, env) as port:
+        # The server was killed. Nothing is lost, paid again or played again. While this one
+        # runs it makes a backup, and a second server that starts from it has all of it too.
+        saved, copy = root.parent / "backups", root.parent / "restored"
+        saved.mkdir(mode=0o700)
+
+        def restore(*to):
+            return subprocess.run([binary, "dev", "restore", "--from", file, *to], capture_output=True, text=True)
+        with listener(binary, root, host, dict(env, KELP_BACKUP_DIR=str(saved))) as port:
+            end = time.monotonic() + 30
+            while not (done := list(saved.glob("kelp-*.json"))):
+                require(time.monotonic() < end, "no backup by the server")
+                time.sleep(0.05)
+            file = done[0].with_suffix(".redb")
+            made = restore("--root", copy)
+            require(made.returncode == 0 and "Restored to" in made.stdout, f"restore: {made.stdout}{made.stderr}")
+            again = restore("--root", copy)
+            require(again.returncode != 0, "a restore over an existing directory")
             b, a = enter(port, "Bravo", "Alpha")
             for p in (a, b):
                 # Stock clients get their gems with the menu of worlds, which this one skips.
@@ -3893,7 +3908,22 @@ def garden(transport, binary):
             b.wait(lambda: b.renames[-1:] == [(int(b.ids[f"Alpha {title}"]), "Alpha")], "a name without a title")
             for p in (a, b):
                 p.quit()
-    print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor and a killed server passed.")
+        with listener(binary, copy, host, env) as port:
+            root = copy
+            b, a = enter(port, "Bravo", "Alpha")
+            for p in (a, b):
+                p.text("action|store")
+                p.wait(lambda: p.credits is not None, "gems")
+            require([p.credits for p in (a, b)] == money, f"restored gems {[p.credits for p in (a, b)]}, not {money}")
+            require([p.bag for p in (a, b)] == bags, "bags from the backup")
+            require(b.cases[x, y] == ("machine", DIRT, 15), "the machine from the backup")
+            require(f"Alpha {title}" in b.ids, f"the title from the backup {list(b.ids)}")
+            a.ask("/mission claim garden-keeper", "not done")
+            a.drain()
+            require(a.credits == money[0], "a reward from the backup")
+            for p in (a, b):
+                p.quit()
+    print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a killed server and a restored backup passed.")
 
 
 def letters(transport, binary):
