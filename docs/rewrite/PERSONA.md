@@ -17,6 +17,25 @@ Part of W25 and of the player menu. Kept for each account as one record, see
 - **A new line** in a note is written as `(CR)`. The `<CR>` of Wureta works as well. The sign
   `|` is refused, because clients separate fields with it.
 
+## Favorite worlds and outfits
+
+Since 2026-12-31. Both are part of the same small record, so they are there after a login on any
+device.
+
+| Command | What it does |
+|---|---|
+| `/favorites` | The list, with players inside. Also under Worlds, and first in the menu of worlds |
+| `/favorite add [WORLD]`, `/favorite remove [WORLD]` | Without a name it is the world you are in |
+| `/outfits` | Clothes kept under a name, also in the wardrobe |
+| `/outfit save NAME`, `/outfit wear NAME`, `/outfit remove NAME` | Wearing takes off everything else |
+
+- 12 worlds and 6 outfits. Adding or removing twice changes nothing more. A full list refuses
+  another entry and never drops an old one.
+- A world that is not listed looks like one that does not exist, unless you are in it or own it.
+  Nobody is counted in it either.
+- An outfit is only a list. What is not in the bag any more is left out, and the answer names it.
+  Abilities follow what is worn, so nothing of the clothes before remains.
+
 ## Different from Wureta
 
 | Wureta | Kelp | Reason |

@@ -84,6 +84,7 @@ pub(super) enum Ask {
     Stats,
     /// Something about oneself.
     Persona(Wish),
+    Outfit(String),
     Mail(super::mail::Errand),
     Mission(super::missions::Act, String),
     Global(String),
@@ -339,6 +340,44 @@ fn essential_commands() -> Vec<Definitions> {
                     Ok(Ask::Persona(Wish::Title(title)))
                 }
                 Err(_) => Ok(Ask::Show(Place::Titles)),
+            },
+        ),
+        plain(
+            "favorites",
+            "Worlds you want to find again",
+            Ask::Show(Place::Favorites),
+        ),
+        command(
+            "favorite",
+            "Add a world to your favorites, or remove it",
+            [
+                Argument::one_of("what", &["add", "remove"]),
+                Argument::word("world").optional(),
+            ],
+            |c| {
+                let name = c.try_text("world").map(str::to_owned);
+                let add = c.text("what")? == "add";
+                Ok(Ask::Persona(Wish::Favorite(name, add)))
+            },
+        ),
+        plain(
+            "outfits",
+            "Clothes you have put together",
+            Ask::Show(Place::Outfits),
+        ),
+        command(
+            "outfit",
+            "Keep what you wear under a name, wear it or remove it",
+            [
+                Argument::one_of("what", &["save", "wear", "remove"]),
+                Argument::word("name"),
+            ],
+            |c| {
+                let name = c.text("name")?.to_owned();
+                Ok(match c.text("what")? {
+                    "wear" => Ask::Outfit(name),
+                    what => Ask::Persona(Wish::Outfit(name, what == "save")),
+                })
             },
         ),
         plain(
@@ -1460,7 +1499,8 @@ impl Connections {
             Warp(_) | GoHome | SetHome | Respawn | Time | Stats | Kick(_) | Pull(_) => {
                 self.essential(state, slot, account, intent, now).await
             }
-            Persona(wish) => self.wish(slot, account, wish),
+            Persona(wish) => self.wish(state, slot, account, wish),
+            Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)
                     .await

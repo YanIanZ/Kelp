@@ -13,6 +13,10 @@ pub(super) enum Wish {
     Presence(Presence),
     Title(Title),
     Note(usize, String),
+    /// Whether a world is a favorite. Without a name it is the one the player is in.
+    Favorite(Option<String>, bool),
+    /// Keeps what the player wears under a name, or drops it.
+    Outfit(String, bool),
 }
 
 /// A change on its way to the store, and what the player sees once it is there.
@@ -35,6 +39,70 @@ fn status(p: &Persona) -> ComfortResult<Sheet> {
         }
     });
     Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
+}
+
+/// Favorite worlds that exist, with the players inside.
+fn favorites(rows: &[(String, usize)]) -> ComfortResult<Sheet> {
+    let s = Sheet::new("favorites", "Favorite worlds", cards::DOOR)?
+        .when(rows.is_empty(), |s| s.text("There are none yet."));
+    let s = rows.iter().enumerate().fold(s, |s, (n, (name, inside))| {
+        let label = format!("{name}, {inside} inside");
+        s.types(
+            &format!("go.{n}"),
+            &label,
+            Tone::Primary,
+            format!("/warp {name}"),
+        )
+    });
+    let s = s
+        .space()
+        .types("keep", "Add this world", Tone::Plain, "/favorite add");
+    let s = rows.iter().enumerate().fold(s, |s, (n, (name, _))| {
+        let label = format!("Remove {name}");
+        s.types(
+            &format!("off.{n}"),
+            &label,
+            Tone::Plain,
+            format!("/favorite remove {name}"),
+        )
+    });
+    Ok(s.back(Place::Home))
+}
+
+fn outfits(p: &Persona) -> ComfortResult<Sheet> {
+    let s = Sheet::new("outfits", "Outfits", cards::WRENCH)?
+        .text("Keep what you wear now, and put all of it on again later.")
+        .when(p.outfits().is_empty(), |s| s.text("There are none yet."));
+    let s = p
+        .outfits()
+        .iter()
+        .enumerate()
+        .fold(s, |s, (n, (name, all))| {
+            let worn = all.iter().filter_map(|raw| blocks::name((*raw).into()));
+            let worn: Vec<_> = worn.collect();
+            s.text(format!("{name}: {}", worn.join(", ")))
+                .types(
+                    &format!("wear.{n}"),
+                    &format!("Wear {name}"),
+                    Tone::Primary,
+                    format!("/outfit wear {name}"),
+                )
+                .types(
+                    &format!("drop.{n}"),
+                    &format!("Remove {name}"),
+                    Tone::Plain,
+                    format!("/outfit remove {name}"),
+                )
+        });
+    Ok(s.space()
+        .write("name", "Name, letters and digits", 1, 16)
+        .submit(
+            "save",
+            "Keep what I wear",
+            Tone::Primary,
+            "/outfit save {name}",
+        )
+        .go("back", "Back", Place::Wardrobe(0, None)))
 }
 
 /// A name with titles as others see it.
@@ -152,14 +220,57 @@ impl Connections {
         Some(match place {
             Place::Status => status(p),
             Place::Titles => titles(p, self.level_of(slot), self.earned(slot)),
+            Place::Outfits => outfits(p),
             Place::Notebook(page) => notebook(p, *page),
             Place::Writing(page) => writing(p, *page),
             _ => return None,
         })
     }
 
+    /// Clothes that were kept under a name, without those that are not in the bag.
+    pub(super) fn wear_outfit(
+        &mut self,
+        state: &EngineState,
+        slot: usize,
+        account: AccountId,
+        name: &str,
+    ) -> ComfortResult<Reply> {
+        let kept = self.personas[slot].outfit(name);
+        let mut outfit = kept.ok_or_else(|| ComfortError::not_found("no outfit of this name"))?;
+        let owned = self.owned_clothes(state, slot);
+        let mut missing = Vec::new();
+        for (place, raw) in outfit.iter_mut().enumerate().filter(|(_, raw)| **raw != 0) {
+            let id = u32::from(*raw);
+            let fits = blocks::cloth(id).is_some_and(|c| usize::from(c.slot) == place);
+            if !fits || !owned.contains(raw) {
+                missing.push(blocks::name(id).unwrap_or("something".into()));
+                *raw = 0;
+            }
+        }
+        if outfit == crate::inventory::Outfit::default() {
+            return Err(ComfortError::not_found("nothing of it is in your bag"));
+        }
+        self.dress(state, slot, account, outfit)?;
+        say(match missing.is_empty() {
+            true => format!("You wear {name}."),
+            false => format!("You wear {name}, without {}.", missing.join(", ")),
+        })
+    }
+    /// Favorite worlds that are still there. How many are inside one that is not listed is
+    /// known only to those who may see it in the menu.
+    pub(super) fn favorites(
+        &self,
+        state: &EngineState,
+        slot: usize,
+        account: AccountId,
+    ) -> ComfortResult<Sheet> {
+        let names = self.personas[slot].favorites();
+        favorites(&self.directory.favorites(state, account, names))
+    }
+
     pub(super) fn wish(
         &mut self,
+        state: &EngineState,
         slot: usize,
         account: AccountId,
         wish: Wish,
@@ -173,6 +284,36 @@ impl Connections {
             Wish::Title(title) => {
                 persona.toggle(title, self.earned(slot))?;
                 (None, Some(Place::Titles))
+            }
+            Wish::Favorite(name, add) => {
+                let here = self.here(state, slot).map(|(_, world)| world);
+                let name = match name {
+                    Some(name) => essentials::named(&name)?,
+                    None => here
+                        .clone()
+                        .ok_or_else(|| ComfortError::not_found("you are in no world"))?,
+                };
+                // Says the same of a hidden world as of one that is not there.
+                let known = here.as_ref() == Some(&name) || self.directory.shows(&name, account);
+                let told = match (add, known) {
+                    (true, false) => return Err(ComfortError::not_found("no such world")),
+                    (true, _) if persona.keep(name.as_str())? => "is a favorite now",
+                    (true, _) => "is a favorite already",
+                    (false, _) if persona.forget(name.as_str()) => "is no favorite any more",
+                    (false, _) => "is not a favorite",
+                };
+                (Some(format!("{name} {told}.")), None)
+            }
+            Wish::Outfit(name, true) => {
+                persona.save_outfit(&name, self.worn[slot])?;
+                (Some(format!("Kept as {name}.")), Some(Place::Outfits))
+            }
+            Wish::Outfit(name, false) => {
+                let told = match persona.drop_outfit(&name) {
+                    true => format!("{name} is removed. The clothes stay in your bag."),
+                    false => "There is no outfit of this name.".into(),
+                };
+                (Some(told), Some(Place::Outfits))
             }
             Wish::Note(page, text) => {
                 persona.write(page, &text)?;
@@ -268,9 +409,11 @@ mod tests {
         let engine = ComfortEngine::new(ComfortConfig::default())?;
         (slots.accounts[0], slots.writers[0]) = (Some(id), Some(id));
         slots.native_names[0] = Some("Player".into());
-        assert!(slots.wish(0, id, Wish::Title(Title::BlackName)).is_err());
+        assert!(slots
+            .wish(engine.state(), 0, id, Wish::Title(Title::BlackName))
+            .is_err());
         slots.hub.standings.gain(id, u64::MAX);
-        slots.wish(0, id, Wish::Title(Title::BlackName))?;
+        slots.wish(engine.state(), 0, id, Wish::Title(Title::BlackName))?;
         assert_eq!(
             slots.tag(0),
             Some(("Player".into(), false)),
@@ -278,9 +421,9 @@ mod tests {
         );
         slots.confirm_personal(engine.state(), 0, true).await;
         assert_eq!(slots.tag(0), Some(("`bPlayer``".into(), false)));
-        slots.wish(0, id, Wish::Title(Title::Badge))?;
+        slots.wish(engine.state(), 0, id, Wish::Title(Title::Badge))?;
         // One change at a time, so that none overwrites another.
-        slots.wish(0, id, Wish::Presence(Presence::Busy))?;
+        slots.wish(engine.state(), 0, id, Wish::Presence(Presence::Busy))?;
         slots.confirm_personal(engine.state(), 0, true).await;
         let kept = store.persona(id).await?;
         assert_eq!(kept, slots.personas[0]);

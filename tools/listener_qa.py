@@ -82,7 +82,7 @@ def listener(binary, root, host, env=None, crash=False):
     with subprocess.Popen([binary, "loopback", root, host],
                           stdout=subprocess.PIPE, env=env) as process:
         try:
-            require(select.select([process.stdout], [], [], 10)[0], "startup timeout")
+            require(select.select([process.stdout], [], [], 30)[0], "startup timeout")
             status = json.loads(process.stdout.readline())
             require(status["event"] == "ready", "missing readiness")
             yield str(status["port"])

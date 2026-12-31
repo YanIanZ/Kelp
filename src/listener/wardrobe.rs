@@ -250,12 +250,13 @@ fn wardrobe(outfit: Outfit, owned: &[u16], page: usize) -> ComfortResult<Sheet> 
         .when(page > 0, |s| {
             s.go("previous", "Previous page", Place::Wardrobe(page - 1, None))
         })
+        .go("outfits", "Outfits", Place::Outfits)
         .go("shop", "Find clothes", Place::Items(String::new(), 0, None));
     Ok(s.types("back", "Back", Tone::Plain, "/profile"))
 }
 
 impl Connections {
-    fn owned_clothes(&self, state: &EngineState, slot: usize) -> Vec<u16> {
+    pub(super) fn owned_clothes(&self, state: &EngineState, slot: usize) -> Vec<u16> {
         let player = self
             .here(state, slot)
             .and_then(|(id, _)| state.players.get(&id));

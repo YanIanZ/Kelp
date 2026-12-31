@@ -131,6 +131,7 @@ looks like.
 | F44 | Open Mail in the Kelp menu. Write to a player who is away, then send dirt to a friend with `/mail pack NAME`. Let the friend log in, read and take it | The friend reads how many letters are new. The pages fit the screen, the text field takes 200 characters, and the dirt is in the bag once |  |
 | F45 | As in F31, but type 1 into "Hours for new people" before you press Add. Look at the page again | The number field takes a number, and the page says "up to an hour left" | |
 | F46 | An operator types `/sanction mute NAME 1h testing`. The other player opens `/restrictions` and appeals. The operator opens Reports | Both see readable pages, and both hear of the decision | |
+| F47 | Type `/favorite add` in a world, leave to the menu of worlds and open its categories. Then keep an outfit in the wardrobe, take everything off and wear it | The world is first in the menu and under Favorites. All clothes are back at once | |
 | F15 | Place two doors, give one the ID `UP` and let the other lead to `:UP`. Go through it | You come out of the second door and can move at once, the picture zooms out, others see it | |
 | F16 | Let a door lead to another world of yours with `WORLD:ID`, then lock it with the checkbox | You arrive at the door or marker with that ID. A visitor reads that the door is locked and can move on | |
 | F17 | Place a torch and a dragon gate, punch each once | The torch changes for everyone. You can walk through the gate until you punch it again | |

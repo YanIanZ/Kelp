@@ -1,4 +1,5 @@
 use crate::base::{ComfortError, ComfortResult};
+use crate::inventory::Outfit;
 use crate::text::TextRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -77,6 +78,10 @@ pub struct Persona {
     pub presence: Presence,
     worn: BTreeSet<Title>,
     notes: [String; Persona::PAGES],
+    /// Names of worlds, the oldest first.
+    favorites: Vec<String>,
+    /// Clothes under a name. What is not in the bag any more is left out when they are worn.
+    outfits: Vec<(String, Outfit)>,
 }
 impl Persona {
     pub const PAGES: usize = 5;
@@ -86,6 +91,67 @@ impl Persona {
     /// Written for a new line, because clients cannot type one. Wureta has `<CR>`, which
     /// does not come back from a form, since dialogs may not hold these brackets.
     pub const BREAK: &str = "(CR)";
+
+    pub const FAVORITES: usize = 12;
+    pub const OUTFITS: usize = 6;
+
+    pub fn favorites(&self) -> &[String] {
+        &self.favorites
+    }
+    /// Notes a world, or says that it is on the list already.
+    pub fn keep(&mut self, world: &str) -> ComfortResult<bool> {
+        if self.favorites.iter().any(|w| w == world) {
+            return Ok(false);
+        }
+        if self.favorites.len() >= Self::FAVORITES {
+            return Err(ComfortError::limit_exceeded(
+                "you have 12 favorite worlds, remove one first",
+            ));
+        }
+        self.favorites.push(world.into());
+        Ok(true)
+    }
+    /// Removing twice changes nothing more.
+    pub fn forget(&mut self, world: &str) -> bool {
+        let before = self.favorites.len();
+        self.favorites.retain(|w| w != world);
+        self.favorites.len() < before
+    }
+    pub fn outfits(&self) -> &[(String, Outfit)] {
+        &self.outfits
+    }
+    pub fn outfit(&self, name: &str) -> Option<Outfit> {
+        let same = |o: &&(String, Outfit)| o.0.eq_ignore_ascii_case(name);
+        self.outfits.iter().find(same).map(|o| o.1)
+    }
+    /// Keeps clothes under a name, in place of others with the same one.
+    pub fn save_outfit(&mut self, name: &str, outfit: Outfit) -> ComfortResult<()> {
+        let plain = name.bytes().all(|b| b.is_ascii_alphanumeric());
+        if !plain || !(1..=16).contains(&name.len()) {
+            let text = "a name has 1 to 16 letters and digits";
+            return Err(ComfortError::validation(text));
+        }
+        if outfit == Outfit::default() {
+            return Err(ComfortError::validation("you wear nothing special"));
+        }
+        let same = |o: &&mut (String, Outfit)| o.0.eq_ignore_ascii_case(name);
+        if let Some(old) = self.outfits.iter_mut().find(same) {
+            old.1 = outfit;
+            return Ok(());
+        }
+        if self.outfits.len() >= Self::OUTFITS {
+            return Err(ComfortError::limit_exceeded(
+                "you have 6 outfits, remove one first",
+            ));
+        }
+        self.outfits.push((name.into(), outfit));
+        Ok(())
+    }
+    pub fn drop_outfit(&mut self, name: &str) -> bool {
+        let before = self.outfits.len();
+        self.outfits.retain(|o| !o.0.eq_ignore_ascii_case(name));
+        self.outfits.len() < before
+    }
 
     /// Whether it was earned is asked every time, so a title can never be shown without it.
     pub fn shows(&self, title: Title, earned: impl Fn(Title) -> bool) -> bool {
@@ -137,6 +203,33 @@ mod tests {
         for t in Title::ALL {
             assert_eq!(Title::parse(t.name()), Some(t));
         }
+    }
+
+    #[test]
+    fn favorites_and_outfits_are_bounded_and_repeating_changes_nothing() {
+        let mut p = Persona::default();
+        for n in 0..Persona::FAVORITES {
+            assert!(p.keep(&format!("W{n}")).unwrap());
+        }
+        assert!(!p.keep("W3").unwrap(), "a full list still knows its worlds");
+        assert!(p.keep("MORE").is_err() && !p.forget("MORE"));
+        assert!(p.forget("W3") && !p.forget("W3"));
+        assert!(p.keep("MORE").unwrap());
+        assert_eq!(p.favorites().len(), Persona::FAVORITES);
+        let mut hat = Outfit::default();
+        assert!(p.save_outfit("none", hat).is_err());
+        hat[0] = 48;
+        for n in 0..Persona::OUTFITS {
+            p.save_outfit(&format!("Set{n}"), hat).unwrap();
+        }
+        assert!(p.save_outfit("more", hat).is_err() && p.save_outfit("a b", hat).is_err());
+        hat[0] = 50;
+        p.save_outfit("SET1", hat).unwrap();
+        assert_eq!((p.outfit("set1"), p.outfits().len()), (Some(hat), 6));
+        assert!(p.drop_outfit("set1") && !p.drop_outfit("set1"));
+        // Records of before have neither.
+        let old: Persona = serde_json::from_str(r#"{"presence":"busy"}"#).unwrap();
+        assert!(old.favorites().is_empty() && old.outfits().is_empty());
     }
 
     #[test]

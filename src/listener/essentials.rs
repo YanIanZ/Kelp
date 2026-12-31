@@ -54,6 +54,12 @@ impl Journeys {
     }
 }
 
+/// The world that a player means, as a client would ask for it.
+pub(super) fn named(name: &str) -> ComfortResult<WorldId> {
+    destination(&format!("action|join_request\nname|{name}"))
+        .ok_or_else(|| ComfortError::validation("a world has 1 to 24 letters and digits"))
+}
+
 impl Connections {
     pub(super) async fn essential(
         &mut self,
@@ -183,8 +189,7 @@ impl Connections {
         name: &str,
         now: u64,
     ) -> ComfortResult<Reply> {
-        let to = destination(&format!("action|join_request\nname|{name}"))
-            .ok_or_else(|| ComfortError::validation("a world has 1 to 24 letters and digits"))?;
+        let to = named(name)?;
         if self.here(state, slot).is_some_and(|(_, w)| w == to) {
             return Err(ComfortError::conflict("you are already there"));
         }
@@ -221,7 +226,9 @@ impl Connections {
     ) -> ComfortResult<Vec<u8>> {
         self.leave_to_menu(state, slot, peer)?;
         let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
-        Ok(self.directory.menu(state, account, Page::Home))
+        Ok(self
+            .directory
+            .menu(state, account, Page::Home, self.personas[slot].favorites()))
     }
 
     /// Leaves the world and asks for the next one like a client would, with every check.

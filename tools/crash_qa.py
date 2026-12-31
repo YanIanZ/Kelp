@@ -21,7 +21,7 @@ from world_qa import DIRT, FIST, Player, ground
 def start(binary, root, host, env):
     process = subprocess.Popen([binary, "loopback", root, host], env=env, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    require(select.select([process.stdout], [], [], 10)[0], "startup timeout")
+    require(select.select([process.stdout], [], [], 30)[0], "startup timeout")
     line = process.stdout.readline()
     return process, str(json.loads(line)["port"]) if line else None
 
@@ -76,6 +76,15 @@ def main(binary, transport):
         late = Player(transport / "enet_pipe", port, "Late", request(root, 2, password, b"Late"))
         late.join("KELP")
         late.quit()
+        # The helper stands still for some seconds, as on a machine that is far too busy.
+        # Players go on afterwards.
+        helper = helper_of(server)
+        os.kill(helper, signal.SIGSTOP)
+        time.sleep(6)
+        os.kill(helper, signal.SIGCONT)
+        time.sleep(1)
+        require(server.poll() is None, "a pause of the helper ended the server")
+        player = play(port)
         # The helper dies, as after an attack that the sandbox stopped. The server ends
         # with an error, so that a service manager starts it again.
         helper = helper_of(server)
@@ -112,7 +121,7 @@ def main(binary, transport):
         fake.chmod(0o700)
         server, port = start(binary, root, fake, env)
         require(port is None and server.wait(timeout=10) != 0, "unconfined helper accepted")
-    print("Flood, helper killed, server killed, SIGTERM and an unconfined helper: handled, nothing lost.")
+    print("Flood, a paused helper, helper killed, server killed, SIGTERM and an unconfined helper: handled, nothing lost.")
 
 
 if __name__ == "__main__":

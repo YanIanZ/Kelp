@@ -313,6 +313,7 @@ impl Exporter {
                     Page::Busy => "popular",
                     Page::Mine => "mine",
                     Page::All => "all",
+                    Page::Favorites => "favorites",
                 },
             );
         }

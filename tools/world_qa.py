@@ -1236,6 +1236,18 @@ def about(a, b):
     a.sees("Now: .*Away")
     a.press("busy")
     a.hears("You are busy now")
+    # Favorite worlds. Adding and removing twice changes nothing more.
+    a.ask("/favorites", "There are none yet", panel=True)
+    a.press("keep")
+    a.hears("HARBOR is a favorite now")
+    a.ask("/favorite add harbor", "HARBOR is a favorite already")
+    a.ask("/favorite add REEF", "REEF is a favorite now")
+    a.ask("/favorite add NOSUCHWORLD", "no such world")
+    a.ask("/favorite remove KELP", "KELP is not a favorite")
+    a.ask("/favorites", r"HARBOR, \d inside(.|\n)*REEF, 0 inside", panel=True)
+    a.press("off.1")
+    a.hears("REEF is no favorite any more")
+    a.ask("/favorite remove REEF", "REEF is not a favorite")
     # Nobody in this test has the level for a title.
     a.ask("/title", "from level 125, you have", panel=True)
     a.ask("/title badge", "have not earned this title")
@@ -1253,6 +1265,7 @@ def about(a, b):
 
 
 def remembered(a, b):
+    require("REEF" not in a.ask("/favorites", r"HARBOR, \d inside", panel=True), "a favorite that was removed")
     b.ask("/friends", r"Alpha \(busy\)", panel=True)
     a.ask("/notes", "Page 1 of 5", panel=True)
     a.sees_new(lambda: a.press("page.3"))
@@ -1485,11 +1498,36 @@ def clothing(a, b, c):
     a.join("HARBOR")
     me = int(a.ids["Alpha"])
     wears(a, b, hand=pickaxe)
+    # Clothes that were put together. What is gone meanwhile does not come back.
+    click(jeans), click(wings)
+    wears(a, b, pants=jeans, hand=pickaxe, back=wings)
+    a.ask("/outfits", "There are none yet", panel=True)
+    a.press("save", name="Flight")
+    a.hears("Kept as Flight")
+    a.sees("Flight: .*Jeans.*Pickaxe.*Fairy Wings", "Wear Flight")
+    click(jeans), click(pickaxe), click(wings)
+    wears(a, b)
+    a.ask("/outfit wear flight", "You wear flight")
+    wears(a, b, pants=jeans, hand=pickaxe, back=wings)
+    able(a, b, bits=2)
+    a.sees_new(lambda: a.text(f"action|trash\n|itemID|{wings}"))
+    a.press("part", count=1)
+    wears(a, b, pants=jeans, hand=pickaxe)
+    able(a, b)
+    click(jeans)
+    a.ask("/outfit wear flight", "You wear flight, without Fairy Wings")
+    wears(a, b, pants=jeans, hand=pickaxe)
+    able(a, b)
+    a.ask("/outfit wear nothing", "no outfit of this name")
+    a.ask("/outfit remove flight", "flight is removed")
+    require(a.bag.get(jeans) == 1, "clothes that went with the outfit")
+    click(jeans)
+    wears(a, b, hand=pickaxe)
     # What is worn stays in the bag, so it comes off when it leaves the bag.
     a.sees_new(lambda: a.text(f"action|drop\n|itemID|{pickaxe}"))
     a.press("part", count=1)
     wears(a, b, c)
-    print("Clothes: search, purchase, sale, wearing, others, later visitors, return and dropping passed.")
+    print("Clothes: search, purchase, sale, wearing, outfits, others, later visitors, return and dropping passed.")
 
 
 def signs(a, b, c):
@@ -4341,7 +4379,7 @@ def run(transport, binary):
             for p in players:
                 p.join("HARBOR")
             remembered(a, b)
-            print("Oneself: status, titles and notes, also after a crash, passed.")
+            print("Oneself: status, favorites, titles and notes, also after a crash, passed.")
             bulk(a, b)
             operators(a, b, c)
             print("Operators: reports, sanctions, pardons and bulk edits passed.")
@@ -4442,6 +4480,7 @@ if __name__ == "__main__":
     named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters"]
     parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters) if part.__name__ in named]
     require(parts, "unknown part")
-    with ThreadPoolExecutor(len(parts)) as pool:
+    # More at once make a machine stand still that somebody works on, and then everything is late.
+    with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:
         for part in [pool.submit(part, *where) for part in parts]:
             part.result()

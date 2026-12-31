@@ -27,9 +27,11 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import time
 from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parent.parent
+RUNNING = []
 FIELDS = {"login", "server_name", "certificate", "game", "protocol"}
 
 
@@ -130,8 +132,11 @@ def service(argv, env):
             ready = json.loads(child.stdout.readline())
             if ready.get("event") != "ready":
                 raise RuntimeError(f"{argv[0]}: {ready}")
+            RUNNING.append(child)
             yield ready
         finally:
+            if child in RUNNING:
+                RUNNING.remove(child)
             if child.poll() is None:
                 child.send_signal(signal.SIGINT)
             try:
@@ -139,6 +144,15 @@ def service(argv, env):
             except subprocess.TimeoutExpired:
                 child.kill()
                 raise
+
+
+def watch():
+    """Waits until a server ends by itself. The other one alone would only look alive."""
+    while True:
+        for child in RUNNING:
+            if child.poll() is not None:
+                raise SystemExit(f"{child.args[0]} ended with {child.returncode}, stopping the rest")
+        time.sleep(1)
 
 
 @contextmanager
@@ -210,7 +224,7 @@ def main():
             print(json.dumps(client, indent=2))
             print(f"wrote {root / 'client.json'}, press Ctrl-C to stop", flush=True)
             try:
-                signal.pause()
+                watch()
             except KeyboardInterrupt:
                 pass
 

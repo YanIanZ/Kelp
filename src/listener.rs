@@ -88,7 +88,10 @@ pub(crate) use signs::Attachments;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: usize = 64;
-const DEADLINE: Duration = Duration::from_secs(4);
+/// How long the helper may say nothing, at the start and while players are there. One that died is noticed at
+/// once, because its pipe closes, so this is only for one that hangs. A machine that is far too
+/// busy can stand still for some seconds, and that should not end the game for everybody.
+const SILENCE: Duration = Duration::from_secs(20);
 /// Clients of the control socket whose request is being read at the same time.
 const READERS: usize = 16;
 const READ_DEADLINE: Duration = Duration::from_secs(2);
@@ -643,7 +646,9 @@ impl Connections {
             .ok_or_else(|| ComfortError::validation("inventory wire bounds"))?;
         let credits = crate::logon::credits(credits);
         let flags = crate::logon::features();
-        let menu = self.directory.menu(state, account, Page::Home);
+        let menu = self
+            .directory
+            .menu(state, account, Page::Home, self.personas[i].favorites());
         // The name came with the answer to the login.
         Ok(crate::logon::ordered_packets(&[&credits, &bag, &flags, &menu]).into())
     }
@@ -651,7 +656,9 @@ impl Connections {
     /// The menu of worlds for a verified slot, even if the client never joins a world.
     fn native_menu(&self, state: &EngineState, i: usize) -> ComfortResult<Arc<[u8]>> {
         let account = self.account_of(i)?;
-        let menu = self.directory.menu(state, account, Page::Home);
+        let menu = self
+            .directory
+            .menu(state, account, Page::Home, self.personas[i].favorites());
         if self.remembered.is_some() {
             return Ok(menu.into());
         }
@@ -778,7 +785,10 @@ impl Connections {
                 let (account, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
                     if let Some(page) = Page::button(text) {
-                        return Ok(self.directory.menu(state, account, page).into());
+                        return Ok(self
+                            .directory
+                            .menu(state, account, page, self.personas[i].favorites())
+                            .into());
                     }
                     if text.lines().any(|line| line == "action|enter_game") {
                         return self.native_menu(state, i);
@@ -1065,7 +1075,7 @@ async fn pump(
     mut rx: mpsc::Receiver<Control>,
     research: &mut Option<research::Exporter>,
 ) -> Result<()> {
-    let port = timeout(DEADLINE, input.read_u16_le()).await??;
+    let port = timeout(SILENCE, input.read_u16_le()).await??;
     if connections.native_logon.is_some() && std::env::var("KELP_QA_HANDOFF").as_deref() == Ok("1")
     {
         connections.redirect = Some(std::net::SocketAddrV4::new(ip, port));
@@ -1089,7 +1099,7 @@ async fn pump(
     };
     loop {
         let mut head = [0; 5];
-        timeout(DEADLINE, input.read_exact(&mut head)).await??;
+        timeout(SILENCE, input.read_exact(&mut head)).await??;
         let [action, slot, channel, lo, hi] = head;
         let i = usize::from(slot);
         let n = usize::from(u16::from_le_bytes([lo, hi]));
@@ -1101,7 +1111,7 @@ async fn pump(
         if action > 3 || i >= LIMIT || channel != 0 || !expected {
             return Err(io::Error::from(io::ErrorKind::InvalidData).into());
         }
-        timeout(DEADLINE, input.read_exact(&mut data[..n])).await??;
+        timeout(SILENCE, input.read_exact(&mut data[..n])).await??;
         let began = Instant::now();
         let mut changed = false;
         let mut logged_out = None;
@@ -1316,7 +1326,7 @@ async fn pump(
         reply[11] = frames.count;
         connections.pace.note(began.elapsed());
         connections.gauges.event.note(began.elapsed());
-        timeout(DEADLINE, async {
+        timeout(SILENCE, async {
             output.write_all(&reply).await?;
             output.write_all(&response).await?;
             output.write_all(&frames.bytes).await
@@ -1930,7 +1940,7 @@ mod tests {
             wire.extend(token.expose_bytes());
             let accepted = slots.event(state, 3, i, &wire, 0)?;
             let identity = crate::logon::account_identity(&format!("test{i}"), "");
-            let menu = slots.directory.menu(state, id, Page::Home);
+            let menu = slots.directory.menu(state, id, Page::Home, &[]);
             assert_eq!(
                 &*accepted,
                 crate::logon::ordered_packets(&[
@@ -1966,18 +1976,21 @@ mod tests {
         if worlds[0] == "Cove42" {
             let owner = AccountId::new(1).unwrap();
             let visitor = AccountId::new(3).unwrap();
-            let busy = slots.directory.menu(state, visitor, Page::Busy);
+            let busy = slots.directory.menu(state, visitor, Page::Busy, &[]);
             let busy = String::from_utf8_lossy(&busy);
             assert!(
                 busy.find("add_floater|COVE42|2|").unwrap()
                     < busy.find("add_floater|REEF|1|").unwrap()
             );
+            assert!(!String::from_utf8_lossy(&slots.directory.menu(
+                state,
+                visitor,
+                Page::Mine,
+                &[]
+            ))
+            .contains("COVE42"));
             assert!(
-                !String::from_utf8_lossy(&slots.directory.menu(state, visitor, Page::Mine))
-                    .contains("COVE42")
-            );
-            assert!(
-                String::from_utf8_lossy(&slots.directory.menu(state, owner, Page::Mine))
+                String::from_utf8_lossy(&slots.directory.menu(state, owner, Page::Mine, &[]))
                     .contains("add_floater|COVE42|2|0.45|1185555199")
             );
         }

@@ -72,6 +72,8 @@ pub(super) enum Place {
     /// Battle pets, see `pets`.
     Pets(super::pets::Page),
     Reports(usize),
+    Favorites,
+    Outfits,
     /// What restricts the player now, and one form to appeal.
     Restrictions,
     Appeal(u64),
@@ -302,6 +304,7 @@ fn worlds(rows: &[(&str, bool, usize)], here: &str, page: usize) -> ComfortResul
     let s = Sheet::new("worlds", "Worlds", DOOR)?
         .write("world", "Name of a world", 1, 24)
         .submit("visit", "Go there", Tone::Primary, "/warp {world}")
+        .go("favorites", "Favorite worlds", Place::Favorites)
         .space()
         .rows(rows, page, Place::Worlds, |&(name, mine, n)| {
             let own = if mine { ", yours" } else { "" };
@@ -920,7 +923,11 @@ impl Connections {
             | Place::Picking(..)
             | Place::Packing(..) => Err(gone()),
             // Drawn above.
-            Place::Status | Place::Titles | Place::Notebook(_) | Place::Writing(_) => Err(gone()),
+            Place::Status
+            | Place::Titles
+            | Place::Outfits
+            | Place::Notebook(_)
+            | Place::Writing(_) => Err(gone()),
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
             Place::Commands(_) | Place::Offered(..) => plain(place),
             // These change something, so `wares` draws them.
@@ -1012,6 +1019,7 @@ impl Connections {
             }
             Place::Message(name) => message(name),
             Place::Report(name) => report(name),
+            Place::Favorites => self.favorites(state, slot, account),
             Place::Worlds(page) => {
                 worlds(&self.directory.worlds(state, account), here.as_str(), *page)
             }
@@ -1148,7 +1156,7 @@ impl Connections {
             }
             Step::Note(page) => {
                 let text = values.text("note").unwrap_or_default().to_owned();
-                let result = self.wish(slot, account, Wish::Note(*page, text));
+                let result = self.wish(state, slot, account, Wish::Note(*page, text));
                 Ok(self.reply(slot, result))
             }
         }

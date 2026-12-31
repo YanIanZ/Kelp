@@ -10,6 +10,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
+- Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on
+  with one button or `/outfit wear`.
 - `/restrictions` shows what an operator has forbidden you, and `/appeal` asks for another look,
   once for each. Operators find appeals under Reports.
 - A flood of password checks does not hold up players who bring a token from an earlier login.
@@ -72,6 +74,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- `tools/qa_client.py up` ends when one of its servers does, instead of looking alive.
+- The server goes on when its network helper stands still for up to 20 seconds, for example on a
+  machine that is far too busy. Before, 4 seconds ended the game for everybody.
 - Whoever pays an old price in a vending machine now sees the new offer at once.
 - In the library, planting and harvesting were two commits each. A crash between them lost the
   seed or the fruit. The server was not affected. Both are one commit now, and a harvest draws
