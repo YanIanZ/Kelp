@@ -42,6 +42,8 @@ class Player:
         self.layers, self.trees, self.signs, self.doors = {}, {}, {}, {}
         # Paint, glue, fire and the side that a block shows, as clients get it.
         self.decor = {}
+        # Effects that were drawn, and lines in the water by player.
+        self.sparks, self.lines_out = [], {}
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -101,6 +103,8 @@ class Player:
                 worn = [round(n) for v in values[1:4] for n in struct.unpack("<fff", v)]
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
                 self.skins[struct.unpack_from("<I", b, 8)[0]] = struct.unpack("<I", values[4])[0]
+            elif name == "OnParticleEffect":
+                self.sparks.append(struct.unpack("<i", values[1])[0])
             elif name == "OnTalkBubble":
                 self.bubbles.append(values[2])
             if name == "OnConsoleMessage":
@@ -135,6 +139,9 @@ class Player:
                 self.failed += 1
             elif name == "OnSetBux":
                 self.credits = struct.unpack("<q", values[1])[0]
+        elif b[0] == 4 and b[4] == 31:
+            who, x, y = (struct.unpack_from("<H", b, at)[0] for at in (8, 48, 52))
+            self.lines_out[who] = (x, y) if b[7] == 0 else None
         elif b[0] == 4 and b[4] == 8 and not any(b[24:28]):
             # A punch without damage rolls a dice.
             self.dice[struct.unpack_from("<II", b, 48)] = b[7]
@@ -174,7 +181,7 @@ class Player:
 
     def under(self, place, b, at):
         """Notes the lock that a tile is under, and takes its number out of the bytes."""
-        decor = struct.unpack_from("<I", b, at)[0] & 0xF8200000
+        decor = struct.unpack_from("<I", b, at)[0] & 0xFC200000
         self.decor[place] = decor
         if decor:
             b = b[:at] + struct.pack("<I", struct.unpack_from("<I", b, at)[0] & ~decor) + b[at + 4:]
@@ -1078,6 +1085,7 @@ def item_file():
               3494: ("Paintbrush", 20, 1, 5, 0), 3478: ("Paint Bucket - Red", 8, 0, 0, 0), 3492: ("Paint Bucket - Varnish", 8, 0, 0, 0), 1866: ("Block Glue", 8, 0, 0, 0),
               2966: ("Enchanted Spatula", 8, 0, 0, 0), 3062: ("Pocket Lighter", 8, 0, 0, 0), 228: ("Grow Spray Fertilizer", 8, 0, 0, 0),
               230: ("Bathtub", 11, 0, 0, 0), 5468: ("Bathroom Mirror", 21, 0, 0, 0), 3822: ("Red Hair Dye", 8, 0, 0, 0), 3830: ("Shampoo", 8, 0, 0, 0), 5458: ("Red Eye Drops", 8, 0, 0, 0),
+              2912: ("Fishing Rod", 20, 1, 5, 0), 2914: ("Wiggly Worm", 8, 0, 0, 0), 3034: ("Mahi Mahi", 64, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -2724,6 +2732,101 @@ def dyeing(a, b, *others):
     print("Colors: a skin, wrong ones, hair, shampoo, eyes, wrong places, a visitor and coming back passed.")
 
 
+def angling(a, b, *others):
+    """Alpha fills a tile with water, fishes in it and sells the catch. Bravo watches."""
+    rod, worm, fish, well, water = 2912, 2914, 3034, 2798, 822
+    wet, splash = 0x04000000, 34
+    purse(a, others)
+    for item, name in {rod: "fishing rod", worm: "wiggly worm", well: "well"}.items():
+        order(a, item, name)
+    a.ask("/find mahi", "0 items", panel=True)
+    me, own = int(a.ids["Alpha"]), a.stands["Alpha"]
+    lake, spring = (own[0] + 1, own[1]), (own[0] - 1, own[1])
+    for at in (lake, spring):
+        require(a.layers[at] == (0, 0), "no free tile")
+
+    def refused(item, why, at=lake):
+        a.over.clear()
+        held = a.bag.get(item, 0)
+        time.sleep(0.3)
+        a.use(item, *at)
+        a.wait(lambda: any(why in s for s in a.over), f"{why!r} in {a.over}")
+        require(a.bag.get(item, 0) == held, "something was used up")
+    refused(worm, "no water")
+    a.use(well, *spring)
+    # Punches on a well that has nothing yet would break it.
+    time.sleep(4.5)
+    end = time.monotonic() + 15
+    while not a.bag.get(water):
+        require(time.monotonic() < end, "a dry well")
+        a.use(FIST, *spring)
+        a.drain()
+        if a.at(*spring):
+            a.gather(*spring)
+            a.drain()
+    held = a.bag[water]
+    a.use(water, *lake)
+    for p in (a, b):
+        p.wait(lambda: p.decor.get(lake) == wet, "water")
+    a.wait(lambda: a.bag.get(water, 0) == held - 1, "a bucket less")
+    refused(worm, "fishing rod")
+    a.ask("/wardrobe", "Fishing Rod", panel=True)
+    a.press(f"wear.{rod}")
+    a.wait(lambda: rod in a.worn.get(me, []), "a rod")
+
+    def cast():
+        """Casts and waits for a splash."""
+        a.sparks.clear()
+        time.sleep(0.3)
+        a.use(worm, *lake)
+        for p in (a, b):
+            p.wait(lambda: p.lines_out.get(me) == lake, f"a line, not {p.lines_out}")
+
+    def reel(text):
+        at = len(a.lines)
+        a.over.clear()
+        time.sleep(0.05)
+        a.use(FIST, *lake)
+        a.wait(lambda: any(text in s for s in a.over + a.lines[at:]), f"{text!r} in {a.over + a.lines[at:]}")
+        for p in (a, b):
+            p.wait(lambda: p.lines_out.get(me) is None, "a line that is gone")
+        return a.lines[at:]
+    # Too early there is nothing on it. A visitor sees the line that is out.
+    cast()
+    reel("nothing on the line")
+    cast()
+    b.leave(), b.join("HARBOR")
+    b.wait(lambda: b.lines_out.get(me) == lake, "a line for a visitor")
+    a.wait(lambda: splash in a.sparks, "a bite", seconds=40)
+    said = reel("You caught a")
+    pounds = int(re.search(r"a (\d+) lb\. Mahi Mahi", " ".join(said))[1])
+    a.wait(lambda: a.bag.get(fish) == pounds, f"{pounds} pounds, not {a.bag}")
+    # Whoever moves has no line any more.
+    cast()
+    frame = bytearray(61)
+    frame[0] = 4
+    frame[28:44] = struct.pack("<ffff", own[0] * 32 + 26.0, own[1] * 32 + 2.0, 0.0, 0.0)
+    a.over.clear()
+    a.send(bytes(frame))
+    a.wait(lambda: any("Sit still" in s for s in a.over), "a line that broke")
+    b.wait(lambda: b.lines_out.get(me) is None, "no line")
+    # The market pays by weight, and what is too light stays.
+    if pounds < 15:
+        a.ask("/fish", f"{pounds} lb. Mahi Mahi", panel=True)
+        require("sell" not in re.findall(r"add_button\|(\w+)", a.panels[-1]), "gems for a small fish")
+    else:
+        gems = a.credits
+        a.ask("/fish", f"Sell all for {pounds // 15} gems", panel=True)
+        a.press("sell")
+        a.wait(lambda: a.credits == gems + pounds // 15 and not a.bag.get(fish), f"{pounds // 15} gems, not {a.credits - gems}")
+        a.sees("You sold your fish", "You have no fish")
+    # Water can be taken out again.
+    if a.bag.get(water):
+        a.use(water, *lake)
+        b.wait(lambda: not b.decor.get(lake), "a dry tile")
+    print("Fishing: water, a rod, casting, too early, a bite, a catch, moving, a visitor and the market passed.")
+
+
 def painting(a, b, *others):
     """Alpha paints, glues, turns and burns blocks, and sprays a tree. Bravo watches and may not."""
     brush, red, varnish, glue, spatula, lighter, spray = 3494, 3478, 3492, 1866, 2966, 3062, 228
@@ -3538,6 +3641,11 @@ def dyes(transport, binary):
         dyeing(*players)
 
 
+def lakes(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        angling(*players)
+
+
 def graves(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         mourning(*players)
@@ -3818,8 +3926,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

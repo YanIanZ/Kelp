@@ -58,6 +58,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Paint, glue, fire and sprays](DECORATION.md) keep the look of a tile in spare bits of its flags.
 
+[Fishing](FISHING.md) uses packet kind 31, so rebuild the transport after pulling it.
+
 **Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

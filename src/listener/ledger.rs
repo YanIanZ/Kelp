@@ -1084,7 +1084,7 @@ impl Ledger {
         account: AccountId,
         id: &WorldId,
         ((x, y), was): ((u32, u32), TileCell),
-        tool: u16,
+        tool: Option<u16>,
         touch: Touch,
     ) -> ComfortResult<(u64, TileCell)> {
         let gone = || ComfortError::conflict("It is gone.");
@@ -1108,7 +1108,9 @@ impl Ledger {
         let edit = world.stage(&tx, Authority::Server)?;
         let all = state.economy.containers();
         let mut items = all.begin();
-        items.remove(all, bag, item(tool.into()), 1)?;
+        if let Some(tool) = tool {
+            items.remove(all, bag, item(tool.into()), 1)?;
+        }
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
         let ticket = self.absorb(state, prepared)?;
         let live = state.worlds.get_mut(id).ok_or_else(gone)?;

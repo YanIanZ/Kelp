@@ -10,7 +10,7 @@ client. Needs the switch for blocks. `/find tool` lists what the store sells.
 | Block Glue | The blocks around it look as if they were attached to it. Once more takes it off |
 | Enchanted Spatula | Turns a block around that has two sides |
 | Pocket Lighter | Sets a tile on fire, up to 150 in a world |
-| Water Bucket | Puts the fire out |
+| Water Bucket | Puts the fire out, or fills an empty tile with water for [fishing](FISHING.md) |
 | Grow Spray Fertilizer, Deluxe, Lunar Spice and Ultra | A tree gets an hour, a day, three days or a month older |
 
 Blocks with two sides also look where the player looks who places them.
@@ -23,9 +23,9 @@ Blocks with two sides also look where the player looks who places them.
 
 ## How it is kept
 
-Six spare bits of a tile, 8 to 13, hold red, green, blue, turned, glued and burning. They are stored
+Seven spare bits of a tile, 8 to 14, hold red, green, blue, turned, glued, burning and wet. They are stored
 like the block itself, also in `.kwrld`. `decor::drawn` translates them into the flags of clients:
-`0x20000000`, `0x40000000`, `0x80000000`, `0x00200000`, `0x08000000` and `0x10000000`. No bytes follow.
+`0x20000000`, `0x40000000`, `0x80000000`, `0x00200000`, `0x08000000`, `0x10000000` and `0x04000000`. No bytes follow.
 
 ## Different from Wureta, on purpose
 

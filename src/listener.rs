@@ -16,6 +16,7 @@ pub(crate) mod effects;
 mod essentials;
 mod exposure;
 mod farm;
+mod fishing;
 mod forging;
 mod gauge;
 mod generated;
@@ -1107,6 +1108,7 @@ async fn pump(
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
             connections.effects_step(engine.state(), ledger::now_ms());
+            connections.fishing_step(engine.state(), ledger::now_ms());
             if tick % 20 == 0 {
                 let now = ledger::now_ms();
                 connections.turn_skies(engine.state(), now).await;

@@ -14,17 +14,19 @@ const BLUE: u16 = 1 << 10;
 const FLIPPED: u16 = 1 << 11;
 const GLUED: u16 = 1 << 12;
 const BURNS: u16 = 1 << 13;
+const WET: u16 = 1 << 14;
 const PAINT: u16 = RED | GREEN | BLUE;
-const ALL: u16 = PAINT | FLIPPED | GLUED | BURNS;
+const ALL: u16 = PAINT | FLIPPED | GLUED | BURNS | WET;
 
 /// The same for clients.
-const DRAWN: [(u16, u32); 6] = [
+const DRAWN: [(u16, u32); 7] = [
     (RED, 0x2000_0000),
     (GREEN, 0x4000_0000),
     (BLUE, 0x8000_0000),
     (FLIPPED, 0x0020_0000),
     (GLUED, 0x0800_0000),
     (BURNS, 0x1000_0000),
+    (WET, 0x0400_0000),
 ];
 
 pub(super) const BRUSH: u16 = 3494;
@@ -101,8 +103,10 @@ fn after(
         LIGHTER if flags & BURNS != 0 => return Err("That burns already!".into()),
         LIGHTER if fires >= FIRES => return Err("There is enough fire in this world!".into()),
         LIGHTER => flags | BURNS,
-        WATER if flags & BURNS == 0 => return Err("There's no fire here.".into()),
-        WATER => flags & !BURNS,
+        WATER if flags & BURNS != 0 => flags & !BURNS,
+        // It fills an empty place, or is taken out again.
+        WATER if tile.fg_raw != 0 => return Err("There's no fire here.".into()),
+        WATER => flags ^ WET,
         _ => {
             let paint = PAINTS.iter().find(|p| p.0 == tool);
             let paint = paint.ok_or("That does nothing here.")?.1;
@@ -187,9 +191,11 @@ impl Connections {
                 Err(why) => return refuse(&why),
             }
         };
+        // Whoever takes water out has it in the bucket.
+        let spends = Some(tool).filter(|t| *t != WATER || !is_wet(tile.flags));
         let touched = self
             .ledger
-            .touch_later(account, &world, (place, tile), tool, change)
+            .touch_later(account, &world, (place, tile), spends, change)
             .await?;
         let (ticket, cell) = touched;
         self.sync(state, account).await?;
@@ -201,7 +207,7 @@ impl Connections {
             world: world.clone(),
             place,
             frame: tools::tile_frame(x, y, cell, there.as_ref()),
-            experience: u64::from(tool == WATER),
+            experience: u64::from(tool == WATER && burns(tile.flags)),
             seen: Vec::new(),
         }];
         if !told.is_empty() {
@@ -228,6 +234,13 @@ impl Connections {
     }
 }
 
+/// Whether a tile has water in it, and only that part of its look.
+pub(super) fn is_wet(flags: TileFlags) -> bool {
+    flags.0 & WET != 0
+}
+pub(super) fn water(flags: TileFlags) -> TileFlags {
+    TileFlags(flags.0 & WET)
+}
 /// Whether a tile burns.
 pub(super) fn burns(flags: TileFlags) -> bool {
     flags.0 & BURNS != 0
@@ -277,6 +290,13 @@ mod tests {
         assert!(after(LIGHTER, tile(2, 0), false, FIRES).is_err());
         assert_eq!(look(WATER, tile(2, BURNS | BLUE)), Ok(BLUE));
         assert!(look(WATER, tile(2, 0)).is_err());
+        assert_eq!(after(WATER, TileCell::AIR, false, 0), Ok(TileFlags(WET)));
+        let wet = TileCell {
+            flags: TileFlags(WET),
+            ..TileCell::AIR
+        };
+        assert_eq!(after(WATER, wet, false, 0), Ok(TileFlags::NONE));
+        assert_eq!(water(TileFlags(WET | RED | 1)), TileFlags(WET));
         // Without an item file nothing is known to have two sides.
         assert!(look(SPATULA, tile(2, 0)).is_err());
         assert_eq!(facing(tile(2, 0), true), tile(2, 0));
@@ -286,7 +306,7 @@ mod tests {
     fn clients_get_bits_of_their_own_and_switches_keep_the_look() {
         assert_eq!(drawn(TileFlags(0xff)), 0);
         let all = drawn(TileFlags(ALL));
-        assert_eq!(all.count_ones(), 6);
+        assert_eq!(all.count_ones(), 7);
         // None of them announces bytes behind the tile, or a switch that is on.
         assert_eq!(all & 0x00df_ffff, 0);
         let on = keeps(TileFlags(RED | 1), TileFlags::NONE);

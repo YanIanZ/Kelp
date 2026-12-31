@@ -29,7 +29,7 @@ const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
 /// Kinds of game packets that the network helper passes on. It has the same list.
-const SHARED_KINDS: [u8; 9] = [0, 1, 5, 8, 9, 14, 15, 19, 20];
+const SHARED_KINDS: [u8; 10] = [0, 1, 5, 8, 9, 14, 15, 19, 20, 31];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -147,6 +147,7 @@ pub(super) struct Hub {
     pub(super) heard_from: BTreeMap<AccountId, AccountId>,
     pub(super) meals: BTreeMap<AccountId, super::kitchen::Meals>,
     pub(super) effects: BTreeMap<AccountId, super::effects::Effects>,
+    pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
     pub(super) guesses: super::passage::Guesses,
     pub(super) since: Instant,
 }
@@ -707,6 +708,9 @@ impl Hub {
                 Ok(Ask::Show(Place::Items(name, 0, None)))
             },
         ))?;
+        commands.register(command("fish", "Sell the fish that you caught", [], |_| {
+            Ok(Ask::Show(Place::Fish(false)))
+        }))?;
         commands.register(
             command("wardrobe", "Clothes to wear", [], |_| {
                 Ok(Ask::Show(Place::Wardrobe(0, None)))
@@ -758,6 +762,7 @@ impl Hub {
             heard_from: BTreeMap::new(),
             meals: BTreeMap::new(),
             effects: BTreeMap::new(),
+            lines: BTreeMap::new(),
             guesses: Default::default(),
             since: Instant::now(),
         })

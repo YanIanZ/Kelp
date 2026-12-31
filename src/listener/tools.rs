@@ -336,6 +336,15 @@ impl Connections {
                             .max(1),
                     );
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
+                    // Whatever a player with a line does, it comes out of the water.
+                    if self.line_of(i).is_some() {
+                        return match self.reel(state, account).await {
+                            Err(e) if matches!(e.kind(), ErrorKind::Conflict) => {
+                                Ok(logon::overlay(e.message()).into())
+                            }
+                            done => done.map(|()| Arc::from([])),
+                        };
+                    }
                     let lucky = self.mood(i).lucky;
                     let result = use_tool(
                         &self.ledger,
@@ -395,7 +404,8 @@ impl Connections {
                             | Used::Eats(_)
                             | Used::Consumes(..)
                             | Used::Touches(..)
-                            | Used::Dyes(..)),
+                            | Used::Dyes(..)
+                            | Used::Casts(..)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
@@ -433,6 +443,9 @@ impl Connections {
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
                                 Used::Consumes(raw, place) => {
                                     self.consume(state, i, account, raw, place).await
+                                }
+                                Used::Casts(bait, place) => {
+                                    self.cast(state, i, account, bait, place).await
                                 }
                                 Used::Dyes(dye, place) => {
                                     self.dye(state, i, account, dye, place).await
@@ -811,6 +824,8 @@ enum Used {
     Touches(u16, (u32, u32)),
     /// A dye for whoever stands at the tile.
     Dyes(u16, (u32, u32)),
+    /// A bait for the water of the tile.
+    Casts(u16, (u32, u32)),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -1109,6 +1124,9 @@ async fn use_tool(
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
     }
+    if fishing::is_bait(tool) {
+        return Ok(Used::Casts(tool as u16, place));
+    }
     if colors::is_dye(tool) {
         return Ok(Used::Dyes(tool as u16, place));
     }
@@ -1239,6 +1257,7 @@ async fn use_tool(
             true => tile,
             false => TileCell {
                 bg_raw: if front == 0 { 0 } else { tile.bg_raw },
+                flags: decor::water(tile.flags),
                 ..TileCell::AIR
             },
         }

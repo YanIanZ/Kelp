@@ -112,6 +112,60 @@ impl Ledger {
         self.absorb(state, prepared)
     }
 
+    /// Gives something that was caught. It has to fit, or as much of a fish as does.
+    pub async fn catch_later(
+        &self,
+        account: AccountId,
+        (raw, count): (u16, u32),
+    ) -> ComfortResult<(u64, u32)> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let bag = self.open_bag(state, account)?;
+        let what = item(raw.into());
+        let held = state.economy.containers().get(bag)?;
+        let room = u64::from(CAPACITY).saturating_sub(held.count(what));
+        let count = count.min(u32::try_from(room).unwrap_or(0));
+        let fits = |n| held.can_add(&self.catalog, &ItemStack::new(what, n));
+        if count == 0 || !fits(crate::base::num::convert(count)?) {
+            let text = "It got away, because your backpack is full!";
+            return Err(ComfortError::limit_exceeded(text));
+        }
+        let gain = Bundle::default().item(what, count);
+        let key = format!("catch:{}:{}", bag.get(), held.revision());
+        let tx = TransactionBuilder::new(&key, "caught")?.reward(account, bag, &gain);
+        let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
+        Ok((self.absorb(state, prepared)?, count))
+    }
+
+    /// Takes goods out of the game for gems. Returns all gems of the player as well.
+    pub async fn sell_later(
+        &self,
+        account: AccountId,
+        goods: &[(u16, u32)],
+        gems: u32,
+    ) -> ComfortResult<(u64, i32)> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let bag = self.open_bag(state, account)?;
+        let purse = state.economy.balance(account, &credit()) + u64::from(gems);
+        if gems == 0 || purse > MOST_GEMS {
+            return Err(ComfortError::conflict("Nobody can pay for that."));
+        }
+        let cost = goods.iter().fold(Bundle::default(), |all, (raw, n)| {
+            all.item(item((*raw).into()), *n)
+        });
+        let held = state.economy.containers().get(bag)?.revision();
+        let key = format!("sold:{}:{held}", bag.get());
+        let tx = TransactionBuilder::new(&key, "sold")?
+            .charge(account, bag, &cost)
+            .deposit(account, &credit(), gems.into());
+        let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
+        let ticket = self.absorb(state, prepared)?;
+        Ok((ticket, crate::base::num::convert(purse)?))
+    }
+
     fn settle_ground(
         &self,
         state: &mut State,

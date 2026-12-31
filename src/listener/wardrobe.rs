@@ -23,7 +23,8 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
         .chain(&worms::SUPPLIES)
         .chain(&effects::SHELF)
         .chain(&decor::SHELF)
-        .chain(&colors::SHELF);
+        .chain(&colors::SHELF)
+        .chain(&fishing::SHELF);
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
@@ -114,6 +115,8 @@ fn goods(find: &str) -> Vec<Good> {
     let looks = looks.chain(decor::STRONG.iter().map(|s| (s.0, s.1, 1, "Tool")));
     let dyes = colors::SHELF.iter().map(|s| several(s, "Dye"));
     let shelf = shelf.chain(care).chain(fun).chain(looks).chain(dyes);
+    let baits = fishing::SHELF.iter().map(|s| several(s, "Bait"));
+    let shelf = shelf.chain(baits);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {
@@ -351,11 +354,17 @@ impl Connections {
         account: AccountId,
         place: &Place,
     ) -> ComfortResult<Option<Sheet>> {
-        if !matches!(place, Place::Items(..) | Place::Wardrobe(..)) {
+        if !matches!(
+            place,
+            Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_)
+        ) {
             return Ok(None);
         }
         if !self.ledger.sells_blocks() {
             return Err(ComfortError::not_found("this is switched off"));
+        }
+        if let Place::Fish(sells) = place {
+            return self.sell_fish(state, account, *sells).await.map(Some);
         }
         if let Place::Wardrobe(page, change) = place {
             if let Some(raw) = change {

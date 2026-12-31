@@ -44,6 +44,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Paint in seven colors, glue, a spatula that turns blocks, fire and water, and sprays that make trees
   older. Blocks with two sides look where the player looks.
 - Eight skins to choose in the options, and dyes for hair, eyes and pupils.
+- Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
 - Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.
 - Small, Big, Huge and Builder's Locks protect a part of a world, with a list of players.
 - Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.

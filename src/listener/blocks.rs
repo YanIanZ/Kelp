@@ -7,6 +7,7 @@ use super::colors;
 use super::decor;
 use super::effects;
 use super::farm;
+use super::fishing;
 use super::forging;
 use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
@@ -838,6 +839,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     }
     let made = sewing::made().chain(mixing::made()).chain(forging::made());
     for id in made
+        .chain(fishing::made())
         .chain(worms::pets())
         .chain([decor::BRUSH, colors::MIRROR])
     {
@@ -873,6 +875,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         if cloth.id == forging::APRON {
             cloth.price = forging::APRON_PRICE;
         }
+        if let Some(gear) = fishing::GEAR.iter().find(|g| g.0 == cloth.id) {
+            cloth.price = gear.1;
+        }
         if cloth.id == decor::BRUSH {
             cloth.price = decor::BRUSH_PRICE;
         }
@@ -891,6 +896,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(effects::goods())
         .chain(decor::goods())
         .chain(colors::goods())
+        .chain(fishing::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());

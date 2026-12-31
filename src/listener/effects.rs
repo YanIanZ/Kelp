@@ -225,7 +225,7 @@ impl Effects {
 }
 
 /// An item that flies from one player to another.
-fn thrown(raw: u16, from: PlayerId, to: PlayerId, (x, y): (f32, f32)) -> Vec<u8> {
+pub(super) fn thrown(raw: u16, from: PlayerId, to: PlayerId, (x, y): (f32, f32)) -> Vec<u8> {
     let mut fly = vec![0u8; 61];
     (fly[0], fly[4], fly[7]) = (4, 19, 5);
     fly[12..16].copy_from_slice(&(to.get() as u32).to_le_bytes());
