@@ -4319,30 +4319,38 @@ def letters(transport, binary):
             c.ask("/mail write Alpha hello there", "Your letter to Alpha was sent")
             a.hears("Charlie`` wrote you a letter")
             time.sleep(5.2)
-            a.ask("/mail send Bravo dirt 5 a gift", "friends only")
+            a.ask("/mail send Bravo dirt 5 0 a gift", "friends only")
             a.ask("/friend Bravo", "was asked"), b.ask("/friend Alpha", "your friend now")
             dirt = a.bag[DIRT]
             a.ask("/mail pack Bravo", "Goods for Bravo", panel=True)
             a.sees_new(lambda: a.press(f"item.{DIRT}"))
             a.sees("Dirt for Bravo", "You cannot take back")
             sure = a.panels[-1]
-            a.press("send", count=7, text="For your garden")
-            a.hears("7 Dirt are on the way to Bravo")
-            a.press("send", sure, count=7, text="For your garden")
+            a.sees("Gems to send too")
+            purse = a.credits
+            a.press("send", count=7, gems=4, text="For your garden")
+            a.hears("7 Dirt and 4 gems are on the way to Bravo")
+            a.wait(lambda: a.credits == purse - 4, f"4 gems out of {purse}")
+            a.press("send", sure, count=7, gems=4, text="For your garden")
             a.wait(lambda: a.bag[DIRT] == dirt - 7, "dirt that was sent")
             a.drain()
             require(a.bag[DIRT] == dirt - 7, f"sent twice, {a.bag[DIRT]} of {dirt}")
-            b.hears("Alpha`` sent you 7 Dirt")
-            b.ask("/mail", "NEW: Alpha, with 7 Dirt", panel=True)
+            require(a.credits == purse - 4, f"paid twice, {a.credits} of {purse}")
+            b.hears("Alpha`` sent you 7 Dirt and 4 gems")
+            b.wait(lambda: b.credits is not None, "the purse of Bravo")
+            b.ask("/mail", "NEW: Alpha, with 7 Dirt and 4 gems", panel=True)
+            had = b.credits
             b.sees_new(lambda: b.press("row.0"))
-            page = b.sees("Letter from Alpha", "For your garden", "Take 7 Dirt")
+            page = b.sees("Letter from Alpha", "For your garden", "Take 7 Dirt and 4 gems")
             require("|delete|" not in page, "goods that can be thrown away")
             for _ in range(2):
                 b.press("take", page)
-            b.hears("You took 7 Dirt")
+            b.hears("You took 7 Dirt and 4 gems")
             b.wait(lambda: b.bag.get(DIRT) == 7, "dirt from a letter")
+            b.wait(lambda: b.credits == had + 4, f"4 gems on top of {had}")
             b.drain()
             require(b.bag[DIRT] == 7, f"taken twice, {b.bag}")
+            require(b.credits == had + 4, f"gems twice, {b.credits} of {had}")
             b.ask("/mail", "1 of|row.0", panel=True)
             require("NEW" not in b.panels[-1] and "with" not in b.panels[-1].split("Write to")[0].split("row.0")[1], b.panels[-1])
             # Ignored players hear the same as everyone, and nothing arrives.
@@ -4353,7 +4361,7 @@ def letters(transport, binary):
             require("Charlie" not in b.panels[-1], "a letter of somebody who is ignored")
             # The last parcel is only stored. Nobody reads it before the server dies.
             time.sleep(5.2)
-            a.ask("/mail send Bravo dirt 3 another one", "3 Dirt are on the way")
+            a.ask("/mail send Bravo dirt 3 0 another one", "3 Dirt are on the way")
             for p in (a, b, c):
                 p.quit()
         with listener(binary, root, host, env) as port:

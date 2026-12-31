@@ -422,6 +422,10 @@ impl Connections {
                     .ledger
                     .parcel_with_gems(account, to, (raw, count), gems)
                     .await?;
+                // The gems left the purse in the same entry, so the client hears about the
+                // purse only after the goods are stored.
+                let purse = self.ledger.bag(account).await.map_or(0, |b| b.1);
+                let theirs = self.ledger.bag(to).await.map_or(0, |b| b.1);
                 self.sync(state, account).await?;
                 let post = Post {
                     to,
@@ -430,12 +434,23 @@ impl Connections {
                     parcel: Some(parcel),
                     gems: 0,
                 };
-                let changes = [Change::Post(Box::new(post)), Change::Bag(String::new())];
+                let changes = [
+                    Change::Post(Box::new(post)),
+                    Change::Bag(String::new()),
+                    Change::Purse(purse),
+                ];
                 self.unconfirmed.extend(changes.map(|change| Unconfirmed {
                     ticket,
                     account,
                     change,
                 }));
+                if parcel.gems != 0 {
+                    self.unconfirmed.push(Unconfirmed {
+                        ticket,
+                        account: to,
+                        change: Change::PurseOf(to, theirs),
+                    });
+                }
             }
             Errand::Delete(id) => {
                 let Some(mailbox) = names.mailbox(account) else {
@@ -460,12 +475,18 @@ impl Connections {
                 }
                 let taken = self.ledger.unpack_later(account, container, revision);
                 let (ticket, parcel) = taken.await?;
+                // Gems that came with the goods are in the purse now, so it is told too.
+                let purse = self.ledger.bag(account).await.map_or(0, |b| b.1);
                 self.sync(state, account).await?;
-                self.unconfirmed.push(Unconfirmed {
+                let changes = [
+                    Change::Bag(format!("You took {}.", goods(&parcel))),
+                    Change::Purse(purse),
+                ];
+                self.unconfirmed.extend(changes.map(|change| Unconfirmed {
                     ticket,
                     account,
-                    change: Change::Bag(format!("You took {}.", goods(&parcel))),
-                });
+                    change,
+                }));
                 if id != 0 {
                     // Only a note. The ledger knows what waits.
                     self.mail(account, Follow::default(), "", move |m| m.taken(id));

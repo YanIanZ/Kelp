@@ -98,12 +98,11 @@ impl Ledger {
             .all_receipts()
             .iter()
             .rev()
-            .filter(|r| {
+            .find(|r| {
                 r.entries
                     .iter()
                     .any(|e| matches!(e, Entry::Items { to: Some(c), .. } if *c == container))
             })
-            .next()
             .map(|r| {
                 r.entries
                     .iter()
