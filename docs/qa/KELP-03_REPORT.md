@@ -6,7 +6,7 @@ Diperbarui: 1 Jan 2027.
 
 | ID | Status | Commit | Catatan |
 |---|---|---|---|
-| R05.04 | SELESAI | 44372bb | Permata lewat surat, satu entri ledger dengan barang, batas 20 parcel dan batas saldo. Bank tidak dikerjakan. |
+| R05.04 | SELESAI | 44372bb, 6e53b1c | Permata lewat surat, satu entri ledger dengan barang, batas 20 parcel dan batas saldo. Bank tidak dikerjakan. |
 | R01.03 | BELUM | - | Pengumuman berbayar belum ada. |
 | R10.03 | BELUM | - | Hanya 3 gelar; perlu T01–T10. |
 | R12.02 | BELUM | - | Mesin cuaca guild belum ada. |
