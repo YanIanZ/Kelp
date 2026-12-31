@@ -1100,7 +1100,7 @@ def item_file(mixes={17: (3, 3)}):
               872: ("Chicken", 38, 0, 0, 0), 874: ("Egg", 8, 0, 0, 0),
               4618: ("Home Oven", 98, 0, 0, 0), 5416: ("Gingerbread Dough", 37, 1, 0, 0), 4610: ("Baking Chocolate", 37, 0, 0, 0),
               5376: ("Chocolate Sprinkles Block", 17, 1, 0, 4), 3836: ("Honey", 8, 0, 0, 0), 4572: ("Sugar", 37, 0, 0, 0),
-              5414: ("Gingerbread Man", 20, 1, 0, 0x80), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
+              5414: ("Gingerbread Man", 20, 1, 0, 0), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
               932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
               936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
               202: ("Small Lock", 3, 1, 0, 0),

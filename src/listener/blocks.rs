@@ -944,7 +944,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
-        if let Some(item) = item.filter(|_| !blocks.contains_key(&id)) {
+        // The Gingerbread Man is a dish that players wear.
+        let known = blocks.contains_key(&id) || clothes.iter().any(|c| c.id == id);
+        if let Some(item) = item.filter(|_| !known) {
             given.insert(id, item.name.as_str());
         }
     }
