@@ -12,6 +12,7 @@ use super::passage::{self, Passage};
 use super::pets::{Cage, Trainer};
 use super::sewing::Sewing;
 use super::sky::{self, Sky};
+use super::steam::Steam;
 use super::synth::Tank;
 use super::vending::Vend;
 use super::worms::Worm;
@@ -57,6 +58,7 @@ pub(super) enum Words {
     /// The same as for goods. The items are what the pet is made of.
     Cage(Cage),
     Trainer(Trainer),
+    Steam(Steam),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -83,6 +85,7 @@ impl Words {
             blocks::Kind::Cage => Some(Self::Cage(Cage::default())),
             blocks::Kind::Trainer => Some(Self::Trainer(Trainer::new(ledger::now_ms()))),
             blocks::Kind::Sky(form) => Some(Self::Sky(Sky::new(form))),
+            blocks::Kind::Steam(role) => Some(Self::Steam(Steam::new(role))),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
         }
@@ -106,7 +109,8 @@ impl Words {
             | Self::Forge(_)
             | Self::Worm(_)
             | Self::Cage(_)
-            | Self::Trainer(_) => Ok(()),
+            | Self::Trainer(_)
+            | Self::Steam(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -115,6 +119,13 @@ impl Words {
                 let state = if *on { "on" } else { "off" };
                 return TileDetail {
                     data: [("switch".to_owned(), state.to_owned())].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Steam(steam) => {
+                let all = serde_json::to_string(steam).unwrap_or_default();
+                return TileDetail {
+                    data: [("steam".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -248,6 +259,9 @@ impl Words {
         if let Some(state) = detail.data.get("switch") {
             return Some(Self::Switch(state == "on"));
         }
+        if let Some(all) = detail.data.get("steam") {
+            return serde_json::from_str(all).ok().map(Self::Steam);
+        }
         if let Some(all) = detail.data.get("board") {
             return serde_json::from_str(all).ok().map(Self::Board);
         }
@@ -321,11 +335,17 @@ impl Words {
         match self {
             Self::Switch(on) => Some(Self::Switch(!on)),
             Self::Sky(sky) => Some(Self::Sky(sky.turned(now))),
+            Self::Steam(steam) => steam.turned().map(Self::Steam),
             _ => None,
         }
     }
     pub fn is_on(&self) -> bool {
-        matches!(self, Self::Switch(true)) || matches!(self, Self::Sky(sky) if sky.on)
+        match self {
+            Self::Switch(on) => *on,
+            Self::Sky(sky) => sky.on,
+            Self::Steam(steam) => steam.on,
+            _ => false,
+        }
     }
     /// From the answer to [`question`].
     pub fn answered(raw: u32, sent: &crate::dialogs::Values) -> Option<ComfortResult<Self>> {
@@ -430,6 +450,10 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
             None => (0, Vec::new()),
         },
         Words::Switch(on) => (if *on { ON } else { 0 }, Vec::new()),
+        Words::Steam(steam) => {
+            let on = steam.is_on(ledger::now_ms());
+            (if on { ON } else { 0 }, Vec::new())
+        }
         // Clients take a marker for a sign. Its ID is only for those who may build.
         Words::Passage(_) if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) => {
             sign("")
@@ -523,6 +547,7 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             .toggle("open", "Everyone may use it", !door.closed),
         // A punch is enough for a switch, and the others have pages of their own.
         Words::Switch(_)
+        | Words::Steam(_)
         | Words::Lock(_)
         | Words::Sewing(_)
         | Words::Tank(_)

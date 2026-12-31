@@ -17,6 +17,7 @@ use super::pets;
 use super::providers::{self, PROVIDERS};
 use super::sewing;
 use super::sky;
+use super::steam;
 use super::synth;
 use super::worms;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
@@ -93,6 +94,8 @@ pub(super) enum Kind {
     Cage,
     /// Stands in front, and is only there until somebody beats it.
     Trainer,
+    /// Leads steam on, or does something with it.
+    Steam(steam::Role),
 }
 use Kind::*;
 
@@ -104,6 +107,9 @@ impl Kind {
                 TileFlags::SOLID
             }
             Gate | Mixer if !on => TileFlags::SOLID,
+            Steam(steam::Role::Door) if !on => TileFlags::SOLID,
+            Steam(steam::Role::Spikes) if on => crate::worlds::flags::HAZARD,
+            Steam(role) if role.is_solid() => TileFlags::SOLID,
             Platform | Case(Form::Shelf) => TileFlags::PLATFORM,
             Case(Form::Mannequin) => TileFlags::NONE,
             Case(_) => TileFlags::SOLID,
@@ -612,7 +618,11 @@ impl Record {
         u8::try_from(self.rarity.max(0)).unwrap_or(u8::MAX)
     }
     fn kind(&self, raw: u32) -> Option<Kind> {
-        match (self.action, self.collision) {
+        let acts = (self.action, self.collision);
+        if let Some(role) = steam::role(raw, &self.name, acts) {
+            return Some(Steam(role));
+        }
+        match acts {
             (Self::WALL, _) => Some(Wall),
             (Self::PLATFORM, _) | (Self::BLOCK, 2) => Some(Platform),
             (Self::BLOCK, 1) => Some(Solid),
@@ -1015,7 +1025,12 @@ mod tests {
         assert_eq!(kind(696, "Torch", 12, 0), Some(Switch));
         assert_eq!(kind(64, "Olde Timey Radio", 12, 1), Some(SolidSwitch));
         assert_eq!(kind(598, "Dragon Gate", 31, 4), Some(Gate));
-        assert_eq!(kind(3286, "Steam Door", 31, 4), None);
+        let door = Some(Steam(steam::Role::Door));
+        assert_eq!(kind(3286, "Steam Door", 31, 4), door);
+        // An item file that calls it something else gets no steam, and no gate either.
+        assert_eq!(kind(3286, "Steam Gate", 31, 4), None);
+        assert_eq!(kind(3558, "Steam Engine", 79, 0), None);
+        assert_eq!(kind(3282, "Steam Organ", 71, 1), None);
         assert_eq!(kind(4706, "Adventure Barrier", 31, 8), None);
         assert_eq!(kind(656, "Mailbox", 33, 0), Some(Mailbox));
         assert_eq!(kind(1006, "Blue Mailbox", 33, 1), Some(SolidMailbox));

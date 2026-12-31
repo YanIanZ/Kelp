@@ -89,6 +89,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Worm => "Silkworm",
             blocks::Kind::Cage | blocks::Kind::Trainer => "Battle Pet",
             blocks::Kind::Hurts => "Hazard",
+            blocks::Kind::Steam(_) => "Steam",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
             blocks::Kind::Gate => "Gate",

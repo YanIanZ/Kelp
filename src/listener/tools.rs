@@ -1011,10 +1011,13 @@ pub(super) async fn use_tool(
                 [". It is closed", ". It is open"][usize::from(*on)]
             }
             (Some(signs::Words::Sky(sky)), _) => [". It is off", ". It is on"][usize::from(sky.on)],
+            (Some(signs::Words::Steam(steam)), _) => steam.told(hand.clock),
             (Some(signs::Words::Switch(on)), _) => [". It is off", ". It is on"][usize::from(*on)],
             _ => "",
         };
-        if let Some(words) = words.filter(|w| !matches!(w, signs::Words::Switch(_))) {
+        if let Some(words) =
+            words.filter(|w| !matches!(w, signs::Words::Switch(_) | signs::Words::Steam(_)))
+        {
             let action = WorldAction::ModifyObjects;
             let may = match words {
                 // Builders may not take what others put there.
@@ -1554,7 +1557,11 @@ async fn flip(
     let raw = map.get_tile(x, y).ok_or_else(storage_error)?.fg_raw;
     let kind = blocks::find(raw).ok_or_else(storage_error)?.kind;
     // Nobody gets stuck in a gate that closes.
-    let closes = matches!(kind, blocks::Kind::Gate | blocks::Kind::Mixer) && old.is_on();
+    let shuts = matches!(
+        kind,
+        blocks::Kind::Gate | blocks::Kind::Mixer | blocks::Kind::Steam(steam::Role::Door)
+    );
+    let closes = shuts && old.is_on();
     let mut inside = state.players.values().filter(|p| p.world_id == *world);
     if closes && inside.any(|p| building::overlaps(p.body, x, y)) {
         return Ok(());

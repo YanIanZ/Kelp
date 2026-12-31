@@ -1132,6 +1132,7 @@ def item_file(mixes={17: (3, 3)}):
               2762: ("Pineapple Kite", 20, 1, 5, 0), 1540: ("Mid-Pacific Owl", 20, 1, 5, 0), 876: ("Chick Leash", 20, 1, 5, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
+              3260: ("Steam Tubes", 69, 1, 0, 0), 3270: ("Steam Stomper", 17, 0, 0, 0), 3286: ("Steam Door", 31, 4, 0, 0), 3770: ("Steam Lamp", 17, 0, 0, 0), 3772: ("Steam Spikes", 45, 9, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
@@ -1882,7 +1883,7 @@ def doors(a, b):
     door, marker, wrench = 12, 1684, 32
     a.ask("/find blue portal", "1 items", panel=True)
     # The portal is of the same kind.
-    for item, name, found in ((door, "door", 4), (marker, "path marker", 1)):
+    for item, name, found in ((door, "door", 5), (marker, "path marker", 1)):
         a.ask(f"/find {name}", f"{found} items", panel=True)
         a.press(f"buy.{item}")
         a.wait(lambda: a.bag.get(item) == 10, name)
@@ -3663,6 +3664,8 @@ def keeping(a, b, c):
             p.wait(lambda: p.layers[x, y][0] == hen and p.cases[x, y] == ("provider", 0), f"a young hen, not {p.cases.get((x, y))}")
 
     def collect(least, most):
+        # Eggs that were just sold leave the bag with a packet of their own.
+        a.drain()
         have = a.bag.get(egg, 0)
         for p in (a, b, c):
             p.cases[x, y] = None
@@ -4020,6 +4023,143 @@ def garden(transport, binary):
             for p in (a, b):
                 p.quit()
     print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a code, a killed server and a restored backup passed.")
+
+
+def steams(transport, binary):
+    """Alpha leads steam from a stomper to a lamp, a door and spikes. Bravo has no rights. The
+    server is killed while a door is open."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    tubes, stomper, gate, lamp, spikes = 3260, 3270, 3286, 3770, 3772
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_ALLOWANCE="600")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        def step(p, x, y):
+            frame = bytearray(61)
+            frame[0] = 4
+            frame[28:44] = struct.pack("<ffff", x * 32 + 6.0, y * 32 + 2.0, 0.0, 0.0)
+            time.sleep(0.3)
+            p.send(bytes(frame))
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            (a,) = enter(port, "Alpha")
+            for item, name in ((tubes, "steam tubes"), (stomper, "steam stomper"), (gate, "steam door"), (lamp, "steam lamp"), (spikes, "steam spikes")):
+                a.ask(f"/find {name}", "1 items", panel=True)
+                a.press(f"buy.{item}")
+                a.wait(lambda: a.bag.get(item) == 10, name)
+            a.leave()
+            a.join("HARBOR")
+            spot = re.search(r"posXY\|(\d+)\|(\d+)", a.own)
+            x, y = (int(spot[1]) + 10) // 32, int(spot[2]) // 32
+            near, far = (x + 1, y), (x + 2, y)
+            (b,) = enter(port, "Bravo")
+            both = (a, b)
+
+            def place(item, at):
+                a.use(item, *at)
+                for p in both:
+                    p.wait(lambda: p.layers[at][0] == item, f"{item} at {at}")
+
+            def dig(at):
+                for _ in range(2):
+                    a.crack(*at)
+                a.use(FIST, *at)
+                for p in both:
+                    p.wait(lambda: p.layers[at][0] == 0, f"nothing at {at}")
+
+            def jump(p):
+                """Lands on the stomper from above, and goes back."""
+                step(p, x, y - 1)
+                step(p, x + 1, y - 1)
+                step(p, *near)
+                step(p, x, y)
+
+            def turned(on, at):
+                for p in both:
+                    p.wait(lambda: (at in p.on) == on, f"{'on' if on else 'off'} at {at} for {p.name}")
+            # Steam goes down, to the side, and up again.
+            for at in ((x + 1, y + 1), (x + 2, y + 1)):
+                dig(at)
+                place(tubes, at)
+            place(stomper, near)
+            place(lamp, far)
+            # Whoever walks in from the side does not land on it.
+            step(a, *near)
+            step(a, x, y)
+            time.sleep(0.5)
+            b.drain(), a.drain()
+            require(far not in a.on and far not in b.on, "steam without a jump")
+            # Anybody may jump, and everybody sees the light, also those who come later.
+            jump(b)
+            turned(True, far)
+            since = time.monotonic()
+            b.leave()
+            b.join("HARBOR")
+            require(far in b.on, "a dark lamp for a visitor")
+            a.sees_new(lambda: a.use(32, *far))
+            a.sees("Block inspector", "It is on")
+            # It goes out by itself.
+            time.sleep(max(0, 9.5 - (time.monotonic() - since)))
+            turned(False, far)
+            require(time.monotonic() - since > 7, "a lamp that goes out too soon")
+            dig(far)
+            # Spikes come up, and put back whoever touches them.
+            place(spikes, far)
+            a.puts = []
+            step(a, *near)
+            step(a, *far)
+            step(a, x, y)
+            a.drain()
+            require(not a.puts, "spikes that hurt while they are down")
+            jump(a)
+            turned(True, far)
+            step(a, *near)
+            step(a, *far)
+            a.wait(lambda: a.puts, "spikes")
+            dig(far)
+            # Steam opens a door for a stranger, whose punch does not.
+            place(gate, far)
+            at = len(b.lines)
+            b.use(FIST, *far)
+            b.hears("You may not do this in this world", at)
+            time.sleep(0.4)
+            jump(b)
+            turned(True, far)
+            jump(b)
+            turned(False, far)
+            # Without the tube nothing arrives, and nothing comes later either.
+            dig((x + 2, y + 1))
+            jump(b)
+            time.sleep(1)
+            place(tubes, (x + 2, y + 1))
+            a.drain(), b.drain()
+            require(far not in a.on and far not in b.on, "steam through a broken tube")
+            jump(b)
+            turned(True, far)
+            time.sleep(0.5)
+            for p in both:
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            (b,) = enter(port, "Bravo")
+            require(far in b.on, "a door that closed when the server was killed")
+            jump(b)
+            b.wait(lambda: far not in b.on, "steam after a crash")
+            b.quit()
+    print("Steam: a jump, a lamp, spikes, a door, a stranger, a broken tube, later visitors and a killed server passed.")
 
 
 def diary(transport, binary):
@@ -4625,8 +4765,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

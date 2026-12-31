@@ -43,5 +43,7 @@ packet 7, like for a door, and gets `SetRespawnPos` with the number of the tile.
 
 [Dice](DICE.md) have a page of their own.
 
-Not built: steam, adventure items, blocks that push, backgrounds with a switch, and things
+[Steam](STEAM.md) has a page of its own as well.
+
+Not built: adventure items, blocks that push, backgrounds with a switch, and things
 kept in chests.

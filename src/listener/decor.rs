@@ -73,6 +73,15 @@ pub(crate) fn drawn(flags: TileFlags) -> u32 {
 pub(super) fn keeps(old: TileFlags, new: TileFlags) -> TileFlags {
     TileFlags(new.0 | old.0 & ALL)
 }
+pub(super) fn is_left(flags: TileFlags) -> bool {
+    flags.0 & FLIPPED != 0
+}
+pub(super) fn looks_left(flags: TileFlags, left: bool) -> TileFlags {
+    match left {
+        true => TileFlags(flags.0 | FLIPPED),
+        false => TileFlags(flags.0 & !FLIPPED),
+    }
+}
 /// A block that looks to the left, if it has two sides.
 pub(super) fn facing(cell: TileCell, left: bool) -> TileCell {
     let flags = match left && blocks::flips(cell.fg_raw) {

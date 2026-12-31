@@ -22,6 +22,7 @@ pub(super) mod parcels;
 pub(super) mod pets;
 pub(super) mod rewards;
 mod sewing;
+pub(super) mod steam;
 pub(super) mod vending;
 mod worms;
 pub(crate) use backups::{backup, restore};
@@ -1194,7 +1195,7 @@ impl Ledger {
             ComfortError::conflict(match words {
                 Words::Sign(_) => "The sign is gone.",
                 Words::Passage(_) => "The door is gone.",
-                Words::Switch(_) => "The switch is gone.",
+                Words::Switch(_) | Words::Steam(_) => "The switch is gone.",
                 Words::Sky(_) => "The machine is gone.",
                 Words::Board(_) => "The board is gone.",
                 Words::Dice(_) => "The dice is gone.",
@@ -1254,7 +1255,12 @@ impl Ledger {
                 return Err(ComfortError::conflict("Another door here has this ID."));
             }
         }
-        if let (Words::Switch(on), Some(block)) = (words, super::blocks::find(raw)) {
+        let on = match words {
+            Words::Switch(on) => Some(on),
+            Words::Steam(steam) => Some(&steam.on),
+            _ => None,
+        };
+        if let (Some(on), Some(block)) = (on, super::blocks::find(raw)) {
             tile.flags = super::decor::keeps(tile.flags, block.kind.flags(*on));
         }
         // A world has one weather, so the machine before this one stops with the same entry.

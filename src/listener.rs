@@ -49,6 +49,7 @@ mod shop;
 mod signs;
 mod sky;
 mod sounds;
+mod steam;
 mod tools;
 mod trading;
 mod vending;
@@ -493,6 +494,7 @@ struct Connections {
     questions: Vec<questions::Question>,
     lookups: Arc<Semaphore>,
     unconfirmed: Vec<tools::Unconfirmed>,
+    boiler: steam::Boiler,
     shops: [shop::Shop; LIMIT],
     writers: [Option<AccountId>; LIMIT],
     tool_after: [u64; LIMIT],
@@ -1024,7 +1026,15 @@ impl Connections {
             return Ok(packet.into());
         }
         self.strides[i].note(&mut self.pace, tick, hz, (dx, dy));
-        if terrain::hurt(state, id) && !self.mood(i).proof {
+        let clock = ledger::now_ms();
+        if let (Some(account), Some(p)) = (self.writers[i], state.players.get(&id)) {
+            if let Some(world) = state.worlds.get(&p.world_id) {
+                let step = (world, from, p.body);
+                self.boiler.step_on(step, &p.world_id, account, clock);
+            }
+        }
+        let hurt = terrain::hurt(state, id) || self.boiler.burns(state, id, clock);
+        if hurt && !self.mood(i).proof {
             return self.respawn(state, i, id, tick);
         }
         // Direction, steps, jumps and punches are drawn from the state and the speeds.
@@ -1153,6 +1163,9 @@ async fn pump(
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
             connections.effects_step(engine.state(), ledger::now_ms());
+            connections
+                .steam_step(engine.state_mut(), ledger::now_ms())
+                .await;
             connections.fishing_step(engine.state(), ledger::now_ms());
             connections
                 .fights_step(engine.state_mut(), ledger::now_ms())
@@ -1515,6 +1528,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         questions: Vec::new(),
         lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
         unconfirmed: Vec::new(),
+        boiler: Default::default(),
         shops: [shop::Shop::default(); LIMIT],
         writers: [None; LIMIT],
         tool_after: [0; LIMIT],
@@ -1702,6 +1716,7 @@ mod tests {
             questions: Vec::new(),
             lookups: Arc::new(Semaphore::new(questions::LOOKUPS)),
             unconfirmed: Vec::new(),
+            boiler: Default::default(),
             shops: [shop::Shop::default(); LIMIT],
             writers: [None; LIMIT],
             tool_after: [0; LIMIT],

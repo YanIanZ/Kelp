@@ -10,6 +10,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
+- Steam: stompers and revolvers let it out, tubes, valves, collectors and others lead it, and it
+  moves doors and spikes and lights lamps.
 - `/diary` (and Seed Diary in `/profile` and `/menu`) keeps each splice recipe a player has
   discovered by mixing two seeds, with multi-word search and provenance in the block inspector.
 - `/redeem` for codes that an operator gives away, one payment for each, and an address of the
