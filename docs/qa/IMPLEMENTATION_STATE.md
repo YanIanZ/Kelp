@@ -5,7 +5,7 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 | | |
 |---|---|
 | Before | fab1285, Comfort 1.7 at 53ce424, 415 tests, 40 scenarios |
-| Now | Comfort 1.8 at 511cea4, 427 tests, 42 scenarios |
+| Now | Comfort 1.8 at 511cea4, 429 tests, 42 scenarios |
 | Matrix | [feature-matrix.csv](feature-matrix.csv), two rows for each of the 60 IDs |
 | Sounds | [audio-qa.md](audio-qa.md) |
 | Videos | [footage.csv](../research/footage.csv), [observations.jsonl](../research/observations.jsonl) |
@@ -26,19 +26,23 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 7. **R14.03, R14.04** [backups](../engineering/PERSISTENCE_STATUS.md#backups) while the server runs, and a
    restore into a new directory. `world_qa.py garden` starts a second server from one.
    `tools/disk_qa.py` fills a real disk image.
-8. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
+8. **R02.02** [access to an area for a time](../rewrite/LOCKS.md). **R11.03** one appeal for each
+   sanction, `/restrictions`, `/appeal` and `/decide`. Banned accounts cannot get in, so they
+   have to ask outside of the game. **R15.03** two lines in front of the login,
+   `src/listener/lines.rs`: at most 16 wait in each, and one password is checked after at most
+   three tokens.
+9. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
    sound was heard. No pictures were kept.
 
 ## Next, in this order
 
-1. **R02.02** rights in areas with an end. **R11.03** appeals. **R15.03** a fair queue.
-2. **R01.01** favorite worlds, **R01.04** codes. **R10.02** saved outfits.
-3. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
-4. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
-5. X06: 10, 100 and more active players.
+1. **R01.01** favorite worlds, **R01.04** codes. **R10.02** saved outfits.
+2. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
+3. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
+4. X06: 10, 100 and more active players.
 
 ## Waits for the owner
 
-- Checks F35 to F44 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
+- Checks F35 to F46 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
 - The bank in R05.04, payments and the casino.
 - Any push, merge, tag or release.

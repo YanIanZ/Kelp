@@ -10,6 +10,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
   first and leaves the old files as they were.
+- `/restrictions` shows what an operator has forbidden you, and `/appeal` asks for another look,
+  once for each. Operators find appeals under Reports.
+- A flood of password checks does not hold up players who bring a token from an earlier login.
+- Access to the area of a lock can end by itself, after 1 to 720 hours.
 - Backups while the server runs, with `KELP_BACKUP_DIR`, and `dev backup` and `dev restore`. A
   restored server has the same goods, worlds and rights, and nobody is logged in.
 - Items on the ground: drop, trash and pick up. They survive a crash.

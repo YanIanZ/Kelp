@@ -16,6 +16,10 @@ pub struct Area {
     pub name: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<AccountId, String>,
+    /// When the access of a member ends, in milliseconds. The server takes them off the list
+    /// then. That is a change like any other, so a replay does not depend on the clock.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub until: BTreeMap<AccountId, u64>,
     /// Everyone may build here.
     #[serde(default)]
     pub open: bool,
@@ -49,12 +53,23 @@ impl Area {
             owner,
             name: name.into(),
             members: BTreeMap::new(),
+            until: BTreeMap::new(),
             open: false,
             skips_air: false,
             only: None,
             limits_members: false,
             tiles: Vec::new(),
         }
+    }
+    /// Takes somebody off the list.
+    pub fn remove(&mut self, account: AccountId) {
+        self.members.remove(&account);
+        self.until.remove(&account);
+    }
+    /// Members whose time is over.
+    pub fn over(&self, now: u64) -> impl Iterator<Item = AccountId> + '_ {
+        let over = self.until.iter().filter(move |(_, end)| **end <= now);
+        over.map(|(account, _)| *account)
     }
     pub fn covers(&self, tile: u16) -> bool {
         self.tiles.binary_search(&tile).is_ok()

@@ -73,6 +73,22 @@ impl Ledger {
         world.index(lock)
     }
 
+    /// Locks with members whose time is over, and the owner of each.
+    pub async fn outdated(&self, now: u64) -> Vec<(WorldId, At, AccountId)> {
+        let state = self.state.lock().await;
+        let mut out = Vec::new();
+        for (id, live) in &state.worlds {
+            for (p, area) in live.world.areas() {
+                let tile = live
+                    .world
+                    .tile(p)
+                    .filter(|_| area.over(now).next().is_some());
+                out.extend(tile.map(|t| (id.clone(), (place(p), u32::from(t.fg.0)), area.owner)));
+            }
+        }
+        out
+    }
+
     /// Does something with a lock, or nothing if that changes nothing.
     pub async fn lock_later(
         &self,
@@ -94,8 +110,9 @@ impl Ledger {
         let mut new = old.clone();
         if *act == Act::Leave {
             // Leaving needs no other right than the one that is given up.
-            new.members.remove(&account);
-        } else {
+            new.remove(account);
+        } else if !matches!(act, Act::End(_)) {
+            // Asked again, because the page may be older than a change of rights.
             world.manages(account, &old)?;
         }
         match act {
@@ -114,7 +131,7 @@ impl Ledger {
                     new.tiles = world.reach(p, size(raw), new.skips_air)?;
                 }
             }
-            Act::Add(who, name) => {
+            Act::Add(who, name, end) => {
                 if *who == new.owner || new.members.contains_key(who) {
                     return Err(ComfortError::conflict("They already have access."));
                 }
@@ -122,10 +139,12 @@ impl Ledger {
                     return Err(ComfortError::conflict("Lock has reached access limit!"));
                 }
                 new.members.insert(*who, name.clone());
+                new.until.extend(end.map(|end| (*who, end)));
             }
             Act::Remove(who) => {
-                new.members.remove(who);
+                new.remove(*who);
             }
+            Act::End(now) => old.over(*now).for_each(|who| new.remove(who)),
             Act::Leave => {}
         }
         if new == old {
@@ -203,7 +222,7 @@ mod tests {
         assert!(again.unwrap_err().message().contains("locked already"));
 
         let at = (SPOT, LOCK);
-        let add = Act::Add(who(2), "Bravo".into());
+        let add = Act::Add(who(2), "Bravo".into(), None);
         let theirs = ledger.lock_later(who(2), &id, at, &add).await;
         assert!(theirs.is_err(), "somebody who adds themselves");
         ledger
@@ -238,6 +257,28 @@ mod tests {
             .lock_later(who(2), &id, at, &Act::Leave)
             .await?
             .is_none());
+        // Access with an end lasts until then, also over a restart, and ends once.
+        let add = Act::Add(who(2), "Bravo".into(), Some(5_000));
+        ledger
+            .lock_later(who(1), &id, at, &add)
+            .await?
+            .expect("a change");
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open_with(Options::default()).await;
+        ledger.enter(engine.state_mut(), &id, Some(who(1))).await?;
+        let may = || ledger.may(who(2), &id, WorldAction::Place, (4, 3));
+        assert!(may().await.is_ok() && ledger.outdated(4_999).await.is_empty());
+        let over = ledger.outdated(5_000).await;
+        assert_eq!(over, [(id.clone(), at, who(1))]);
+        let end = Act::End(5_000);
+        let ended = ledger.lock_later(who(1), &id, at, &end).await?.unwrap();
+        assert!(ended.area.members.is_empty() && ended.area.until.is_empty());
+        assert!(may().await.is_err() && ledger.outdated(9_000).await.is_empty());
+        assert!(ledger.lock_later(who(1), &id, at, &end).await?.is_none());
+        // Somebody who may not manage the lock any more cannot use a page from before.
+        let again = Act::Add(who(3), "Charlie".into(), None);
+        assert!(ledger.lock_later(who(2), &id, at, &again).await.is_err());
         Ok(())
     }
 }

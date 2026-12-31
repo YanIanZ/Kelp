@@ -107,6 +107,9 @@ pub(super) enum Ask {
     Profile(String),
     Report(String, String),
     CloseReport(u64),
+    Appeal(u64, String),
+    /// Whether the sanction is lifted, and why.
+    Decide(u64, bool, String),
     /// Without a duration it is permanent.
     Sanction(SanctionKind, String, Option<u64>, String),
     Pardon(SanctionKind, String, String),
@@ -710,6 +713,34 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
             |c| Ok(Ask::CloseReport(small(c, "number")?)),
         );
         out.push(needs(close, "moderation.view"));
+        out.push(command(
+            "restrictions",
+            "What you may not do, why and for how long",
+            [],
+            |_| Ok(Ask::Show(Place::Restrictions)),
+        ));
+        let number = || Argument::integer("number", 1, i64::MAX);
+        out.push(command(
+            "appeal",
+            "Ask the operators to look at a restriction again",
+            [number(), Argument::text("text")],
+            |c| Ok(Ask::Appeal(small(c, "number")?, c.text("text")?.into())),
+        ));
+        let decide = command(
+            "decide",
+            "Lift or keep a restriction after an appeal",
+            [
+                number(),
+                Argument::one_of("what", &["lift", "keep"]),
+                Argument::text("reason"),
+            ],
+            |c| {
+                let lift = c.text("what")? == "lift";
+                let reason = c.text("reason")?.into();
+                Ok(Ask::Decide(small(c, "number")?, lift, reason))
+            },
+        );
+        out.push(needs(decide, "moderation.view"));
         let sanction = command(
             "sanction",
             "Stop a player from speaking or trading",
@@ -893,6 +924,8 @@ impl Hub {
             social: self.features.social,
             market: self.features.market,
             staff: self.reports(account, now).is_ok() && self.features.social,
+            restricted: self.features.social
+                && !self.moderation.restrictions(account, now).is_empty(),
         }
     }
     /// Open reports, for those who may read them.
@@ -904,6 +937,22 @@ impl Hub {
         let all = &self.moderation;
         let open = all.open_reports(&self.permissions, account, now)?;
         Ok(open.into_iter().collect())
+    }
+    pub(super) fn restrictions(
+        &self,
+        account: AccountId,
+        now: u64,
+    ) -> Vec<&crate::social::Sanction> {
+        self.moderation.restrictions(account, now)
+    }
+    /// Appeals without a decision, for those who may read them.
+    pub(super) fn appeals(
+        &self,
+        account: AccountId,
+        now: u64,
+    ) -> ComfortResult<Vec<(&crate::social::Sanction, &crate::social::Appeal)>> {
+        let all = &self.moderation;
+        all.open_appeals(&self.permissions, account, now)
     }
     pub(super) fn may_trade(&self, account: AccountId, now: u64) -> ComfortResult<()> {
         let kind = SanctionKind::TradeRestriction;
@@ -1577,7 +1626,7 @@ impl Connections {
                 self.speak(state, slot, account, channel, &text, now)
             }
             Ignore(..) | Friend(..) => self.relate(names, slot, account, intent).await,
-            Report(..) | CloseReport(_) | Sanction(..) | Pardon(..) => {
+            Report(..) | CloseReport(_) | Appeal(..) | Decide(..) | Sanction(..) | Pardon(..) => {
                 self.moderate(names, account, intent, now).await
             }
             Void(id) => {
@@ -1671,6 +1720,24 @@ impl Connections {
             Ask::CloseReport(id) => {
                 next.close_report(&self.hub.permissions, account, id, now)?;
                 format!("Report {id} closed.")
+            }
+            Ask::Appeal(id, text) => {
+                next.appeal(account, id, &text, now)?;
+                "The operators will read it. There is one appeal for each restriction.".into()
+            }
+            Ask::Decide(id, lift, reason) => {
+                let by = &self.hub.permissions;
+                let target = next.decide(by, account, (id, lift), &reason, now)?;
+                eprintln!(
+                    "qa appeal target={} lift={lift} by={}",
+                    target.get(),
+                    account.get()
+                );
+                let done = if lift { "lifted" } else { "kept" };
+                let reason = escape_native(&reason);
+                let text = format!("Your appeal was read, the restriction is {done}: {reason}");
+                notice = Some((target, text));
+                format!("Restriction {id} {done}.")
             }
             Ask::Sanction(kind, name, ms, reason) => {
                 let (target, name) = names.account(&name)?;

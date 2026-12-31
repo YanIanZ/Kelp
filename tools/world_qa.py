@@ -652,7 +652,28 @@ def operators(a, b, c):
     c.hears("you are muted")
     a.ask("/sanction trade Bravo 1h unfair trade", "Bravo is restricted")
     b.ask("/auction list", "may not trade")
-    a.ask("/pardon trade Bravo talked about it", "no longer restricted")
+    # Both appeal once. Only operators read and decide it.
+    c.ask("/restrictions", r"You may not speak(.|\n)*repeated spam", panel=True)
+    number = re.search(r"appeal\.(\d+)", c.panels[-1])[1]
+    c.press(f"appeal.{number}")
+    c.sees("Say why it should end")
+    c.press("send", text="it was my brother")
+    c.hears("operators will read it")
+    c.ask(f"/appeal {number} once more please", "appealed against this once")
+    b.ask(f"/appeal {number} this is not mine", "no such restriction")
+    b.ask(f"/decide {number} lift because", "unknown command")
+    b.ask("/restrictions", "You may not trade", panel=True)
+    other = re.search(r"appeal\.(\d+)", b.panels[-1])[1]
+    b.ask(f"/appeal {other} the trade was fair", "operators will read it")
+    a.ask("/reports", f"Appeal of Charlie against {number}(.|\n)*Appeal of Bravo against {other}", panel=True)
+    a.press(f"plea.{number}")
+    a.sees("Charlie was told: You may not speak", "Reason of Alpha: repeated spam", "it was my brother")
+    a.press("keep", reason="the same address")
+    c.hears("restriction is kept: the same address")
+    c.ask("/restrictions", "appeal was refused: the same address", panel=True)
+    a.ask(f"/decide {number} lift because", "no open appeal")
+    a.ask(f"/decide {other} lift looked at the log", f"Restriction {other} lifted")
+    b.hears("restriction is lifted: looked at the log")
     b.ask("/auction list", "Dirt|No auctions", panel=True)
     b.ask("/ban Alpha because", "unknown command")
     a.ask("/ban Alpha because", "cannot sanction")
@@ -2142,7 +2163,7 @@ def fencing(a, b, c):
     a.wait(lambda: any("locked already" in s for s in a.over[at:]), "refusal of a lock in an area")
     require(a.bag[lock] == 1, f"locks {a.bag}")
     page(a, "10 of up to 10", "only one with access", "Add Bravo", "Add Charlie")
-    a.press("add.0")
+    a.press("add.0", hours=0, open=0, skips_air=0)
     b.hears("gave you access")
     a.wait(lambda: a.cases[spot][2] == 1, "a member on the lock")
     put(b, first, True)
@@ -2153,9 +2174,23 @@ def fencing(a, b, c):
     b.press("leave")
     b.wait(lambda: b.cases[spot][2] == 0, "a lock without members")
     put(b, second, False, "area is owned by Alpha")
+    # Access for one hour, which has four seconds here. A page from before helps nobody.
+    page(a, "Hours for new people")
+    a.press("add.0", hours=1, open=0, skips_air=0)
+    b.hears("gave you access to a Small Lock for a time")
+    b.wait(lambda: b.cases[spot][2] == 1, "a member for a time")
+    refused(b, FIST, "Access granted")
+    page(b, "Remove My Access")
+    b.hears("Your access to a Small Lock of Alpha has ended")
+    a.hears("Bravo's access to the Small Lock has ended")
+    for p in (a, b, c):
+        p.wait(lambda: p.cases[spot][2] == 0, "a lock without the member")
+    b.press("leave")
+    refused(b, FIST, "No access")
+    put(b, second, False, "area is owned by Alpha")
     # Open for everyone, also for somebody who comes later.
     page(a, "Allow anyone to Build and Break")
-    a.press("save", open=1, skips_air=0)
+    a.press("save", hours=0, open=1, skips_air=0)
     c.wait(lambda: c.cases[spot][1], "an open lock")
     refused(c, FIST, "Open to public")
     put(c, second, True)
@@ -2165,7 +2200,7 @@ def fencing(a, b, c):
     # Only what is there. The others are free again.
     before = under(a)
     page(a, "Ignore empty air")
-    a.press("again", open=0, skips_air=1)
+    a.press("again", hours=0, open=0, skips_air=1)
     for p in (a, b, c):
         p.wait(lambda: len(under(p)) == 10 and under(p) != before and first in under(p) and all(p.layers[at] != (0, 0) for at in under(p)),
                "ground instead of the air")
@@ -2178,7 +2213,7 @@ def fencing(a, b, c):
         p.wait(lambda: p.layers[spot][0] == 0 and not under(p), f"no lock, not {under(p)}")
     a.wait(lambda: a.bag.get(lock) == 2, "the lock in the bag")
     put(b, spot, False, "may not do this in this world")
-    print("Locks: tiles, refusals, members, public, later visitors, empty air and breaking passed.")
+    print("Locks: tiles, refusals, members, access for a time, public, later visitors, empty air and breaking passed.")
 
 
 def sewing(a, *others):
@@ -4080,7 +4115,7 @@ def rains(transport, binary):
 
 
 def fences(transport, binary):
-    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_LOCK_HOUR="4") as players:
         fencing(*players)
 
 

@@ -17,6 +17,8 @@ Feature W11, written on 2026-12-31. State: verified by programs, not seen in a s
   of the world may do everything, and whoever is banned from it nothing.
 - **The wrench** opens the page: add players who are here, remove them, open it for everyone, leave
   out empty air, and choose the tiles again. Members can give up their access.
+- **Access for a time** ends by itself after 1 to 720 hours, at most a second late. Both are told.
+  To change the time, remove and add the player. The end is stored, so it also holds after a restart.
 - **A Builder's Lock** lets everyone else only build or only break. Members can do both unless
   "Admins Are Limited" is on.
 - **Breaking** takes the owner of the lock or of the world. The lock goes into the bag. Without room
@@ -28,7 +30,9 @@ to the world.
 ## Storage and packets
 
 The area is part of the detail of the lock (`worlds::Area`), so journal, crash recovery and `.kwrld`
-files have it without anything new. The server chooses the tiles, clients never name them. Copies
+files have it without anything new. The end of an access is a change in the journal like any other,
+so a replay gives the same result at any time. Builds of before 2026-12-31 refuse worlds in which
+somebody has access for a time. The server chooses the tiles, clients never name them. Copies
 of worlds come without areas.
 
 Clients get kind 15 with the numbers of the tiles, then the lock with type 3: settings, owner,

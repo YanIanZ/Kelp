@@ -25,6 +25,7 @@ mod helper;
 mod hub;
 mod kitchen;
 pub(crate) mod ledger;
+mod lines;
 mod lockers;
 mod locks;
 mod mail;
@@ -368,6 +369,12 @@ async fn answer(socket: &mut UnixStream, request: Request, desk: &mut Desk<'_>) 
     Ok(())
 }
 
+/// Tells a client that nothing was done.
+fn refuse(socket: &UnixStream, request_explains: bool) {
+    let refusal: &[u8] = if request_explains { &[0, 0] } else { &[0] };
+    let _ = socket.try_write(refusal);
+}
+
 /// Answers one request in time. Zero means refused. Without any answer the client
 /// cannot know what happened, which is the truth about an unconfirmed logout.
 async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, limit: Duration) {
@@ -375,8 +382,7 @@ async fn serve(mut socket: UnixStream, request: Request, desk: &mut Desk<'_>, li
     let explain = matches!(request, Request::Password { explain: true, .. });
     let result = timeout(limit, answer(&mut socket, request, desk)).await;
     if !desk.unconfirmed && !matches!(result, Ok(Ok(()))) {
-        let refusal: &[u8] = if explain { &[0, 0] } else { &[0] };
-        let _ = socket.try_write(refusal);
+        refuse(&socket, explain);
     }
     if let Some(text) = desk.browsers.unsaved() {
         if desk.store.save_logins(&text).await.is_err() {
@@ -399,27 +405,40 @@ async fn receive(mut socket: UnixStream) -> Option<(UnixStream, Request)> {
 
 async fn control(listener: UnixListener, mut desk: Desk<'_>) -> Result<()> {
     let mut readers = JoinSet::new();
+    let mut lines = lines::Lines::new();
     loop {
-        // Requests are read side by side but answered one after another.
-        let (socket, request) = tokio::select! {
-            Some(read) = readers.join_next() => match read {
-                Ok(Some(read)) => read,
-                _ => continue,
-            },
-            accepted = listener.accept(), if readers.len() < READERS => {
-                if let Ok((socket, _)) = accepted {
-                    readers.spawn(receive(socket));
-                } else {
-                    // For example too many open files. Players who are connected
-                    // keep playing.
-                    eprintln!("qa control socket could not accept");
-                    tokio::time::sleep(Duration::from_secs(1)).await;
+        // Requests are read side by side but answered one after another. Before each answer
+        // everybody who is there gets in line, but no more than that, so answers go on.
+        for _ in 0..2 * READERS {
+            tokio::select! {
+                biased;
+                Some(read) = readers.join_next() => {
+                    let Ok(Some((socket, request))) = read else {
+                        continue;
+                    };
+                    let token = !matches!(request, Request::Password { .. });
+                    if let Err((socket, request)) = lines.join((socket, request), token) {
+                        let explain = matches!(request, Request::Password { explain: true, .. });
+                        refuse(&socket, explain);
+                    }
                 }
-                continue;
+                accepted = listener.accept(), if readers.len() < READERS => {
+                    if let Ok((socket, _)) = accepted {
+                        readers.spawn(receive(socket));
+                    } else {
+                        // For example too many open files. Players who are connected
+                        // keep playing.
+                        eprintln!("qa control socket could not accept");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+                () = std::future::ready(()), if !lines.is_empty() => break,
             }
-        };
-        serve(socket, request, &mut desk, Duration::from_secs(10)).await;
-        tokio::time::sleep(PAUSE).await;
+        }
+        if let Some((socket, request)) = lines.next() {
+            serve(socket, request, &mut desk, Duration::from_secs(10)).await;
+            tokio::time::sleep(PAUSE).await;
+        }
     }
 }
 
@@ -1129,6 +1148,7 @@ async fn pump(
             if tick % 20 == 0 {
                 let now = ledger::now_ms();
                 connections.turn_skies(engine.state(), now).await;
+                connections.end_access(now).await;
             }
             tick = due;
             for i in 0..LIMIT {
@@ -1401,6 +1421,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     }
     if let Ok(seconds) = std::env::var("KELP_QA_WORM_DAY") {
         worms::set_day(&seconds)?;
+    }
+    if let Ok(seconds) = std::env::var("KELP_QA_LOCK_HOUR") {
+        locks::set_hour(&seconds)?;
     }
     if let Ok(gems) = std::env::var("KELP_QA_ALLOWANCE") {
         ledger::set_allowance(&gems)?;
@@ -2193,6 +2216,53 @@ mod tests {
             // Both are refused in the end.
             assert_eq!(silent.read_u8().await?, 0);
             assert_eq!(partial.read_u8().await?, 0);
+            Result::Ok(())
+        };
+        let outcome = timeout(Duration::from_secs(40), async {
+            tokio::select! {
+                result = control(listener, desk(&store, tx)?) => result,
+                result = clients => result,
+            }
+        })
+        .await?;
+        std::fs::remove_dir_all(root)?;
+        outcome
+    }
+
+    /// Refused in the end, but at once, because nobody has these names and tokens.
+    #[tokio::test]
+    async fn a_flood_of_passwords_does_not_hold_up_a_token() -> Result<()> {
+        let root = Path::new("/tmp")
+            .canonicalize()?
+            .join(format!("kelp-flood-{}", accounts::random_id()?.get()));
+        accounts::initialize(&root)?;
+        let slots = connections().await?;
+        let store = Store(slots.ledger.records());
+        let path = root.join("control.sock");
+        let listener = UnixListener::bind(&path)?;
+        let (tx, _rx) = mpsc::channel(1);
+        let clients = async {
+            let mut flood = JoinSet::new();
+            for _ in 0..3 * lines::ROOM {
+                let mut one = UnixStream::connect(&path).await?;
+                one.write_all(b"\x02\x04\x0cTesttest-pass-12").await?;
+                flood.spawn(async move { one.read_u8().await.map(|_| Instant::now()) });
+            }
+            tokio::time::sleep(3 * PAUSE).await;
+            let begun = Instant::now();
+            let mut token = UnixStream::connect(&path).await?;
+            let mut wire = vec![4, 0, 64];
+            wire.extend([b'x'; 64]);
+            token.write_all(&wire).await?;
+            token.shutdown().await?;
+            let _ = token.read_u8().await;
+            let waited = begun.elapsed();
+            let mut later = 0;
+            while let Some(done) = flood.join_next().await {
+                later += usize::from(done?? > begun + waited);
+            }
+            // Behind the one that was being answered, and before nearly all of the others.
+            assert!(later >= lines::ROOM / 2, "{later} after {waited:?}");
             Result::Ok(())
         };
         let outcome = timeout(Duration::from_secs(40), async {

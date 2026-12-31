@@ -564,6 +564,18 @@ fn moderation_is_authorized_and_retained() {
             && m.active(user, Mute, 200).is_none()
             && m.active(user, Ban, 150).is_none()
     );
+    // One appeal, by whom it is about, decided once by somebody else who has the right.
+    assert!(m.appeal(staff, mute, "not my own", 110).is_err());
+    m.appeal(user, mute, "it was my brother", 110).unwrap();
+    assert!(m.appeal(user, mute, "it was my brother", 111).is_err());
+    assert!(m.open_appeals(&p, user, 112).is_err());
+    assert_eq!(m.open_appeals(&p, staff, 112).unwrap().len(), 1);
+    assert!(m.open_appeals(&p, staff, 200).unwrap().is_empty(), "over");
+    assert!(m.decide(&p, user, (mute, true), "please", 113).is_err());
+    let kept = m.decide(&p, staff, (mute, false), "same address", 113);
+    assert_eq!(kept.unwrap(), user);
+    assert!(m.active(user, Mute, 114).is_some());
+    assert!(m.decide(&p, staff, (mute, true), "changed", 114).is_err());
     m.revoke(&p, staff, mute, "appeal accepted", 150).unwrap();
     assert!(
         m.active(user, Mute, 151).is_none() && m.revoke(&p, staff, mute, "again", 151).is_err()

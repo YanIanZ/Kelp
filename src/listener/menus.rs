@@ -72,6 +72,11 @@ pub(super) enum Place {
     /// Battle pets, see `pets`.
     Pets(super::pets::Page),
     Reports(usize),
+    /// What restricts the player now, and one form to appeal.
+    Restrictions,
+    Appeal(u64),
+    /// The same appeal for an operator.
+    Plea(u64),
     Case(u64),
 }
 
@@ -207,6 +212,8 @@ pub(super) struct Sight {
     pub social: bool,
     pub market: bool,
     pub staff: bool,
+    /// Something is forbidden to the player.
+    pub restricted: bool,
 }
 
 fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
@@ -241,6 +248,9 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
         .types("respawn", "Respawn", Tone::Plain, "/respawn")
         .space()
         .types("commands", "All commands", Tone::Plain, "/help")
+        .when(sight.restricted, |s| {
+            s.go("restrictions", "Restrictions", Place::Restrictions)
+        })
         .when(sight.staff, |s| {
             s.go("reports", "Reports", Place::Reports(0))
         });
@@ -763,6 +773,83 @@ fn case(r: &crate::social::Report, from: &str, about: &str) -> ComfortResult<She
         .back(Place::Reports(0)))
 }
 
+fn restriction(kind: crate::social::SanctionKind) -> &'static str {
+    use crate::social::SanctionKind::*;
+    match kind {
+        Mute => "You may not speak",
+        TradeRestriction => "You may not trade",
+        Ban => "You may not enter",
+    }
+}
+fn how_long(s: &crate::social::Sanction, now: u64) -> String {
+    let left = |end: u64| {
+        format!(
+            "for {} more",
+            crate::text::format::duration(end.saturating_sub(now))
+        )
+    };
+    s.until.map_or("for good".into(), left)
+}
+fn restrictions(all: &[&crate::social::Sanction], now: u64) -> ComfortResult<Sheet> {
+    let new = Sheet::new("restrictions", "Restrictions", WRENCH)?;
+    let new = new.when(all.is_empty(), |s| s.text("Nothing restricts you."));
+    let new = all.iter().fold(new, |s, one| {
+        let line = format!(
+            "{}. {} {}",
+            one.id,
+            restriction(one.kind),
+            how_long(one, now)
+        );
+        let s = s.text(line).text(format!("Reason: {}", one.reason));
+        match one.appeal.as_ref().map(|a| &a.decided) {
+            None => s.go(
+                &format!("appeal.{}", one.id),
+                &format!("Appeal against {}", one.id),
+                Place::Appeal(one.id),
+            ),
+            Some(None) => s.text("Your appeal waits for an operator."),
+            Some(Some((_, _, why))) => s.text(format!("Your appeal was refused: {why}")),
+        }
+    });
+    Ok(new.back(Place::Home))
+}
+fn appeal(id: u64) -> ComfortResult<Sheet> {
+    Ok(
+        Sheet::new("appeal", &format!("Appeal against {id}"), WRENCH)?
+            .text("Say why it should end. There is one appeal for each restriction.")
+            .write("text", "Your words", 5, 200)
+            .submit(
+                "send",
+                "Send appeal",
+                Tone::Primary,
+                format!("/appeal {id} {{text}}"),
+            )
+            .back(Place::Restrictions),
+    )
+}
+fn plea(
+    (s, a): (&crate::social::Sanction, &crate::social::Appeal),
+    (who, by): (&str, &str),
+    now: u64,
+) -> ComfortResult<Sheet> {
+    let line = |what: &str| format!("/decide {} {what} {{reason}}", s.id);
+    Ok(
+        Sheet::new("plea", &format!("Appeal against {}", s.id), WRENCH)?
+            .text(format!(
+                "{who} was told: {} {}",
+                restriction(s.kind),
+                how_long(s, now)
+            ))
+            .text(format!("Reason of {by}: {}", s.reason))
+            .text(format!("{who} says: {}", a.text))
+            .space()
+            .write("reason", "Why you decide so", 3, 120)
+            .submit("lift", "Lift the restriction", Tone::Primary, line("lift"))
+            .submit("keep", "Keep it", Tone::Danger, line("keep"))
+            .back(Place::Reports(0)),
+    )
+}
+
 /// Pages that need nothing but what they are called with.
 pub(super) fn plain(place: &Place) -> ComfortResult<Sheet> {
     match place {
@@ -815,6 +902,7 @@ impl Connections {
         let off = match place {
             Place::Friends(_) | Place::Ignored(_) | Place::Contact(_) => !sight.social,
             Place::Message(_) | Place::Report(_) => !sight.social,
+            Place::Restrictions | Place::Appeal(_) => !sight.social,
             _ => false,
         };
         if off {
@@ -987,7 +1075,16 @@ impl Connections {
                     _ => Err(gone()),
                 }
             }
+            Place::Restrictions => restrictions(&self.hub.restrictions(account, now), now),
+            Place::Appeal(id) => appeal(*id),
+            Place::Plea(id) => {
+                let open = self.hub.appeals(account, now)?;
+                let one = open.iter().find(|(s, _)| s.id == *id).ok_or_else(gone)?;
+                let by = one.0.by.map_or("the server".into(), |by| names.show(by));
+                plea(*one, (&names.show(one.0.target), &by), now)
+            }
             Place::Reports(_) | Place::Case(_) => {
+                let asked = self.hub.appeals(account, now)?;
                 let open = self.hub.reports(account, now)?;
                 if let Place::Case(id) = place {
                     let r = open.iter().find(|r| r.id == *id).ok_or_else(gone)?;
@@ -998,6 +1095,16 @@ impl Connections {
                     _ => 0,
                 };
                 let s = Sheet::new("reports", "Reports", WRENCH)?
+                    .when(page == 0, |s| {
+                        let few = asked.iter().take(10);
+                        let s = few.fold(s, |s, (one, _)| {
+                            let who = names.show(one.target);
+                            let label = format!("Appeal of {who} against {}", one.id);
+                            s.go(&format!("plea.{}", one.id), &label, Place::Plea(one.id))
+                        });
+                        let more = asked.len().saturating_sub(10);
+                        s.when(more > 0, |s| s.text(format!("{more} more appeals wait.")))
+                    })
                     .when(open.is_empty(), |s| s.text("No open reports."))
                     .rows(&open, page, Place::Reports, |r| {
                         let (from, about) = (names.show(r.from), names.show(r.about));
@@ -1148,6 +1255,7 @@ mod tests {
             social: false,
             market: false,
             staff: false,
+            restricted: false,
         };
         for key in ["friends", "market", "reports"] {
             assert!(!has(home("HARBOR", 1, &plain), key), "{key}");
