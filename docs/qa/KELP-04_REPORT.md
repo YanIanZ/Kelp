@@ -1,0 +1,250 @@
+# KELP-04 report: security and QA
+
+Branch `agents/kelp-04`, worktree `/Volumes/Ext/Sourby/Kelp-04`, Comfort 1.8 (`511cea4`).
+Every claim below is either a test name, a scenario name, or marked as not proven.
+
+## Summary
+
+- **Done:** item 1 (dialog map), and item 2 (`tests/fuzz.rs`): all seven readers pass in a full
+  regression, `bcfe800`, 489 tests green. Item 3 anticheat has its first notes below.
+- **Next:** item 3 anticheat, then item 4 rights, then the load runs of item 5.
+  Item 3 starts from a finding already read in the code: `src/security/mod.rs` (`Guard`,
+  `check_tile_action`, `check_dialog`) is only reached from `src/devtools/simulation.rs`, not from
+  the listener, so a live server has no anticheat yet. Proven by `rg -n "check_tile_action|Guard"
+  src/`, which lists only the module and the simulation.
+- **Regression evidence:** `logs/Kelp-04/fuzz-item2b/`, run 1 Jan 2027, all eleven parts `exit 0`
+  (build, clippy, fmt, docs, tests 489, world, listener, crash, disk, items, three upgrades), no
+  `panicked` or `(disconnected)`. `items.log` prints one `Error:` line (live catalog duplicate ID
+  `item:5414` from the real items file) and still exits 0; that is the items QA part, not this
+  change, and the first run `fuzz-item2` showed the same line. The first run also had
+  `clippy.log exit 101` for two style errors in `tests/fuzz.rs`; both were fixed and the run above
+  is green.
+- **Waits for the owner:** anything that needs the real client (X07, F35–F50), the bank (R05.04),
+  payments and the casino.
+
+## How a dialog row reads
+
+Each D row in the matrix is one need of the original prompt. Many needs share one page of Kelp,
+which is allowed (a many-to-one map). The columns:
+
+- **owner / entry point** — where the page or command lives in the code (`Place::…` in
+  `src/listener/menus.rs`, a `card.*` in a listener file, or a command in `src/listener/hub.rs`).
+- **skenario** — the Rust test or the `world_qa.py` scenario that opens it.
+- **status** — `SELESAI` when a player reaches it and a test opens it, `SEBAGIAN` when only part of
+  the need is reachable or it has no page of its own, `BELUM` when no page exists yet.
+
+`BELUM` here is honest: it is not an error. Several needs belong to KELP-01/02/03 (blocks, NPC,
+quests, seasons, rounds, effects) and are listed with the reason, not silently inherited.
+
+## D001–D128, grouped by family
+
+| ID | Need | Page or command | Test or scenario | Status |
+|---|---|---|---|---|
+| D001 | Social hub | player menu, `/profile` (`cards.rs`). `/menu` is gone since 72c050d | `world_qa menus` | SELESAI |
+| D002 | Friend list | `friends` page, `/friends` (`menus.rs`) | `world_qa menus`, `relations_groups_and_mail` | SELESAI |
+| D003 | Friend requests | rows of `friends` and `contact` accept/decline | `world_qa menus` | SELESAI |
+| D004 | Block and unblock | `ignored`/`contact` page, `/ignore`, `/unignore` | `relations_groups_and_mail` | SELESAI |
+| D005 | Favorite worlds | `favorites` page, `/favorites` (`persona.rs`) | `favorites_and_outfits_are_bounded_and_repeating_changes_nothing` | SELESAI |
+| D006 | Chat channels | commands `/all`, `/msg`, `/reply`, `/me` (`social/chat.rs`) | `chat_limits_repeats_floods_and_mutes` | SEBAGIAN |
+| D007 | Announcement preview | — | — | BELUM |
+| D008 | Code redemption | command `/redeem` (`codes.rs`) | `a_code_pays_one_account_once`, `world_qa garden` | SELESAI |
+| D009 | World claim | `/warp` (`hub.rs`, `Ask::Warp`), `worlds` page | `a_world_is_made_once_whatever_the_store_answers` | SEBAGIAN |
+| D010 | Manage area | `card.lock` (`locks.rs`) | `world_qa fences`, `areas_do_not_overlap_and_their_rules_replace_those_of_the_world` | SELESAI |
+| D011 | Add access | `members`/`member` page, `/world role` | `world_qa menus`, `rights_cannot_be_gained_through_others` | SELESAI |
+| D012 | Remove access | `member` page, `/world remove`, `/world ban` | `world_qa menus` | SELESAI |
+| D013 | Area conflict | refusal line only (`locks.rs`) | `areas_do_not_overlap_and_their_rules_replace_those_of_the_world` | SEBAGIAN |
+| D014 | Door setup | `card.lock` inspect (`door.rs`, `locks.rs`) | `world_qa ways, gates` | SELESAI |
+| D015 | Portal target | `card.gateway` (`passage.rs`) | `world_qa gates` | SELESAI |
+| D016 | Ownership transfer | `give`/`offered` page, `/world transfer`, `/world accept` | `world_qa menus` | SELESAI |
+| D017 | Item inspection | `items` page, `/find` (`wardrobe.rs`) | `world_qa goods, shops` | SEBAGIAN |
+| D018 | Use details | ability line on an item entry (`abilities.rs`) | `item_behaviours_pick_the_most_specific_and_enforce_rules` | SEBAGIAN |
+| D019 | Machine settings | `card.oven`/`card.recipe`/`card.heat`, `card.synth`, `card.sewing`, `card.mixer`, `card.forge` | `world_qa kitchens, synths, silks, forges, labs` | SELESAI |
+| D020 | Production output | provider cards (`providers.rs`) | `world_qa barns, silks` | SELESAI |
+| D021 | Signal route | `steam.rs` | `world_qa steams`, `steam::tests` | SEBAGIAN |
+| D022 | Container content | `card.store` (`lockers.rs`) | `world_qa boxes, stands, cases`, `goods_survive_a_crash_an_upgrade_and_strangers` | SELESAI |
+| D023 | Display | `card.board` (`boards.rs`), `card.sign` (`signs.rs`) | `world_qa posts, stands, boards` | SELESAI |
+| D024 | Dismantle machine | `steam.rs`, `providers.rs` | `world_qa steams` | SEBAGIAN |
+| D025 | Seed details | `items` page / `diary` page | `world_qa garden, goods, diary` | SEBAGIAN |
+| D026 | Plant preview | — | — | BELUM |
+| D027 | Growth stage | `providers.rs` ready-in-time text | `world_qa barns`, `providers_keep_three_harvests_and_clients_see_them_ready_in_time` | SEBAGIAN |
+| D028 | Splice | `farm.rs`, `diary.rs` | `splices_are_noted_once_in_any_order_and_bounded`, `world_qa diary` | SEBAGIAN |
+| D029 | Discovery journal | `diary` page, `/diary` (`diary.rs`) | `world_qa diary` | SELESAI |
+| D030 | Harvest | action only (`farm.rs`) | `world_qa garden` | SEBAGIAN |
+| D031 | Care | `card.worm` (`worms.rs`) | `world_qa silks`, `world_qa barns` | SELESAI |
+| D032 | Delayed output | `provider` cards wait their time | `world_qa barns`, `providers_keep_three_harvests_and_clients_see_them_ready_in_time` | SELESAI |
+| D033 | Choose partner | `/trade with` (`trading.rs`) | `trades_need_agreement_on_the_same_offer` | SEBAGIAN |
+| D034 | Trade offer | `card.part`/`card.amount` (`cards.rs`) | `world_qa cards` | SELESAI |
+| D035 | Two-sided confirm | `card.final` Trade Confirmation (`cards.rs`) | `world_qa cards` | SELESAI |
+| D036 | Vending seller | `card.stock` (`vending.rs`) | `world_qa vending` | SELESAI |
+| D037 | Vending buyer | `card.pay` (`vending.rs`) | `world_qa vending` | SELESAI |
+| D038 | Price history | — | — | BELUM |
+| D039 | Store catalog | `items` page, `/find` (`wardrobe.rs`) | `world_qa goods, shops` | SELESAI |
+| D040 | Transaction summary | one purchase line only | `world_qa shops` | SEBAGIAN |
+| D041 | Auction list | `auctions` page, `/auction list` (`menus.rs`) | `world_qa menus`, `auctions_survive_a_failure_at_every_write` | SELESAI |
+| D042 | Place a bid | `newauction`/`auction` page, `/auction sell`, `/auction bid` | `world_qa menus` | SELESAI |
+| D043 | Escrow | `ledger/market.rs`, auction page text | `auctions_hold_exactly_the_leading_bid` | SELESAI |
+| D044 | Mailbox | `mail` page, `/mail list` (`mail.rs`) | `world_qa letters` | SELESAI |
+| D045 | Claim attachment | `letter`/`pack` page, `/mail take` | `parcels_survive_a_crash_and_are_taken_once_by_their_owner`, `world_qa letters` | SELESAI |
+| D046 | Bank history | — | — | BELUM |
+| D047 | Tutorial | `missions` page, `/missions` (`missions.rs`) | `a_mission_is_counted_paid_and_told_once`, `world_qa garden` | SEBAGIAN |
+| D048 | NPC dialog | library only (`gameplay/dialogue.rs`) | `dialogue_and_npcs` | BELUM |
+| D049 | Branching choices | `gameplay/dialogue.rs` (library) | `dialogue_and_npcs` | SEBAGIAN |
+| D050 | Quest journal | `missions` page, `gameplay/quest.rs` | `quests_progress_from_events_and_pay_once` | SEBAGIAN |
+| D051 | Periodic mission | `missions` page (`missions.rs`) | `world_qa garden` | SEBAGIAN |
+| D052 | Profession progress | — | — | BELUM |
+| D053 | Achievement | `gameplay/quest.rs` (library only) | — | SEBAGIAN |
+| D054 | Claim reward | `missions` page, `/mission claim` | `a_payment_without_its_note_is_not_repeated`, `world_qa garden` | SELESAI |
+| D055 | Guild directory | `guilds` page (`guilds.rs`) | `world_qa guilds` | SELESAI |
+| D056 | Create guild | `guildcreate` page, `/guild create` | `world_qa guilds`, `duplicate_names_and_guild_cap_are_refused` | SELESAI |
+| D057 | Invitation | `guildinvites` page, `/guild invite` | `expired_invites_are_refused_and_pruned` | SELESAI |
+| D058 | Member list | `guildmembers` page, `/guild members` | `world_qa guilds` | SELESAI |
+| D059 | Guild role | `guildmember` page, `/guild role` | `world_qa guilds` | SELESAI |
+| D060 | Contribution | `guildcontrib` page, `/guild contribute` | `guild_contributions_freeze_membership_hit_milestones_and_survive_crash` | SELESAI |
+| D061 | Vault | `guildvault` page, `/guild vault` | `vault_deposit_withdraw_idempotent_and_crash_safe` | SELESAI |
+| D062 | Ranking | `guildboard` page, `/guild leaderboard` | `guild_leaderboard_ties_double_settlement_eligibility_and_crash_safe_claims` | SELESAI |
+| D063 | Transfer leadership | `guildtransfer` page, `/guild transfer` | `leader_transfer_and_sequential_leaves_keep_exactly_one_leader` | SELESAI |
+| D064 | Leave guild | `guildleave` page, `/guild leave` | `guild_join_and_leave_notify_all_members_not_only_leader` | SELESAI |
+| D065 | Calendar | `events` page, `/events` (`events.rs`) | `world_qa fairs` | SELESAI |
+| D066 | Event details | `event` page, `/events` | `world_qa fairs`, `an_event_begins_at_its_first_and_ends_before_its_last_moment` | SELESAI |
+| D067 | Participation terms | `event` page (`events.rs`) | `own_packs_are_good_and_zones_are_read` | SEBAGIAN |
+| D068 | Event progress | `eventresult` page (`events.rs`) | `world_qa fairs` | SELESAI |
+| D069 | Reward preview | `event` page (`events.rs`) | `own_packs_are_good_and_zones_are_read`, `versions_change_and_cancelling_pays_nobody` | SEBAGIAN |
+| D070 | Season summary | `gameplay/season.rs` (library only) | — | BELUM |
+| D071 | Choose activity | — | — | BELUM |
+| D072 | Lobby | — | — | BELUM |
+| D073 | Team | — | — | BELUM |
+| D074 | Spectator | — | — | BELUM |
+| D075 | Rules | `pethelp` page (`pets.rs`) | `world_qa kennels` | SEBAGIAN |
+| D076 | Choose gear | `pets`/`duel` page, `/pets`, `/petbattle` | `world_qa kennels` | SEBAGIAN |
+| D077 | Activity status | `gameplay/rounds.rs` (library only) | `rounds_and_leaderboards` | SEBAGIAN |
+| D078 | Cooldown | — | — | BELUM |
+| D079 | Round result | `battled` page (`pets.rs`) | `world_qa kennels` | SEBAGIAN |
+| D080 | Scoreboard | `guildboard` page, `gameplay/rounds.rs` | `rounds_and_leaderboards`, `world_qa guilds` | SEBAGIAN |
+| D081 | Continue checkpoint | `/sethome` (`hub.rs`) | `world_qa run` | SEBAGIAN |
+| D082 | Leave instance | — | — | BELUM |
+| D083 | Own profile | `card.profile`, `/profile` (`cards.rs`) | `world_qa pages` | SELESAI |
+| D084 | Public profile | `card.profile`, `/profile NAME` | `profiles_of_others_hide_bag_and_balance` | SELESAI |
+| D085 | Privacy settings | `status` page, `/status` (`persona.rs`) | `world_qa menus` | SEBAGIAN |
+| D086 | Equipment | `wardrobe` page, `/wardrobe` | `favorites_and_outfits_are_bounded_and_repeating_changes_nothing` | SELESAI |
+| D087 | Outfit preset | `outfits` page, `/outfits` (`persona.rs`) | `favorites_and_outfits_are_bounded_and_repeating_changes_nothing` | SELESAI |
+| D088 | Stat comparison | — | — | BELUM |
+| D089 | Title list | `titles` page, `/title` (`persona.rs`) | `titles_need_their_level_and_are_worn_by_choice` | SELESAI |
+| D090 | Requirement details | `titles` page requirement text | `titles_need_their_level_and_are_worn_by_choice` | SEBAGIAN |
+| D091 | Title preview | `titles` page wear step, `/title NAME` | `world_qa garden` | SEBAGIAN |
+| D092 | Badge | — | — | BELUM |
+| D093 | Visibility | `status` page, `/status` | `world_qa menus` | SEBAGIAN |
+| D094 | Panel style | dialog studio, `/dialogs`, `/panel` (`studio.rs`) | `listener::studio::tests::edits_previews_and_saves_once` and four more studio tests | SELESAI |
+| D095 | Choose reason | `report` page, `/report NAME` (`menus.rs`) | `moderation_is_authorized_and_retained` | SEBAGIAN |
+| D096 | Report summary | `report` page, `/report` | `world_qa cases` | SEBAGIAN |
+| D097 | Case status | `case` page, `/reports` (`menus.rs`) | `world_qa cases` | SELESAI |
+| D098 | Sanction history | `restrictions` page, `/restrictions` | `world_qa bans` | SELESAI |
+| D099 | Appeal | `appeal` page, `/appeal` | `moderation_is_authorized_and_retained` | SELESAI |
+| D100 | Staff review | `plea` page, `/reports` | `world_qa cases` | SELESAI |
+| D101 | Confirm sanction | `case` page buttons, `/sanction`, `/tempban`, `/ban` | `world_qa cases, bans` | SELESAI |
+| D102 | Lift sanction | `/decide lift`, `/pardon` (`hub.rs`) | `world_qa bans` | SELESAI |
+| D103 | Create world | `/warp NAME` (`hub.rs`) | `world_qa run` | SEBAGIAN |
+| D104 | Environment options | `worlds/generation` (library) | `tests/terrain_features.rs` | SEBAGIAN |
+| D105 | Spawn inspection | — | — | BELUM |
+| D106 | Weather settings | `sky.rs` (R12.02) | `world_qa skies, rains` | SEBAGIAN |
+| D107 | Weather preview | — | — | BELUM |
+| D108 | Return point | `/sethome` (`hub.rs`) | `world_qa run` | SEBAGIAN |
+| D109 | Active effects | `effects/active.rs`, listener (library) | `two_sources_of_one_effect_end_separately` | SEBAGIAN |
+| D110 | Source and duration | `effects/active.rs` | `two_sources_of_one_effect_end_separately` | SEBAGIAN |
+| D111 | Stacking rules | `effects/active.rs` | `two_sources_of_one_effect_end_separately` | SEBAGIAN |
+| D112 | Audio | `listener/sounds.rs` | `docs/qa/audio-map.csv` | SEBAGIAN |
+| D113 | Particle control | `listener/observers.rs` | `world_qa potions` | SEBAGIAN |
+| D114 | Accessibility | — | — | BELUM |
+| D115 | Animation preview | — | — | BELUM |
+| D116 | Music control | — | — | BELUM |
+| D117 | Storage status | dev tools (`/dev`) | `dev world-export` | SEBAGIAN |
+| D118 | Transaction history | `economy/exchange.rs` receipts, console `ledger-inspect` | `archiving_keeps_receipts_that_running_auctions_need` | SEBAGIAN |
+| D119 | Recovery progress | restore path | `crash_qa.py`, `world_qa garden` | SEBAGIAN |
+| D120 | Operator consistency report | `dev ledger-inspect` (console) | `listener::ledger::tests::worlds_owners_and_edits_survive_crash_autosave_and_shutdown`, `world_qa run` | SELESAI |
+| D121 | Choose world | `worlds` page, `/worlds` (`menus.rs`) | `world_qa menus`, `worlds_are_saved_whole_and_incrementally` | SELESAI |
+| D122 | Visit history | — | — | BELUM |
+| D123 | Queue status | `listener/lines.rs` | `both_lines_move_and_neither_grows_without_end` | SEBAGIAN |
+| D124 | Connection lost | `protocol`/sessions | `players_reconnect_expire_and_save` | SEBAGIAN |
+| D125 | Log in again | listener sessions | `players_reconnect_expire_and_save`, `world_qa run` | SELESAI |
+| D126 | Maintenance | — | — | BELUM |
+| D127 | Version change | storage upgrade, `dev ledger-migrate` | `tools/listener_qa.py` upgrade runs | SEBAGIAN |
+| D128 | Connection help | — | — | BELUM |
+
+## X01–X07
+
+| ID | Cross-feature scenario | Evidence | Status |
+|---|---|---|---|
+| X01 | Two accounts, one late observer, changing rights/title/outfit/effects/weather and a machine loop | `world_qa run, pages, fairs` | SEBAGIAN |
+| X02 | Last harvest sold, price changes mid-dialog, seller disconnects | `trades_need_agreement_on_the_same_offer`, `a_batch_of_transactions_replays_exactly`, `world_qa menus` | SEBAGIAN |
+| X03 | Guild role, season and bonus sources change while offline | `switching_guilds_freezes_membership_and_never_double_counts`, `world_qa guilds` | SEBAGIAN |
+| X04 | Old client, full QA client, muted audio, missing assets, long text, delayed connection | `damaged_and_missing_parts_are_reported_not_loaded`, `damaged_and_forged_files_are_refused` | SEBAGIAN |
+| X05 | Local failure injection before and after every write, virtual time, seeded RNG | `every_write_may_fail_and_work_still_finishes_once`, `economy_survives_a_crash_at_every_log_position`, `auctions_survive_a_failure_at_every_write` | SELESAI |
+| X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; load runs of item 5 still to do | SEBAGIAN |
+| X07 | Visual evidence from Kelp itself | — | BLOCKED |
+
+## Item 2: `tests/fuzz.rs`, one answer per reader
+
+Run: `cargo test --offline --locked --test fuzz`, seven tests, seven pass. Every draw comes from a
+fixed `Seed`, so a failure names its seed. No reader panicked, hung, or took a value it had not
+checked in these runs. The six failures of the 03:40 review were all bad test data, not server
+bugs; each is named below with what was wrong. Clippy was run with `-D warnings` and passes.
+
+| Reader | Test | What was wrong in the test | Server bug? |
+|---|---|---|---|
+| packets | `packets_are_refused_never_misread` | the kind was written as one byte, but the header word is little endian over four bytes, so no draw ever held a legal kind and nothing was accepted; channels other than 0 are never real packets and were counted too | no |
+| login | `login_is_read_once_and_never_half` | none, it passed at 03:40 | no |
+| dialog | `dialog_answers_are_refused_never_applied_wrongly` | `Rule::at_most("count", "pin")` compared a number with a password field; the rule check refuses it at build time, as it must | no |
+| commands | `commands_are_refused_never_guessed` | `text` was not the last argument, an optional argument was followed by a required one, and `deep` had both a handler and subcommands; the registry refuses each of these | no |
+| `.kwrld` | `world_files_are_refused_never_half_read` | `..kwrld` is a plain name whose extension is `kwrld`, so the registry writes it; the four names that are not the format's own are still refused | no |
+| event packs | `event_packs_are_refused_never_silently_dropped` | every draw was outside the pack rules (version 0, names up to 300 bytes, goals up to 199 999, gems to 1999, twelve places, places not in order, experience 0..400), so nothing could be added and the count was always zero | no |
+| file sections | `sections_of_a_file_are_read_once_and_never_trusted` | three sections were written into a file declared for four, and `finish` refuses that | no |
+
+Two things stay open: the fuzz draws stop at 71 bytes and at `DRAWS`, so they reach the shape of
+readers, not their long inputs; and no client saw any of this.
+
+After the 03:40 review the seven tests pass in a full regression (`logs/Kelp-04/fuzz-item2`,
+`fuzz: test result: ok. 7 passed`). Two clippy lints in this same file (a literal bool compare at
+line 293, an unnecessary cast at line 549) were fixed before that run. The claim above was checked
+against `src/protocol.rs:46-52` for the packet case and against each reader's own rejection path.
+
+## Item 3: anticheat, what is already known (no code changed yet)
+
+Read from the code, not run yet:
+
+- `src/security/mod.rs` has the whole policy: `Guard` with `check_tile_action` (frequency, world
+  access, reach) and `check_dialog` (forgery), `Mode::Observe` to measure false positives.
+- It is only reached from `src/devtools/simulation.rs:80` (`Guard::new(Mode::Enforce, 4.0, 4, 100)`)
+  and `:324` (`guard.check_tile_action`). `rg -n "security::" src/` lists nothing in `src/listener/`,
+  so a live server does not run these checks on player packets.
+- What does guard tile actions on the live path: `src/gameplay/interaction.rs:124`
+  (`can_reach` against the interaction's own `range`, then `access_at` and permission). That covers
+  reach and rights, but not frequency, and it is per interaction, not a player rate.
+- Dialog forgery: `DialogSessions` already refuses stale tokens (`Rejection::Stale`, proven by
+  `tests/dialogs.rs` and item 2's `dialog_answers_are_refused_never_applied_wrongly`), but nothing
+  records who keeps trying.
+
+**What the live path does guard (read, `src/listener.rs:1245` → `src/listener/tools.rs`):**
+
+- Reach: `tools.rs:987` calls `building::reaches(actor.body, x, y, further)` before any edit.
+  `further` comes from the worn abilities (`src/listener/abilities.rs`), so a tool never punches
+  further than it is allowed to. `src/building.rs:74` is the check itself.
+- Rights: `ledger.may(account, &world, action, place)` at `tools.rs:1358` and the dialog path, on
+  every edit, not only when the page opens.
+- Frequency of tool use: one tool packet per slot per `tick_rate_hz / 6` ticks
+  (`tools.rs:350-364`, `self.tool_after[i]`). Movement: one move per authoritative tick
+  (`src/motion.rs:28-38`), and a move of more than one tile is refused.
+- So the three claims of item 3 already hold on the live path for reach, rights and move speed.
+  What is still missing is a *player* rate for tile actions across kinds (the per-slot limit counts
+  tool packets only, and a player can interleave with dialogs), and the evidence ring of
+  `Guard`, which nothing on the listener writes to.
+
+First step of item 3, to do next: prove with a failing test that the listener accepts a rate of
+tile actions and reaches a tile outside range from the same tick, then connect `Guard` to the
+listener path (new code in `src/listener/`, one line of `src/listener.rs`), keeping honest high-ping
+players inside the burst and refill.
+
+## Facts worth repeating
+
+- No page above was seen in a stock client. Only the owner can judge that (`MANUAL_CLIENT_CHECKLIST.md`).
+- The library modules `src/gameplay/*`, `src/social/*`, `src/events/*` hold rules that are not all
+  connected to server pages; where that is so the row says `SEBAGIAN` or `BELUM` and names the module.
+- Needs of other agents are listed with their reason and their owner, never worked on here.
