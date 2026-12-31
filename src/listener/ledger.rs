@@ -1564,6 +1564,9 @@ impl Ledger {
     pub async fn groups(&self) -> ComfortResult<(Groups, Version)> {
         self.repo().load_groups().await
     }
+    pub async fn calendar(&self) -> ComfortResult<(crate::events::Calendar, Version)> {
+        self.repo().load_calendar().await
+    }
     pub async fn guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
         self.repo().load_guild_league().await
     }

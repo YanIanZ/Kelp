@@ -8,6 +8,7 @@ pub use accounts::{Account, Point};
 
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
+use crate::events::Calendar;
 use crate::gameplay::{Auction, AuctionStep, Offer};
 use crate::gameplay::{Progress, QuestLogs};
 use crate::inventory::{Kennels, Looks};
@@ -71,6 +72,11 @@ const GROUPS: Schema = Schema {
 };
 const GUILD_LEAGUE: Schema = Schema {
     kind: "kelp-guild-league",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const CALENDAR: Schema = Schema {
+    kind: "kelp-calendar",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -651,6 +657,18 @@ impl<'a> Repository<'a> {
     pub async fn load_guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
         let found = self.load_document(&GUILD_LEAGUE, "all").await?;
         Ok(found.unwrap_or((GuildLeague::default(), Version::NEW)))
+    }
+    pub async fn save_calendar(
+        &self,
+        calendar: &Calendar,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&CALENDAR, "all", calendar, expected)
+            .await
+    }
+    pub async fn load_calendar(&self) -> ComfortResult<(Calendar, Version)> {
+        let found = self.load_document(&CALENDAR, "all").await?;
+        Ok(found.unwrap_or((Calendar::default(), Version::NEW)))
     }
     pub async fn save_progress(
         &self,

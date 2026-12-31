@@ -31,5 +31,5 @@ Tests set `KELP_QA_QUICK_MISSIONS=1`, which divides all counts by ten.
 ## Different from Wureta
 
 Names, texts, counts and rewards are Kelp's own. Wureta has quests of roles, achievements and
-goals of a week with items. They need features that Kelp does not have yet: roles, events and
-achievements with collections.
+goals of a week with items. They need features that Kelp does not have yet: roles and
+achievements with collections. For events see [EVENTS](EVENTS.md).

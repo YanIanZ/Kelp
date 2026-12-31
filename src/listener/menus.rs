@@ -37,6 +37,9 @@ pub(super) enum Place {
     Status,
     Titles,
     Missions,
+    /// The calendar, and one event of it.
+    Events(usize),
+    Event(u64),
     /// Search words and a page of the splice discovery journal.
     Diary(String, usize),
     /// Letters, see `mail`. A page of the list, one letter, and who gets the next.
@@ -959,6 +962,8 @@ impl Connections {
         }
         match place {
             Place::Missions => self.missions_page(account, now),
+            Place::Events(page) => self.events_page(*page, now),
+            Place::Event(id) => self.event_page(names, account, *id, now),
             Place::Diary(find, page) => self.diary_page(account, find, *page),
             // Drawn before.
             Place::Mail(_)

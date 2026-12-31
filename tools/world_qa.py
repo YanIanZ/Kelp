@@ -4928,14 +4928,121 @@ def guilds(transport, binary):
     print("Guilds: membership, rights, vault, contributions, cycles, rewards once, stale pages, transfer, chat, late visitor, crash and succession passed.")
 
 
+def fairs(transport, binary):
+    """An event with weather over a world with a machine of its own. The server is killed in it,
+    the event ends while it is off, and rewards are paid once. Charlie comes late."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password, machine = secrets.token_urlsafe(24).encode(), 934
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog, packs = root.parent / "synthetic.bin", root.parent / "packs"
+        catalog.write_bytes(item_file())
+        packs.mkdir()
+        # In every version two blocks. The second one asks for a harvest as well.
+        for version, more in ((1, {}), (2, {"harvest": 1})):
+            (packs / f"{version}.json").write_text(json.dumps({
+                "id": "ditch-day", "version": version, "name": "Ditch Day", "about": "Dig ditches.",
+                "goals": {"break": 2, **more}, "gems": 40, "places": [20], "weather": 932}))
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="1000", KELP_QA_OPERATORS="Alpha", KELP_EVENT_PACKS=str(packs))
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        def sky(number, *players):
+            for p in players:
+                p.wait(lambda: p.sky == number, f"weather {number}, not {p.sky}")
+        plain = {k: v for k, v in env.items() if k != "KELP_QA_OPERATORS"}
+        with listener(binary, root, host, plain) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+        with listener(binary, root, host, env, crash=True) as port:
+            a, b = enter(port, "Alpha", "Bravo")
+            a.ask("/find weather machine", "items", panel=True)
+            a.press(f"buy.{machine}")
+            a.wait(lambda: a.bag.get(machine), "a machine")
+            a.buy("dirt")
+            b.buy("dirt")
+            middle = a.map.index(6)
+            x, y = middle % a.width - 1, middle // a.width
+            a.use(machine, x, y)
+            a.wait(lambda: a.layers[x, y][0] == machine, "a new machine")
+            a.crack(x, y)
+            sky(2, a, b)
+            b.ask("/event plan ditch-day 1 5", "unknown command")
+            a.ask("/event plan nothing 1 5", "no such event pack")
+            a.ask("/events", "Nothing is planned", panel=True)
+            a.ask("/event zone +07:00", "UTC\\+07:00")
+            # An hour that is over in 45 to 105 seconds.
+            local = time.time() + 7 * 3600
+            end = (int(local + 45) // 60 + 1) * 60
+            began = time.strftime("%Y-%m-%d %H:%M", time.gmtime(end - 3600))
+            at = len(b.lines)
+            a.ask(f"/event plan ditch-day 1 5 {began}", "Event #1 runs from")
+            b.hears("Ditch Day`` ends in", at)
+            sky(4, a, b)
+            # Turning the machine changes nothing to see while the event decides.
+            b.ask("/event show 1", "Break blocks: 0 of 2(.|\\n)*40 gems for everyone", panel=True)
+            b.ask("/event claim 1", "when the event is over")
+            a.ask("/event use ditch-day 2", "uses version 2")
+            b.ask("/event show 1", "Harvest ripe trees: 0 of 1", panel=True)
+            a.ask("/event back ditch-day", "back at version 1")
+            a.ask("/world role Bravo builder", "Bravo is now builder")
+            spot = middle % a.width + 1, y
+            for p, tile in ((b, (spot[0] + 1, y)), (a, spot)):
+                for _ in range(2):
+                    p.edits(DIRT, *tile, True)
+                    p.edits(FIST, *tile, True)
+                p.hears("All goals reached:`` Ditch Day")
+            # Counts are written every five seconds.
+            time.sleep(6)
+            for p in (a, b):
+                p.process.kill()
+                p.process.wait()
+        rest = end - (time.time() + 7 * 3600)
+        require(rest > 0, "too slow, the event is over already")
+        time.sleep(rest + 1)
+        with listener(binary, root, host, env, crash=True) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            # The machine was never turned off, so its weather is back.
+            sky(2, a, b, c)
+            c.ask("/event show 1", "2 took part, 2 reached all goals(.|\\n)*no reward for you", panel=True)
+            c.ask("/event claim 1", "no reward for you")
+            b.ask("/event claim 1", "Ditch Day:`` you got 60 gems")
+            # 1000 at first, 10 for dirt, and what lay on the ground.
+            b.wait(lambda: b.credits and b.credits >= 1050, f"60 gems more, not {b.credits}")
+            purse = b.credits
+            for p in (a, b, c):
+                p.process.kill()
+                p.process.wait()
+        with listener(binary, root, host, env) as port:
+            a, b = enter(port, "Alpha", "Bravo")
+            b.ask("/event claim 1", "already")
+            b.buy("dirt")
+            b.wait(lambda: b.credits == purse - 10, f"one reward and 10 gems spent of {purse}")
+            a.ask("/event show 1", "claim", panel=True)
+            at = len(a.lines)
+            a.press("claim")
+            a.hears("Ditch Day:`` you got 40 gems", at)
+            for p in (a, b):
+                p.quit()
+    print("Events: zone, plan, weather before a machine, versions, counts, a killed server, an end while it was off, one reward and a late visitor passed.")
+
+
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds", "fairs"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

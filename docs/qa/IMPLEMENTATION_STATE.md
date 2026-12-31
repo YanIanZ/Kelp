@@ -48,12 +48,18 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
     top contributors display, guild-switch cycle freeze, and crash-safe startup reconciliation.
 
 16. **R07.04** cycles, `/guild leaderboard`, `/guild settle` for operators and `/guild claim`, paid once.
+17. **R08.01 to R08.04** [events](../rewrite/EVENTS.md): calendar, order of overlapping events, packs with
+    versions, closing after the server was off. Scenario `fairs`.
+18. **R04.03** diary of splices and **R03.03** [steam](../rewrite/STEAM.md), see `CARBON_REPORT.md`.
 
 ## Next, in this order
 
-1. **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
-2. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
-3. X06: 10, 100 and more active players.
+Four agents work side by side, each on its own branch from this commit.
+
+1. **KELP-01:** R03.01 and `.kwrld` for new blocks.
+2. **KELP-02:** R06.01 to R06.04, R09.01 to R09.04.
+3. **KELP-03:** R05.04 without a bank, R01.03, R10.03, the rest of R12.02, R13.01 to R13.04 with E01 to E24.
+4. **KELP-04:** D001 to D128, X01 to X07, broken input, rights, R11.04, R15.03, R15.04.
 
 ## Waits for the owner
 

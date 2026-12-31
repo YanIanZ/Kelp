@@ -16,6 +16,7 @@ mod dice;
 mod door;
 pub(crate) mod effects;
 mod essentials;
+mod events;
 mod exposure;
 mod farm;
 mod fishing;
@@ -1173,6 +1174,7 @@ async fn pump(
                 .await;
             if tick % 20 == 0 {
                 let now = ledger::now_ms();
+                connections.events_step(engine.state(), now).await;
                 connections.turn_skies(engine.state(), now).await;
                 connections.end_access(now).await;
             }
@@ -1566,6 +1568,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
             browsers::Browsers::restore(store.logins().await?.as_deref(), days * browsers::DAY)?
         }
     };
+    connections.hub.packs = events::packs()?;
     connections.hub.codes = codes::Codes::from_env()?;
     connections.hub.community = codes::community()?;
     if let Some(names) = std::env::var_os("KELP_QA_OPERATORS") {

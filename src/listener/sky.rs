@@ -272,7 +272,7 @@ impl Sky {
 impl Connections {
     /// Tells everyone in a world about its weather, if it is another one than before.
     pub(super) async fn show_sky(&mut self, state: &EngineState, world: &WorldId, now: u64) {
-        let air = self.ledger.sky(world, now).await;
+        let air = self.air(world, now).await;
         if self.skies.insert(world.clone(), air).unwrap_or_default() != air {
             self.show(state, world, &crate::logon::weather(air.number));
         }

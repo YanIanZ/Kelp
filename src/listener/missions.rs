@@ -2,7 +2,7 @@
 //! them also give a title.
 use super::hub::{say, Reply};
 use super::ledger::rewards::Reward;
-use super::menus::Sheet;
+use super::menus::{Place, Sheet};
 use super::tools::{Change, Unconfirmed};
 use super::*;
 use crate::base::DefId;
@@ -25,8 +25,10 @@ pub(super) enum Deed {
     Harvested(u32),
     Bought(u32, u32),
     Sold(u32, u32),
+    Caught(u32),
 }
 impl Deed {
+    /// What missions hear of it, if they count it.
     fn event(self, player: PlayerId, world: &WorldId) -> Option<DomainEvent> {
         let of = |raw: u32| ItemId::new(raw.into());
         Some(match self {
@@ -44,6 +46,7 @@ impl Deed {
                 player,
                 item: of(raw)?,
             },
+            Self::Caught(_) => return None,
             Self::Bought(raw, count) => DomainEvent::Bought {
                 player,
                 item: of(raw)?,
@@ -199,6 +202,7 @@ fn page(log: &QuestLog, now: u64) -> ComfortResult<Sheet> {
             _ => s,
         }
     });
+    let s = s.space().go("events", "Events", Place::Events(0));
     Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
 }
 
@@ -216,6 +220,7 @@ impl Connections {
     /// Counts what was stored. Whoever did it may be offline, such as somebody whose goods
     /// were sold.
     pub(super) fn did(&mut self, account: AccountId, world: &WorldId, deed: Deed, now: u64) {
+        self.did_for_events(account, deed, now);
         let Some(event) =
             PlayerId::new(account.get()).and_then(|p| Some((p, deed.event(p, world)?)))
         else {

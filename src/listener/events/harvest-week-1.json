@@ -1,0 +1,10 @@
+{
+  "id": "harvest-week",
+  "version": 1,
+  "name": "Harvest Week",
+  "about": "Every ripe tree helps to fill the barns of the cove.",
+  "goals": { "break": 200, "harvest": 60 },
+  "gems": 60,
+  "places": [150, 100, 50],
+  "experience": 125
+}

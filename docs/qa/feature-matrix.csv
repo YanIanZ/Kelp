@@ -55,14 +55,14 @@ R07.03,domain,src/social/league.rs; src/listener/ledger/league.rs; src/listener/
 R07.03,runtime,tools/world_qa.py,Kelp fab1285,guilds,world_qa guilds,client uji lokal,KELP_QA_SOCIAL,world_qa guilds,SELESAI,9a306c9,world_qa guilds,Client asli belum melihatnya.
 R07.04,domain,src/social/league.rs; src/listener/guilds.rs,Kelp fab1285,guilds,src/social/league.rs; src/listener/ledger/league.rs; src/listener/guilds.rs,,KELP_QA_SOCIAL,guild_leaderboard_ties_double_settlement_eligibility_and_crash_safe_claims; a_contribution_on_its_way_when_a_cycle_ends_counts_once_for_the_next,SELESAI,9a306c9,tools/run_tests.sh,
 R07.04,runtime,tools/world_qa.py,Kelp fab1285,guilds,world_qa guilds,client uji lokal,KELP_QA_SOCIAL,world_qa guilds,SELESAI,9a306c9,world_qa guilds,Client asli belum melihatnya.
-R08.01,domain,src/events/schedule.rs,Kelp fab1285,events,src/events/schedule.rs,,,src/gameplay/season.rs,SEBAGIAN,fab1285,tools/run_tests.sh,Kalender belum terhubung
-R08.01,runtime,tools/world_qa.py,Kelp fab1285,events,,,,,BELUM,,,Kalender belum terhubung
-R08.02,domain,,Kelp fab1285,events,,,,,BELUM,,,
-R08.02,runtime,tools/world_qa.py,Kelp fab1285,events,,,,,BELUM,,,
-R08.03,domain,,Kelp fab1285,events,,,,,BELUM,,,
-R08.03,runtime,tools/world_qa.py,Kelp fab1285,events,,,,,BELUM,,,
-R08.04,domain,src/gameplay/season.rs,Kelp fab1285,events,src/gameplay/season.rs,,,,SEBAGIAN,fab1285,,
-R08.04,runtime,tools/world_qa.py,Kelp fab1285,events,,,,,BELUM,,,
+R08.01,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events,src/events/calendar.rs; src/listener/events.rs,/events,,an_event_begins_at_its_first_and_ends_before_its_last_moment; times_are_read_and_written_in_the_zone; announcements_are_made_once_also_after_a_restart,SELESAI,HASH,tools/run_tests.sh,
+R08.01,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,HASH,world_qa fairs,Client asli belum melihatnya.
+R08.02,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events,src/events/calendar.rs; src/listener/events.rs,/events,,events_at_the_same_time_have_one_order_and_end_alone,SELESAI,HASH,tools/run_tests.sh,
+R08.02,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,HASH,world_qa fairs,Client asli belum melihatnya.
+R08.03,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events,src/events/calendar.rs; src/listener/events.rs,/events,,a_new_version_can_be_taken_back_without_losing_counts; versions_change_and_cancelling_pays_nobody; own_packs_are_good_and_zones_are_read,SELESAI,HASH,tools/run_tests.sh,
+R08.03,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,HASH,world_qa fairs,Client asli belum melihatnya.
+R08.04,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events,src/events/calendar.rs; src/listener/events.rs,/events,,an_event_that_ended_while_the_server_was_off_is_closed_once; an_event_is_closed_and_paid_once_although_the_server_was_off; the_last_counts_are_stored_when_the_server_stops,SELESAI,HASH,tools/run_tests.sh,
+R08.04,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,HASH,world_qa fairs,Client asli belum melihatnya.
 R09.01,domain,src/gameplay/rounds.rs,Kelp fab1285,carnival,src/gameplay/rounds.rs,,,rounds_and_leaderboards,SEBAGIAN,fab1285,tools/run_tests.sh,
 R09.01,runtime,tools/world_qa.py,Kelp fab1285,carnival,,,,,BELUM,,,
 R09.02,domain,,Kelp fab1285,dungeon,,,,,BELUM,,,
@@ -89,8 +89,8 @@ R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderatio
 R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,,,KELP_QA_SOCIAL,,BELUM,,,Uji beban antrean laporan belum
 R12.01,domain,src/worlds/generation,Kelp fab1285,worldgen,src/worlds/generation,,KELP_QA_TERRAIN,tests/terrain_features.rs,SELESAI,fab1285,tools/run_tests.sh,
 R12.01,runtime,tools/world_qa.py,Kelp fab1285,worldgen,listener_qa,client uji lokal,KELP_QA_TERRAIN,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
-R12.02,domain,src/listener/sky.rs,Kelp fab1285,weather,src/listener/sky.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,sky tests,SEBAGIAN,fab1285,tools/run_tests.sh,Prioritas cuaca event menunggu R08
-R12.02,runtime,tools/world_qa.py,Kelp fab1285,weather,"world_qa skies, rains",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa skies, rains",SELESAI,fab1285,"world_qa skies, rains",Client asli belum melihatnya. Prioritas cuaca event menunggu R08
+R12.02,domain,src/listener/sky.rs,Kelp fab1285,weather,src/listener/sky.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,sky tests,SEBAGIAN,fab1285,tools/run_tests.sh,Mesin cuaca guild belum ada
+R12.02,runtime,tools/world_qa.py,Kelp fab1285,weather,"world_qa skies, rains, fairs",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa skies, rains, fairs",SEBAGIAN,fab1285,"world_qa skies, rains, fairs",Client asli belum melihatnya. Mesin cuaca guild belum ada
 R12.03,domain,src/listener/essentials.rs,Kelp fab1285,hazards,src/listener/essentials.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,blocks tests,SELESAI,fab1285,tools/run_tests.sh,Api yang merambat belum
 R12.03,runtime,tools/world_qa.py,Kelp fab1285,hazards,"world_qa posts, graves",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa posts, graves",SELESAI,fab1285,"world_qa posts, graves",Client asli belum melihatnya. Api yang merambat belum
 R12.04,domain,src/formats/world.rs,Kelp fab1285,,src/formats/world.rs,,,all_world_state_is_restored_exactly,SELESAI,fab1285,tools/run_tests.sh,

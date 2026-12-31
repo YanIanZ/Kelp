@@ -13,6 +13,7 @@ use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
+use crate::events::{Calendar, Packs};
 use crate::gameplay::{Progress, QuestLogs};
 use crate::logon;
 use crate::messages::Recipient;
@@ -90,6 +91,7 @@ pub(super) enum Ask {
     Mail(super::mail::Errand),
     Guild(super::guilds::Act),
     Mission(super::missions::Act, String),
+    Event(super::events::Act),
     Global(String),
     Whisper(String, String),
     Answer(String),
@@ -169,6 +171,14 @@ pub(super) struct Hub {
     /// When notes about vaults have to be written again from the ledger.
     pub(super) vaults_due: Option<Instant>,
     pub(super) claiming_guild: BTreeSet<(AccountId, u64)>,
+    /// Events, their packs, and when the calendar has to be stored.
+    pub(super) calendar: Calendar,
+    pub(super) calendar_log: Document<Calendar>,
+    pub(super) calendar_due: Option<Instant>,
+    pub(super) packs: Packs,
+    pub(super) claiming_event: BTreeSet<(AccountId, u64)>,
+    /// The weather that events bring to all worlds at the moment.
+    pub(super) event_weather: Option<u8>,
     pub(super) vault_seq: u64,
     pub(super) contrib_seq: u64,
     /// Operators named in the server's environment. Not changeable by players.
@@ -191,8 +201,8 @@ pub(super) struct Hub {
     pub(super) since: Instant,
 }
 
-type Definitions = Definition<Vec<Ask>>;
-fn command(
+pub(super) type Definitions = Definition<Vec<Ask>>;
+pub(super) fn command(
     name: &str,
     about: &str,
     arguments: impl IntoIterator<Item = Argument>,
@@ -207,7 +217,7 @@ fn command(
             Ok(RichText::default())
         })
 }
-fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
+pub(super) fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
     parts
         .into_iter()
         .fold(Definition::new(name, about), Definition::subcommand)
@@ -215,7 +225,7 @@ fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
 fn goods() -> [Argument; 2] {
     [Argument::word("item"), Argument::integer("count", 1, 200)]
 }
-fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
+pub(super) fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
     T::try_from(call.integer(name)?).map_err(|_| ComfortError::validation("number out of range"))
 }
 fn picked(call: &crate::commands::Call) -> ComfortResult<(u64, u32)> {
@@ -310,6 +320,7 @@ fn world_commands() -> Definitions {
 }
 
 fn essential_commands() -> Vec<Definitions> {
+    let [events, event] = super::events::commands();
     let plain =
         |name: &str, about: &str, ask: Ask| command(name, about, [], move |_| Ok(ask.clone()));
     let player = |name: &str, about: &str, make: fn(String) -> Ask| {
@@ -432,6 +443,8 @@ fn essential_commands() -> Vec<Definitions> {
         plain("stats", "Players, worlds and uptime", Ask::Stats),
         player("kick", "Send a player to the entrance", Ask::Kick),
         player("pull", "Bring a player to you", Ask::Pull),
+        events,
+        event,
     ]
 }
 
@@ -972,6 +985,7 @@ impl Hub {
             .allow(VOID)
             .allow(FILL)
             .allow(GUILD_SETTLE)
+            .allow(super::events::PLAN)
             .define(&mut permissions)?;
         let mut chat = Chat::new(WordFilter::default())?;
         chat.slow_mode(&Channel::Global, GLOBAL_SLOW_MS);
@@ -1005,6 +1019,12 @@ impl Hub {
             league_due: None,
             vaults_due: None,
             claiming_guild: BTreeSet::new(),
+            calendar: Calendar::default(),
+            calendar_log: Document::default(),
+            calendar_due: None,
+            packs: Packs::default(),
+            claiming_event: BTreeSet::new(),
+            event_weather: None,
             vault_seq: 0,
             contrib_seq: 0,
             permissions,
@@ -1106,6 +1126,10 @@ impl Hub {
         let (quests, version) = ledger.quests().await?;
         self.quests = quests.clone();
         self.quest_logs = Document::new(quests, version);
+        let (calendar, version) = ledger.calendar().await?;
+        calendar.check()?;
+        self.calendar_log = Document::new(calendar.clone(), version);
+        self.calendar = calendar;
         let (mut diaries, version) = ledger.diaries().await?;
         let stored_diaries = diaries.clone();
         let mut recovered = false;
@@ -1634,6 +1658,7 @@ impl Connections {
                 self.act_on_guild(names, state, slot, account, act, now)
                     .await
             }
+            Event(act) => self.act_on_event(account, act, ledger::now_ms()).await,
             Mission(act, id) => {
                 let done = self
                     .act_on_mission(account, act, &id, ledger::now_ms())
@@ -1963,6 +1988,8 @@ impl Connections {
     /// players about what is stored by now. On shutdown it waits for all of it.
     pub(super) async fn save_records(&mut self, wait: bool) {
         self.mail_step(wait).await;
+        // After an error nobody waits for what is tried again later.
+        let mut failed = false;
         loop {
             let (hub, ledger) = (&mut self.hub, &self.ledger);
             let due = hub
@@ -1999,6 +2026,18 @@ impl Connections {
                 let now = hub.league.clone();
                 if hub.league_log.change(now, Follow::default()).is_err() {
                     hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+                    failed = true;
+                }
+            }
+            let due = hub
+                .calendar_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.calendar_log.idle() {
+                hub.calendar_due = None;
+                let now = hub.calendar.clone();
+                if hub.calendar_log.change(now, Follow::default()).is_err() {
+                    hub.calendar_due = Some(Instant::now() + super::guilds::RETRY);
+                    failed = true;
                 }
             }
             let due = hub.vaults_due.is_some_and(|at| at <= Instant::now());
@@ -2021,8 +2060,15 @@ impl Connections {
             let league = hub.league_log.step(ledger, wait).await;
             if league.iter().any(|(_, kept)| !kept) {
                 hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+                failed = true;
             }
             done.extend(league);
+            let calendar = hub.calendar_log.step(ledger, wait).await;
+            if calendar.iter().any(|(_, kept)| !kept) {
+                hub.calendar_due = Some(Instant::now() + super::guilds::RETRY);
+                failed = true;
+            }
+            done.extend(calendar);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
@@ -2032,11 +2078,21 @@ impl Connections {
                 self.follow(then, kept);
             }
             let hub = &self.hub;
+            // A record that was being written when its counts became due is written once more.
+            let due = [
+                hub.progress_due,
+                hub.quests_due,
+                hub.diaries_due,
+                hub.league_due,
+                hub.calendar_due,
+            ];
             if !wait
-                || hub.moderation.idle()
+                || (failed || due.iter().all(Option::is_none))
+                    && hub.moderation.idle()
                     && hub.relations.idle()
                     && hub.groups.idle()
                     && hub.league_log.idle()
+                    && hub.calendar_log.idle()
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()

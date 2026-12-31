@@ -1158,7 +1158,7 @@ impl Connections {
         let points = match deed {
             Deed::Broke(_) => 1,
             Deed::Harvested(_) => 5,
-            Deed::Planted(_) | Deed::Bought(..) | Deed::Sold(..) => return,
+            Deed::Caught(_) | Deed::Planted(_) | Deed::Bought(..) | Deed::Sold(..) => return,
         };
         if !self.hub.features.social {
             return;

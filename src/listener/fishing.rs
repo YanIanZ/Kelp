@@ -349,6 +349,10 @@ impl Connections {
                 changes.push(tools::Change::Frame { world, frame });
             }
         }
+        if let Some((_, world)) = slot.and_then(|i| self.here(state, i)) {
+            let deed = missions::Deed::Caught(raw.into());
+            changes.push(tools::Change::Deed(world, deed));
+        }
         for change in changes {
             self.unconfirmed.push(tools::Unconfirmed {
                 ticket,

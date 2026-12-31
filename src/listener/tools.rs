@@ -91,6 +91,11 @@ pub(super) enum Change {
     },
     /// The reward of a mission was paid.
     Mission(crate::base::DefId),
+    /// The reward for an event was paid.
+    Event {
+        id: u64,
+        gems: u64,
+    },
     /// The goods of a letter are stored, so it can be sent.
     Post(Box<super::mail::Post>),
     /// A guild vault move is stored, so container ID and audit log can be persisted.
@@ -293,7 +298,7 @@ impl Connections {
                     self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
                     self.learn_leash(account).await;
-                    self.sky = self.ledger.sky(&id, now).await;
+                    self.sky = self.air(&id, now).await;
                     // Whoever is here already hears of a new one from `confirm_edits`.
                     self.skies.retain(|w, _| state.worlds.contains_key(w));
                     self.skies.entry(id.clone()).or_insert(self.sky);
@@ -604,6 +609,7 @@ impl Connections {
         let (mut gained, mut deeds) = (Vec::new(), Vec::new());
         let mut splices = Vec::new();
         let (mut paid, mut posts) = (Vec::new(), Vec::new());
+        let mut event_prizes = Vec::new();
         let mut guild_vaults = Vec::new();
         let mut guild_contribs = Vec::new();
         let mut guild_claims = Vec::new();
@@ -707,6 +713,7 @@ impl Connections {
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
+                Change::Event { id, gems } => event_prizes.push((account, id, gems, kept)),
                 Change::Frame { world, frame } => {
                     if kept {
                         shown.push((world, frame));
@@ -762,6 +769,9 @@ impl Connections {
         for (account, cycle, gems, rank, guild_name, purse, kept) in guild_claims {
             self.finish_guild_claim(account, cycle, gems, rank, guild_name, purse, kept);
         }
+        for (account, id, gems, kept) in event_prizes {
+            self.finish_event(account, id, gems, kept);
+        }
         for (account, id, kept) in paid {
             self.rewarded(account, id, kept, ledger::now_ms());
         }
@@ -795,6 +805,7 @@ impl Connections {
                 | Change::Deed(..)
                 | Change::Splice { .. }
                 | Change::Mission(_)
+                | Change::Event { .. }
                 | Change::Post(_)
                 | Change::GuildVault(_)
                 | Change::GuildContribution(_)

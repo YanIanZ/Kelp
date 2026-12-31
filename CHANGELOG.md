@@ -66,6 +66,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   milestones, and guild-switch freeze in `/guild`, `/guild vault`, and `/guild contribute`.
 - Guild cycles with a leaderboard, ended by an operator, and gems for the best guilds.
   `/guild leaderboard`, `/guild settle` and `/guild claim`.
+- A calendar of events with goals, weather, more experience and rewards, in packs with versions.
+  `/events` and `/event`.
 - Missions with rewards in `/missions`, and the title Garden Keeper for one of them.
 - Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
 - Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.

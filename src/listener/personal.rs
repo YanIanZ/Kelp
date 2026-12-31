@@ -26,6 +26,7 @@ pub(super) struct Saving {
 impl Connections {
     /// Experience for a player. Everyone in the world hears of a new level.
     pub(super) fn learn(&mut self, state: &EngineState, account: AccountId, experience: u64) {
+        let experience = self.with_events(experience, ledger::now_ms());
         let level = self.hub.standings.gain(account, experience);
         self.keep_standings();
         let there = self
