@@ -41,6 +41,38 @@ pub(super) fn tile_frame(
     update
 }
 
+/// What clients hear, see and animate when a tile changes. The state of the tile alone changes it
+/// in silence, so both are sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    Broken,
+    /// An item that was put there, and how much fruit a client draws on it.
+    Placed(u32, u8),
+    /// A ripe tree of this seed was plucked.
+    Plucked(u32),
+}
+pub(super) fn shown_frame(player: PlayerId, (x, y): (u32, u32), what: Shown) -> Vec<u8> {
+    let (kind, item, fruit) = match what {
+        Shown::Broken => (3, 18, 0),
+        Shown::Placed(item, fruit) => (3, item, fruit),
+        Shown::Plucked(seed) => (12, seed, 0),
+    };
+    let mut out = vec![0u8; cracks::FRAME];
+    out[0] = 4;
+    out[4] = kind;
+    out[7] = fruit;
+    out[8..12].copy_from_slice(&(player.get() as u32).to_le_bytes());
+    if kind == 12 {
+        out[12..16].fill(255);
+    }
+    out[24..28].copy_from_slice(&item.to_le_bytes());
+    out[28..32].copy_from_slice(&(x as f32).to_le_bytes());
+    out[32..36].copy_from_slice(&(y as f32).to_le_bytes());
+    out[48..52].copy_from_slice(&x.to_le_bytes());
+    out[52..56].copy_from_slice(&y.to_le_bytes());
+    out
+}
+
 /// A change that is in memory but not stored yet. Clients hear of it only afterwards.
 pub(super) struct Unconfirmed {
     /// Number of the batch it is stored with.
@@ -1313,8 +1345,19 @@ pub(super) async fn use_tool(
                 0 => more(target).is_some(),
                 _ => known(front) || tree.is_some(),
             };
+    let strong = || {
+        let bubble = logon::bubble(id.get() as i32, "It's too strong to break.");
+        let sound = logon::sound(id.get() as i32, sounds::TOO_STRONG);
+        let both = logon::ordered_packets(&[&bubble, &sound]);
+        Ok(Used::Answered(both.into()))
+    };
     if !breaks && !known(builds) && !sowing {
-        return Ok(notice("Cannot edit this tile.").into());
+        return match (tool, target) {
+            // A punch into the air is no mistake.
+            (18, 0) => Ok(Used::Answered(Arc::from([]))),
+            (18, _) => strong(),
+            _ => Ok(notice("Cannot edit this tile.").into()),
+        };
     }
     if tile.flags.0 & TileFlags::PROTECTED.0 != 0
         || (x == world.width_tiles() / 2
@@ -1322,7 +1365,10 @@ pub(super) async fn use_tool(
                 .get_tile(x, y + 1)
                 .is_some_and(|t| t.fg_raw == terrain::EXIT))
     {
-        return Ok(notice("Protected tile.").into());
+        return match tool {
+            18 => strong(),
+            _ => Ok(notice("Protected tile.").into()),
+        };
     }
     if breaks && blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Dice) {
         let throw = dice::Throw {
@@ -1531,6 +1577,7 @@ pub(super) async fn use_tool(
     let update = tile_frame(x, y, replacement, there.as_ref());
     let mut bag = snapshot(&next)?;
     bag.sort_unstable();
+    let fruit = extra.plant.filter(|_| sowing).map_or(0, |p| p.fruit);
     let moved = ledger
         .change_later(account, &actor.world_id, place, replacement, &bag, extra)
         .await?;
@@ -1571,6 +1618,24 @@ pub(super) async fn use_tool(
             },
         });
     }
+    let plucked = ripens == Some(0) && tree.is_some() && !provides;
+    let what = match breaks {
+        true if plucked => Some(Shown::Plucked(front)),
+        // A provider stays, and a caught worm is no broken block.
+        true if caught.is_some() || (provides && ripens == Some(0)) => None,
+        true => Some(Shown::Broken),
+        // A mixed tree is another one than the seed that was used.
+        false if sowing && tree.is_some() => None,
+        false => Some(Shown::Placed(builds, fruit)),
+    };
+    unconfirmed.extend(what.map(|what| Unconfirmed {
+        ticket: moved.ticket,
+        account,
+        change: Change::Frame {
+            world: actor.world_id.clone(),
+            frame: shown_frame(id, place, what),
+        },
+    }));
     // The reply comes from `confirm_edits`, once this is stored.
     unconfirmed.push(Unconfirmed {
         ticket: moved.ticket,

@@ -6,6 +6,9 @@ use super::*;
 pub(super) const DOOR_OPEN: &str = "audio/door_open.wav";
 pub(super) const DOOR_SHUT: &str = "audio/door_shut.wav";
 
+/// A punch at something that never breaks.
+pub(super) const TOO_STRONG: &str = "audio/cant_place_tile.wav";
+
 /// What happened. Never sent before it is stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Cue {

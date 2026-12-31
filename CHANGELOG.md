@@ -8,6 +8,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 - Whoever enters a world reads how many are there, which events run and what to do next. The
   others see and hear who enters and leaves.
+- Clients animate and play what happens to tiles: placing, planting, breaking and harvesting. They
+  heard only of the new state before, which is silent. Rebuild the helper.
+- A punch at a block that never breaks says so above the player, with a sound. A punch into the
+  air is no longer answered.
 - Missions count along in the middle of the screen while you play.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.

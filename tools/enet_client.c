@@ -163,6 +163,9 @@ int main(int argc, char **argv) {
         } else if (step != CHECKPOINT && step != INSPECT && step != SAVED && step != NATIVE_MOVEMENT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
             welcomed = 1;
+        } else if (step == TILE && len == 60 && b[0] == 4 && b[4] == 3) {
+            /* Clients animate this one. The state of the tile follows. Older servers send only that. */
+            CHECK(b[24] == (getenv("KELP_QA_RESTORE") ? 2 : 18) && b[48] == spawn_x/32+2);
         } else if (step == HELLO) {
             CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));
             send_frame(peer, login, off + n + 1);

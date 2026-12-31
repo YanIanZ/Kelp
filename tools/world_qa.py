@@ -46,6 +46,7 @@ class Player:
         self.sparks, self.lines_out, self.pets = [], {}, {}
         # Sounds the server asked for, and every name that changed, in order.
         self.sounds, self.door_sounds, self.renames = [], [], []
+        self.moves = []
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -175,6 +176,10 @@ class Player:
             require(len(b) == 60 + 2 * n == 60 + struct.unpack_from("<I", b, 56)[0], "length of a lock")
             for tile in struct.unpack_from(f"<{n}H", b, 60):
                 self.parents[tile % self.width, tile // self.width] = place
+        elif b[0] == 4 and b[4] in (3, 12):
+            # What a client animates: who, which item (18 for a break), and where.
+            who, item = struct.unpack_from("<I", b, 8)[0], struct.unpack_from("<I", b, 24)[0]
+            self.moves.append((b[4], who, item, *struct.unpack_from("<II", b, 48)))
         elif b[0] == 4 and b[4] == 5:
             b = self.under(struct.unpack_from("<II", b, 48), b, 64)
             place, layers = struct.unpack_from("<II", b, 48), struct.unpack_from("<HH", b, 60)
@@ -3904,6 +3909,21 @@ def garden(transport, binary):
             require(any("Break blocks, done!`` Next: Plant a seed, 0 of 1" in s for s in a.over), f"no progress in {a.over}")
             grow()
             a.hears("Mission done:`` First Furrow")
+            # Others see, and their clients play, who planted and who harvested.
+            me = int(b.ids["Alpha"])
+            b.wait(lambda: any(m[0] == 12 for m in b.moves), "a harvest")
+            broken = (3, me, FIST, x, y)
+            require(broken in b.moves and b.moves[-2:] == [(3, me, seed, x, y), (12, me, seed, x, y)], f"moves {b.moves}")
+            # Something that never breaks answers, and the air does not.
+            at, said = len(a.bubbles), len(a.lines)
+            time.sleep(0.4)
+            a.use(FIST, door % a.width, door // a.width)
+            a.wait(lambda: any("too strong" in s for s in a.bubbles[at:]), "a bubble at the door")
+            a.wait(lambda: a.sounds.pop() == "audio/cant_place_tile.wav" if a.sounds else False, "its sound")
+            time.sleep(0.4)
+            a.use(FIST, x, y - 1)
+            a.drain()
+            require(not any("Cannot edit" in s for s in a.lines[said:]), f"the air answered {a.lines[said:]}")
             a.ask("/missions", "claim.first-furrow", panel=True)
             a.drain()
             gems = a.credits
