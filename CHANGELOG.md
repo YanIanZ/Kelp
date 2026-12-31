@@ -6,6 +6,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- Gems go with a letter, or on their own with `/mail gems NAME AMOUNT`. They leave the purse in the
+  same entry that stores the goods, so a crash between the two writings cannot lose them.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both

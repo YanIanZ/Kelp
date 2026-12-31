@@ -4377,6 +4377,65 @@ def letters(transport, binary):
     print("Mail: letters, goods for friends, taking once, ignoring, players who were away and a killed server passed.")
 
 
+def lettergems(transport, binary):
+    """Gems go with a letter and on their own. The server is killed between the two writings."""
+    names = ("Alpha", "Bravo")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            a.buy("dirt")
+            a.ask("/friend Bravo", "was asked"), b.ask("/friend Alpha", "your friend now")
+            a.ask("/mail pack Bravo", "Goods for Bravo", panel=True)
+            a.sees_new(lambda: a.press("gems"))
+            a.sees("Gems for Bravo", "Gems leave your purse for good")
+            sure = a.panels[-1]
+            had = a.credits
+            a.press("send", sure, gems=12, text="For your garden")
+            a.wait(lambda: a.credits == had - 12, f"12 gems out of {had}")
+            a.drain()
+            require(a.credits == had - 12, f"paid twice, {a.credits} of {had}")
+            b.hears("Alpha`` sent you 12 gems")
+            for p in (a, b):
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            token = request(root, 2, password, b"Bravo")
+            b = Player(pipe, port, "Bravo", token)
+            b.hears("New letters: 1")
+            b.join("HARBOR")
+            b.ask("/mail", "NEW: Alpha, with 12 gems", panel=True)
+            b.drain()
+            # Alpha is back, so the notice of what arrived reaches them.
+            a2 = Player(pipe, port, "Alpha", request(root, 2, password, b"Alpha"))
+            a2.join("HARBOR")
+            a2.wait(lambda: a2.credits is not None, "the purse of Alpha")
+            had = a2.credits
+            require(had == 90 - 12, f"{had} gems of Alpha, not 78")
+            b.ask("/mail gems Alpha 5 more", "5 gems are on the way")
+            b.ask("/mail gems Alpha 0", "expected a number from 1 to 1000000")
+            a2.hears("Bravo`` sent you 5 gems")
+            a2.wait(lambda: a2.credits == had + 5, f"5 gems on top of {had}")
+            a2.drain()
+            require(a2.credits == had + 5, f"paid twice, {a2.credits} of {had}")
+            for p in (a2, b):
+                p.quit()
+    print("Letter gems: a gift of gems alone, paid once, and a purse that cannot pay passed.")
+
+
 def pages(transport, binary):
     """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
@@ -5041,7 +5100,7 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds", "fairs"]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "lettergems", "diary", "steams", "guilds", "fairs"]
     parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.

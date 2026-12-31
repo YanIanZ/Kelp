@@ -10,6 +10,9 @@ pub struct Parcel {
     pub revision: u64,
     pub item: ItemId,
     pub count: u32,
+    /// Gems that came with the goods, held in a container or in the purse. Zero for goods only.
+    #[serde(default)]
+    pub gems: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +28,10 @@ pub struct Letter {
     /// A note for making room. It may be missing for goods that are gone.
     #[serde(default)]
     pub taken: bool,
+    /// Gems that came with the letter. They are in the purse already, so this is only a note
+    /// of what the ledger stored.
+    #[serde(default)]
+    pub gems: u64,
 }
 impl Letter {
     fn may_go(&self) -> bool {
@@ -85,6 +92,7 @@ impl Mailbox {
             read: false,
             parcel,
             taken: false,
+            gems: 0,
         });
         Ok(self.next)
     }
@@ -106,6 +114,13 @@ impl Mailbox {
         let letter = self.find(id)?;
         letter.read = true;
         Ok(letter)
+    }
+    /// Notes the gems that came with a letter. Call it right after delivering it, so the
+    /// list of letters can say what was sent.
+    pub fn gems(&mut self, id: u64, gems: u64) -> ComfortResult<()> {
+        let letter = self.find(id)?;
+        letter.gems = gems;
+        Ok(())
     }
     /// Notes that the goods were taken. Call it afterwards. Nothing depends on it.
     pub fn taken(&mut self, id: u64) -> ComfortResult<()> {

@@ -38,7 +38,7 @@ use super::signs::Words;
 use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
 use crate::economy::{
-    Bundle, Currency, CurrencyRegistry, Economy, Entry, Holder, JournalEntry, Prepared,
+    Bundle, Currency, CurrencyRegistry, Economy, Entry, Holder, JournalEntry, Prepared, Receipt,
     TransactionBuilder,
 };
 use crate::gameplay::Offer;

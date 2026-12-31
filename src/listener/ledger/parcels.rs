@@ -22,16 +22,20 @@ fn read(c: &Container) -> Option<Parcel> {
         revision: c.revision(),
         item,
         count: u32::try_from(c.count(item)).ok()?,
+        gems: 0,
     })
 }
 
 impl Ledger {
-    /// Moves goods from a bag into a container for somebody else.
-    pub async fn parcel_later(
+    /// Moves goods from a bag into a container for somebody else, with gems sent along. The
+    /// gems leave the sender's purse in the same entry, so the goods and the gems are stored
+    /// or both are not.
+    pub async fn parcel_with_gems(
         &self,
         from: AccountId,
         to: AccountId,
         (raw, count): (u32, u32),
+        gems: u64,
     ) -> ComfortResult<(u64, Parcel)> {
         self.market()?;
         let mut guard = self.state.lock().await;
@@ -42,6 +46,13 @@ impl Ledger {
             return Err(ComfortError::validation("You cannot send that."));
         }
         let bag = self.open_bag(state, from)?;
+        let purse = state.economy.balance(from, &credit());
+        if purse < gems {
+            return Err(ComfortError::conflict("You don't have that many gems."));
+        }
+        if gems != 0 && purse - gems > MOST_GEMS {
+            return Err(ComfortError::limit_exceeded("Those gems cannot be held."));
+        }
         let all = state.economy.containers();
         if !all.get(bag)?.contains(what, count) {
             return Err(ComfortError::conflict("You don't have that many."));
@@ -63,19 +74,122 @@ impl Ledger {
                 container
             }
         };
-        let key = format!("parcel:{}:{}", into.get(), state.economy.receipts());
-        let tx = TransactionBuilder::new(&key, "parcel")?.move_items(bag, into, what, count);
+        // The key names the parcel and the purse it was shown with, so a retry of that page
+        // pays once, and a page that is stale does not spend what is gone.
+        let key = format!("parcel:{}:{}:{}:{}:{}", into.get(), purse, raw, count, gems);
+        let mut tx = TransactionBuilder::new(&key, "parcel")?.move_items(bag, into, what, count);
+        if gems != 0 {
+            tx = tx.withdraw(from, &credit(), gems);
+        }
         let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
         let ticket = self.absorb(state, prepared)?;
-        let parcel = read(state.economy.containers().get(into)?);
+        let parcel = read(state.economy.containers().get(into)?).map(|mut p| {
+            p.gems = gems;
+            p
+        });
         Ok((ticket, parcel.ok_or_else(missing)?))
     }
 
-    /// Everything that waits for a player.
+    /// Gems that came with the goods waiting in `container`. The purse is not asked, so this
+    /// still works after a restart, when only the receipts can tell. A container is reused, so
+    /// the last entry that put goods into it names what waits there now.
+    fn gems_held(economy: &Economy, container: ContainerId) -> u64 {
+        economy
+            .all_receipts()
+            .iter()
+            .rev()
+            .filter(|r| {
+                r.entries
+                    .iter()
+                    .any(|e| matches!(e, Entry::Items { to: Some(c), .. } if *c == container))
+            })
+            .next()
+            .map(|r| {
+                r.entries
+                    .iter()
+                    .filter_map(|e| match e {
+                        Entry::Money {
+                            from: Some(_),
+                            to: None,
+                            amount,
+                            ..
+                        } => Some(*amount),
+                        _ => None,
+                    })
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    /// The gems a receipt moved from `from` to `to`. It is what the ledger stored, not what
+    /// the letter said.
+    fn paid_gems(receipt: &Receipt, from: AccountId, to: AccountId) -> u64 {
+        receipt
+            .entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Money {
+                    from: Some(f),
+                    to: Some(t),
+                    amount,
+                    ..
+                } if *f == Holder::Account(from) && *t == Holder::Account(to) => Some(*amount),
+                _ => None,
+            })
+            .sum()
+    }
+
+    /// Everything that waits for a player, with the gems that came with each one.
     pub async fn parcels(&self, account: AccountId) -> Vec<Parcel> {
         let state = self.state.lock().await;
         let all = state.economy.containers();
-        all.iter().filter(full(account)).filter_map(read).collect()
+        all.iter()
+            .filter(full(account))
+            .filter_map(|c| {
+                read(c).map(|mut p| {
+                    p.gems = Self::gems_held(&state.economy, p.container);
+                    p
+                })
+            })
+            .collect()
+    }
+
+    /// Gems for somebody else, without goods. The gems leave the sender and arrive at the
+    /// receiver in one entry, so the letter is only a note of what was stored.
+    pub async fn gems_later(
+        &self,
+        from: AccountId,
+        to: AccountId,
+        gems: u64,
+    ) -> ComfortResult<(u64, u64)> {
+        self.market()?;
+        if gems == 0 || from == to {
+            return Err(ComfortError::validation("You cannot send that."));
+        }
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        self.open_bag(state, from)?;
+        self.open_bag(state, to)?;
+        let purse = state.economy.balance(from, &credit());
+        if purse < gems {
+            return Err(ComfortError::conflict("You don't have that many gems."));
+        }
+        if state.economy.balance(to, &credit()) + gems > MOST_GEMS {
+            return Err(ComfortError::limit_exceeded("Those gems cannot be held."));
+        }
+        // The receipt numbers grow, so this entry can be found later, and a second gift of
+        // the same size is not taken for the first one.
+        let key = format!("gift:{}:{}", state.economy.receipts(), gems);
+        let tx = TransactionBuilder::new(&key, "gift")?.pay(from, to, &credit(), gems);
+        let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
+        let receipt = prepared.receipt().map(|r| r.id);
+        let ticket = self.absorb(state, prepared)?;
+        let paid = receipt
+            .and_then(|id| state.economy.receipt(id))
+            .map(|r| Self::paid_gems(r, from, to))
+            .unwrap_or(gems);
+        Ok((ticket, paid))
     }
 
     /// Moves a whole parcel into the bag, if it still is the one that was shown.
@@ -94,7 +208,12 @@ impl Ledger {
         let same = |p: &Parcel| p.container == container && p.revision == revision;
         let found = all.get(container).ok().filter(|c| full(account)(c));
         let parcel = found.and_then(read).filter(same);
-        let parcel = parcel.ok_or_else(gone)?;
+        let parcel = parcel
+            .map(|mut p| {
+                p.gems = Self::gems_held(&state.economy, container);
+                p
+            })
+            .ok_or_else(gone)?;
         let held = all.get(bag)?;
         let fits = held.count(parcel.item) + u64::from(parcel.count) <= u64::from(CAPACITY);
         if !fits || !held.can_add(&self.catalog, &ItemStack::new(parcel.item, parcel.count)) {
@@ -102,13 +221,20 @@ impl Ledger {
                 "You don't have room in your backpack!",
             ));
         }
+        let purse = state.economy.balance(account, &credit());
+        if parcel.gems != 0 && purse + parcel.gems > MOST_GEMS {
+            return Err(ComfortError::limit_exceeded("You cannot hold more gems."));
+        }
         let key = format!("unpack:{}:{revision}", container.get());
-        let tx = TransactionBuilder::new(&key, "parcel")?.move_items(
+        let mut tx = TransactionBuilder::new(&key, "parcel")?.move_items(
             container,
             bag,
             parcel.item,
             parcel.count,
         );
+        if parcel.gems != 0 {
+            tx = tx.deposit(account, &credit(), parcel.gems);
+        }
         let prepared = state.economy.prepare(&self.catalog, tx, now_ms())?;
         Ok((self.absorb(state, prepared)?, parcel))
     }
@@ -142,9 +268,15 @@ mod tests {
         };
         let ledger = open().await;
         ledger.purchase(who(1), order(1, 9, 0, 1)).await?;
-        let (_, one) = ledger.parcel_later(who(1), who(2), (2, 5)).await?;
-        assert!(ledger.parcel_later(who(1), who(2), (2, 5)).await.is_err());
-        assert!(ledger.parcel_later(who(1), who(1), (2, 1)).await.is_err());
+        let (_, one) = ledger.parcel_with_gems(who(1), who(2), (2, 5), 0).await?;
+        assert!(ledger
+            .parcel_with_gems(who(1), who(2), (2, 5), 0)
+            .await
+            .is_err());
+        assert!(ledger
+            .parcel_with_gems(who(1), who(1), (2, 1), 0)
+            .await
+            .is_err());
         ledger.store_edits().await;
         drop(ledger);
         // Killed before anybody wrote a letter about it.
@@ -163,7 +295,7 @@ mod tests {
         assert!(take(&ledger, 2, one).await.is_err());
         assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (4, 5));
         // The next parcel uses the same container, and an old letter does not open it.
-        let (_, two) = ledger.parcel_later(who(1), who(2), (2, 3)).await?;
+        let (_, two) = ledger.parcel_with_gems(who(1), who(2), (2, 3), 0).await?;
         assert_eq!(two.container, one.container);
         assert!(take(&ledger, 2, one).await.is_err());
         take(&ledger, 2, two).await?;
@@ -182,15 +314,124 @@ mod tests {
             .await;
         ledger.purchase(who(1), order(1, 199, 0, 1)).await?;
         ledger.purchase(who(2), order(2, 199, 0, 1)).await?;
-        let (_, first) = ledger.parcel_later(who(1), who(2), (2, 2)).await?;
+        let (_, first) = ledger.parcel_with_gems(who(1), who(2), (2, 2), 0).await?;
         let full = ledger.unpack_later(who(2), first.container, first.revision);
         assert!(full.await.is_err());
         for _ in 1..MOST {
-            ledger.parcel_later(who(1), who(2), (2, 1)).await?;
+            ledger.parcel_with_gems(who(1), who(2), (2, 1), 0).await?;
         }
-        assert!(ledger.parcel_later(who(1), who(2), (2, 1)).await.is_err());
+        assert!(ledger
+            .parcel_with_gems(who(1), who(2), (2, 1), 0)
+            .await
+            .is_err());
         assert_eq!(ledger.parcels(who(2)).await.len(), MOST);
         assert_eq!(dirt(&ledger, 1).await, 199 - 2 - (MOST as u16 - 1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gems_travel_with_a_parcel_and_are_taken_once() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let open = || {
+            dir.open_with(Options {
+                market: true,
+                ..Options::default()
+            })
+        };
+        let ledger = open().await;
+        ledger.purchase(who(1), order(1, 9, 0, 1)).await?;
+        let (_, one) = ledger.parcel_with_gems(who(1), who(2), (2, 5), 30).await?;
+        assert_eq!((one.gems, ledger.bag(who(1)).await?.1), (30, 69));
+        assert!(
+            ledger
+                .parcel_with_gems(who(1), who(2), (2, 1), 500)
+                .await
+                .is_err(),
+            "the purse has to hold the gems"
+        );
+        assert_eq!(ledger.bag(who(1)).await?.1, 69, "a failed one pays nothing");
+        ledger.store_edits().await;
+        drop(ledger);
+        // Killed before anyone wrote a letter about it, and the gems came along.
+        let ledger = open().await;
+        let waiting = ledger.parcels(who(2)).await;
+        assert_eq!(waiting, [one]);
+        assert_eq!(waiting[0].gems, 30);
+        let (_, taken) = take(&ledger, 2, one).await?;
+        assert_eq!(taken.gems, 30);
+        assert_eq!(ledger.bag(who(2)).await?.1, 130);
+        assert!(take(&ledger, 2, one).await.is_err(), "twice in one batch");
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = open().await;
+        assert!(take(&ledger, 2, one).await.is_err());
+        assert_eq!(ledger.bag(who(2)).await?.1, 130);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_parcel_that_waits_is_taken_once_after_a_restart() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let open = || {
+            dir.open_with(Options {
+                market: true,
+                ..Options::default()
+            })
+        };
+        let ledger = open().await;
+        ledger.purchase(who(1), order(1, 9, 0, 1)).await?;
+        let (_, one) = ledger.parcel_with_gems(who(1), who(2), (2, 5), 25).await?;
+        assert_eq!(ledger.parcels(who(2)).await, [one]);
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = open().await;
+        // The letter and the container are both gone from memory, and the purse says how much
+        // came with the goods.
+        let waiting = ledger.parcels(who(2)).await;
+        assert_eq!(waiting, [one]);
+        assert_eq!(waiting[0].gems, 25);
+        take(&ledger, 2, one).await?;
+        assert_eq!(ledger.bag(who(2)).await?.1, 125);
+        assert!(take(&ledger, 2, one).await.is_err());
+        // The container is free again, so the next parcel of it is a new one, and the gems
+        // that came with it are paid when it is taken.
+        ledger.purchase(who(1), order(1, 9, 0, 1)).await?;
+        let (_, two) = ledger.parcel_with_gems(who(1), who(2), (2, 1), 5).await?;
+        assert_eq!(two.gems, 5, "the second parcel names its own gems");
+        take(&ledger, 2, two).await?;
+        assert_eq!(
+            (dirt(&ledger, 2).await, ledger.bag(who(2)).await?.1),
+            (6, 130)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn gems_without_goods_are_paid_once_and_survive_a_crash() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let open = || {
+            dir.open_with(Options {
+                market: true,
+                ..Options::default()
+            })
+        };
+        let ledger = open().await;
+        assert!(ledger.gems_later(who(1), who(2), 0).await.is_err());
+        assert!(ledger.gems_later(who(1), who(1), 5).await.is_err());
+        assert!(ledger.gems_later(who(1), who(2), 101).await.is_err());
+        let (_, gems) = ledger.gems_later(who(1), who(2), 40).await?;
+        assert_eq!(gems, 40);
+        assert_eq!(
+            (ledger.bag(who(1)).await?.1, ledger.bag(who(2)).await?.1),
+            (60, 140)
+        );
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = open().await;
+        assert_eq!(
+            (ledger.bag(who(1)).await?.1, ledger.bag(who(2)).await?.1),
+            (60, 140)
+        );
         Ok(())
     }
 }

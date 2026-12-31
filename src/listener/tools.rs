@@ -112,6 +112,8 @@ pub(super) enum Change {
     },
     /// All gems of a player.
     Purse(i32),
+    /// What the purse of another account holds, after a gift reached it.
+    PurseOf(AccountId, i32),
     /// The bag changed without a tile, so it is shown again with this text.
     Bag(String),
     /// Something for everyone in a world to read.
@@ -742,7 +744,11 @@ impl Connections {
                         self.hub.push(1 << i, logon::purchase_result(text));
                     }
                 }
-                Change::Rights(_) | Change::Answer(_) | Change::Bag(_) | Change::Purse(_) => {}
+                Change::Rights(_)
+                | Change::Answer(_)
+                | Change::Bag(_)
+                | Change::Purse(_)
+                | Change::PurseOf(..) => {}
             }
             if !kept {
                 failed.insert(account);
@@ -839,6 +845,12 @@ impl Connections {
                 }
                 Change::Purse(gems) => {
                     if let Some(i) = self.slot_of(account) {
+                        self.hub.push(1 << i, logon::credits(gems));
+                    }
+                }
+                // The purse of somebody else, who is not the one who was told.
+                Change::PurseOf(who, gems) => {
+                    if let Some(i) = self.slot_of(who) {
                         self.hub.push(1 << i, logon::credits(gems));
                     }
                 }

@@ -17,8 +17,8 @@ const PAUSE_MS: u64 = 5_000;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Errand {
     Write(String, String),
-    /// A friend, an item, how many, and words.
-    Send(String, u32, u32, String),
+    /// A friend, an item, how many, gems to send along, and words.
+    Send(String, u32, u32, u64, String),
     Delete(u64),
     /// A container and its revision, and the letter that told of it.
     Take(u64, u64, u64),
@@ -32,6 +32,8 @@ pub(super) struct Post {
     names: (String, String),
     body: String,
     parcel: Option<Parcel>,
+    /// Gems that travel in their own entry and are stored before the letter.
+    gems: u64,
 }
 
 /// A change of a mailbox on its way to the store.
@@ -45,7 +47,12 @@ pub(super) struct Mailing {
 fn goods(p: &Parcel) -> String {
     let raw = u32::try_from(p.item.get()).unwrap_or(0);
     let name = blocks::name(raw).unwrap_or("item".into());
-    format!("{} {name}", p.count)
+    let gems = if p.gems > 0 {
+        format!(" and {} gems", p.gems)
+    } else {
+        String::new()
+    };
+    format!("{} {name}{gems}", p.count)
 }
 fn sender(names: &Names, letter: &Letter) -> String {
     letter.from.map_or("Kelp".into(), |id| names.show(id))
@@ -80,8 +87,13 @@ fn list(
     });
     let s = s.rows(&letters, page, Place::Mail, |l| {
         let new = if l.read { "" } else { "NEW: " };
-        let with = waits(l, waiting).map(|p| format!(", with {}", goods(p)));
-        let label = format!("{new}{}{}", sender(names, l), with.unwrap_or_default());
+        let with = match (waits(l, waiting), l.gems) {
+            (Some(p), 0) => format!(", with {}", goods(p)),
+            (Some(p), gems) => format!(", with {} and {gems} gems", goods(p)),
+            (None, 0) => String::new(),
+            (None, gems) => format!(", with {gems} gems"),
+        };
+        let label = format!("{new}{}{}", sender(names, l), with);
         (label, Some(menus::Step::Go(Place::Letter(l.id))))
     });
     Ok(s.space()
@@ -151,6 +163,7 @@ fn writing(name: &str) -> ComfortResult<Sheet> {
 fn picking(name: &str, bag: &[(u32, u32)], page: usize) -> ComfortResult<Sheet> {
     let s = Sheet::new("pack", &format!("Goods for {name}"), cards::WRENCH)?
         .text("What do you want to send?")
+        .go("gems", "Send only gems", Place::Gemming(name.into()))
         .when(bag.is_empty(), |s| s.text("Your backpack is empty."));
     // The list turns its pages by a plain number, so the name travels with the rows only.
     let s = bag
@@ -179,7 +192,23 @@ fn picking(name: &str, bag: &[(u32, u32)], page: usize) -> ComfortResult<Sheet> 
     .back(Place::Mail(0)))
 }
 
-fn packing(name: &str, (raw, held): (u32, u32)) -> ComfortResult<Sheet> {
+fn gemming(name: &str) -> ComfortResult<Sheet> {
+    Ok(
+        Sheet::new("gemming", &format!("Gems for {name}"), cards::WRENCH)?
+            .text("Gems leave your purse for good. You cannot take them back.")
+            .write("gems", "How many gems", 1, 7)
+            .write("text", "Letter", 1, 200)
+            .submit(
+                "send",
+                "Send for good",
+                Tone::Danger,
+                format!("/mail gems {name} {{gems}} {{text}}"),
+            )
+            .back(Place::Picking(name.into(), 0)),
+    )
+}
+
+fn packing(name: &str, (raw, held): (u32, u32), purse: i32) -> ComfortResult<Sheet> {
     let what = blocks::name(raw).unwrap_or("item".into());
     let s = Sheet::new("packing", &format!("{what} for {name}"), raw)?;
     if held == 0 {
@@ -187,16 +216,19 @@ fn packing(name: &str, (raw, held): (u32, u32)) -> ComfortResult<Sheet> {
         return Ok(s.back(Place::Picking(name.into(), 0)));
     }
     let most = i64::from(held.min(ledger::CAPACITY));
+    // What they may send of the purse, so an old page cannot spend what is gone.
+    let gems = i64::from(purse.max(0));
     Ok(s.text(format!(
         "You have {held}. You cannot take back what you send."
     ))
     .with(|d| d.number("count", "How many", 1, 1, most))
+    .when(gems > 0, |d| d.count("gems", "Gems to send too", 0, gems))
     .write("text", "Letter", 1, 200)
     .submit(
         "send",
         "Send for good",
         Tone::Danger,
-        format!("/mail send {name} {raw} {{count}} {{text}}"),
+        format!("/mail send {name} {raw} {{count}} {{gems}} {{text}}"),
     )
     .back(Place::Picking(name.into(), 0)))
 }
@@ -219,7 +251,9 @@ impl Connections {
             {
                 off()
             }
-            Place::Picking(..) | Place::Packing(..) if !(self.hub.features.social && sends) => {
+            Place::Picking(..) | Place::Packing(..) | Place::Gemming(_)
+                if !(self.hub.features.social && sends) =>
+            {
                 off()
             }
             Place::Mail(page) => {
@@ -256,8 +290,10 @@ impl Connections {
             ),
             Place::Packing(name, raw) => {
                 let held = bag.iter().find(|(id, _)| id == raw).map_or(0, |b| b.1);
-                Some(packing(name, (*raw, held)))
+                let purse = self.ledger.bag(account).await.map_or(0, |b| b.1);
+                Some(packing(name, (*raw, held), purse))
             }
+            Place::Gemming(name) => Some(names.account(name).and_then(|(_, name)| gemming(&name))),
             _ => None,
         }
     }
@@ -332,9 +368,9 @@ impl Connections {
                 }
                 Mailbox::BODY.check(&body)?;
                 self.may_mail(account, now)?;
-                self.post(account, me, to, name, body, None, now);
+                self.post(account, me, to, name, body, None, 0, now);
             }
-            Errand::Send(name, raw, count, body) => {
+            Errand::Send(name, raw, count, gems, body) => {
                 let (to, name) = names.account(&name)?;
                 Mailbox::BODY.check(&body)?;
                 self.hub.may_trade(account, now)?;
@@ -348,13 +384,51 @@ impl Connections {
                     return Err(ComfortError::conflict("Finish your trade first."));
                 }
                 self.may_mail(account, now)?;
-                let (ticket, parcel) = self.ledger.parcel_later(account, to, (raw, count)).await?;
+                if raw == 0 && count == 0 {
+                    // Only gems. They leave the purse in one entry, and the letter is
+                    // stored after it. Gems are for friends, like goods.
+                    let (ticket, gems) = self.ledger.gems_later(account, to, gems).await?;
+                    let purse = self.ledger.bag(account).await.map_or(0, |b| b.1);
+                    // The receiver is not the one who was told, so their purse is sent too.
+                    let theirs = self.ledger.bag(to).await.map_or(0, |b| b.1);
+                    self.sync(state, account).await?;
+                    let post = Post {
+                        to,
+                        names: (me, name),
+                        body,
+                        parcel: None,
+                        gems,
+                    };
+                    // The purse is a change of its own, so the client learns what it holds
+                    // only after the entry is stored.
+                    let changes = [
+                        Change::Post(Box::new(post)),
+                        Change::Purse(purse),
+                        Change::Bag(String::new()),
+                    ];
+                    self.unconfirmed.extend(changes.map(|change| Unconfirmed {
+                        ticket,
+                        account,
+                        change,
+                    }));
+                    self.unconfirmed.push(Unconfirmed {
+                        ticket,
+                        account: to,
+                        change: Change::PurseOf(to, theirs),
+                    });
+                    return say("");
+                }
+                let (ticket, parcel) = self
+                    .ledger
+                    .parcel_with_gems(account, to, (raw, count), gems)
+                    .await?;
                 self.sync(state, account).await?;
                 let post = Post {
                     to,
                     names: (me, name),
                     body,
                     parcel: Some(parcel),
+                    gems: 0,
                 };
                 let changes = [Change::Post(Box::new(post)), Change::Bag(String::new())];
                 self.unconfirmed.extend(changes.map(|change| Unconfirmed {
@@ -408,8 +482,9 @@ impl Connections {
             names,
             body,
             parcel,
+            gems,
         } = post;
-        self.post(account, names.0, to, names.1, body, parcel, now);
+        self.post(account, names.0, to, names.1, body, parcel, gems, now);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -421,9 +496,15 @@ impl Connections {
         name: String,
         body: String,
         parcel: Option<Parcel>,
+        gems: u64,
         now: u64,
     ) {
-        let what = parcel.as_ref().map(goods);
+        let what = match (&parcel, gems) {
+            (Some(p), 0) => Some(goods(p)),
+            (Some(p), gems) => Some(format!("{} and {gems} gems", goods(p))),
+            (None, 0) => None,
+            (None, gems) => Some(format!("{gems} gems")),
+        };
         let (answer, notice, lost) = match &what {
             Some(goods) => (
                 format!("{goods} are on the way to {name}."),
@@ -437,8 +518,8 @@ impl Connections {
             ),
         };
         // Whoever ignores the sender gets no words, and the sender learns nothing of it. Goods
-        // go to friends only, and they are told of all they get.
-        if parcel.is_none() && self.hub.relations.ignores(to, from) {
+        // go to friends only, and they are told of all they get. Gems are always friends.
+        if what.is_none() && self.hub.relations.ignores(to, from) {
             self.tell(from, &answer);
             return;
         }
@@ -450,7 +531,11 @@ impl Connections {
             ..Follow::default()
         };
         self.mail(to, then, lost, move |m| {
-            m.deliver(Some(from), &body, parcel, now).map(drop)
+            let id = m.deliver(Some(from), &body, parcel, now)?;
+            if gems != 0 {
+                m.gems(id, gems)?;
+            }
+            Ok(())
         });
     }
 }
@@ -472,6 +557,7 @@ mod tests {
             revision,
             item: ItemId::new(2).unwrap(),
             count: 5,
+            gems: 0,
         };
         let mut m = Mailbox::default();
         let id = m
