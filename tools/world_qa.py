@@ -4886,7 +4886,46 @@ def guilds(transport, binary):
             c.ask("/guild", "Reef Two", panel=True)
             for p in (a, b, c):
                 p.quit()
-    print("Guilds: membership, rights, vault, contributions, stale pages, transfer, chat, late visitor, crash and succession passed.")
+        # An operator ends the cycle, which frees Bravo for the new guild. The next one is worth
+        # gems, and the server is killed right after it ended.
+        staff = dict(env, KELP_QA_OPERATORS="Alpha")
+        with listener(binary, root, host, staff, crash=True) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            b.ask("/guild settle", "unknown command")
+            a.ask("/guild settle 1", "Settled Cycle #1: 1 guilds ranked. #1 Coral Reef \\(100 pts, 0 gems")
+            a.ask("/guild settle 1", "already settled.*No changes made")
+            b.ask("/guild claim 1", "not eligible")
+            while b.bag.get(DIRT, 0) < 90:
+                # The store opens twice a second.
+                time.sleep(0.6)
+                b.buy("dirt")
+            c.buy("dirt")
+            c.ask("/guild contribute dirt 10", "\\+100 pts.*Milestone reached: 100")
+            b.ask("/guild contribute dirt 90", "\\+900 pts.*Guild total: 1000 pts.*Milestone reached: 1000")
+            c.hears("Reef Two reached the 1000 contribution milestone")
+            a.ask("/guild leaderboard", "#1 Reef Two - 1000 pts - 500 gems", panel=True)
+            a.ask("/guild settle 2", "#1 Reef Two \\(1000 pts, 500 gems/member\\)")
+            b.hears("Guild Cycle #2 settled! Reef Two placed #1")
+            for p in (a, b, c):
+                p.process.kill()
+                p.process.wait()
+        with listener(binary, root, host, staff, crash=True) as port:
+            a, b = enter(port, "Alpha", "Bravo")
+            b.ask("/guild leaderboard 2", "Settled Cycle #2(.|\\n)*#1 Reef Two - 1000 pts", panel=True)
+            a.ask("/guild claim 2", "not eligible")
+            b.ask("/guild claim 2", "Claimed 500 gems for Cycle #2")
+            b.wait(lambda: b.credits is not None and b.credits >= 500, "500 gems")
+            purse = b.credits
+            for p in (a, b):
+                p.process.kill()
+                p.process.wait()
+        with listener(binary, root, host, staff) as port:
+            (b,) = enter(port, "Bravo")
+            b.ask("/guild claim 2", "already")
+            b.buy("dirt")
+            b.wait(lambda: b.credits == purse - 10, f"one reward and 10 gems spent of {purse}")
+            b.quit()
+    print("Guilds: membership, rights, vault, contributions, cycles, rewards once, stale pages, transfer, chat, late visitor, crash and succession passed.")
 
 
 if __name__ == "__main__":

@@ -97,6 +97,14 @@ pub(super) enum Change {
     GuildVault(Box<super::ledger::vault::VaultMove>),
     /// Items contributed to a guild cycle are stored, so points can be credited.
     GuildContribution(Box<super::ledger::league::Contributed>),
+    /// A settled guild cycle reward was paid in gems.
+    GuildClaim {
+        cycle: u64,
+        gems: u64,
+        rank: usize,
+        guild_name: String,
+        purse: i32,
+    },
     /// All gems of a player.
     Purse(i32),
     /// The bag changed without a tile, so it is shown again with this text.
@@ -598,6 +606,7 @@ impl Connections {
         let (mut paid, mut posts) = (Vec::new(), Vec::new());
         let mut guild_vaults = Vec::new();
         let mut guild_contribs = Vec::new();
+        let mut guild_claims = Vec::new();
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
@@ -686,6 +695,15 @@ impl Connections {
                         guild_contribs.push(*contrib);
                     }
                 }
+                Change::GuildClaim {
+                    cycle,
+                    gems,
+                    rank,
+                    guild_name,
+                    purse,
+                } => {
+                    guild_claims.push((account, cycle, gems, rank, guild_name, purse, kept));
+                }
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
@@ -741,6 +759,9 @@ impl Connections {
         for contrib in guild_contribs {
             self.finish_guild_contribution(contrib, ledger::now_ms());
         }
+        for (account, cycle, gems, rank, guild_name, purse, kept) in guild_claims {
+            self.finish_guild_claim(account, cycle, gems, rank, guild_name, purse, kept);
+        }
         for (account, id, kept) in paid {
             self.rewarded(account, id, kept, ledger::now_ms());
         }
@@ -777,6 +798,7 @@ impl Connections {
                 | Change::Post(_)
                 | Change::GuildVault(_)
                 | Change::GuildContribution(_)
+                | Change::GuildClaim { .. }
                 | Change::Bag(_) => {}
                 Change::Purchase {
                     credits,

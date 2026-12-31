@@ -108,7 +108,7 @@ pub(super) struct Stored<T> {
     value: T,
     version: Version,
     /// Whether that is what was to be stored.
-    kept: bool,
+    pub(super) kept: bool,
 }
 
 /// Runs beside the simulation. After an error it finds out what is stored, because

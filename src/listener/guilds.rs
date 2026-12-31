@@ -1,24 +1,36 @@
-//! Guild membership, rights, vault, and cycle contribution commands and dialogs (R07.01–R07.03).
+//! Guild membership, rights, vault, cycle contributions, leaderboard, settlement, and
+//! reward claim commands and dialogs (R07.01–R07.04).
 //!
 //! Membership, vault container IDs, and bounded vault audit logs are stored through
 //! `Document<Groups>` beside the simulation, keyed by each guild's never-reused serial ID.
-//! Vault item transfers and cycle contributions execute as single atomic ledger transactions
-//! with idempotent keys; startup recovery reconciles any receipts committed right before a crash.
+//! Vault item transfers, cycle contributions, and reward claims execute as single atomic
+//! ledger transactions with idempotent keys; startup recovery reconciles any receipts
+//! committed right before a crash.
 use super::cards::FIST;
 use super::hub::{say, Ask, Reply};
+use super::ledger::rewards::Reward;
 use super::menus::{Place, Sheet, Step};
 use super::questions::Names;
 use super::records::Follow;
 use super::tools::{Change, Unconfirmed};
 use super::*;
-use crate::base::{AccountId, ComfortError, ComfortResult, DefId};
+use crate::base::{AccountId, ComfortError, ComfortResult, DefId, PermissionId};
 use crate::commands::{Argument, Command as Definition};
 use crate::dialogs::{NoticeKind, Tone};
-use crate::social::{Channel, Group, GroupKind, Groups, Rank, VaultEntry, MILESTONES};
+use crate::logon;
+use crate::social::{
+    rank_gems, Channel, ContributionOutcome, Group, GroupKind, Groups, Rank, VaultEntry,
+    MILESTONES, MIN_CLAIM_POINTS, MIN_GUILD_POINTS,
+};
 use crate::text::escape_native;
 
 /// How long a guild invitation stays valid (24 hours).
 const INVITE_MS: u64 = 24 * 60 * 60_000;
+/// How long points may be in memory only. Contributions are in the ledger meanwhile, so a crash
+/// costs no more than the points of a few blocks.
+const KEEP: Duration = Duration::from_secs(30);
+/// Before something that could not be stored is tried again.
+pub(super) const RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Act {
@@ -35,6 +47,8 @@ pub(super) enum Act {
     VaultTake(u32, u32, Option<u64>),
     VaultPolicy(Rank, Option<u64>),
     Contribute(u32, u32, Option<u64>),
+    Settle(Option<u64>),
+    Claim(Option<u64>),
 }
 
 type Definitions = Definition<Vec<Ask>>;
@@ -66,6 +80,17 @@ fn opt_serial(call: &crate::commands::Call) -> ComfortResult<Option<u64>> {
     parse_serial_tag(raw)
         .map(Some)
         .ok_or_else(|| ComfortError::validation("invalid guild reference"))
+}
+
+fn opt_cycle(call: &crate::commands::Call) -> ComfortResult<Option<u64>> {
+    let Some(raw) = call.try_text("cycle") else {
+        return Ok(None);
+    };
+    raw.parse::<u64>()
+        .ok()
+        .filter(|c| *c >= 1)
+        .map(Some)
+        .ok_or_else(|| ComfortError::validation("cycle: expected a positive number"))
 }
 
 /// Parses `<item (one or more words)> <count 1..200> [@<guild_serial>]` from the right so
@@ -260,6 +285,27 @@ pub(super) fn commands() -> Definitions {
                 Ok(Ask::Guild(Act::Contribute(raw, count, expected)))
             },
         ),
+        sub(
+            "leaderboard",
+            "Guild cycle rankings and settled rewards",
+            [Argument::word("cycle").optional()],
+            |c| Ok(Ask::Show(Place::GuildLeaderboard(opt_cycle(c)?, 0))),
+        )
+        .alias("board")
+        .alias("top"),
+        sub(
+            "claim",
+            "Claim your settled guild cycle reward",
+            [Argument::word("cycle").optional()],
+            |c| Ok(Ask::Guild(Act::Claim(opt_cycle(c)?))),
+        ),
+        sub(
+            "settle",
+            "Settle a guild contribution cycle (operator)",
+            [Argument::word("cycle").optional()],
+            |c| Ok(Ask::Guild(Act::Settle(opt_cycle(c)?))),
+        )
+        .requires(PermissionId::parse(super::hub::GUILD_SETTLE).expect("valid permission")),
         vault,
     ];
     parts.into_iter().fold(
@@ -370,11 +416,12 @@ impl Connections {
             }
             let (serial, gid, cycle) = {
                 let groups = self.hub.groups.newest();
-                let league = self.hub.league.newest();
+                let league = &self.hub.league;
                 let (serial, gid, _) = league.can_contribute(groups, account)?;
                 check_guild(serial, expected)?;
                 (serial, gid, league.cycle)
             };
+            let worth = super::ledger::league::worth(self.farm.rarity(raw));
             self.hub.contrib_seq = self.hub.contrib_seq.wrapping_add(1);
             let key = format!(
                 "gcontrib:{}:{}:{}:{}:{}",
@@ -386,8 +433,10 @@ impl Connections {
             );
             let contributed = self
                 .ledger
-                .contribute_later(account, serial, &gid, cycle, (raw, count), &key)
+                .contribute_later(account, serial, &gid, cycle, (raw, count, worth), &key)
                 .await?;
+            // Nobody can score for a second guild while this is on its way.
+            self.hub.league.freeze(account, serial);
             self.sync(state, account).await?;
             self.unconfirmed.push(Unconfirmed {
                 ticket: contributed.ticket,
@@ -397,6 +446,119 @@ impl Connections {
             return say("");
         }
 
+        if let Act::Settle(target) = act {
+            if !self.hub.may_settle_guild(account, now) {
+                return Err(ComfortError::forbidden("you cannot settle guild cycles"));
+            }
+            let target_cycle = target.unwrap_or(self.hub.league.cycle);
+            let mut next = self.hub.league.clone();
+            let (settled, fresh) = next.settle_cycle(target_cycle, now)?;
+            let answer = match settled.board.first() {
+                Some(top) if fresh => format!(
+                    "Settled Cycle #{target_cycle}: {} guilds ranked. #1 {} ({} pts, {} gems/member). Cycle #{} is now active.",
+                    settled.board.len(),
+                    escape_native(&top.name),
+                    top.total,
+                    top.gems,
+                    next.cycle
+                ),
+                Some(top) => format!(
+                    "Cycle #{target_cycle} is already settled ({} guilds ranked; #1 {} with {} pts). No changes made.",
+                    settled.board.len(),
+                    escape_native(&top.name),
+                    top.total
+                ),
+                None if fresh => format!(
+                    "Settled Cycle #{target_cycle} with no ranked guilds. Cycle #{} is now active.",
+                    next.cycle
+                ),
+                None => format!(
+                    "Cycle #{target_cycle} is already settled with no ranked guilds. No changes made."
+                ),
+            };
+            if !fresh {
+                return say(answer);
+            }
+            let mut notices = Vec::new();
+            for g in &settled.board {
+                if g.gems == 0 {
+                    continue;
+                }
+                let msg = format!(
+                    "Guild Cycle #{target_cycle} settled! {} placed #{} ({} pts). Type /guild claim {target_cycle} to claim {} gems.",
+                    escape_native(&g.name),
+                    g.rank,
+                    g.total,
+                    g.gems
+                );
+                for &member in &g.eligible {
+                    if member != account {
+                        notices.push((member, msg.clone()));
+                    }
+                }
+            }
+            let then = Follow {
+                account: Some(account),
+                answer,
+                notices,
+                now,
+                ..Follow::default()
+            };
+            // Told once it is stored. What is on its way counts for the next cycle.
+            self.hub.league_log.change(next.clone(), then)?;
+            self.hub.league = next;
+            return say("");
+        }
+
+        if let Act::Claim(target) = act {
+            let (cycle, gems, rank, guild_name) = self.hub.league.claimable(account, target)?;
+            // Until its results are stored, a crash could still change who has won.
+            if self.hub.league_log.settled_cycle(cycle).is_none() {
+                return Err(ComfortError::conflict(
+                    "the results are being stored, try again in a moment",
+                ));
+            }
+            if !self.hub.claiming_guild.insert((account, cycle)) {
+                return Err(ComfortError::conflict(
+                    "your guild cycle reward claim is already in progress",
+                ));
+            }
+            let key = format!("gclaim:{cycle}:{}", account.get());
+            let paid = match self.ledger.reward_later(account, &key, gems).await {
+                Ok(r) => r,
+                Err(e) => {
+                    self.hub.claiming_guild.remove(&(account, cycle));
+                    return Err(e);
+                }
+            };
+            match paid {
+                Reward::Known => {
+                    // Paid before the server stopped, and only the note was lost.
+                    self.hub.claiming_guild.remove(&(account, cycle));
+                    self.hub.league.mark_claimed(cycle, account);
+                    self.keep_league(Duration::ZERO);
+                    return say(format!(
+                        "Your Cycle #{cycle} reward ({gems} gems for #{rank} {}) was already credited.",
+                        escape_native(&guild_name)
+                    ));
+                }
+                Reward::Paid(ticket, purse) => {
+                    self.unconfirmed.push(Unconfirmed {
+                        ticket,
+                        account,
+                        change: Change::GuildClaim {
+                            cycle,
+                            gems,
+                            rank,
+                            guild_name,
+                            purse,
+                        },
+                    });
+                    return say("");
+                }
+            }
+        }
+
         let mut next = self.hub.groups.newest().clone();
         let relations = self.hub.relations.newest();
         let mut notice = None;
@@ -404,7 +566,12 @@ impl Connections {
         let me = self.name_of(slot);
 
         let reply = match act {
-            Act::Chat(_) | Act::VaultPut(..) | Act::VaultTake(..) | Act::Contribute(..) => {
+            Act::Chat(_)
+            | Act::VaultPut(..)
+            | Act::VaultTake(..)
+            | Act::Contribute(..)
+            | Act::Settle(_)
+            | Act::Claim(_) => {
                 unreachable!()
             }
             Act::VaultPolicy(min_rank, expected) => {
@@ -662,17 +829,21 @@ impl Connections {
             if moved.deposit { "into" } else { "from" },
             moved.receipt
         );
-        let then = Follow {
-            account: Some(moved.account),
-            answer,
-            now: moved.at,
-            ..Follow::default()
-        };
-        if next == *self.hub.groups.newest() && self.hub.groups.idle() {
-            self.follow(then, true);
-        } else {
-            let _ = self.hub.groups.change(next, then);
+        self.tell(moved.account, &answer);
+        // The goods have moved, whatever becomes of the note about it. If it is lost, it is
+        // written again from the ledger.
+        if next != *self.hub.groups.newest()
+            && self.hub.groups.change(next, Follow::default()).is_err()
+        {
+            self.hub.vaults_due = Some(Instant::now() + RETRY);
         }
+    }
+
+    /// Stores the league soon, or at once after something that matters.
+    fn keep_league(&mut self, wait: Duration) {
+        let due = Instant::now() + wait;
+        let old = self.hub.league_due.get_or_insert(due);
+        *old = due.min(*old);
     }
 
     pub(super) async fn guild_page(
@@ -701,6 +872,7 @@ impl Connections {
                 | Place::GuildContributions(_)
                 | Place::GuildContribPick(_)
                 | Place::GuildContribPut(_)
+                | Place::GuildLeaderboard(_, _)
         ) {
             return None;
         }
@@ -726,7 +898,13 @@ impl Connections {
                 self.guild_contributions(groups, names, account, *page)
             }
             Place::GuildContribPick(page) => guild_contrib_pick(groups, &bag, account, *page),
-            Place::GuildContribPut(raw) => guild_contrib_put(groups, &bag, account, *raw),
+            Place::GuildContribPut(raw) => {
+                let worth = super::ledger::league::worth(self.farm.rarity(*raw));
+                guild_contrib_put(groups, &bag, account, (*raw, worth))
+            }
+            Place::GuildLeaderboard(cycle, page) => {
+                self.guild_leaderboard(groups, account, *cycle, *page)
+            }
             _ => unreachable!(),
         })
     }
@@ -753,6 +931,11 @@ impl Connections {
                     "contributions",
                     "Contributions",
                     Place::GuildContributions(0),
+                )
+                .go(
+                    "leaderboard",
+                    "Leaderboard",
+                    Place::GuildLeaderboard(None, 0),
                 )
                 .go("directory", "All guilds", Place::Guilds(0))
                 .when(rank >= Rank::Officer, |s| {
@@ -782,6 +965,11 @@ impl Connections {
                 })
                 .space()
                 .go("create", "Create a guild", Place::GuildCreate)
+                .go(
+                    "leaderboard",
+                    "Leaderboard",
+                    Place::GuildLeaderboard(None, 0),
+                )
                 .go("directory", "Browse guilds", Place::Guilds(0));
             Ok(s.back(Place::Home))
         }
@@ -891,155 +1079,99 @@ impl Connections {
         Ok(s.back(Place::GuildVault(0)))
     }
 
-    /// Credits a confirmed item contribution into `Document<GuildLeague>` and broadcasts
-    /// any newly reached milestones to guild members.
+    /// Counts a contribution that is stored, for the guild on its receipt.
     pub(super) fn finish_guild_contribution(
         &mut self,
         contrib: super::ledger::league::Contributed,
         now: u64,
     ) {
-        let mut next = self.hub.league.newest().clone();
-        let groups = self.hub.groups.newest();
-        let relations = self.hub.relations.newest();
-        let gname = groups
-            .find_by_serial(contrib.guild_serial)
-            .map(|(_, g)| g.name.clone())
-            .unwrap_or_else(|| contrib.guild.as_str().to_owned());
-        let outcome = match next.record_contribution(
-            groups,
+        let guild = self
+            .hub
+            .groups
+            .newest()
+            .find_by_serial(contrib.guild_serial);
+        let name = guild.map_or_else(|| contrib.guild.to_string(), |(_, g)| g.name.clone());
+        let done = self.hub.league.reconcile_receipt(
+            contrib.guild_serial,
+            Some(contrib.guild.clone()),
+            name,
             contrib.account,
             contrib.points,
             now,
-            Some(contrib.receipt),
-        ) {
-            Ok(outcome) => outcome,
-            Err(_) => {
-                // The items were already charged in the ledger; reconcile against the
-                // original guild serial so burned items are not lost if membership changed mid-commit.
-                next.reconcile_receipt(
-                    contrib.cycle,
-                    contrib.guild_serial,
-                    Some(contrib.guild.clone()),
-                    gname.clone(),
-                    contrib.account,
-                    contrib.points,
-                    now,
-                    contrib.receipt,
-                );
-                let total = next.standing(contrib.guild_serial).map_or(0, |s| s.total);
-                let member_total = next
-                    .standing(contrib.guild_serial)
-                    .and_then(|s| s.members.get(&contrib.account).copied())
-                    .unwrap_or(0);
-                crate::social::ContributionOutcome {
-                    cycle: contrib.cycle,
-                    guild_serial: contrib.guild_serial,
-                    guild: contrib.guild.clone(),
-                    guild_name: gname,
-                    total,
-                    member_total,
-                    new_milestones: Vec::new(),
-                }
-            }
-        };
-        let mut notices = Vec::new();
-        if let Some((_, g)) = groups.find_by_serial(outcome.guild_serial) {
-            for &m in &outcome.new_milestones {
-                let text = format!(
-                    "{} reached the {} contribution milestone! (Total: {} pts)",
-                    escape_native(&outcome.guild_name),
-                    m,
-                    outcome.total
-                );
-                for &member in g.members().keys() {
-                    if member != contrib.account && !relations.ignores(member, contrib.account) {
-                        notices.push((member, text.clone()));
-                    }
-                }
-            }
-        }
-        let what = item_label(contrib.item);
+            contrib.receipt,
+        );
+        let Some(done) = done else { return };
+        // Until then the ledger has it.
+        self.keep_league(KEEP);
         let mut answer = format!(
             "Contributed {} {} (+{} pts, receipt #{}). Guild total: {} pts.",
-            contrib.count, what, contrib.points, contrib.receipt, outcome.total
+            contrib.count,
+            item_label(contrib.item),
+            contrib.points,
+            contrib.receipt,
+            done.total
         );
-        if !outcome.new_milestones.is_empty() {
-            let hit: Vec<String> = outcome
-                .new_milestones
-                .iter()
-                .map(|m| m.to_string())
-                .collect();
-            answer.push_str(&format!(" Milestone reached: {}!", hit.join(", ")));
+        if !done.new_milestones.is_empty() {
+            let hit: Vec<_> = done.new_milestones.iter().map(u64::to_string).collect();
+            answer += &format!(" Milestone reached: {}!", hit.join(", "));
         }
-        let then = Follow {
-            account: Some(contrib.account),
-            answer,
-            notices,
-            now,
-            ..Follow::default()
-        };
-        if next == *self.hub.league.newest() && self.hub.league.idle() {
-            self.follow(then, true);
-        } else {
-            let _ = self.hub.league.change(next, then);
+        self.tell(contrib.account, &answer);
+        self.milestones(contrib.account, &done, false);
+    }
+
+    /// Tells the members of a guild what it has reached.
+    fn milestones(&mut self, by: AccountId, done: &ContributionOutcome, also_by: bool) {
+        if done.new_milestones.is_empty() {
+            return;
+        }
+        let relations = self.hub.relations.newest();
+        let guild = self.hub.groups.newest().find_by_serial(done.guild_serial);
+        let members = guild.into_iter().flat_map(|(_, g)| g.members().keys());
+        let to: Vec<_> = members
+            .filter(|m| match **m == by {
+                true => also_by,
+                false => !relations.ignores(**m, by),
+            })
+            .copied()
+            .collect();
+        for reached in &done.new_milestones {
+            let text = format!(
+                "{} reached the {reached} contribution milestone! (Total: {} pts)",
+                escape_native(&done.guild_name),
+                done.total
+            );
+            for member in &to {
+                self.tell(*member, &text);
+            }
         }
     }
 
-    /// Credits gameplay deeds (breaking, planting, harvesting, trading) toward the
-    /// player's active guild cycle when social features are enabled and membership is
-    /// not frozen to another guild.
+    /// Points for what a member does. Buying and selling gives none, because two players can
+    /// pass the same goods to and fro, and neither does planting, which can be taken back.
     pub(super) fn record_guild_deed(
         &mut self,
         account: AccountId,
         deed: super::missions::Deed,
         now: u64,
     ) {
+        use super::missions::Deed;
+        let points = match deed {
+            Deed::Broke(_) => 1,
+            Deed::Harvested(_) => 5,
+            Deed::Planted(_) | Deed::Bought(..) | Deed::Sold(..) => return,
+        };
         if !self.hub.features.social {
             return;
         }
-        let points = match deed {
-            super::missions::Deed::Broke(_) => 1,
-            super::missions::Deed::Planted(_) => 2,
-            super::missions::Deed::Harvested(_) => 5,
-            super::missions::Deed::Bought(_, n) | super::missions::Deed::Sold(_, n) => {
-                u64::from(n.min(20))
-            }
-        };
-        let mut next = self.hub.league.newest().clone();
         let groups = self.hub.groups.newest();
-        let Ok(outcome) = next.record_contribution(groups, account, points, now, None) else {
-            return;
-        };
-        let mut notices = Vec::new();
-        if !outcome.new_milestones.is_empty() {
-            let relations = self.hub.relations.newest();
-            if let Some((_, g)) = groups.find_by_serial(outcome.guild_serial) {
-                for &m in &outcome.new_milestones {
-                    let text = format!(
-                        "{} reached the {} contribution milestone! (Total: {} pts)",
-                        escape_native(&outcome.guild_name),
-                        m,
-                        outcome.total
-                    );
-                    for &member in g.members().keys() {
-                        if member == account || !relations.ignores(member, account) {
-                            notices.push((member, text.clone()));
-                        }
-                    }
-                }
-            }
+        let done = self
+            .hub
+            .league
+            .record_contribution(groups, account, points, now, None);
+        if let Ok(done) = done {
+            self.keep_league(KEEP);
+            self.milestones(account, &done, true);
         }
-        let then = if notices.is_empty() {
-            Follow::default()
-        } else {
-            Follow {
-                account: Some(account),
-                notices,
-                now,
-                ..Follow::default()
-            }
-        };
-        let _ = self.hub.league.change(next, then);
     }
 
     fn guild_contributions(
@@ -1053,7 +1185,7 @@ impl Connections {
             .of(account, GroupKind::Guild)
             .ok_or_else(|| ComfortError::forbidden("you are not in a guild"))?;
         let serial = g.serial();
-        let league = self.hub.league.newest();
+        let league = &self.hub.league;
         let standing = league.standing(serial);
         let total = standing.map_or(0, |s| s.total);
         let mine = standing
@@ -1132,10 +1264,7 @@ impl Connections {
                     Place::GuildContribPick(0),
                 )
                 .space()
-                .text(format!(
-                    "Contribute items ({} pts each):",
-                    super::ledger::league::POINTS_PER_ITEM
-                ))
+                .text("Contribute items. Common ones give 10 pts each, rare ones more:")
                 .write("item", "Item name or ID", 1, 32)
                 .with(|d| d.number("count", "Count", 1, 1, 200))
                 .submit(
@@ -1144,6 +1273,167 @@ impl Connections {
                     Tone::Primary,
                     format!("/guild contribute {{item}} {{count}} @{serial}"),
                 );
+        }
+
+        Ok(s.space()
+            .go(
+                "leaderboard",
+                "Leaderboard",
+                Place::GuildLeaderboard(None, 0),
+            )
+            .back(Place::Guild))
+    }
+
+    /// Marks a confirmed guild cycle reward claim as claimed in `Document<GuildLeague>`
+    /// and pushes the updated gem balance to the online player.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_guild_claim(
+        &mut self,
+        account: AccountId,
+        cycle: u64,
+        gems: u64,
+        rank: usize,
+        guild_name: String,
+        purse: i32,
+        kept: bool,
+    ) {
+        self.hub.claiming_guild.remove(&(account, cycle));
+        if !kept {
+            return;
+        }
+        if let Some(i) = self.slot_of(account) {
+            self.hub.push(1 << i, logon::credits(purse));
+        }
+        self.hub.league.mark_claimed(cycle, account);
+        // Without the note the ledger still knows that it was paid.
+        self.keep_league(Duration::ZERO);
+        let text = format!(
+            "Claimed {gems} gems for Cycle #{cycle} (#{rank} {}).",
+            escape_native(&guild_name)
+        );
+        self.tell(account, &text);
+    }
+
+    fn guild_leaderboard(
+        &self,
+        groups: &Groups,
+        account: AccountId,
+        cycle: Option<u64>,
+        page: usize,
+    ) -> ComfortResult<Sheet> {
+        let league = &self.hub.league;
+        let my_serial = groups
+            .of(account, GroupKind::Guild)
+            .map(|(_, g)| g.serial());
+        let unclaimed = league.unclaimed_for(account);
+        let view_cycle = cycle.unwrap_or(league.cycle);
+        let mut s = Sheet::new("guildboard", "Guild leaderboard", FIST)?;
+
+        if !unclaimed.is_empty() {
+            for (n, (c, rank, gname, gems)) in unclaimed.iter().take(3).enumerate() {
+                s = s.types(
+                    &format!("claim.{n}"),
+                    &format!(
+                        "Claim Cycle #{c}: {gems} gems (#{rank} {})",
+                        escape_native(gname)
+                    ),
+                    Tone::Primary,
+                    format!("/guild claim {c}"),
+                );
+            }
+            s = s.space();
+        }
+
+        if view_cycle == league.cycle {
+            let ranked = league.ranked_active();
+            s = s
+                .text(format!("Active Cycle #{}", league.cycle))
+                .text(format!(
+                    "The first to reach a score wins a tie. A place is worth gems from {MIN_GUILD_POINTS} pts of the guild and {MIN_CLAIM_POINTS} of your own."
+                ))
+                .space()
+                .when(ranked.is_empty(), |s| {
+                    s.text("No guilds have scored in this cycle yet.")
+                })
+                .rows(
+                    &ranked,
+                    page,
+                    |p| Place::GuildLeaderboard(None, p),
+                    |(serial, st)| {
+                        let idx = ranked
+                            .iter()
+                            .position(|(s, _)| s == serial)
+                            .unwrap_or(0);
+                        let rank = idx + 1;
+                        let gems = match st.total >= MIN_GUILD_POINTS {
+                            true => rank_gems(rank),
+                            false => 0,
+                        };
+                        let own = if my_serial == Some(*serial) { " (yours)" } else { "" };
+                        let reward = if gems > 0 {
+                            format!(" - {gems} gems/member")
+                        } else {
+                            String::new()
+                        };
+                        (
+                            format!(
+                                "#{rank} {} - {} pts{reward}{own}",
+                                escape_native(&st.name),
+                                st.total
+                            ),
+                            None,
+                        )
+                    },
+                );
+            if let Some(last) = league.latest_settled() {
+                s = s.space().go(
+                    "settled",
+                    &format!("View settled Cycle #{}", last.cycle),
+                    Place::GuildLeaderboard(Some(last.cycle), 0),
+                );
+            }
+        } else if let Some(settled) = league.settled_cycle(view_cycle) {
+            s = s
+                .text(format!("Settled Cycle #{}", settled.cycle))
+                .text(format!(
+                    "Final standings (min {MIN_CLAIM_POINTS} pts contributed while frozen to guild)."
+                ))
+                .space()
+                .when(settled.board.is_empty(), |s| {
+                    s.text("No guilds placed in this cycle.")
+                })
+                .rows(
+                    &settled.board,
+                    page,
+                    |p| Place::GuildLeaderboard(Some(view_cycle), p),
+                    |g| {
+                        let own = if my_serial == Some(g.serial) { " (yours)" } else { "" };
+                        let reward = if g.gems > 0 {
+                            format!(" - {} gems/member", g.gems)
+                        } else {
+                            String::new()
+                        };
+                        (
+                            format!(
+                                "#{} {} - {} pts{reward}{own}",
+                                g.rank,
+                                escape_native(&g.name),
+                                g.total
+                            ),
+                            None,
+                        )
+                    },
+                )
+                .space()
+                .go(
+                    "active",
+                    &format!("View active Cycle #{}", league.cycle),
+                    Place::GuildLeaderboard(None, 0),
+                );
+        } else {
+            return Err(ComfortError::not_found(format!(
+                "cycle #{view_cycle} was not found"
+            )));
         }
 
         Ok(s.back(Place::Guild))
@@ -1286,10 +1576,7 @@ fn guild_contrib_pick(
         .ok_or_else(|| ComfortError::forbidden("you are not in a guild"))?;
     Ok(
         Sheet::new("guildcontribpick", "Contribute from backpack", FIST)?
-            .text(format!(
-                "Pick an item to contribute ({} pts each):",
-                super::ledger::league::POINTS_PER_ITEM
-            ))
+            .text("Pick an item to contribute. Rare ones give more points:")
             .when(bag.is_empty(), |s| {
                 s.text("Your backpack has no items to contribute.")
             })
@@ -1305,7 +1592,7 @@ fn guild_contrib_put(
     groups: &Groups,
     bag: &[(u32, u32)],
     account: AccountId,
-    raw: u32,
+    (raw, worth): (u32, u64),
 ) -> ComfortResult<Sheet> {
     let (_, g) = groups
         .of(account, GroupKind::Guild)
@@ -1314,10 +1601,7 @@ fn guild_contrib_put(
     let held = bag.iter().find(|(id, _)| *id == raw).map_or(0, |(_, n)| *n);
     let name = item_label(raw);
     let s = Sheet::new("guildcontribput", &format!("Contribute {name}"), raw)?
-        .text(format!(
-            "You have {held} {name} ({} pts each).",
-            super::ledger::league::POINTS_PER_ITEM
-        ))
+        .text(format!("You have {held} {name} ({} pts each).", worth))
         .when(held == 0, |s| {
             s.text("Pick something else from your backpack.")
         })
@@ -2166,7 +2450,7 @@ mod tests {
         t.slots.save_records(true).await;
         let gid1 = DefId::parse("reef-one")?;
         let s1 = t.slots.hub.groups.newest().get(&gid1)?.serial();
-        assert_eq!(t.slots.hub.league.newest().standing(s1).unwrap().total, 105);
+        assert_eq!(t.slots.hub.league.standing(s1).unwrap().total, 105);
 
         // Charlie opens D060 while in Reef One, then switches to Reef Two.
         let sheet = t
@@ -2213,7 +2497,7 @@ mod tests {
         t.slots.save_records(true).await;
         let gid2 = DefId::parse("reef-two")?;
         let s2 = t.slots.hub.groups.newest().get(&gid2)?.serial();
-        assert!(t.slots.hub.league.newest().standing(s2).is_none());
+        assert!(t.slots.hub.league.standing(s2).is_none());
 
         // Contributions dialog for Charlie in Reef Two shows frozen warning.
         let view_frozen = t.say(2, "/guild contributions").await;
@@ -2249,9 +2533,9 @@ mod tests {
         slots.hub.load(&ledger).await?;
         slots.ledger = ledger;
         slots.save_records(true).await;
-        let standing = slots.hub.league.newest().standing(s1).unwrap();
+        let standing = slots.hub.league.standing(s1).unwrap();
         assert_eq!(standing.total, 135, "105 + 30 reconciled from ledger");
-        assert_eq!(slots.hub.league.newest().frozen_guild(t.ids[2]), Some(s1));
+        assert_eq!(slots.hub.league.frozen_guild(t.ids[2]), Some(s1));
         Ok(())
     }
 
@@ -2520,6 +2804,328 @@ mod tests {
         };
         let con = t.say(0, &contrib_cmd.replace("{count}", "3")).await;
         assert!(con.contains("Contributed 3 Cave Background"), "{con}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn guild_leaderboard_ties_double_settlement_eligibility_and_crash_safe_claims(
+    ) -> Result<()> {
+        let mut t = table().await?;
+        t.slots.hub.add_operator(t.ids[0])?;
+
+        // Give Alpha (0), Bravo (1), and Charlie (2) some Dirt.
+        for (i, page) in [(0, 1), (1, 2), (2, 3)] {
+            t.slots
+                .ledger
+                .purchase(
+                    t.ids[i],
+                    ledger::Order {
+                        key: "pack",
+                        page,
+                        goods: [(2, 120), (0, 0)],
+                        cost: 1,
+                        day: None,
+                    },
+                )
+                .await?;
+            t.slots.sync(t.engine.state_mut(), t.ids[i]).await?;
+        }
+
+        // Alpha creates Reef One; Bravo creates Reef Two; Charlie & Delta join Reef One.
+        assert!(t
+            .say(0, "/guild create Reef One")
+            .await
+            .contains("Reef One (reef-one) created"));
+        assert!(t
+            .say(1, "/guild create Reef Two")
+            .await
+            .contains("Reef Two (reef-two) created"));
+        assert!(t
+            .say(0, "/guild invite Charlie")
+            .await
+            .contains("Invited Charlie"));
+        assert!(t
+            .say(2, "/guild accept reef-one")
+            .await
+            .contains("You joined Reef One"));
+        assert!(t
+            .say(0, "/guild invite Delta")
+            .await
+            .contains("Invited Delta"));
+        assert!(t
+            .say(3, "/guild accept reef-one")
+            .await
+            .contains("You joined Reef One"));
+
+        // Bravo (Reef Two) reaches 1000 pts FIRST.
+        assert!(t
+            .say(1, "/guild contribute dirt 100")
+            .await
+            .contains("Guild total: 1000 pts"));
+        // Alpha (Reef One) reaches 1000 pts LATER (tied at 1000 pts).
+        assert!(t
+            .say(0, "/guild contribute dirt 100")
+            .await
+            .contains("Guild total: 1000 pts"));
+        // Charlie contributes 1 Harvest deed (5 pts < MIN_CLAIM_POINTS); Delta contributes 0 pts.
+        t.now += 1_000;
+        let world = WorldId::parse("FIELD")?;
+        t.slots
+            .did(t.ids[2], &world, super::missions::Deed::Harvested(3), t.now);
+        t.slots.save_records(true).await;
+        // Reef One now has 1005 pts, Reef Two has 1000 pts -> give Reef Two 1 Harvest deed too so they tie at 1005!
+        t.now += 1_000;
+        t.slots
+            .did(t.ids[1], &world, super::missions::Deed::Harvested(3), t.now);
+        t.slots.save_records(true).await;
+        // Reef One reached 1005 at t1 < Reef Two reached 1005 at t2 -> Reef One MUST rank #1!
+
+        // Active leaderboard dialog (D062) reflects deterministic tie-break order.
+        let board = t.say(0, "/guild leaderboard").await;
+        let pos1 = board.find("#1 Reef One - 1005 pts").expect("Reef One #1");
+        let pos2 = board.find("#2 Reef Two - 1005 pts").expect("Reef Two #2");
+        assert!(pos1 < pos2, "{board}");
+
+        // Non-operator Bravo cannot settle the cycle.
+        let denied = t.say(1, "/guild settle").await;
+        // Commands that somebody has no right to are not shown to exist.
+        assert!(denied.contains("unknown command"), "{denied}");
+        assert_eq!(t.slots.hub.league.cycle, 1);
+
+        // Operator Alpha settles Cycle #1.
+        let s1 = t.say(0, "/guild settle 1").await;
+        assert!(
+            s1.contains("Settled Cycle #1: 2 guilds ranked. #1 Reef One (1005 pts, 500 gems/member). Cycle #2 is now active."),
+            "{s1}"
+        );
+        assert_eq!(t.slots.hub.league.cycle, 2);
+
+        // Running settlement a second time for Cycle #1 is idempotent (same result, cycle stays 2).
+        let before_settled = t.slots.hub.league.settled_cycle(1).unwrap().clone();
+        let s2 = t.say(0, "/guild settle 1").await;
+        assert!(
+            s2.contains("Cycle #1 is already settled") && s2.contains("No changes made"),
+            "{s2}"
+        );
+        assert_eq!(t.slots.hub.league.cycle, 2);
+        assert_eq!(
+            t.slots.hub.league.settled_cycle(1).unwrap(),
+            &before_settled
+        );
+
+        // Settled leaderboard view shows Cycle #1 final standings and Claim button for Alpha.
+        let settled_view = t.say(0, "/guild leaderboard 1").await;
+        assert!(
+            settled_view.contains("Settled Cycle #1")
+                && settled_view.contains("Claim Cycle #1: 500 gems (#1 Reef One)")
+                && settled_view.contains("#1 Reef One - 1005 pts")
+                && settled_view.contains("#2 Reef Two - 1005 pts"),
+            "{settled_view}"
+        );
+
+        // Ineligible members: Charlie (too few points) and Delta (0 pts) are refused without gems paid.
+        let charlie_before = t.slots.ledger.bag(t.ids[2]).await?.1;
+        let delta_before = t.slots.ledger.bag(t.ids[3]).await?.1;
+        assert!(t
+            .say(2, "/guild claim 1")
+            .await
+            .contains("not eligible for a reward"));
+        assert!(t
+            .say(3, "/guild claim 1")
+            .await
+            .contains("not eligible for a reward"));
+        assert_eq!(t.slots.ledger.bag(t.ids[2]).await?.1, charlie_before);
+        assert_eq!(t.slots.ledger.bag(t.ids[3]).await?.1, delta_before);
+
+        // Eligible Alpha claims 500 gems once; second claim is refused and never double-pays.
+        let alpha_before = t.slots.ledger.bag(t.ids[0]).await?.1;
+        let c1 = t.say(0, "/guild claim 1").await;
+        assert!(
+            c1.contains("Claimed 500 gems for Cycle #1 (#1 Reef One)."),
+            "{c1}"
+        );
+        assert_eq!(t.slots.ledger.bag(t.ids[0]).await?.1, alpha_before + 500);
+        let c2 = t.say(0, "/guild claim 1").await;
+        assert!(c2.contains("already claimed"), "{c2}");
+        assert_eq!(t.slots.ledger.bag(t.ids[0]).await?.1, alpha_before + 500);
+
+        // Crash test: Bravo claims Cycle #1 (300 gems), flush ONLY the ledger, then drop before confirm_edits!
+        let bravo_before = t.slots.ledger.bag(t.ids[1]).await?.1;
+        t.now += 1_000;
+        let state = t.engine.state_mut();
+        let _ = t
+            .slots
+            .typed(&t.store, state, 1, t.ids[1], "/guild claim 1", t.now)
+            .await?;
+        assert!(t.slots.ledger.store_edits().await.is_empty());
+        // Crash before finish_guild_claim marks Bravo as claimed in Document<GuildLeague>!
+        drop(t.slots);
+
+        // Restart from disk.
+        let ledger = t.dir.open_with(ledger::Options::default()).await;
+        t.store = Store(ledger.records());
+        let mut slots = connections().await?;
+        slots.hub = hub::Hub::new(hub::Features {
+            social: true,
+            ..hub::Features::default()
+        })?;
+        slots.hub.load(&ledger).await?;
+        slots.ledger = ledger;
+        t.slots = slots;
+        t.engine = ComfortEngine::new(ComfortConfig::default())?;
+        t.enter(1)?;
+
+        // Bravo already got the 300 gems from the ledger before the crash.
+        assert_eq!(t.slots.ledger.bag(t.ids[1]).await?.1, bravo_before + 300);
+        // Retrying /guild claim 1 must detect Reward::Known, mark claimed, and NEVER pay twice.
+        let replay = t.say(1, "/guild claim 1").await;
+        assert!(replay.contains("already credited"), "{replay}");
+        assert_eq!(t.slots.ledger.bag(t.ids[1]).await?.1, bravo_before + 300);
+        // Subsequent attempt now sees claimed=true immediately.
+        let after = t.say(1, "/guild claim 1").await;
+        assert!(after.contains("already claimed"), "{after}");
+        assert_eq!(t.slots.ledger.bag(t.ids[1]).await?.1, bravo_before + 300);
+        Ok(())
+    }
+
+    impl Table {
+        /// Sends a command without waiting until anything is stored.
+        async fn only_type(&mut self, slot: usize, line: &str) -> String {
+            self.now += 1_000;
+            let state = self.engine.state_mut();
+            let (id, now) = (self.ids[slot], self.now);
+            let reply = self.slots.typed(&self.store, state, slot, id, line, now);
+            String::from_utf8_lossy(&reply.await.unwrap()).into_owned()
+        }
+        async fn confirm(&mut self) {
+            assert!(self.slots.ledger.store_edits().await.is_empty());
+            self.slots.confirm_edits(self.engine.state_mut()).await;
+        }
+        async fn restart(&mut self) -> Result<()> {
+            let empty = connections().await?;
+            drop(std::mem::replace(&mut self.slots, empty));
+            let ledger = self.dir.open_with(ledger::Options::default()).await;
+            self.store = Store(ledger.records());
+            self.slots.hub = hub::Hub::new(hub::Features {
+                social: true,
+                ..hub::Features::default()
+            })?;
+            self.slots.hub.load(&ledger).await?;
+            self.slots.ledger = ledger;
+            Ok(())
+        }
+        fn serial(&self, guild: &str) -> u64 {
+            let id = DefId::parse(guild).unwrap();
+            self.slots.hub.groups.newest().get(&id).unwrap().serial()
+        }
+        fn total(&self, serial: u64) -> u64 {
+            self.slots
+                .hub
+                .league
+                .standing(serial)
+                .map_or(0, |s| s.total)
+        }
+    }
+
+    /// Alpha leads Reef One with Charlie in it, Bravo leads Reef Two and has invited Charlie.
+    async fn two_guilds() -> Result<Table> {
+        let mut t = table().await?;
+        t.slots.hub.add_operator(t.ids[0])?;
+        for i in [0, 2] {
+            let order = ledger::Order {
+                key: "pack",
+                page: i as u64 + 1,
+                goods: [(2, 50), (0, 0)],
+                cost: 1,
+                day: None,
+            };
+            t.slots.ledger.purchase(t.ids[i], order).await?;
+            t.slots.sync(t.engine.state_mut(), t.ids[i]).await?;
+        }
+        for (slot, line) in [
+            (0, "/guild create Reef One"),
+            (1, "/guild create Reef Two"),
+            (0, "/guild invite Charlie"),
+            (1, "/guild invite Charlie"),
+            (2, "/guild accept reef-one"),
+        ] {
+            t.say(slot, line).await;
+        }
+        Ok(t)
+    }
+
+    #[tokio::test]
+    async fn a_contribution_on_its_way_stays_with_the_guild_it_was_made_for() -> Result<()> {
+        let mut t = two_guilds().await?;
+        let (one, two) = (t.serial("reef-one"), t.serial("reef-two"));
+        t.only_type(2, "/guild contribute dirt 6").await;
+        assert_eq!(t.total(one), 0, "not stored yet");
+        t.only_type(2, "/guild leave").await;
+        t.only_type(2, "/guild accept reef-two").await;
+        let refused = t.only_type(2, "/guild contribute dirt 1").await;
+        assert!(refused.contains("locked to another guild"), "{refused}");
+        t.confirm().await;
+        assert_eq!((t.total(one), t.total(two)), (60, 0));
+        t.slots.save_records(true).await;
+        t.restart().await?;
+        assert_eq!((t.total(one), t.total(two)), (60, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_contribution_on_its_way_when_a_cycle_ends_counts_once_for_the_next() -> Result<()> {
+        let mut t = two_guilds().await?;
+        let one = t.serial("reef-one");
+        t.say(0, "/guild contribute dirt 10").await;
+        t.only_type(2, "/guild contribute dirt 6").await;
+        t.only_type(0, "/guild settle 1").await;
+        t.confirm().await;
+        assert_eq!((t.slots.hub.league.cycle, t.total(one)), (2, 60));
+        let first = t.slots.hub.league.settled_cycle(1).unwrap().board[0].total;
+        assert_eq!(first, 100);
+        // Whether or not the points are written before the server stops.
+        t.slots.save_records(false).await;
+        for _ in 0..2 {
+            t.slots.save_records(true).await;
+            t.restart().await?;
+            assert_eq!((t.slots.hub.league.cycle, t.total(one)), (2, 60));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn points_outlive_a_record_that_could_not_be_written() -> Result<()> {
+        let mut t = two_guilds().await?;
+        let one = t.serial("reef-one");
+        t.say(0, "/guild contribute dirt 10").await;
+        // Somebody else writes the record, so the next write is refused.
+        let (stored, version) = t.slots.ledger.guild_league().await?;
+        let mut task = t.slots.ledger.write(Some(stored), version);
+        assert!(ledger::outcome(&mut task).await?.kept);
+        let answer = t.say(2, "/guild contribute dirt 6").await;
+        assert!(answer.contains("Guild total: 160 pts"), "{answer}");
+        assert_eq!(t.total(one), 160);
+        assert!(t.slots.hub.league_due.is_some(), "it is tried again");
+        t.slots.save_records(true).await;
+        let (stored, _) = t.slots.ledger.guild_league().await?;
+        assert_eq!(stored.standing(one).unwrap().total, 160);
+        t.restart().await?;
+        assert_eq!(t.total(one), 160);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn trading_and_planting_give_a_guild_no_points() -> Result<()> {
+        use super::super::missions::Deed;
+        let mut t = two_guilds().await?;
+        let (one, world) = (t.serial("reef-one"), WorldId::parse("FIELD")?);
+        for deed in [Deed::Broke(2), Deed::Harvested(3)] {
+            t.slots.did(t.ids[0], &world, deed, t.now);
+        }
+        assert_eq!(t.total(one), 6);
+        t.slots.did(t.ids[0], &world, Deed::Planted(3), t.now);
+        assert_eq!(t.total(one), 6);
+        assert!(t.slots.hub.league_log.idle(), "not written for every block");
         Ok(())
     }
 }

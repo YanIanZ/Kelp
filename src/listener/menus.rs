@@ -63,6 +63,7 @@ pub(super) enum Place {
     GuildContributions(usize),
     GuildContribPick(usize),
     GuildContribPut(u32),
+    GuildLeaderboard(Option<u64>, usize),
     Notebook(usize),
     Writing(usize),
     World,
@@ -197,7 +198,7 @@ impl Sheet {
         mut self,
         all: &[T],
         page: usize,
-        to: fn(usize) -> Place,
+        to: impl Fn(usize) -> Place,
         row: impl Fn(&T) -> (String, Option<Step>),
     ) -> Self {
         let pages = all.len().div_ceil(ROWS).max(1);
@@ -980,7 +981,8 @@ impl Connections {
             | Place::GuildVaultLog(_)
             | Place::GuildContributions(_)
             | Place::GuildContribPick(_)
-            | Place::GuildContribPut(_) => Err(gone()),
+            | Place::GuildContribPut(_)
+            | Place::GuildLeaderboard(..) => Err(gone()),
             // Drawn above.
             Place::Status
             | Place::Titles

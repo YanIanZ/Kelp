@@ -161,7 +161,14 @@ pub(super) struct Hub {
     pub(super) progress_due: Option<Instant>,
     next_purge: u64,
     pub(super) groups: Document<Groups>,
-    pub(super) league: Document<GuildLeague>,
+    /// Points of the guilds, and when they have to be stored. The next change of the record
+    /// stores all of it.
+    pub(super) league: GuildLeague,
+    pub(super) league_log: Document<GuildLeague>,
+    pub(super) league_due: Option<Instant>,
+    /// When notes about vaults have to be written again from the ledger.
+    pub(super) vaults_due: Option<Instant>,
+    pub(super) claiming_guild: BTreeSet<(AccountId, u64)>,
     pub(super) vault_seq: u64,
     pub(super) contrib_seq: u64,
     /// Operators named in the server's environment. Not changeable by players.
@@ -682,6 +689,7 @@ const OPERATOR: &str = "operator";
 const VOID: &str = "market.void";
 const FILL: &str = "world.fill";
 const BAN: &str = "moderation.ban";
+pub(super) const GUILD_SETTLE: &str = "guild.settle";
 const DAY_MS: u64 = 24 * 60 * 60_000;
 /// How long closed reports and ended sanctions are kept, as the owner decided.
 const KEEP_REPORTS_MS: u64 = 90 * DAY_MS;
@@ -862,6 +870,19 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
     out
 }
 
+/// Writes down what the ledger knows about vaults and the record of guilds does not.
+async fn note_vaults(groups: &mut Groups, ledger: &ledger::Ledger) -> bool {
+    let guilds = groups.list(crate::social::GroupKind::Guild);
+    let serials: Vec<u64> = guilds.into_iter().map(|(_, g)| g.serial()).collect();
+    let mut new = false;
+    for serial in serials {
+        for (container, entry) in ledger.vault_receipts_of(serial).await {
+            new |= groups.record_vault_by_serial(serial, container, entry);
+        }
+    }
+    new
+}
+
 impl Hub {
     pub fn are_friends(&self, a: AccountId, b: AccountId) -> bool {
         self.relations.newest().are_friends(a, b)
@@ -950,6 +971,7 @@ impl Hub {
             .allow("moderation.*")
             .allow(VOID)
             .allow(FILL)
+            .allow(GUILD_SETTLE)
             .define(&mut permissions)?;
         let mut chat = Chat::new(WordFilter::default())?;
         chat.slow_mode(&Channel::Global, GLOBAL_SLOW_MS);
@@ -978,7 +1000,11 @@ impl Hub {
             cues: Vec::new(),
             next_purge: 0,
             groups: Document::default(),
-            league: Document::default(),
+            league: GuildLeague::default(),
+            league_log: Document::default(),
+            league_due: None,
+            vaults_due: None,
+            claiming_guild: BTreeSet::new(),
             vault_seq: 0,
             contrib_seq: 0,
             permissions,
@@ -1052,43 +1078,25 @@ impl Hub {
         let (relations, version) = ledger.relations().await?;
         self.relations = Document::new(relations, version);
         let (mut groups, version) = ledger.groups().await?;
-        let mut groups_reconciled = false;
-        let serials: Vec<u64> = groups
-            .list(crate::social::GroupKind::Guild)
-            .into_iter()
-            .map(|(_, g)| g.serial())
-            .collect();
-        for serial in serials {
-            for (cid, entry) in ledger.vault_receipts_of(serial).await {
-                groups_reconciled |= groups.record_vault_by_serial(serial, cid, entry);
-            }
-        }
+        let noted = note_vaults(&mut groups, ledger).await;
         self.groups = Document::new(groups.clone(), version);
-        if groups_reconciled {
+        if noted {
             let _ = self.groups.change(groups, Follow::default());
         }
         let (mut league, version) = ledger.guild_league().await?;
-        let mut reconciled = false;
-        for r in ledger.contribution_receipts(league.cycle).await {
-            let (gid, gname) = match self.groups.newest().find_by_serial(r.guild_serial) {
+        self.league_log = Document::new(league.clone(), version);
+        for r in ledger.contribution_receipts(league.active.floor).await {
+            let (gid, name) = match self.groups.newest().find_by_serial(r.guild_serial) {
                 Some((id, g)) => (Some(id.clone()), g.name.clone()),
                 None => (None, format!("Guild #{}", r.guild_serial)),
             };
-            reconciled |= league.reconcile_receipt(
-                r.cycle,
-                r.guild_serial,
-                gid,
-                gname,
-                r.account,
-                r.points,
-                r.at,
-                r.receipt,
-            );
+            let (serial, by) = (r.guild_serial, r.account);
+            let new = league.reconcile_receipt(serial, gid, name, by, r.points, r.at, r.receipt);
+            if new.is_some() {
+                self.league_due = Some(Instant::now());
+            }
         }
-        self.league = Document::new(league.clone(), version);
-        if reconciled {
-            let _ = self.league.change(league, Follow::default());
-        }
+        self.league = league;
         let (moderation, version) = ledger.moderation().await?;
         self.moderation = Document::new(moderation, version);
         let (looks, version) = ledger.looks().await?;
@@ -1117,6 +1125,14 @@ impl Hub {
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
         let role = crate::base::DefId::parse(OPERATOR)?;
         self.permissions.assign_role(None, account, &role, None, 0)
+    }
+    pub(super) fn may_settle_guild(&self, account: AccountId, now: u64) -> bool {
+        let Ok(perm) = PermissionId::parse(GUILD_SETTLE) else {
+            return false;
+        };
+        self.permissions
+            .inspect(account, &perm, &Scope::Global, now)
+            .allowed()
     }
     /// Uses the time of day, because bans outlive the process.
     pub fn banned(&self, account: AccountId, now: u64) -> bool {
@@ -1975,10 +1991,38 @@ impl Connections {
                     .diary_logs
                     .change(hub.diaries.clone(), Follow::default());
             }
+            let due = hub
+                .league_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.league_log.idle() {
+                hub.league_due = None;
+                let now = hub.league.clone();
+                if hub.league_log.change(now, Follow::default()).is_err() {
+                    hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+                }
+            }
+            let due = hub.vaults_due.is_some_and(|at| at <= Instant::now());
+            if due && hub.groups.idle() {
+                hub.vaults_due = None;
+                let mut next = hub.groups.newest().clone();
+                if note_vaults(&mut next, ledger).await
+                    && hub.groups.change(next, Follow::default()).is_err()
+                {
+                    hub.vaults_due = Some(Instant::now() + super::guilds::RETRY);
+                }
+            }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
-            done.extend(hub.groups.step(ledger, wait).await);
-            done.extend(hub.league.step(ledger, wait).await);
+            let groups = hub.groups.step(ledger, wait).await;
+            if groups.iter().any(|(_, kept)| !kept) {
+                hub.vaults_due = Some(Instant::now() + super::guilds::RETRY);
+            }
+            done.extend(groups);
+            let league = hub.league_log.step(ledger, wait).await;
+            if league.iter().any(|(_, kept)| !kept) {
+                hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+            }
+            done.extend(league);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
@@ -1992,7 +2036,7 @@ impl Connections {
                 || hub.moderation.idle()
                     && hub.relations.idle()
                     && hub.groups.idle()
-                    && hub.league.idle()
+                    && hub.league_log.idle()
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()

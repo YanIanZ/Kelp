@@ -1,5 +1,9 @@
 # Laporan Pengerjaan R01–R15 (Kelp-gemini)
 
+> Laporan ini berhenti pada R07.03. R07.03 dan R07.04 setelah itu diselesaikan ulang oleh
+> reviewer: poin, milestone dan penyimpanannya berubah. Yang berlaku ada di
+> [GUILDS.md](../rewrite/GUILDS.md) dan di matriks fitur.
+
 ## Ringkasan
 - **Selesai (domain + runtime diverifikasi reviewer)**: `R07.01` (`87d6798`, perbaikan `REVIEW-1.md` di `928ffef`)
 - **Selesai (domain + tes Rust, runtime terhalang sandbox soket lokal)**: `R07.02` (`928ffef`, perbaikan `REVIEW-2.md`), `R07.03` (Kontribusi anggota guild)

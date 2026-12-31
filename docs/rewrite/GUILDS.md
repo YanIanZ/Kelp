@@ -36,28 +36,32 @@ Guild in the Kelp menu, opens the guild pages. Needs `KELP_QA_SOCIAL`.
   stack; tools cannot be deposited). Withdrawals require the guild's configured minimum rank
   (default: officer). Every deposit and withdrawal executes in a single atomic ledger
   transaction with an idempotent key and produces a receipt number shown in `/guild vault log`
-  (bounded to the latest 100 entries, newest first). Item commands accept multi-word names (such
+  (bounded to the latest 40 entries, newest first). Item commands accept multi-word names (such
   as `cave background 5`) and the vault dialog provides backpack and vault pickers. The last
   member cannot dissolve a guild while its vault still holds items.
-- **Contributions:** members earn cycle points for their guild either by donating tradeable
-  items (`/guild contribute ITEM COUNT` or via the backpack picker in the contributions dialog;
-  items are permanently consumed in an atomic idempotent ledger transaction, 10 points per item)
-  or through gameplay deeds (1 point per block broken, 2 points per tree harvested, 20 points
-  per mission completed). Guilds unlock deterministic milestones at 100, 300, 600, and 1000
-  points, and `/guild contribute` displays the top contributors in the guild. If a player leaves
-  or is kicked from a guild during an active cycle, their contribution ability is frozen for the
-  rest of that cycle so switching guilds cannot bypass per-cycle scoring rules.
+- **Contributions:** `/guild contribute ITEM COUNT` or the picker gives items away for points.
+  They are gone for good, in one transaction with a receipt. An item gives 10 points, and 10 more
+  for every ten of rarity. A broken block gives 1 point and a harvested tree 5. Planting, buying and
+  selling give nothing, since goods could be passed to and fro. Milestones are at 100, 1,000,
+  5,000 and 20,000 points. The first contribution of a cycle ties a player to that guild until the
+  cycle ends, from the moment it is sent.
+- **Cycles:** an operator ends one with `/guild settle [CYCLE]`, needs `guild.settle`, and can
+  repeat it without any effect. `/guild leaderboard [CYCLE]` ranks by points, then by who got
+  there first, then by the older guild. Places 1, 2, 3 and 4 to 10 are worth 500, 300, 150 and 50
+  gems for each member with 100 points of their own, if the guild has at least 1,000.
+  `/guild claim [CYCLE]` pays once. Twelve ended cycles are kept. The numbers are Kelp's own.
 - **Leadership invariant:** every non-empty guild has exactly one leader. If the leader leaves,
   the most senior remaining member (highest rank, then lowest account ID) becomes leader. When
   the last member leaves (with an empty vault), the guild is dissolved.
 
 ## Storage
 
-Guild membership, vault withdrawal policy, persistent vault contents/log cache, and active cycle
-contributions are stored in `Document<Groups>` (`kelp-groups`) and `Document<ActiveCycle>`
-(`kelp-league`) in `kelp.redb`, written beside the simulation. Vault movements and item
-contributions are committed atomically in the durable ledger (`kelp.redb`) first; on startup,
-`Hub::load` reconciles any ledger vault or contribution receipts against `Groups` and
-`ActiveCycle` so a crash between ledger commit and document save never loses items, receipts, or
-points, and archiving old ledger receipts never empties the vault or its log. Players are
-notified only after the write is committed.
+Members, rights and the vault are in the record of guilds, the points in the record of the league,
+both in `kelp.redb`. Items that enter or leave a vault, contributions and rewards are ledger
+transactions with a key, and players are told once those are stored.
+
+Points are counted in memory and written about every 30 seconds, not for every block. After a
+crash they are counted again from the receipts of contributions, each once: the last 4,096 are
+remembered by number, and all older ones are known to be counted. What a crash can cost is up to
+30 seconds of points for blocks and trees. A contribution on its way when a cycle ends counts for
+the next. If the note about a vault cannot be written, it is written again from the ledger.

@@ -44,12 +44,14 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
     `/guild vault log`), backpack/vault pickers, monotonic guild serials, and dissolve guard when
     non-empty.
 15. **R07.03** [guild contributions](../rewrite/GUILDS.md) atomic item donations (`/guild contribute`),
-    gameplay deed contributions (break/harvest/mission), deterministic milestones (100/300/600/1000),
+    points for broken blocks and harvested trees, milestones (100/1,000/5,000/20,000),
     top contributors display, guild-switch cycle freeze, and crash-safe startup reconciliation.
+
+16. **R07.04** cycles, `/guild leaderboard`, `/guild settle` for operators and `/guild claim`, paid once.
 
 ## Next, in this order
 
-1. **R07.04** guild leaderboard and reward claims; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
+1. **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
 2. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
 3. X06: 10, 100 and more active players.
 
