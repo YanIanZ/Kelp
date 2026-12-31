@@ -5,18 +5,23 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 
 ## Summary
 
-- **Done:** item 1 (dialog map), item 2 (`tests/fuzz.rs`, `bcfe800`) and item 3 (anticheat:
-  reach, rate and old pages, with `tests/anticheat.rs` and `world_qa anticheat`).
+- **Done:** item 1 (dialog map, `c4a6e5c` + review `2c12ee6`), item 2 (`tests/fuzz.rs`, `bcfe800`
+  and `5d19c4c`) and item 3 (anticheat: reach, rate and old pages, `1667121`, with
+  `tests/anticheat.rs` and `world_qa anticheat`).
 - **Next:** item 4 rights, then the load runs of item 5. The anticheat policy layer (`Guard`,
   `src/security/mod.rs`) is still not connected to the listener; item 3 is `SEBAGIAN` for that
-  reason alone: `rg -n "check_tile_action|Guard" src/` still lists only the module and
-  `src/devtools/simulation.rs`.
-- **Regression evidence, item 3:** `logs/Kelp-04/anticheat-item3/`, run 1 Jan 2027, all thirteen
-  parts `exit 0` (build, clippy, fmt, docs, tests 495, world, listener, crash, disk, items, three
-  upgrades), no `panicked` or `(disconnected)`, and `world.log` ends with
+  reason alone: `rg -n "check_tile_action|Guard::new" src/` still lists only `src/security/mod.rs`
+  and `src/devtools/simulation.rs`.
+- **Regression evidence, item 3:** `logs/Kelp-04/anticheat-item3c/`, run 1 Jan 2027 06:23, the last
+  of four runs of that change, all thirteen parts `exit 0` (build, clippy, fmt, docs, tests, world,
+  listener, crash, disk, items, three upgrades): 26 test suites, 495 passed, 0 failed, 8 ignored,
+  including `anticheat: 5 passed` and `fuzz: 7 passed`. No `panicked` or
+  `(disconnected)` in any of the thirteen logs, and `world.log` ends with
   `Reach: far tiles, a late visitor, a visitor without rights, a teleport and a stale page passed.`
-  Three earlier runs of the same name (`anticheat-item3b`, `-c`) had `world.log exit 1`: the
-  scenario was still being written then, and its failures were the ones named in the section below.
+  The earlier run `anticheat-item3` (06:18) was green on the same thirteen parts. Only
+  `anticheat-item3b` (06:02) had `world.log exit 1`: its scenario was still being written then, the
+  failure is the timing race written in the item 3 section below, and the next run of the same
+  change was green.
 - **Regression evidence, item 2:** `logs/Kelp-04/fuzz-item2b/`, run 1 Jan 2027, all eleven parts `exit 0`
   (build, clippy, fmt, docs, tests 489, world, listener, crash, disk, items, three upgrades), no
   `panicked` or `(disconnected)`. `items.log` prints one `Error:` line (live catalog duplicate ID
@@ -258,10 +263,11 @@ stale page passed.`):
 - An answer to a page that is not open draws no page at all.
 
 One red run of that scenario (`logs/Kelp-04/anticheat-item3b/world.log`, `world_qa` part `anticheat`):
-Charlie, who joined REEF last, heard "You may not do this in this world" on his first edit. The same
-scenario run alone on an idle machine passed four times in a row
-(`k.sh scenario anticheat`, `logs/Kelp-04/anticheat-item3c`), and every other world_qa part that
-builds in REEF (`rights`, `essentials`) also passed in the same regression. The cause was the
+Charlie, who joined REEF last, heard "You may not do this in this world" on his first edit. The next
+run of the same change (`k.sh regress anticheat-item3c`, 06:23, `logs/Kelp-04/anticheat-item3c`,
+all thirteen parts `exit 0`) passed the scenario inside the regression itself, and it also passed
+four times on its own (`k.sh scenario anticheat`). Every other world_qa part that
+builds in REEF (`rights`, `essentials`) also passed in both green regressions. The cause was the
 machine: all parts run in parallel on one machine that also runs three other agents, and `wait` of
 `Player` gives up after six seconds. The server refused nothing it should not have; the edit never
 came back in time. A scenario that waits on a busy machine is not a benchmark, and it is written
