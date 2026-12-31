@@ -13,6 +13,7 @@ use super::kitchen::{self, CROPS, OVENS};
 use super::lockers::BOXES;
 use super::locks::LOCKS;
 use super::mixing;
+use super::pets;
 use super::providers::{self, PROVIDERS};
 use super::sewing;
 use super::sky;
@@ -88,6 +89,10 @@ pub(super) enum Kind {
     Anvil,
     /// Stands in front as well. It lives, and gives thread.
     Worm,
+    /// Stands in front. A battle pet lives in it.
+    Cage,
+    /// Stands in front, and is only there until somebody beats it.
+    Trainer,
 }
 use Kind::*;
 
@@ -308,7 +313,7 @@ impl Block {
     pub fn pack(&self) -> u8 {
         match self.kind {
             Vending | Locker | Provides | Oven | Weather(_) | Sky(_) | Lock | Sewing | Mixer
-            | Synth | Forge | Anvil | Worm => 1,
+            | Synth | Forge | Anvil | Worm | Cage | Trainer => 1,
             _ => PACK,
         }
     }
@@ -762,6 +767,8 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             (Record::BLOCK, 0),
         ),
         (worms::WORM, worms::PRICE, Worm, (72, 0)),
+        (pets::CAGE, pets::CAGE_PRICE, Cage, (77, 0)),
+        (pets::TRAINER, 0, Trainer, (78, 0)),
     ];
     let machines = machines.into_iter().chain(processor);
     for (id, price, kind, acts) in machines.chain(boxes).chain(locks) {
@@ -841,6 +848,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     for id in made
         .chain(fishing::made())
         .chain(worms::pets())
+        .chain(pets::made())
         .chain([decor::BRUSH, colors::MIRROR])
     {
         let item = all.get(&id.into());
@@ -862,6 +870,24 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             blocks.insert(id, b(id, forever(&format!("block{id}")), name, kind, 0));
         }
     }
+    // Hardly any of them has a rarity, so nobody could make a pet without this.
+    for (id, price) in pets::breeds() {
+        let item = all.get(&id.into());
+        let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
+        let item = item.filter(|i| i.action == Record::CLOTHES && !i.is_ordinary());
+        let Some(item) = item.filter(|i| usize::from(i.slot) < SLOTS.len()) else {
+            continue;
+        };
+        // What comes from somewhere else already is not sold.
+        if !clothes.iter().any(|c| c.id == id) {
+            clothes.push(Cloth {
+                id,
+                name: forever(&item.name),
+                slot: item.slot,
+                price,
+            });
+        }
+    }
     if let Some(mirror) = blocks.get_mut(&colors::MIRROR) {
         mirror.price = colors::MIRROR_PRICE;
     }
@@ -869,7 +895,8 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     clothes.dedup_by_key(|c| c.id);
     // Nobody would mix what the store has for a few gems.
     for cloth in &mut clothes {
-        if mixing::made().any(|id| id == cloth.id) {
+        let made = mixing::made().chain(pets::made());
+        if made.into_iter().any(|id| id == cloth.id) {
             cloth.price = 0;
         }
         if cloth.id == forging::APRON {
@@ -877,6 +904,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         }
         if let Some(gear) = fishing::GEAR.iter().find(|g| g.0 == cloth.id) {
             cloth.price = gear.1;
+        }
+        if cloth.id == pets::LEASH {
+            cloth.price = pets::LEASH_PRICE;
         }
         if cloth.id == decor::BRUSH {
             cloth.price = decor::BRUSH_PRICE;
@@ -897,6 +927,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(decor::goods())
         .chain(colors::goods())
         .chain(fishing::goods())
+        .chain(pets::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());

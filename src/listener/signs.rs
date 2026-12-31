@@ -9,6 +9,7 @@ use super::kitchen::Oven;
 use super::lockers::Locker;
 use super::locks;
 use super::passage::{self, Passage};
+use super::pets::{Cage, Trainer};
 use super::sewing::Sewing;
 use super::sky::{self, Sky};
 use super::synth::Tank;
@@ -53,6 +54,9 @@ pub(super) enum Words {
     Tank(Tank),
     Forge(Forge),
     Worm(Worm),
+    /// The same as for goods. The items are what the pet is made of.
+    Cage(Cage),
+    Trainer(Trainer),
 }
 impl Words {
     /// Of a block that was just placed.
@@ -76,6 +80,8 @@ impl Words {
             blocks::Kind::Tank => Some(Self::Tank(Tank::default())),
             blocks::Kind::Forge => Some(Self::Forge(Forge::default())),
             blocks::Kind::Worm => Some(Self::Worm(Worm::new(ledger::now_ms()))),
+            blocks::Kind::Cage => Some(Self::Cage(Cage::default())),
+            blocks::Kind::Trainer => Some(Self::Trainer(Trainer::new(ledger::now_ms()))),
             blocks::Kind::Sky(form) => Some(Self::Sky(Sky::new(form))),
             kind if kind.switches() => Some(Self::Switch(false)),
             _ => None,
@@ -98,7 +104,9 @@ impl Words {
             | Self::Sewing(_)
             | Self::Tank(_)
             | Self::Forge(_)
-            | Self::Worm(_) => Ok(()),
+            | Self::Worm(_)
+            | Self::Cage(_)
+            | Self::Trainer(_) => Ok(()),
         }
     }
     pub fn detail(&self) -> TileDetail {
@@ -177,6 +185,20 @@ impl Words {
                 let all = serde_json::to_string(worm).unwrap_or_default();
                 return TileDetail {
                     data: [("worm".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Cage(cage) => {
+                let all = serde_json::to_string(cage).unwrap_or_default();
+                return TileDetail {
+                    data: [("cage".to_owned(), all)].into(),
+                    ..TileDetail::default()
+                };
+            }
+            Self::Trainer(trainer) => {
+                let all = serde_json::to_string(trainer).unwrap_or_default();
+                return TileDetail {
+                    data: [("trainer".to_owned(), all)].into(),
                     ..TileDetail::default()
                 };
             }
@@ -266,6 +288,15 @@ impl Words {
         }
         if let Some(all) = detail.data.get("worm") {
             return serde_json::from_str(all).ok().map(Self::Worm);
+        }
+        if let Some(all) = detail.data.get("cage") {
+            let cage: Cage = serde_json::from_str(all).ok()?;
+            // The pet is in the container.
+            let there = detail.container.is_some();
+            return Some(Self::Cage(if there { cage } else { Cage::default() }));
+        }
+        if let Some(all) = detail.data.get("trainer") {
+            return serde_json::from_str(all).ok().map(Self::Trainer);
         }
         if let Some(all) = detail.data.get("sky") {
             return serde_json::from_str(all).ok().map(Self::Sky);
@@ -388,6 +419,8 @@ pub(super) fn attachment(raw: u32, words: &Words) -> Attachment {
         Words::Tank(tank) => (WRITTEN, tank.bytes()),
         Words::Forge(forge) => (WRITTEN, forge.bytes(ledger::now_ms())),
         Words::Worm(worm) => (WRITTEN, worm.bytes(ledger::now_ms())),
+        Words::Cage(cage) => (WRITTEN, cage.bytes()),
+        Words::Trainer(trainer) => (WRITTEN, trainer.bytes()),
         Words::Dice(dice) => (WRITTEN, vec![8, dice.face()]),
         // Clients hear of the weather in a packet of its own.
         Words::Switch(_) if sky::carries_bytes(raw) => (WRITTEN, vec![40, 0, 0, 0, 0]),
@@ -495,6 +528,8 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         | Words::Tank(_)
         | Words::Forge(_)
         | Words::Worm(_)
+        | Words::Cage(_)
+        | Words::Trainer(_)
         | Words::Board(_)
         | Words::Dice(_)
         | Words::Case(_)

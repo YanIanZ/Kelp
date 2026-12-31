@@ -65,6 +65,10 @@ pub(super) enum View {
     Anvil(signs::Sign),
     /// The page of a silkworm.
     Worm(signs::Sign),
+    /// The page of a cage, whether to use an item on it, and whether to set its pet free.
+    Cage(signs::Sign),
+    Caging(signs::Sign, u16),
+    Freeing(signs::Sign),
     /// The page of a Chemsynth Processor.
     Synth(signs::Sign),
     /// A lock as it was shown, and the players who could be added.
@@ -111,6 +115,8 @@ pub(super) struct Person {
     pub friend: Option<bool>,
     pub presence: Presence,
     pub trades: bool,
+    /// Both wear a Battle Leash.
+    pub duels: bool,
     /// The viewer may move this player in the world.
     pub manages: bool,
 }
@@ -336,6 +342,7 @@ fn other_menu(p: &Person) -> ComfortResult<Dialog> {
         .when(p.trades, |d| {
             d.push_button(act("trade", "Trade", Tone::Primary))
         })
+        .when(p.duels, |d| plain(d, "petbattle", "Pet Battle"))
         .when(p.friend.is_some(), |d| plain(d, "message", "Send Message"))
         .when(p.manages, |d| {
             let d = d.push_button(act("kick", "Kick", Tone::Danger));
@@ -537,6 +544,7 @@ impl Connections {
                 .then(|| self.hub.are_friends(me, them)),
             presence: self.personas[target].presence,
             trades: self.hub.features.market,
+            duels: !myself && self.wears_leash(slot) && self.wears_leash(target),
             manages,
         };
         let view = View::Profile(person.name.clone());
@@ -677,6 +685,8 @@ impl Connections {
                 "status" => Some(Place::Status),
                 "titles" => Some(Place::Titles),
                 "notebook" => Some(Place::Notebook(0)),
+                "pets" if self.ledger.sells_blocks() => Some(Place::Pets(pets::Page::Team)),
+                "petbattle" => Some(Place::Pets(pets::Page::Duel(name.clone()))),
                 "wardrobe" if self.ledger.sells_blocks() => Some(Place::Wardrobe(0, None)),
                 "market" if self.hub.features.market => Some(Place::Market),
                 _ => None,
@@ -799,6 +809,24 @@ impl Connections {
                 let done = self.answer_worm(state, slot, account, place.clone(), &sent.values);
                 Some(done.await)
             }
+            View::Cage(place) => {
+                let pressed = (sent.action.as_str(), &sent.values);
+                let done = self.answer_cage(state, slot, account, place.clone(), pressed);
+                Some(done.await)
+            }
+            View::Caging(place, raw) => {
+                let act = match *raw {
+                    pets::RESEQUENCER => pets::Act::Turn,
+                    raw => pets::Act::Put(raw),
+                };
+                let done = self.change_cage(state, slot, account, place.clone(), act);
+                Some(done.await)
+            }
+            View::Freeing(place) => {
+                let act = pets::Act::Free;
+                let done = self.change_cage(state, slot, account, place.clone(), act);
+                Some(done.await)
+            }
             View::Synth(place) => {
                 let act = match sent.action.as_str() {
                     "start" => synth::Act::Start,
@@ -903,6 +931,7 @@ mod tests {
             friend,
             presence: Presence::Online,
             trades: true,
+            duels: false,
             manages: false,
         }
     }

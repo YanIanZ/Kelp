@@ -60,6 +60,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Fishing](FISHING.md) uses packet kind 31, so rebuild the transport after pulling it.
 
+[Battle pets](PETS.md) use packet kind 33, so rebuild the transport after pulling them.
+
 **Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

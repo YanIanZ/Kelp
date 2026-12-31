@@ -148,6 +148,9 @@ impl Roster {
                     for packet in look.into_iter().skip(skip) {
                         out.push(recipients, &packet);
                     }
+                    if let Some(pet) = peers.leashed(i, *id) {
+                        out.push(recipients, &pet);
+                    }
                     if let Some(line) = peers.line_of(i) {
                         out.push(recipients, &line.frame(*id));
                     }

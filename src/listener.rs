@@ -33,6 +33,7 @@ mod observers;
 mod passage;
 mod persona;
 mod personal;
+mod pets;
 mod player;
 mod providers;
 mod questions;
@@ -1109,6 +1110,9 @@ async fn pump(
             connections.purge_step(ledger::now_ms());
             connections.effects_step(engine.state(), ledger::now_ms());
             connections.fishing_step(engine.state(), ledger::now_ms());
+            connections
+                .fights_step(engine.state_mut(), ledger::now_ms())
+                .await;
             if tick % 20 == 0 {
                 let now = ledger::now_ms();
                 connections.turn_skies(engine.state(), now).await;
@@ -1379,6 +1383,9 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
     }
     if let Ok(seconds) = std::env::var("KELP_QA_WORM_DAY") {
         worms::set_day(&seconds)?;
+    }
+    if let Ok(gems) = std::env::var("KELP_QA_ALLOWANCE") {
+        ledger::set_allowance(&gems)?;
     }
     let blocks = on("KELP_QA_BLOCKS");
     let mut facts = blocks::Facts::default();

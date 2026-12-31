@@ -10,7 +10,7 @@ use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldI
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
 use crate::gameplay::Progress;
 use crate::gameplay::{Auction, AuctionStep, Offer};
-use crate::inventory::Looks;
+use crate::inventory::{Kennels, Looks};
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
 use crate::players::PlayerSnapshot;
@@ -71,6 +71,11 @@ const PROGRESS: Schema = Schema {
 };
 const LOOKS: Schema = Schema {
     kind: "kelp-looks",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const KENNELS: Schema = Schema {
+    kind: "kelp-kennels",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -631,6 +636,17 @@ impl<'a> Repository<'a> {
     pub async fn load_looks(&self) -> ComfortResult<(Looks, Version)> {
         let found = self.load_document(&LOOKS, "all").await?;
         Ok(found.unwrap_or((Looks::default(), Version::NEW)))
+    }
+    pub async fn save_kennels(
+        &self,
+        kennels: &Kennels,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&KENNELS, "all", kennels, expected).await
+    }
+    pub async fn load_kennels(&self) -> ComfortResult<(Kennels, Version)> {
+        let found = self.load_document(&KENNELS, "all").await?;
+        Ok(found.unwrap_or((Kennels::default(), Version::NEW)))
     }
     pub async fn save_moderation(
         &self,

@@ -17,6 +17,7 @@ mod load;
 mod lockers;
 pub(super) mod locks;
 pub(super) mod market;
+pub(super) mod pets;
 mod sewing;
 pub(super) mod vending;
 mod worms;
@@ -274,6 +275,16 @@ const MOST_GEMS: u64 = 1_000_000;
 fn credit() -> CurrencyId {
     CurrencyId::parse("credit").expect("valid slug")
 }
+/// Gems of a new account, if a test needs more.
+static GIVEN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+pub(super) fn set_allowance(gems: &str) -> ComfortResult<()> {
+    let gems = gems.parse::<u64>().ok();
+    let gems = gems.filter(|n| (ALLOWANCE..=10_000).contains(n));
+    let gems =
+        gems.ok_or_else(|| ComfortError::config("KELP_QA_ALLOWANCE has to be 100 to 10000 gems"))?;
+    let _ = GIVEN.set(gems);
+    Ok(())
+}
 fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     let mut all = CurrencyRegistry::default();
     all.register(Currency {
@@ -353,6 +364,9 @@ pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
     let clothes = super::blocks::clothes().iter().map(|c| c.definition());
     let goods = super::blocks::goods().iter().map(|g| g.definition());
     let more = more.chain(clothes).chain(goods);
+    // Without an item file there is nothing that makes a pet.
+    #[cfg(test)]
+    let more = more.chain(pets::tests::toys());
     collect(
         basics()?
             .into_iter()
@@ -835,7 +849,7 @@ impl Ledger {
             .is_none()
         {
             let start = Bundle::default()
-                .money(&credit(), ALLOWANCE)
+                .money(&credit(), *GIVEN.get().unwrap_or(&ALLOWANCE))
                 .item(item(18), 1)
                 .item(item(32), 1);
             let tx = TransactionBuilder::new(&key, "allowance")?.reward(account, bag, &start);
@@ -1173,7 +1187,9 @@ impl Ledger {
                 | Words::Sewing(_)
                 | Words::Tank(_)
                 | Words::Forge(_)
-                | Words::Worm(_) => "It is gone.",
+                | Words::Worm(_)
+                | Words::Cage(_)
+                | Words::Trainer(_) => "It is gone.",
             })
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
@@ -1194,6 +1210,8 @@ impl Ledger {
                 | Words::Tank(_)
                 | Words::Forge(_)
                 | Words::Worm(_)
+                | Words::Cage(_)
+                | Words::Trainer(_)
         ) {
             return Err(gone());
         }
@@ -1525,6 +1543,9 @@ impl Ledger {
     }
     pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
         self.repo().load_looks().await
+    }
+    pub async fn kennels(&self) -> ComfortResult<(crate::inventory::Kennels, Version)> {
+        self.repo().load_kennels().await
     }
     pub async fn moderation(&self) -> ComfortResult<(Moderation, Version)> {
         self.repo().load_moderation().await

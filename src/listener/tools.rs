@@ -268,6 +268,7 @@ impl Connections {
                     self.attachments = attachments;
                     self.objects = self.objects_in(&id).await?;
                     self.worn[i] = self.outfit_of(account, &self.entering);
+                    self.learn_leash(account).await;
                     self.sky = self.ledger.sky(&id, now).await;
                     // Whoever is here already hears of a new one from `confirm_edits`.
                     self.skies.retain(|w, _| state.worlds.contains_key(w));
@@ -405,7 +406,8 @@ impl Connections {
                             | Used::Consumes(..)
                             | Used::Touches(..)
                             | Used::Dyes(..)
-                            | Used::Casts(..)),
+                            | Used::Casts(..)
+                            | Used::Cages(..)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
@@ -447,6 +449,9 @@ impl Connections {
                                 Used::Casts(bait, place) => {
                                     self.cast(state, i, account, bait, place).await
                                 }
+                                Used::Cages(place, raw) => {
+                                    self.use_on_cage(i, account, place, raw).await
+                                }
                                 Used::Dyes(dye, place) => {
                                     self.dye(state, i, account, dye, place).await
                                 }
@@ -485,6 +490,19 @@ impl Connections {
                                     self.show_sewing(i, sign, &sewing, 0)
                                 }
                                 signs::Words::Worm(worm) => self.show_worm(i, sign, &worm, manages),
+                                signs::Words::Cage(cage) => {
+                                    self.show_cage(i, account, sign, &cage, manages)
+                                }
+                                signs::Words::Trainer(trainer) => {
+                                    let shown =
+                                        self.show_trainer(state, i, account, sign, &trainer);
+                                    return match shown.await {
+                                        Err(e) if e.kind() == ErrorKind::Conflict => {
+                                            Ok(logon::overlay(e.message()).into())
+                                        }
+                                        shown => shown.map(|()| Arc::from([])),
+                                    };
+                                }
                                 signs::Words::Oven(oven) => self.show_oven(i, sign, &oven),
                                 signs::Words::Dice(dice) => self.show_dice(i, sign, &dice, manages),
                                 signs::Words::Case(case) => self.show_case(i, sign, case, manages),
@@ -824,6 +842,8 @@ enum Used {
     Touches(u16, (u32, u32)),
     /// A dye for whoever stands at the tile.
     Dyes(u16, (u32, u32)),
+    /// A power for the pet in a cage.
+    Cages(signs::Sign, u16),
     /// A bait for the water of the tile.
     Casts(u16, (u32, u32)),
     /// A punch on a mannequin that wears something.
@@ -950,7 +970,7 @@ async fn use_tool(
             let action = WorldAction::ModifyObjects;
             let may = match words {
                 // Builders may not take what others put there.
-                signs::Words::Case(_) | signs::Words::Vend(_) => {
+                signs::Words::Case(_) | signs::Words::Vend(_) | signs::Words::Cage(_) => {
                     let action = WorldAction::ManageSettings;
                     ledger.may(account, &actor.world_id, action, place).await
                 }
@@ -965,6 +985,8 @@ async fn use_tool(
                     | signs::Words::Oven(_)
                     | signs::Words::Sewing(_)
                     | signs::Words::Worm(_)
+                    | signs::Words::Cage(_)
+                    | signs::Words::Trainer(_)
             );
             if may.is_ok() || public {
                 let sign = signs::Sign {
@@ -1054,6 +1076,21 @@ async fn use_tool(
             return Ok(Used::Answered(logon::overlay(&text).into()));
         }
     }
+    if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Cage) {
+        let words = ledger.words(&actor.world_id, place).await;
+        if matches!(&words, Some(signs::Words::Cage(c)) if tool == 18 && !c.powers.is_empty()) {
+            let text = "There is a pet in it! Put it on your leash or set it free first.";
+            return Ok(Used::Answered(logon::overlay(text).into()));
+        }
+        if pets::is_for_cage(tool) {
+            let there = signs::Sign {
+                world: actor.world_id.clone(),
+                place,
+                raw: front,
+            };
+            return Ok(Used::Cages(there, tool as u16));
+        }
+    }
     if blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Oven) {
         let words = ledger.words(&actor.world_id, place).await;
         let busy = matches!(words, Some(signs::Words::Oven(o)) if !o.food.is_empty());
@@ -1138,6 +1175,10 @@ async fn use_tool(
     }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
     let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();
+    // A whistle is used up and brings a trainer. Nothing is left of one that is sent away.
+    let whistles = tool == u32::from(pets::WHISTLE.0);
+    let builds = if whistles { pets::TRAINER.into() } else { tool };
+    let trainer = blocks::find(front).is_some_and(|b| b.kind == blocks::Kind::Trainer);
     let sowing = hand.farm.is_seed(tool);
     // The block in front goes first, then the wall behind it.
     let target = match front {
@@ -1150,7 +1191,7 @@ async fn use_tool(
                 0 => more(target).is_some(),
                 _ => known(front) || tree.is_some(),
             };
-    if !breaks && !known(tool) && !sowing {
+    if !breaks && !known(builds) && !sowing {
         return Ok(notice("Cannot edit this tile.").into());
     }
     if tile.flags.0 & TileFlags::PROTECTED.0 != 0
@@ -1231,11 +1272,13 @@ async fn use_tool(
                 (Some(pet), _) => vec![(pet.into(), 1)],
                 // Or a dead one would be as good as new.
                 (_, Some(worm)) if worm.is_dead(hand.clock) => Vec::new(),
+                _ if trainer => Vec::new(),
                 _ => hand.farm.broken(target),
             },
         };
         // Only for blocks that are lost, or one that always comes back would make gems for ever.
-        let lost = tree.is_none() && worm.is_none() && goods.iter().all(|g| g.0 != target);
+        let lost =
+            !trainer && tree.is_none() && worm.is_none() && goods.iter().all(|g| g.0 != target);
         if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
             goods.push((crate::entities::GEMS.get() as u32, 1));
         }
@@ -1290,7 +1333,8 @@ async fn use_tool(
             ..TileCell::AIR
         }
     } else {
-        let placed = match blocks::find(tool) {
+        extra.spends = whistles.then_some(tool);
+        let placed = match blocks::find(builds) {
             Some(block) => block.placed(tile),
             None => (front == 0).then_some(TileCell {
                 bg_raw: tile.bg_raw,

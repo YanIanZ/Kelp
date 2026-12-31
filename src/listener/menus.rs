@@ -61,6 +61,8 @@ pub(super) enum Place {
     Shops(String, usize),
     /// The market for fish, and whether to sell all of them.
     Fish(bool),
+    /// Battle pets, see `pets`.
+    Pets(super::pets::Page),
     Reports(usize),
     Case(u64),
 }
@@ -818,7 +820,7 @@ impl Connections {
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),
             Place::Commands(_) | Place::Offered(..) => plain(place),
             // These change something, so `wares` draws them.
-            Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_) => Err(gone()),
+            Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_) | Place::Pets(_) => Err(gone()),
             Place::People(page) => {
                 let all = self.inside(state, &here);
                 let s = Sheet::new("people", "Players here", FIST)?;

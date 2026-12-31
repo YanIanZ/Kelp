@@ -6,6 +6,7 @@
 //! the inventory and the credit balance.
 use super::menus::{Place, Sheet, Sight};
 use super::persona::Wish;
+use super::pets::Page;
 use super::questions::Names;
 use super::records::{Document, Follow};
 use super::tools::{Change, Rights, Unconfirmed};
@@ -29,7 +30,7 @@ const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
 /// Kinds of game packets that the network helper passes on. It has the same list.
-const SHARED_KINDS: [u8; 10] = [0, 1, 5, 8, 9, 14, 15, 19, 20, 31];
+const SHARED_KINDS: [u8; 11] = [0, 1, 5, 8, 9, 14, 15, 19, 20, 31, 33];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -129,6 +130,7 @@ pub(super) struct Hub {
     pub(super) relations: Document<Relations>,
     moderation: Document<Moderation>,
     pub(super) looks: Document<crate::inventory::Looks>,
+    pub(super) kennels: Document<crate::inventory::Kennels>,
     /// Changes with every block, so it is stored only now and then.
     pub(super) standings: Progress,
     progress: Document<Progress>,
@@ -148,6 +150,7 @@ pub(super) struct Hub {
     pub(super) meals: BTreeMap<AccountId, super::kitchen::Meals>,
     pub(super) effects: BTreeMap<AccountId, super::effects::Effects>,
     pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
+    pub(super) fights: super::pets::Fights,
     pub(super) guesses: super::passage::Guesses,
     pub(super) since: Instant,
 }
@@ -711,6 +714,21 @@ impl Hub {
         commands.register(command("fish", "Sell the fish that you caught", [], |_| {
             Ok(Ask::Show(Place::Fish(false)))
         }))?;
+        commands.register(command("pets", "Your battle pets", [], |_| {
+            Ok(Ask::Show(Place::Pets(Page::Team)))
+        }))?;
+        commands.register(
+            command(
+                "petbattle",
+                "Fight a player in this world with your pets",
+                [Argument::word("player")],
+                |c| {
+                    let name = c.text("player")?.into();
+                    Ok(Ask::Show(Place::Pets(Page::Duel(name))))
+                },
+            )
+            .alias("pb"),
+        )?;
         commands.register(
             command("wardrobe", "Clothes to wear", [], |_| {
                 Ok(Ask::Show(Place::Wardrobe(0, None)))
@@ -750,6 +768,7 @@ impl Hub {
             relations: Document::default(),
             moderation: Document::default(),
             looks: Document::default(),
+            kennels: Document::default(),
             standings: Progress::default(),
             progress: Document::default(),
             progress_due: None,
@@ -763,6 +782,7 @@ impl Hub {
             meals: BTreeMap::new(),
             effects: BTreeMap::new(),
             lines: BTreeMap::new(),
+            fights: Default::default(),
             guesses: Default::default(),
             since: Instant::now(),
         })
@@ -806,6 +826,8 @@ impl Hub {
         self.moderation = Document::new(moderation, version);
         let (looks, version) = ledger.looks().await?;
         self.looks = Document::new(looks, version);
+        let (kennels, version) = ledger.kennels().await?;
+        self.kennels = Document::new(kennels, version);
         let (progress, version) = ledger.progress_of_all().await?;
         self.standings = progress.clone();
         self.progress = Document::new(progress, version);
@@ -868,6 +890,7 @@ impl Hub {
         }
         self.queue.retain(|(slots, _)| *slots != 0);
         if let Some(account) = account {
+            self.fights.forget(account);
             self.deals
                 .retain(|by, d| *by != account && d.with != account);
         }
@@ -1586,6 +1609,7 @@ impl Connections {
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
+            done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
@@ -1595,6 +1619,7 @@ impl Connections {
                 || hub.moderation.idle()
                     && hub.relations.idle()
                     && hub.looks.idle()
+                    && hub.kennels.idle()
                     && hub.progress.idle()
             {
                 return;

@@ -43,7 +43,7 @@ class Player:
         # Paint, glue, fire and the side that a block shows, as clients get it.
         self.decor = {}
         # Effects that were drawn, and lines in the water by player.
-        self.sparks, self.lines_out = [], {}
+        self.sparks, self.lines_out, self.pets = [], {}, {}
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -139,6 +139,8 @@ class Player:
                 self.failed += 1
             elif name == "OnSetBux":
                 self.credits = struct.unpack("<q", values[1])[0]
+        elif b[0] == 4 and b[4] == 33:
+            self.pets[struct.unpack_from("<I", b, 8)[0]] = struct.unpack_from("<I", b, 52)[0]
         elif b[0] == 4 and b[4] == 31:
             who, x, y = (struct.unpack_from("<H", b, at)[0] for at in (8, 48, 52))
             self.lines_out[who] = (x, y) if b[7] == 0 else None
@@ -241,6 +243,13 @@ class Player:
             age, _, dance, state, food, water, color, ill = struct.unpack_from("<IIIBII4sI", b, at + 8 + n)
             require(state in (0, 2) and color[0] == 255, "bytes of a silkworm")
             return "worm", b[at + 8:at + 8 + n].decode(), bool(b[at + 5]), age, state == 2, food, water, tuple(color[1:]), ill
+        if flags == 0x10000 and kind == 36:
+            n = struct.unpack_from("<H", b, at + 5)[0]
+            return "cage", b[at + 7:at + 7 + n].decode(), struct.unpack_from("<III", b, at + 7 + n)
+        if flags == 0x10000 and kind == 37:
+            n = struct.unpack_from("<H", b, at + 5)[0]
+            count = struct.unpack_from("<I", b, at + 7 + n)[0]
+            return "trainer", b[at + 7:at + 7 + n].decode(), struct.unpack_from(f"<{count}I", b, at + 11 + n)
         if flags == 0x10000 and kind == 27:
             return "forge", struct.unpack_from("<I", b, at + 5)[0]
         if flags == 0x10000 and kind == 53:
@@ -309,6 +318,7 @@ class Player:
                    else 30 + 4 * case[2] if case and case[0] == "lock"
                    else 17 if case and case[0] == "tank"
                    else 41 + len(case[1]) if case and case[0] == "worm"
+                   else (23 if case[0] == "cage" else 27) + len(case[1]) if case and case[0] in ("cage", "trainer")
                    else 13 + 4 * len(case[1]) if case and case[0] == "sewing"
                    else 9 + 4 * len(case) if case else 8)
             # Clients read these bytes for a box whatever the flags say.
@@ -316,6 +326,8 @@ class Player:
             require(fg != 4618 or case == ("oven",), "oven without its bytes")
             require(fg != 4432 or case and case[0] == "tank", "tank without its bytes")
             require(fg != 872 or case and case[0] == "provider", "hen without its bytes")
+            require(fg != 3548 or case and case[0] == "cage", "cage without its bytes")
+            require(fg != 3554 or case and case[0] == "trainer", "trainer without its bytes")
             require(fg != 3316 or case and case[0] == "worm", "silkworm without its bytes")
             require(fg not in (3832, 5958, 10058) or case and case[0] == "sky", "machine without its bytes")
             self.map.append(fg)
@@ -1086,6 +1098,10 @@ def item_file():
               2966: ("Enchanted Spatula", 8, 0, 0, 0), 3062: ("Pocket Lighter", 8, 0, 0, 0), 228: ("Grow Spray Fertilizer", 8, 0, 0, 0),
               230: ("Bathtub", 11, 0, 0, 0), 5468: ("Bathroom Mirror", 21, 0, 0, 0), 3822: ("Red Hair Dye", 8, 0, 0, 0), 3830: ("Shampoo", 8, 0, 0, 0), 5458: ("Red Eye Drops", 8, 0, 0, 0),
               2912: ("Fishing Rod", 20, 1, 5, 0), 2914: ("Wiggly Worm", 8, 0, 0, 0), 3034: ("Mahi Mahi", 64, 0, 0, 0),
+              3548: ("Battle Pet Cage", 77, 0, 0, 0), 3554: ("Pet Trainer", 78, 0, 0, 0), 3676: ("Pet Trainer Whistle", 8, 0, 0, 0), 3552: ("Battle Leash", 20, 1, 5, 0),
+              3672: ("Pet Trainer Medal", 20, 1, 8, 0), 3674: ("Whale Block", 17, 1, 0, 0),
+              1552: ("Pet Bunny", 20, 1, 5, 0), 3216: ("Moose Cap", 20, 1, 0, 0), 1742: ("Puppy Leash", 20, 1, 5, 0),
+              2762: ("Pineapple Kite", 20, 1, 5, 0), 1540: ("Mid-Pacific Owl", 20, 1, 5, 0), 876: ("Chick Leash", 20, 1, 5, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1105,7 +1121,7 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 3494, 528, 752, 1368, 384, 3742, 1488) else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 3494, 528, 752, 1368, 384, 3742, 1488, 3672, 3674) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
@@ -2827,6 +2843,188 @@ def angling(a, b, *others):
     print("Fishing: water, a rod, casting, too early, a bite, a catch, moving, a visitor and the market passed.")
 
 
+def taming(a, b, c):
+    """Alpha and Bravo make pets and fight a trainer, a gym and each other. Charlie watches."""
+    cage, leash, trainer, whistle, medal, whale = 3548, 3552, 3554, 3676, 3672, 3674
+    earth, air = (1552, 3216, 1742), (2762, 1540, 876)
+    names = {1552: "pet bunny", 3216: "moose cap", 1742: "puppy leash", 2762: "pineapple kite", 1540: "mid-pacific owl",
+             876: "chick leash", cage: "battle pet cage", leash: "battle leash", whistle: "trainer whistle"}
+    a.ask("/find trainer medal", "0 items", panel=True)
+    a.ask("/pets", "nobody on your leash", panel=True)
+    with ThreadPoolExecutor() as both:
+        list(both.map(lambda p: [order(p, item, name) for item, name in names.items()], (a, b)))
+    x, y = a.stands["Alpha"]
+    ids = {a: int(a.ids["Alpha"])}
+    # Bravo has a world to keep a cage in as well.
+    b.leave(), b.join("KENNELB")
+
+    def tame(p, spot):
+        """Both pets, from an empty cage to the leash."""
+        def refused(item, why):
+            p.over.clear()
+            time.sleep(0.3)
+            p.use(item, *spot)
+            p.wait(lambda: any(why in s for s in p.over), f"{why!r} in {p.over}")
+        require(p.layers[spot] == (0, 0), "no free tile")
+        p.use(cage, *spot)
+        p.wait(lambda: p.cases.get(spot) == ("cage", "", (0, 0, 0)), "an empty cage")
+        for n, powers in enumerate((earth, air)):
+            for k, item in enumerate(powers):
+                gems = p.credits
+                time.sleep(0.3)
+                if k:
+                    p.sees_new(lambda: p.use(item, *spot))
+                else:
+                    # The picker of clients sends no button.
+                    p.sees_new(lambda: p.use(32, *spot))
+                    page = p.sees("Battle Pet Cage", "critter")
+                    token = re.search(r"end_dialog\|([^|]+)\|", page)[1]
+                    p.sees_new(lambda: p.text(f"action|dialog_return\ndialog_name|{token}\ncritter|{item}\n"))
+                p.sees("Make a battle pet", "and 100 gems" if k else "This costs")
+                p.press("yes")
+                shown = tuple((powers[:k + 1] + (0, 0, 0))[:3])
+                p.wait(lambda: p.cases[spot][2] == shown, f"{shown} in {p.cases.get(spot)}")
+                p.wait(lambda: not p.bag.get(item) and (not k or p.credits == gems - 100), "the price")
+            refused(FIST, "There is a pet in it")
+            time.sleep(0.3)
+            p.sees_new(lambda: p.use(32, *spot))
+            p.press("write", name=["Rex", "Tweety"][n])
+            p.wait(lambda: p.cases[spot][1] == ["Rex", "Tweety"][n], "a name")
+            p.sees_new(lambda: p.use(32, *spot))
+            p.press("leash")
+            p.wait(lambda: p.cases[spot] == ("cage", "", (0, 0, 0)), "a cage that is empty again")
+    # In two worlds, so at the same time.
+    with ThreadPoolExecutor() as both:
+        list(both.map(tame, (a, b), ((x + 1, y), (b.stands["Bravo"][0] + 1, b.stands["Bravo"][1]))))
+    b.leave(), b.join("HARBOR")
+    # Without the leash nobody fights. With it everyone sees the pet.
+    a.ask("/pets", "Rex", panel=True)
+    a.sees("Tweety", "Wear your Battle Leash")
+    a.wear(leash)
+    for p in (a, b, c):
+        p.wait(lambda: p.pets.get(ids[a]) == earth[0], f"a pet, not {p.pets}")
+    a.ask("/pets", "It fights first", panel=True)
+    a.press("first")
+    c.wait(lambda: c.pets.get(ids[a]) == air[0], "the other pet")
+    a.ask("/pets", "Rex", panel=True)
+    a.press("first")
+    c.wait(lambda: c.pets.get(ids[a]) == earth[0], "the first pet")
+    c.leave(), c.join("HARBOR")
+    c.wait(lambda: c.pets.get(ids[a]) == earth[0], "a pet for a visitor")
+    # A visitor may look at the cage, and not more.
+    spot = (x + 1, y)
+    c.sees_new(lambda: c.use(32, *spot))
+    c.sees("Battle Pet Cage", "Only the owner")
+    require("critter" not in c.panels[-1], "a cage that a visitor may use")
+
+    def choose(p):
+        """Presses the power that hits hardest, or waits. False once it is over."""
+        page = p.panels[-1]
+        if not re.search(r"\|forfeit\|", page):
+            return False
+        best = [(int(n or 0), key) for key, n in re.findall(r"add_button\|(use\.\d)\|[^|]*?: (?:(\d+) damage)?", page)]
+        p.sees_new(lambda: p.press(max(best)[1] if best else "wait"))
+        return True
+
+    # A trainer comes for a whistle and leaves a medal.
+    stage = (x - 1, y)
+    a.use(whistle, *stage)
+    for p in (a, b):
+        p.wait(lambda: (p.cases.get(stage) or "?")[0] == "trainer", "a trainer")
+    a.wait(lambda: not a.bag.get(whistle), "a whistle that is gone")
+    for tries in range(6):
+        if tries:
+            a.ask("/pets", "Bandages: ", panel=True)
+            a.press("bandage")
+            a.sees("feel great")
+        time.sleep(0.3)
+        a.sees_new(lambda: a.use(32, *stage))
+        a.sees("Pet Trainer", "Battle me!")
+        a.press("fight")
+        a.sees("Round 1 of", "The battle begins")
+        while choose(a):
+            pass
+        if "You won!" in a.panels[-1]:
+            break
+        require("You lost" in a.panels[-1] or "Nobody won" in a.panels[-1], a.panels[-1])
+    a.sees("You won!", "You got a Pet Trainer Medal")
+    for p in (a, b):
+        p.wait(lambda: p.layers[stage][0] == 0 and not p.cases.get(stage), "a trainer who left")
+    a.wait(lambda: a.bag.get(medal) == 1, "a medal")
+    # What was lost stays lost.
+    a.ask("/pets", "Fights won: 1", panel=True)
+    a.press("gyms")
+    a.sees("Terraforge", "needs all badges")
+    a.press("gym.6")
+    a.sees("Claw McFang", "Only those with all six badges")
+    b.wear(leash)
+    b.wait(lambda: b.pets.get(int(b.ids["Bravo"])) == earth[0], "the pet of Bravo")
+    b.ask("/pets", "Rex", panel=True)
+    b.press("gyms")
+    b.sees("Terraforge")
+    b.press("gym.0")
+    b.sees("Old Marl")
+    b.press("fight")
+    b.sees("Old Marl", "Round 1 of")
+    for _ in range(3):
+        choose(b)
+    if re.search(r"\|forfeit\|", b.panels[-1]):
+        b.press("forfeit")
+    b.sees("You lost|You won")
+    # The next trainer has something for a medal. Nothing is left of one that is sent away.
+    order(a, whistle, "trainer whistle")
+    a.use(whistle, *stage)
+    a.wait(lambda: a.layers[stage][0] == trainer, "another trainer")
+    a.sees_new(lambda: a.use(32, *stage))
+    a.press("shop")
+    a.sees("1 medals", f"buy.{whale}")
+    a.press(f"buy.{whale}")
+    a.wait(lambda: a.bag.get(whale) == 5 and not a.bag.get(medal), "five Whale Blocks")
+    held = dict(a.bag)
+    a.crack(*stage)
+    a.crack(*stage)
+    a.use(FIST, *stage)
+    a.wait(lambda: a.layers[stage][0] == 0, "nobody there")
+    a.drain()
+    require(a.bag == held and not any(o[0] == trainer for o in a.objects.values()), "a trainer to hold")
+    # Two players, who both choose.
+    for p in (a, b):
+        p.ask("/pets", "Rex", panel=True)
+        if "|bandage|" in p.panels[-1]:
+            p.press("bandage")
+            p.sees("feel great")
+    b.sees_new(lambda: a.ask("/petbattle bravo", "has a minute", panel=True))
+    b.sees("Alpha wants a pet battle")
+    a.sees_new(lambda: b.press("accept"))
+    a.sees("Alpha against Bravo", "Round 1 of")
+    b.sees("Bravo against Alpha", "Round 1 of")
+    a.press("use.2")
+    a.sees("Waiting for Bravo")
+    a.sees_new(lambda: b.press("use.2"))
+    for p in (a, b):
+        p.sees("Round 2 of", "Rex uses Pounce", "Life 91 of 100")
+    # Whoever leaves gives up.
+    at = len(c.lines)
+    b.sees_new(lambda: a.leave())
+    b.sees("You won!", "Alpha gave up")
+    c.hears("Bravo won a pet battle against Alpha", at)
+    a.join("HARBOR")
+    b.wait(lambda: b.pets.get(ids[a]) or int(b.ids["Alpha"]) in b.pets, "the pet of Alpha")
+    a.ask("/pets", "Life 91 of 100", panel=True)
+    # A pet goes back into its cage with what it lost, and is set free.
+    a.sees_new(lambda: a.use(32, *spot))
+    a.press("bring.0")
+    a.wait(lambda: a.cases[spot] == ("cage", "Rex", earth), f"Rex, not {a.cases.get(spot)}")
+    a.ask("/pets", "Tweety", panel=True)
+    require("Rex" not in a.panels[-1], "a pet in two places")
+    a.sees_new(lambda: a.use(32, *spot))
+    a.press("free")
+    a.sees("leaves for ever")
+    a.press("yes")
+    a.wait(lambda: a.cases[spot] == ("cage", "", (0, 0, 0)), "nobody in the cage")
+    print("Battle pets: cages, powers, names, a leash, a trainer, a medal, a gym, a duel, giving up and setting free passed.")
+
+
 def painting(a, b, *others):
     """Alpha paints, glues, turns and burns blocks, and sprays a tree. Bravo watches and may not."""
     brush, red, varnish, glue, spatula, lighter, spray = 3494, 3478, 3492, 1866, 2966, 3062, 228
@@ -3526,7 +3724,7 @@ def cooking(a, b, c):
 
 
 @contextmanager
-def played(transport, binary, *names):
+def played(transport, binary, *names, **more):
     """Players in a world of the first of them, on a server of their own."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
@@ -3535,7 +3733,7 @@ def played(transport, binary, *names):
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(item_file())
-        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_WORM_DAY=str(WORM_DAY))
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_WORM_DAY=str(WORM_DAY), **more)
         with listener(binary, root, host, env) as port:
             players = []
             for name in names:
@@ -3644,6 +3842,11 @@ def dyes(transport, binary):
 def lakes(transport, binary):
     with played(transport, binary, *CREW) as players:
         angling(*players)
+
+
+def kennels(transport, binary):
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_ALLOWANCE="3000") as players:
+        taming(*players)
 
 
 def graves(transport, binary):
@@ -3926,8 +4129,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

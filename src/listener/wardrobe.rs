@@ -28,7 +28,9 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
-    let mut single = [effects::ELIXIR].into_iter().chain(decor::STRONG);
+    let mut single = [effects::ELIXIR, pets::WHISTLE]
+        .into_iter()
+        .chain(decor::STRONG);
     if let Some(one) = single.find(|s| u32::from(s.0) == raw) {
         return Some((1, one.1));
     }
@@ -85,6 +87,7 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Forge | blocks::Kind::Anvil => "Forging",
             blocks::Kind::Synth | blocks::Kind::Tank => "Chemsynth",
             blocks::Kind::Worm => "Silkworm",
+            blocks::Kind::Cage | blocks::Kind::Trainer => "Battle Pet",
             blocks::Kind::Hurts => "Hazard",
             blocks::Kind::Checkpoint => "Checkpoint",
             blocks::Kind::Switch | blocks::Kind::SolidSwitch => "Switch",
@@ -117,6 +120,8 @@ fn goods(find: &str) -> Vec<Good> {
     let shelf = shelf.chain(care).chain(fun).chain(looks).chain(dyes);
     let baits = fishing::SHELF.iter().map(|s| several(s, "Bait"));
     let shelf = shelf.chain(baits);
+    let whistle = (pets::WHISTLE.0, pets::WHISTLE.1, 1, "Battle Pet");
+    let shelf = shelf.chain([whistle]);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {
@@ -313,6 +318,7 @@ impl Connections {
         for look in crate::logon::dressed(player.get() as u32, &outfit, &mood) {
             self.show(state, &world, &look);
         }
+        self.show_pet(state, slot);
         Ok(())
     }
 
@@ -356,12 +362,15 @@ impl Connections {
     ) -> ComfortResult<Option<Sheet>> {
         if !matches!(
             place,
-            Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_)
+            Place::Items(..) | Place::Wardrobe(..) | Place::Fish(_) | Place::Pets(_)
         ) {
             return Ok(None);
         }
         if !self.ledger.sells_blocks() {
             return Err(ComfortError::not_found("this is switched off"));
+        }
+        if let Place::Pets(page) = place {
+            return self.pets(state, slot, account, page).await.map(Some);
         }
         if let Place::Fish(sells) = place {
             return self.sell_fish(state, account, *sells).await.map(Some);

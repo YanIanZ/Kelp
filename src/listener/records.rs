@@ -4,7 +4,7 @@
 use super::ledger::{outcome, Ledger, Task};
 use crate::base::{AccountId, ComfortError, ComfortResult};
 use crate::gameplay::Progress;
-use crate::inventory::Looks;
+use crate::inventory::{Kennels, Looks};
 use crate::social::{Moderation, Relations};
 use crate::storage::{Repository, Version};
 use std::time::{Duration, Instant};
@@ -31,6 +31,14 @@ impl Record for Looks {
     }
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_looks(self, version).await
+    }
+}
+impl Record for Kennels {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_kennels().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_kennels(self, version).await
     }
 }
 impl Record for Progress {
