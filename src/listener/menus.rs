@@ -55,6 +55,8 @@ pub(super) enum Place {
     GuildMember(AccountId),
     GuildTransfer,
     GuildLeave,
+    GuildVault(usize),
+    GuildVaultLog(usize),
     Notebook(usize),
     Writing(usize),
     World,
@@ -964,7 +966,9 @@ impl Connections {
             | Place::GuildMembers(_)
             | Place::GuildMember(_)
             | Place::GuildTransfer
-            | Place::GuildLeave => Err(gone()),
+            | Place::GuildLeave
+            | Place::GuildVault(_)
+            | Place::GuildVaultLog(_) => Err(gone()),
             // Drawn above.
             Place::Status
             | Place::Titles

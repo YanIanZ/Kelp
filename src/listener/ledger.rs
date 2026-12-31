@@ -23,6 +23,7 @@ pub(super) mod pets;
 pub(super) mod rewards;
 mod sewing;
 pub(super) mod steam;
+pub(super) mod vault;
 pub(super) mod vending;
 mod worms;
 pub(crate) use backups::{backup, restore};

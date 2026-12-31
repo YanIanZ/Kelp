@@ -1,10 +1,12 @@
-use crate::base::{AccountId, ComfortError, ComfortResult, DefId};
+use crate::base::{AccountId, ComfortError, ComfortResult, ContainerId, DefId};
 use crate::text::TextRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Maximum number of permanent guilds stored on one server.
 pub const MAX_GUILDS: usize = 256;
+/// Maximum number of vault audit entries kept per guild.
+pub const MAX_VAULT_LOG: usize = 40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +44,21 @@ impl Rank {
     }
 }
 
+fn default_withdraw_rank() -> Rank {
+    Rank::Officer
+}
+
+/// One confirmed movement in or out of a guild vault, linked to its ledger receipt.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultEntry {
+    pub receipt: u64,
+    pub actor: AccountId,
+    pub deposit: bool,
+    pub item: u32,
+    pub count: u32,
+    pub at: u64,
+}
+
 /// Always has exactly one leader.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
@@ -51,6 +68,15 @@ pub struct Group {
     /// Invited account and expiry.
     #[serde(default)]
     invites: BTreeMap<AccountId, u64>,
+    /// Ledger container holding the guild vault, created lazily on first deposit.
+    #[serde(default)]
+    vault: Option<ContainerId>,
+    /// Minimum rank allowed to withdraw from the guild vault.
+    #[serde(default = "default_withdraw_rank")]
+    vault_withdraw_rank: Rank,
+    /// Bounded audit log of vault deposits and withdrawals with ledger receipt IDs.
+    #[serde(default)]
+    vault_log: Vec<VaultEntry>,
 }
 
 impl Group {
@@ -60,6 +86,15 @@ impl Group {
     pub fn invites(&self) -> &BTreeMap<AccountId, u64> {
         &self.invites
     }
+    pub fn vault(&self) -> Option<ContainerId> {
+        self.vault
+    }
+    pub fn vault_withdraw_rank(&self) -> Rank {
+        self.vault_withdraw_rank
+    }
+    pub fn vault_log(&self) -> &[VaultEntry] {
+        &self.vault_log
+    }
     pub fn rank_of(&self, account: AccountId) -> Option<Rank> {
         self.members.get(&account).copied()
     }
@@ -67,6 +102,20 @@ impl Group {
         self.members
             .iter()
             .find_map(|(id, rank)| (*rank == Rank::Leader).then_some(*id))
+    }
+    pub fn can_deposit(&self, account: AccountId) -> ComfortResult<()> {
+        self.rank(account)?;
+        Ok(())
+    }
+    pub fn can_withdraw(&self, account: AccountId) -> ComfortResult<()> {
+        let rank = self.rank(account)?;
+        if rank < self.vault_withdraw_rank {
+            return Err(ComfortError::forbidden(format!(
+                "only {} or higher can withdraw from the vault",
+                self.vault_withdraw_rank.name()
+            )));
+        }
+        Ok(())
     }
     pub fn prune_invites(&mut self, now: u64) {
         self.invites.retain(|_, until| now < *until);
@@ -184,6 +233,9 @@ impl Groups {
                 kind,
                 members,
                 invites: BTreeMap::new(),
+                vault: None,
+                vault_withdraw_rank: default_withdraw_rank(),
+                vault_log: Vec::new(),
             },
         );
         Ok(())
@@ -305,6 +357,43 @@ impl Groups {
         g.members.insert(target, rank);
         Ok(())
     }
+    /// Only the leader changes the minimum rank allowed to withdraw from the vault.
+    pub fn set_vault_policy(
+        &mut self,
+        id: &DefId,
+        actor: AccountId,
+        min_rank: Rank,
+    ) -> ComfortResult<()> {
+        let g = self.edit(id)?;
+        if g.rank(actor)? != Rank::Leader {
+            return Err(ComfortError::forbidden(
+                "only the leader can change vault permissions",
+            ));
+        }
+        g.vault_withdraw_rank = min_rank;
+        Ok(())
+    }
+    /// Records a confirmed ledger vault movement and binds the container ID on first use.
+    pub fn record_vault(
+        &mut self,
+        id: &DefId,
+        container: ContainerId,
+        entry: VaultEntry,
+    ) -> ComfortResult<()> {
+        let g = self.edit(id)?;
+        if g.vault.is_none() {
+            g.vault = Some(container);
+        }
+        if g.vault_log.iter().any(|e| e.receipt == entry.receipt) {
+            return Ok(());
+        }
+        g.vault_log.push(entry);
+        if g.vault_log.len() > MAX_VAULT_LOG {
+            let drop = g.vault_log.len() - MAX_VAULT_LOG;
+            g.vault_log.drain(..drop);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -416,5 +505,87 @@ mod tests {
         assert!(groups
             .create(id("overflow"), GroupKind::Guild, "Overflow", who(999))
             .is_err());
+    }
+
+    #[test]
+    fn vault_rights_revocation_policy_and_bounded_log() {
+        let mut groups = Groups::default();
+        let gid = id("vault-test");
+        groups
+            .create(gid.clone(), GroupKind::Guild, "Vault Test", who(1))
+            .unwrap();
+        groups.invite_at(&gid, who(1), who(2), 0, 100).unwrap();
+        groups.accept(&gid, who(2), 1).unwrap();
+        // Default policy: Officer+ can withdraw; Member can deposit but not withdraw.
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(g.vault_withdraw_rank(), Rank::Officer);
+        assert!(g.can_deposit(who(2)).is_ok());
+        assert!(g.can_withdraw(who(2)).is_err());
+        assert!(g.can_withdraw(who(1)).is_ok());
+        assert!(g.can_deposit(who(3)).is_err());
+
+        // Promote to Officer -> can withdraw; demote back -> immediately refused.
+        groups
+            .set_rank(&gid, who(1), who(2), Rank::Officer)
+            .unwrap();
+        assert!(groups.get(&gid).unwrap().can_withdraw(who(2)).is_ok());
+        groups.set_rank(&gid, who(1), who(2), Rank::Member).unwrap();
+        assert!(groups.get(&gid).unwrap().can_withdraw(who(2)).is_err());
+
+        // Only leader can change vault policy.
+        assert!(groups.set_vault_policy(&gid, who(2), Rank::Member).is_err());
+        groups.set_vault_policy(&gid, who(1), Rank::Member).unwrap();
+        assert!(groups.get(&gid).unwrap().can_withdraw(who(2)).is_ok());
+        groups.set_vault_policy(&gid, who(1), Rank::Leader).unwrap();
+        assert!(groups.get(&gid).unwrap().can_withdraw(who(2)).is_err());
+
+        // Log is deduplicated by receipt and bounded by MAX_VAULT_LOG.
+        let cid = ContainerId::new(77).unwrap();
+        for r in 1..=(MAX_VAULT_LOG as u64 + 5) {
+            groups
+                .record_vault(
+                    &gid,
+                    cid,
+                    VaultEntry {
+                        receipt: r,
+                        actor: who(1),
+                        deposit: true,
+                        item: 2,
+                        count: 1,
+                        at: r * 10,
+                    },
+                )
+                .unwrap();
+        }
+        // Duplicate receipt is ignored.
+        groups
+            .record_vault(
+                &gid,
+                cid,
+                VaultEntry {
+                    receipt: MAX_VAULT_LOG as u64 + 5,
+                    actor: who(1),
+                    deposit: true,
+                    item: 2,
+                    count: 1,
+                    at: 999,
+                },
+            )
+            .unwrap();
+        let g = groups.get(&gid).unwrap();
+        assert_eq!(g.vault(), Some(cid));
+        assert_eq!(g.vault_log().len(), MAX_VAULT_LOG);
+        assert_eq!(g.vault_log().first().unwrap().receipt, 6);
+        assert_eq!(
+            g.vault_log().last().unwrap().receipt,
+            MAX_VAULT_LOG as u64 + 5
+        );
+
+        // Older serialized Group records without vault fields still deserialize cleanly.
+        let old_json = r#"{"name":"Legacy","kind":"guild","members":{"1":"leader"}}"#;
+        let legacy: Group = serde_json::from_str(old_json).unwrap();
+        assert_eq!(legacy.vault(), None);
+        assert_eq!(legacy.vault_withdraw_rank(), Rank::Officer);
+        assert!(legacy.vault_log().is_empty());
     }
 }

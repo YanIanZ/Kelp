@@ -396,6 +396,10 @@ impl Economy {
             })
         })
     }
+    /// Every receipt since the last archive, oldest first.
+    pub fn all_receipts(&self) -> &[Receipt] {
+        &self.history
+    }
     pub fn receipt(&self, id: TransactionId) -> Option<&Receipt> {
         self.history
             .binary_search_by_key(&id, |r| r.id)

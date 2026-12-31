@@ -38,16 +38,19 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 12. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
    sound was heard. No pictures were kept.
 13. **R07.01** [guilds](../rewrite/GUILDS.md) membership, ranks, expiring invites, leadership transfer,
-    guild chat, and dialog pages (`/guild`, `world_qa.py guilds`).
+    guild chat, stale-page guild ID checks, group-wide notifications, and dialog pages (`/guild`, `world_qa.py guilds`).
+14. **R07.02** [guild vault](../rewrite/GUILDS.md) rank-based withdrawal policy, atomic ledger deposits
+    and withdrawals with idempotent keys, receipt log (`/guild vault`, `/guild vault log`), and
+    dissolve guard when non-empty.
 
 ## Next, in this order
 
-1. **R07.02–R07.04** guild vault, contributions, leaderboard; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
+1. **R07.03–R07.04** guild contributions, leaderboard, and claims; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
 2. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
 3. X06: 10, 100 and more active players.
 
 ## Waits for the owner
 
-- Checks F35 to F47 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
+- Checks F35 to F49 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
 - The bank in R05.04, payments and the casino.
 - Any push, merge, tag or release.

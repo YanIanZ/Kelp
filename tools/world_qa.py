@@ -4760,8 +4760,8 @@ def run(transport, binary):
 
 
 def guilds(transport, binary):
-    """Guild membership: create, invite, unauthorized actions, rank changes, chat,
-    leadership transfer, late visitor, SIGKILL crash/restart, and leader leave succession."""
+    """Guild membership, rights, vault, stale-page guard, late visitor, SIGKILL restart,
+    and leader leave succession."""
     names = ("Alpha", "Bravo", "Charlie", "Delta")
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
@@ -4797,38 +4797,79 @@ def guilds(transport, binary):
             b.hears("Your rank in Coral Reef is now officer")
             b.ask("/guild invite Charlie", "Invited Charlie")
             c.ask("/guild accept coral-reef", "You joined Coral Reef")
+            # Both leader Alpha and officer Bravo hear Charlie join.
+            a.hears("Charlie joined Coral Reef")
+            b.hears("Charlie joined Coral Reef")
             # Revoked officer cannot kick Charlie.
             a.ask("/guild rank Bravo member", "Bravo is now member")
             b.ask("/guild kick Charlie", "cannot remove")
+            # Vault rights, revocation, policy changes, and receipts.
+            b.buy("dirt")
+            b.ask("/guild vault put dirt 4", "Deposited 4 Dirt.*receipt #")
+            b.ask("/guild vault take dirt 1", "only officer or higher")
+            a.ask("/guild rank Bravo officer", "Bravo is now officer")
+            b.ask("/guild vault take dirt 2", "Withdrew 2 Dirt.*receipt #")
+            a.ask("/guild rank Bravo member", "Bravo is now member")
+            b.ask("/guild vault take dirt 1", "only officer or higher")
+            b.ask("/guild vault policy member", "only the leader")
+            a.ask("/guild vault policy member", "require member or higher")
+            b.ask("/guild vault take dirt 1", "Withdrew 1 Dirt.*receipt #")
+            a.ask("/guild vault policy leader", "require leader or higher")
+            b.ask("/guild vault take dirt 1", "only leader or higher")
+            a.ask("/guild vault", "Withdraw rank: leader(.|\\n)*Dirt \\(id 2\\): 1", panel=True)
+            a.ask("/guild vault log", "Bravo deposited 4 Dirt(.|\\n)*Bravo withdrew 2 Dirt", panel=True)
             # Leadership transfer and guild chat.
             a.ask("/guild transfer Bravo", "Bravo is now the leader")
             b.hears("You are now the leader of Coral Reef")
             b.ask("/guild chat hello crew", r"\[guild\] Bravo: hello crew")
             a.hears(r"\[guild\] Bravo: hello crew")
             c.hears(r"\[guild\] Bravo: hello crew")
-            # Late visitor sees the guild in directory and cannot use guild chat.
+            # Late visitor sees the guild in directory and cannot use guild chat or vault.
             (d,) = enter(port, "Delta")
             d.ask("/guild list", "Coral Reef \\(coral-reef\\) - 3 members", panel=True)
             d.ask("/guild chat intruder", "not in a guild")
+            d.ask("/guild vault", "not in a guild")
+            d.ask("/guild vault put dirt 1", "not in a guild")
             for p in (a, b, c, d):
                 p.quit()
-        # Server killed with SIGKILL. Membership, leader, and ranks must survive.
+        # Server killed with SIGKILL. Membership, leader, ranks, vault items, policy, and receipts must survive.
         with listener(binary, root, host, env) as port:
             a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
             b.ask("/guild", "Coral Reef(.|\\n)*Your rank: leader", panel=True)
             b.ask("/guild members", "Bravo: leader(.|\\n)*Alpha: officer", panel=True)
-            # Leader Bravo leaves -> Officer Alpha becomes Leader.
+            b.ask("/guild vault", "Withdraw rank: leader(.|\\n)*Dirt \\(id 2\\): 1", panel=True)
+            b.ask("/guild vault log", "Bravo deposited 4 Dirt", panel=True)
+            # Leader Bravo leaves -> Officer Alpha becomes Leader; Charlie also notified.
             b.ask("/guild leave", "You left Coral Reef")
             a.hears("Bravo left Coral Reef. You are now the leader")
+            c.hears("Bravo left Coral Reef")
             # Alpha leaves -> Member Charlie becomes Leader.
             a.ask("/guild leave", "You left Coral Reef")
             c.hears("Alpha left Coral Reef. You are now the leader")
-            # Charlie leaves -> guild dissolved.
+            # Last member cannot dissolve while vault still holds items.
+            c.ask("/guild leave", "empty the guild vault")
+            c.ask("/guild vault take dirt 1", "Withdrew 1 Dirt")
+            # Now Charlie leaves -> guild dissolved.
             c.ask("/guild leave", "dissolved")
             c.ask("/guild list", "No guilds exist yet", panel=True)
+            # Stale dialog page from an old guild is refused after switching guilds.
+            a.ask("/guild create Reef One", "Reef One \\(reef-one\\) created")
+            b.ask("/guild create Reef Two", "Reef Two \\(reef-two\\) created")
+            a.ask("/guild invite Charlie", "Invited Charlie")
+            b.ask("/guild invite Charlie", "Invited Charlie")
+            c.ask("/guild accept reef-one", "You joined Reef One")
+            c.ask("/guild", "Reef One", panel=True)
+            c.sees_new(lambda: c.press("leave"))
+            old_leave = c.panels[-1]
+            c.ask("/guild leave", "You left Reef One")
+            c.ask("/guild accept reef-two", "You joined Reef Two")
+            at = len(c.lines)
+            c.press("leave", old_leave)
+            c.hears("no longer in that guild", at)
+            c.ask("/guild", "Reef Two", panel=True)
             for p in (a, b, c):
                 p.quit()
-    print("Guilds: membership, rights, revoked officer, transfer, chat, late visitor, crash and succession passed.")
+    print("Guilds: membership, rights, vault, stale pages, transfer, chat, late visitor, crash and succession passed.")
 
 
 if __name__ == "__main__":

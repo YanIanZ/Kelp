@@ -160,6 +160,7 @@ pub(super) struct Hub {
     pub(super) progress_due: Option<Instant>,
     next_purge: u64,
     pub(super) groups: Document<Groups>,
+    pub(super) vault_seq: u64,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
     /// Recipient of a world, then world, owner and end of the offer.
@@ -974,6 +975,7 @@ impl Hub {
             cues: Vec::new(),
             next_purge: 0,
             groups: Document::default(),
+            vault_seq: 0,
             permissions,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
@@ -1132,6 +1134,16 @@ impl Hub {
             self.deals
                 .retain(|by, d| *by != account && d.with != account);
         }
+    }
+    #[cfg(test)]
+    pub(super) fn take_for(&mut self, slot: usize) -> String {
+        let mine = |(to, p): &(u64, Vec<u8>)| (to & (1 << slot) != 0).then(|| p.clone());
+        let bytes: Vec<u8> = self.queue.iter().filter_map(mine).flatten().collect();
+        for (to, _) in &mut self.queue {
+            *to &= !(1 << slot);
+        }
+        self.queue.retain(|(to, _)| *to != 0);
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -1312,6 +1324,7 @@ impl Connections {
         let line = match line.trim_end() {
             "/mail" => "/mail list",
             "/guild" => "/guild info",
+            "/guild vault" => "/guild vault view",
             _ => line,
         };
         let result = if line.starts_with('/') {
@@ -1539,7 +1552,7 @@ impl Connections {
                 if let Some(sheet) = mail {
                     return Ok(Reply::Page(Box::new(sheet?)));
                 }
-                if let Some(sheet) = self.guild_page(names, account, &place, now) {
+                if let Some(sheet) = self.guild_page(names, account, &place, now).await {
                     return Ok(Reply::Page(Box::new(sheet?)));
                 }
                 if let Some(sheet) = self.wares(state, slot, account, &place).await? {
@@ -1881,6 +1894,7 @@ impl Connections {
             notice,
             ban: target_of_ban,
             now,
+            ..Follow::default()
         };
         self.hub.moderation.change(next, then)?;
         say("")
@@ -1960,6 +1974,9 @@ impl Connections {
             return;
         }
         if let Some((other, text)) = then.notice {
+            self.tell(other, &text);
+        }
+        for (other, text) in then.notices {
             self.tell(other, &text);
         }
         if !then.answer.is_empty() {

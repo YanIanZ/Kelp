@@ -82,6 +82,8 @@ pub(super) struct Follow {
     pub answer: String,
     /// Another player to be told.
     pub notice: Option<(AccountId, String)>,
+    /// Additional players to be told (for example guild members).
+    pub notices: Vec<(AccountId, String)>,
     /// An account that may have been banned.
     pub ban: Option<AccountId>,
     /// Time of the change.
