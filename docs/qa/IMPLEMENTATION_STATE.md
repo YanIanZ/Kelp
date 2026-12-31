@@ -5,7 +5,7 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 | | |
 |---|---|
 | Before | fab1285, Comfort 1.7 at 53ce424, 415 tests, 40 scenarios |
-| Now | Comfort 1.8 at 511cea4, 420 tests, 41 scenarios |
+| Now | 1754ed5, Comfort 1.8 at 511cea4, 420 tests, 41 scenarios |
 | Matrix | [feature-matrix.csv](feature-matrix.csv), two rows for each of the 60 IDs |
 | Sounds | [audio-qa.md](audio-qa.md) |
 | Videos | [footage.csv](../research/footage.csv), [observations.jsonl](../research/observations.jsonl) |
