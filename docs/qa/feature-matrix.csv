@@ -1,6 +1,6 @@
 ID,jenis,owner,baseline,bukti Wureta,bukti Kelp,entry point,flag,skenario,status,commit,log,blocker
-R01.01,domain,src/commands,Kelp fab1285,player_cmds.rs,,,,,BELUM,,,Favorit world belum ada di Kelp
-R01.01,runtime,tools/world_qa.py,Kelp fab1285,player_cmds.rs,,,,,BELUM,,,Favorit world belum ada di Kelp
+R01.01,domain,src/players/persona.rs,Kelp fab1285,player_cmds.rs,src/players/persona.rs,,,favorites_and_outfits_are_bounded_and_repeating_changes_nothing; favorites_come_first_once_and_tell_nothing_about_hidden_worlds,SELESAI,001f602,tools/run_tests.sh,
+R01.01,runtime,tools/world_qa.py,Kelp fab1285,player_cmds.rs,world_qa run,client uji lokal,,world_qa run,SELESAI,001f602,world_qa run,Client asli belum melihatnya. 
 R01.02,domain,src/social/relations.rs,Kelp fab1285,social.rs,src/social/relations.rs,,KELP_QA_SOCIAL,relations_groups_and_mail,SELESAI,fab1285,tools/run_tests.sh,
 R01.02,runtime,tools/world_qa.py,Kelp fab1285,social.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R01.03,domain,src/social/chat.rs,Kelp fab1285,commands.rs,src/social/chat.rs,,KELP_QA_SOCIAL,tests/people.rs chat_*,SELESAI,fab1285,tools/run_tests.sh,Pengumuman berbayar belum ada
@@ -73,8 +73,8 @@ R09.04,domain,src/listener/pets.rs,Kelp fab1285,pet battle,src/listener/pets.rs,
 R09.04,runtime,tools/world_qa.py,Kelp fab1285,pet battle,world_qa kennels,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa kennels,SELESAI,fab1285,world_qa kennels,Client asli belum melihatnya. 
 R10.01,domain,src/listener/cards.rs,Kelp fab1285,profile,src/listener/cards.rs,,,profiles_of_others_hide_bag_and_balance,SELESAI,fab1285,tools/run_tests.sh,
 R10.01,runtime,tools/world_qa.py,Kelp fab1285,profile,"world_qa run, pages",client uji lokal,,"world_qa run, pages",SELESAI,fab1285,"world_qa run, pages",Client asli belum melihatnya. 
-R10.02,domain,src/listener/wardrobe.rs,Kelp fab1285,wardrobe,src/listener/wardrobe.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,wardrobe tests,SEBAGIAN,fab1285,tools/run_tests.sh,Preset pakaian belum ada
-R10.02,runtime,tools/world_qa.py,Kelp fab1285,wardrobe,world_qa goods,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa goods,SEBAGIAN,fab1285,world_qa goods,Client asli belum melihatnya. Preset pakaian belum ada
+R10.02,domain,src/players/persona.rs,Kelp fab1285,clothing.rs,src/players/persona.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,favorites_and_outfits_are_bounded_and_repeating_changes_nothing,SELESAI,001f602,tools/run_tests.sh,
+R10.02,runtime,tools/world_qa.py,Kelp fab1285,clothing.rs,world_qa goods,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa goods,SELESAI,001f602,world_qa goods,Client asli belum melihatnya. 
 R10.03,domain,src/players/persona.rs; src/listener/persona.rs,Kelp fab1285,titles,src/players/persona.rs; src/listener/persona.rs,,,titles_need_their_level_and_are_worn_by_choice,SEBAGIAN,1754ed5,tools/run_tests.sh,"3 gelar. Gelar musim, komunitas dan kedaluwarsa belum"
 R10.03,runtime,tools/world_qa.py,Kelp fab1285,titles,world_qa garden,client uji lokal,,world_qa garden,SELESAI,1754ed5,world_qa garden,"Client asli belum melihatnya. 3 gelar. Gelar musim, komunitas dan kedaluwarsa belum"
 R10.04,domain,src/listener/studio.rs,Kelp fab1285,wrench style,src/listener/studio.rs,,KELP_QA_DIALOGS,studio tests,SELESAI,fab1285,tools/run_tests.sh,
