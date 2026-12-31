@@ -17,6 +17,7 @@ mod load;
 mod lockers;
 pub(super) mod locks;
 pub(super) mod market;
+pub(super) mod parcels;
 pub(super) mod pets;
 pub(super) mod rewards;
 mod sewing;

@@ -3896,6 +3896,97 @@ def garden(transport, binary):
     print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor and a killed server passed.")
 
 
+def letters(transport, binary):
+    """Alpha and Bravo are friends and send each other goods, Charlie is a stranger, and Delta
+    is away. The server is killed on the way."""
+    names = ("Alpha", "Bravo", "Charlie", "Delta")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            a.buy("dirt")
+            a.ask("/mail", "Nobody has written", panel=True)
+            a.ask("/mail to Nobody", "no player with this name")
+            a.ask("/mail to delta", "Letter to Delta", panel=True)
+            a.press("send", text="Meet me at the pier")
+            a.hears("Your letter to Delta was sent")
+            a.ask("/mail write Bravo again", "Wait a few seconds")
+            # Goods are for friends.
+            c.ask("/mail write Alpha hello there", "Your letter to Alpha was sent")
+            a.hears("Charlie`` wrote you a letter")
+            time.sleep(5.2)
+            a.ask("/mail send Bravo dirt 5 a gift", "friends only")
+            a.ask("/friend Bravo", "was asked"), b.ask("/friend Alpha", "your friend now")
+            dirt = a.bag[DIRT]
+            a.ask("/mail pack Bravo", "Goods for Bravo", panel=True)
+            a.sees_new(lambda: a.press(f"item.{DIRT}"))
+            a.sees("Dirt for Bravo", "You cannot take back")
+            sure = a.panels[-1]
+            a.press("send", count=7, text="For your garden")
+            a.hears("7 Dirt are on the way to Bravo")
+            a.press("send", sure, count=7, text="For your garden")
+            a.wait(lambda: a.bag[DIRT] == dirt - 7, "dirt that was sent")
+            a.drain()
+            require(a.bag[DIRT] == dirt - 7, f"sent twice, {a.bag[DIRT]} of {dirt}")
+            b.hears("Alpha`` sent you 7 Dirt")
+            b.ask("/mail", "NEW: Alpha, with 7 Dirt", panel=True)
+            b.sees_new(lambda: b.press("row.0"))
+            page = b.sees("Letter from Alpha", "For your garden", "Take 7 Dirt")
+            require("|delete|" not in page, "goods that can be thrown away")
+            for _ in range(2):
+                b.press("take", page)
+            b.hears("You took 7 Dirt")
+            b.wait(lambda: b.bag.get(DIRT) == 7, "dirt from a letter")
+            b.drain()
+            require(b.bag[DIRT] == 7, f"taken twice, {b.bag}")
+            b.ask("/mail", "1 of|row.0", panel=True)
+            require("NEW" not in b.panels[-1] and "with" not in b.panels[-1].split("Write to")[0].split("row.0")[1], b.panels[-1])
+            # Ignored players hear the same as everyone, and nothing arrives.
+            b.ask("/ignore Charlie", "no longer read")
+            c.ask("/mail write Bravo buy my stuff", "Your letter to Bravo was sent")
+            b.drain()
+            b.ask("/mail", "Letter|row.0", panel=True)
+            require("Charlie" not in b.panels[-1], "a letter of somebody who is ignored")
+            # The last parcel is only stored. Nobody reads it before the server dies.
+            time.sleep(5.2)
+            a.ask("/mail send Bravo dirt 3 another one", "3 Dirt are on the way")
+            for p in (a, b, c):
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            token = request(root, 2, password, b"Bravo")
+            b, d = Player(pipe, port, "Bravo", token), Player(pipe, port, "Delta", request(root, 2, password, b"Delta"))
+            for p in (b, d):
+                p.hears("New letters: 1")
+                p.join("HARBOR")
+            d.ask("/mail", "NEW: Alpha", panel=True)
+            d.sees_new(lambda: d.press("row.0"))
+            d.sees("Meet me at the pier")
+            d.press("delete")
+            d.hears("The letter is gone")
+            d.ask("/mail", "Nobody has written", panel=True)
+            b.ask("/mail", "NEW: Alpha, with 3 Dirt", panel=True)
+            b.sees_new(lambda: b.press("row.0"))
+            b.press("take")
+            b.wait(lambda: b.bag.get(DIRT) == 10, "dirt after a restart")
+            for p in (b, d):
+                p.quit()
+    print("Mail: letters, goods for friends, taking once, ignoring, players who were away and a killed server passed.")
+
+
 def pages(transport, binary):
     """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
@@ -4283,8 +4374,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

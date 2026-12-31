@@ -508,22 +508,36 @@ fn relations_groups_and_mail() {
     assert!(g.get(&id).is_err());
 
     let mut m = Mailbox::default();
-    let gift = m
-        .deliver(None, "Gift", "Line 1\nLine 2", ContainerId::new(5), 0, 10)
-        .unwrap();
-    m.deliver(Some(a), "Hi", "", None, 0, 10).unwrap();
-    assert!(m.deliver(None, "bad\n", "", None, 0, 10).is_err());
-    assert!(m.delete(gift).is_err());
+    let parcel = Parcel {
+        container: ContainerId::new(5).unwrap(),
+        revision: 1,
+        item: item(2),
+        count: 3,
+    };
+    let gift = m.deliver(None, "", Some(parcel), 0).unwrap();
+    m.deliver(Some(a), "Hi", None, 0).unwrap();
+    assert!(m.deliver(None, "bad\n", None, 0).is_err() && m.deliver(None, "", None, 0).is_err());
+    let late = Mailbox::LIFE_MS;
     assert_eq!(
-        (m.expire(10), m.letters().len()),
+        (m.expire(late), m.letters().len()),
         (1, 1),
-        "attachments outlive the expiry"
+        "goods that wait outlive the expiry"
     );
-    assert_eq!(
-        (m.detach(gift).unwrap(), m.detach(gift).unwrap()),
-        (ContainerId::new(5), None)
-    );
-    m.delete(gift).unwrap();
+    m.taken(gift).unwrap();
+    assert_eq!((m.expire(late), m.letters().len()), (1, 0));
+    // Nobody floods a mailbox, and a full one gives up only what was read.
+    for n in 0..Mailbox::CAPACITY as u64 {
+        let from = AccountId::new(100 + n / Mailbox::UNREAD as u64);
+        m.deliver(from, "Hi", None, late).unwrap();
+    }
+    assert!(m.deliver(AccountId::new(100), "Hi", None, late).is_err());
+    assert!(m.deliver(Some(b), "Hi", None, late).is_err());
+    let first = m.letters()[3].id;
+    m.read(first).unwrap();
+    m.deliver(Some(b), "Hi", None, late).unwrap();
+    assert!(m.get(first).is_err());
+    assert_eq!(m.letters().len(), Mailbox::CAPACITY);
+    m.deliver(Some(b), "", Some(parcel), late).unwrap();
 }
 
 #[test]

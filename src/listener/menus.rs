@@ -37,6 +37,13 @@ pub(super) enum Place {
     Status,
     Titles,
     Missions,
+    /// Letters, see `mail`. A page of the list, one letter, and who gets the next.
+    Mail(usize),
+    Letter(u64),
+    WritingTo(String),
+    /// Something for this friend out of a page of the bag, and which item it is.
+    Picking(String, usize),
+    Packing(String, u32),
     Notebook(usize),
     Writing(usize),
     World,
@@ -159,7 +166,7 @@ impl Sheet {
         self.with(|d| d.number(name, label, value.min(most), 1, most))
     }
     /// One page of a list. Only its own rows are asked for, because names cost a lookup.
-    fn rows<T>(
+    pub(super) fn rows<T>(
         mut self,
         all: &[T],
         page: usize,
@@ -224,6 +231,7 @@ fn home(world: &str, people: usize, sight: &Sight) -> ComfortResult<Sheet> {
         .types("profile", "My profile", Tone::Plain, "/profile")
         .when(sight.social, |s| {
             s.go("friends", "Friends", Place::Friends(0))
+                .go("mail", "Mail", Place::Mail(0))
         })
         .when(sight.market, |s| s.go("market", "Market", Place::Market))
         .types("world", "This world", Tone::Plain, "/world info")
@@ -766,7 +774,7 @@ pub(super) fn plain(place: &Place) -> ComfortResult<Sheet> {
 
 impl Connections {
     /// What is in the bag, except for the tools that nobody can lose.
-    fn for_sale(&self, state: &EngineState, slot: usize) -> Vec<(u32, u32)> {
+    pub(super) fn for_sale(&self, state: &EngineState, slot: usize) -> Vec<(u32, u32)> {
         let actor = self.here(state, slot);
         let Some(actor) = actor.and_then(|(player, _)| state.players.get(&player)) else {
             return Vec::new();
@@ -817,6 +825,12 @@ impl Connections {
         }
         match place {
             Place::Missions => self.missions_page(account, now),
+            // Drawn before.
+            Place::Mail(_)
+            | Place::Letter(_)
+            | Place::WritingTo(_)
+            | Place::Picking(..)
+            | Place::Packing(..) => Err(gone()),
             // Drawn above.
             Place::Status | Place::Titles | Place::Notebook(_) | Place::Writing(_) => Err(gone()),
             Place::Home => home(here.as_str(), self.inside(state, &here).len(), &sight),

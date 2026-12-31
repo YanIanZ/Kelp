@@ -45,6 +45,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   older. Blocks with two sides look where the player looks.
 - Eight skins to choose in the options, and dyes for hair, eyes and pupils.
 - Battle pets: cages, a leash for two, 172 powers, trainers, six gyms, a tournament and duels. `/pets` and `/petbattle`.
+- Letters to players, also while they are away, with goods for friends. `/mail`.
 - Missions with rewards in `/missions`, and the title Garden Keeper for one of them.
 - Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
 - Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.

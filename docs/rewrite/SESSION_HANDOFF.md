@@ -64,6 +64,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Missions](MISSIONS.md) count what is stored and pay once.
 
+[Mail](MAIL.md) keeps goods in the ledger and letters in a record for each account.
+
 **Next:** the owner gave the assignment R01 to R15 on 2026-12-31. Its order, state and next step are in
 [IMPLEMENTATION_STATE.md](../qa/IMPLEMENTATION_STATE.md). Kelp uses Comfort 1.8 now.
 

@@ -2,6 +2,7 @@
 use super::ledger::Records;
 use super::*;
 use crate::players::Persona;
+use crate::social::Mailbox;
 use crate::storage::{Account, Point};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
@@ -151,6 +152,23 @@ impl Store {
             };
             let stored = held.repo().save_persona(id, &persona).await;
             stored.is_ok()
+        })
+    }
+
+    pub(super) async fn mailbox(&self, id: AccountId) -> Result<Mailbox> {
+        Ok(self.0.hold()?.repo().load_mailbox(id).await?)
+    }
+    /// Begins to change a mailbox.
+    pub(super) fn change_mailbox(
+        &self,
+        id: AccountId,
+        change: impl Fn(&mut Mailbox) -> ComfortResult<()> + Send + Sync + 'static,
+    ) -> JoinHandle<ComfortResult<()>> {
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let held = records.hold()?;
+            let done = held.repo().change_mailbox(id, change).await;
+            done
         })
     }
 

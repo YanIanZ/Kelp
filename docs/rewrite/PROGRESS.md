@@ -19,10 +19,10 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R9 | Economy | Gems, 1:1 from test credits |
 | R10 | Trade, store, vending | Trades and offers for all goods, behind a switch. [Vending machines](VENDING.md) |
 | R11 | Auctions | For all goods, behind a switch, with recovery |
-| R12 | Commands and blocks | 23 of 279 commands, 19 of 78 kinds of blocks, 18 more in part |
-| R13 | Social | Friends and ignoring behind a switch. No guilds |
+| R12 | Commands and blocks | 24 of 279 commands, 19 of 78 kinds of blocks, 18 more in part |
+| R13 | Social | Friends, ignoring and [mail](MAIL.md) behind a switch. No guilds |
 | R14 to R16 | Quests, events, moderation | [Missions](MISSIONS.md), bans, sanctions and reports. No events |
-| R17 | Dialogs | 36 of 566 |
+| R17 | Dialogs | 37 of 566 |
 | R18 to R20 | Security, performance, recovery | Not started for this phase |
 
 ## Where the inventory is

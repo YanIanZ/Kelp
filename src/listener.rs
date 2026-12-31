@@ -27,6 +27,7 @@ mod kitchen;
 pub(crate) mod ledger;
 mod lockers;
 mod locks;
+mod mail;
 mod menus;
 mod missions;
 mod mixing;
@@ -147,13 +148,14 @@ impl Pace {
     }
 }
 
-/// What an account keeps outside of worlds, read with its login, and the number of
-/// that login.
+/// What an account keeps outside of worlds, read with its login, the number of that login,
+/// and how many letters were not read.
 type Kept = (
     Option<Checkpoint>,
     dialogs::Style,
     u64,
     crate::players::Persona,
+    usize,
 );
 struct Known {
     id: AccountId,
@@ -161,6 +163,7 @@ struct Known {
     point: Option<Checkpoint>,
     style: dialogs::Style,
     persona: crate::players::Persona,
+    unread: usize,
     login: u64,
 }
 /// Grants that clients keep to log in again without a form, one for each account.
@@ -188,7 +191,8 @@ async fn game_ticket(
     let (send, recv) = oneshot::channel();
     let id = verified.id();
     let (point, style) = (store.checkpoint(id).await?, store.style(id).await?);
-    let kept = (point, style, login, store.persona(id).await?);
+    let unread = store.mailbox(id).await?.unread();
+    let kept = (point, style, login, store.persona(id).await?, unread);
     tx.send(Control::Login(verified, Box::new(kept), send))
         .await
         .map_err(|_| "listener stopped")?;
@@ -517,6 +521,7 @@ impl Connections {
             style: kept.1,
             login: kept.2,
             persona: kept.3,
+            unread: kept.4,
         });
         Some(ticket)
     }
@@ -904,7 +909,7 @@ impl Connections {
             };
             if let Some(response) = &self.native_logon {
                 self.active[i] = true;
-                let (name, point, style, persona) = self
+                let (name, point, style, persona, unread) = self
                     .names
                     .iter()
                     .find(|k| k.id == account)
@@ -914,6 +919,7 @@ impl Connections {
                             k.point.clone(),
                             k.style.clone(),
                             k.persona.clone(),
+                            k.unread,
                         )
                     })
                     .ok_or_else(|| ComfortError::not_found("verified account name"))?;
@@ -928,6 +934,10 @@ impl Connections {
                 self.personas[i] = persona;
                 self.accounts[i] = Some(account);
                 self.native_names[i] = Some(name);
+                if unread > 0 && self.hub.features.social {
+                    let text = format!("New letters: {unread}. Type `w/mail`` to read them.");
+                    self.hub.push(1 << i, crate::logon::console(&text));
+                }
                 // Clients ask for the rest with enter_game. Those that got the menu at once
                 // skipped it, and with it the end of the tutorial. The delay is for clients
                 // that never ask.
@@ -1872,6 +1882,7 @@ mod tests {
             let name = format!("test{i}");
             let token = slots.gate.local_ticket(Verified(id, name.clone()))?;
             slots.names.push_back(Known {
+                unread: 0,
                 id,
                 name,
                 point: None,

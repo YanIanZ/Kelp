@@ -5,7 +5,7 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 | | |
 |---|---|
 | Before | fab1285, Comfort 1.7 at 53ce424, 415 tests, 40 scenarios |
-| Now | 1754ed5, Comfort 1.8 at 511cea4, 420 tests, 41 scenarios |
+| Now | 1754ed5, Comfort 1.8 at 511cea4, 424 tests, 42 scenarios |
 | Matrix | [feature-matrix.csv](feature-matrix.csv), two rows for each of the 60 IDs |
 | Sounds | [audio-qa.md](audio-qa.md) |
 | Videos | [footage.csv](../research/footage.csv), [observations.jsonl](../research/observations.jsonl) |
@@ -22,21 +22,21 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 4. [Missions](../rewrite/MISSIONS.md) and the first title that is not for a level.
 5. **R13.01, E01.** One effect can have several sources, each with its own end. In the library only. The
    server keeps clothes, potions and meals apart already.
-6. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
+6. **R05.04** [mail](../rewrite/MAIL.md) with goods, `world_qa.py letters`. The bank waits for the owner.
+7. 46 of 50 videos, still pictures of the first 50 seconds. Four from Dailymotion did not play. No
    sound was heard. No pictures were kept.
 
 ## Next, in this order
 
-1. **R05.04** mail of accounts: attachments in containers of the ledger, one record for each account.
-2. **R14.03** backup and restore with Comfort, on a copy. **R14.04** a full disk.
-3. **R02.02** rights in areas with an end. **R11.03** appeals. **R15.03** a fair queue.
-4. **R01.01** favorite worlds, **R01.04** codes. **R10.02** saved outfits.
-5. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
-6. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
-7. X06: 10, 100 and more active players.
+1. **R14.03** backup and restore with Comfort, on a copy. **R14.04** a full disk.
+2. **R02.02** rights in areas with an end. **R11.03** appeals. **R15.03** a fair queue.
+3. **R01.01** favorite worlds, **R01.04** codes. **R10.02** saved outfits.
+4. **R07** guilds, **R08** calendar and events, **R06.03** and **R06.04**, **R09**, **R12.02**, **R13.04**.
+5. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
+6. X06: 10, 100 and more active players.
 
 ## Waits for the owner
 
-- Checks F35 to F43 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
+- Checks F35 to F44 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
 - The bank in R05.04, payments and the casino.
 - Any push, merge, tag or release.

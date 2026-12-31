@@ -6,6 +6,6 @@ mod moderation;
 mod relations;
 pub use chat::{Channel, Chat, ChatContext, Spoken, WordFilter};
 pub use groups::{Group, GroupKind, Groups, Rank};
-pub use mail::{Letter, Mailbox};
+pub use mail::{Letter, Mailbox, Parcel};
 pub use moderation::{Moderation, Report, Sanction, SanctionKind};
 pub use relations::Relations;

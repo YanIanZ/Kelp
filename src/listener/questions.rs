@@ -4,6 +4,7 @@
 //! A command that needs a name must ask for it before it changes anything, because
 //! the first attempt is given up when one is missing.
 use super::*;
+use crate::social::Mailbox;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::OwnedSemaphorePermit;
@@ -19,12 +20,15 @@ pub(super) struct Names {
     /// As typed. Nothing if there is no such account.
     typed: BTreeMap<String, Option<(AccountId, String)>>,
     shown: BTreeMap<AccountId, String>,
+    /// With the names of everyone who wrote.
+    mail: BTreeMap<AccountId, Mailbox>,
     missing: RefCell<Missing>,
 }
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Missing {
     typed: BTreeSet<String>,
     shown: BTreeSet<AccountId>,
+    mail: BTreeSet<AccountId>,
 }
 
 impl Names {
@@ -45,6 +49,14 @@ impl Names {
             "unknown".into()
         })
     }
+    /// The letters of an account as of now.
+    pub fn mailbox(&self, of: AccountId) -> Option<&Mailbox> {
+        let found = self.mail.get(&of);
+        if found.is_none() {
+            self.missing.borrow_mut().mail.insert(of);
+        }
+        found
+    }
     pub fn missing(&self) -> Option<Missing> {
         let missing = self.missing.borrow().clone();
         (missing != Missing::default()).then_some(missing)
@@ -63,7 +75,13 @@ impl Names {
             let found = found.map(|(id, name)| (id, crate::text::escape_native(&name)));
             names.typed.insert(typed, found);
         }
-        for id in wanted.shown {
+        let mut unknown = wanted.shown;
+        for id in wanted.mail {
+            let mailbox = store.mailbox(id).await?;
+            unknown.extend(mailbox.letters().iter().filter_map(|l| l.from));
+            names.mail.insert(id, mailbox);
+        }
+        for id in unknown {
             // An account that is gone is shown as unknown.
             if let Ok(name) = store.name(id).await {
                 let name = crate::text::escape_native(&name);
@@ -352,6 +370,7 @@ mod tests {
         let (mut inside, mut beside) = (Vec::new(), Vec::new());
         for _ in 0..200 {
             let wanted = Missing {
+                mail: BTreeSet::new(),
                 typed: ["Other".to_owned()].into(),
                 shown: t.ids.into(),
             };

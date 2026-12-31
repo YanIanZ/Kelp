@@ -4,6 +4,8 @@
 //! values would let two registrations of the same name overwrite each other's parts.
 use super::*;
 use crate::players::Persona;
+use crate::social::Mailbox;
+use comfort::prelude::ErrorKind;
 
 const fn small(kind: &'static str) -> Schema {
     Schema {
@@ -21,6 +23,10 @@ const STYLE: Schema = small("dialog-style");
 const PERSONA: Schema = Schema {
     max_bytes: 16 * 1024,
     ..small("persona")
+};
+const MAIL: Schema = Schema {
+    max_bytes: 1 << 20,
+    ..small("mailbox")
 };
 const LOGINS: Schema = Schema {
     max_bytes: 1 << 20,
@@ -42,6 +48,8 @@ pub struct Point {
     pub x: u32,
     pub floor: u32,
 }
+
+const MOST_TRIES: usize = 32;
 
 fn index(name: &str) -> String {
     name.to_ascii_lowercase()
@@ -141,6 +149,33 @@ impl Repository<'_> {
         let found = self.find(&PERSONA, &id.get().to_string()).await?;
         Ok(found.unwrap_or_default())
     }
+    pub async fn load_mailbox(&self, id: AccountId) -> ComfortResult<Mailbox> {
+        let found = self.find(&MAIL, &id.get().to_string()).await?;
+        Ok(found.unwrap_or_default())
+    }
+    /// Changes what is there by then. Others may write to the same mailbox at the same time,
+    /// so `change` can run more than once.
+    pub async fn change_mailbox<T>(
+        &self,
+        id: AccountId,
+        change: impl Fn(&mut Mailbox) -> ComfortResult<T>,
+    ) -> ComfortResult<T> {
+        let key = id.get().to_string();
+        for _ in 0..MOST_TRIES {
+            let (mut mailbox, version) = match self.store.get(MAIL.kind, &key).await? {
+                Some((bytes, version)) => (MAIL.decode::<Mailbox>(&bytes)?, Version(version)),
+                None => (Mailbox::default(), Version::NEW),
+            };
+            let result = change(&mut mailbox)?;
+            match self.set(&MAIL, &key, &mailbox, Some(version)).await {
+                Ok(()) => return Ok(result),
+                Err(e) if e.kind() == ErrorKind::Conflict => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Err(ComfortError::rate_limited("This mailbox is busy."))
+    }
+
     /// Logins that browsers may use after a restart, digests only.
     pub async fn save_logins(&self, logins: &str) -> ComfortResult<()> {
         self.set(&LOGINS, "all", &logins, None).await
@@ -180,6 +215,23 @@ mod tests {
         assert_eq!(repo.account_name(who(3 - id.get())).await?, None);
         assert!(repo.add_account(id, &account("Other")).await.is_err());
         assert!(repo.account_named("Other").await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn letters_that_arrive_together_are_all_there() -> ComfortResult<()> {
+        let store = WalStorage::in_memory();
+        let repo = Repository::new(&store);
+        let post =
+            |n: u64| repo.change_mailbox(who(9), move |m| m.deliver(Some(who(n)), "Hi", None, n));
+        let (a, b, c) = tokio::join!(post(1), post(2), post(3));
+        let mut ids = [a?, b?, c?];
+        ids.sort_unstable();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(repo.load_mailbox(who(9)).await?.unread(), 3);
+        // A refusal changes nothing.
+        assert!(repo.change_mailbox(who(9), |m| m.delete(7)).await.is_err());
+        assert_eq!(repo.load_mailbox(who(9)).await?.letters().len(), 3);
         Ok(())
     }
 

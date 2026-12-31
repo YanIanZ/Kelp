@@ -86,6 +86,8 @@ pub(super) enum Change {
     Deed(WorldId, Deed),
     /// The reward of a mission was paid.
     Mission(crate::base::DefId),
+    /// The goods of a letter are stored, so it can be sent.
+    Post(Box<super::mail::Post>),
     /// All gems of a player.
     Purse(i32),
     /// The bag changed without a tile, so it is shown again with this text.
@@ -582,7 +584,8 @@ impl Connections {
         let pending: BTreeSet<_> = waiting.iter().map(|e| e.account).collect();
         self.unconfirmed = waiting;
         let (mut shown, mut answers) = (Vec::new(), Vec::new());
-        let (mut gained, mut deeds, mut paid) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut gained, mut deeds) = (Vec::new(), Vec::new());
+        let (mut paid, mut posts) = (Vec::new(), Vec::new());
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
@@ -649,6 +652,11 @@ impl Connections {
                         deeds.push((account, world, deed));
                     }
                 }
+                Change::Post(post) => {
+                    if kept {
+                        posts.push((account, *post));
+                    }
+                }
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
@@ -695,6 +703,9 @@ impl Connections {
         for (account, experience) in gained.into_iter().filter(|(_, n)| *n > 0) {
             self.learn(state, account, experience);
         }
+        for (account, post) in posts {
+            self.posted(account, post, ledger::now_ms());
+        }
         for (account, id, kept) in paid {
             self.rewarded(account, id, kept, ledger::now_ms());
         }
@@ -724,6 +735,7 @@ impl Connections {
                 | Change::News { .. }
                 | Change::Deed(..)
                 | Change::Mission(_)
+                | Change::Post(_)
                 | Change::Bag(_) => {}
                 Change::Purchase {
                     credits,

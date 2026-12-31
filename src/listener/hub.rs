@@ -84,6 +84,7 @@ pub(super) enum Ask {
     Stats,
     /// Something about oneself.
     Persona(Wish),
+    Mail(super::mail::Errand),
     Mission(super::missions::Act, String),
     Global(String),
     Whisper(String, String),
@@ -135,6 +136,9 @@ pub(super) struct Hub {
     /// Changes with every block, so it is stored only now and then.
     pub(super) standings: Progress,
     progress: Document<Progress>,
+    pub(super) mailings: Vec<super::mail::Mailing>,
+    /// When somebody wrote last.
+    pub(super) mailed: BTreeMap<AccountId, u64>,
     /// Counted with every block as well.
     pub(super) quests: QuestLogs,
     quest_logs: Document<QuestLogs>,
@@ -416,7 +420,63 @@ fn social_commands() -> Vec<Definitions> {
         command("friends", "Friends and open requests", [], |_| {
             Ok(Ask::Show(Place::Friends(0)))
         }),
+        mail_commands(),
     ]
+}
+
+fn mail_commands() -> Definitions {
+    use super::mail::Errand;
+    let player = || Argument::word("player");
+    let words = || Argument::text("text");
+    let number = |name: &str| Argument::integer(name, 0, i64::MAX);
+    let [item, count] = goods();
+    let id = |c: &crate::commands::Call, name: &str| small::<u64>(c, name);
+    group(
+        "mail",
+        "Letters, also to players who are away",
+        vec![
+            command("list", "Your letters", [], |_| {
+                Ok(Ask::Show(Place::Mail(0)))
+            }),
+            command("to", "Write a letter on a page", [player()], |c| {
+                Ok(Ask::Show(Place::WritingTo(c.text("player")?.into())))
+            }),
+            command("pack", "Choose goods for a friend", [player()], |c| {
+                Ok(Ask::Show(Place::Picking(c.text("player")?.into(), 0)))
+            }),
+            command("write", "Send a letter", [player(), words()], |c| {
+                let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                Ok(Ask::Mail(Errand::Write(to, text)))
+            }),
+            command(
+                "send",
+                "Send goods to a friend",
+                [player(), item, count, words()],
+                |c| {
+                    let (raw, count) = picked(c)?;
+                    let raw =
+                        u32::try_from(raw).map_err(|_| ComfortError::validation("no such item"))?;
+                    let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                    Ok(Ask::Mail(Errand::Send(to, raw, count, text)))
+                },
+            ),
+            command(
+                "delete",
+                "Throw a letter away",
+                [number("letter")],
+                move |c| Ok(Ask::Mail(Errand::Delete(id(c, "letter")?))),
+            ),
+            command(
+                "take",
+                "Take goods out of a letter",
+                [number("parcel"), number("revision"), number("letter")],
+                move |c| {
+                    let (parcel, revision) = (id(c, "parcel")?, id(c, "revision")?);
+                    Ok(Ask::Mail(Errand::Take(parcel, revision, id(c, "letter")?)))
+                },
+            ),
+        ],
+    )
 }
 
 fn market_commands() -> Vec<Definitions> {
@@ -804,6 +864,8 @@ impl Hub {
             standings: Progress::default(),
             progress: Document::default(),
             progress_due: None,
+            mailings: Vec::new(),
+            mailed: BTreeMap::new(),
             quests: QuestLogs::default(),
             quest_logs: Document::default(),
             quests_due: None,
@@ -1112,6 +1174,10 @@ impl Connections {
             });
         let direct = direct.map(|name| format!("/trade with {name}"));
         let line = direct.as_deref().unwrap_or(line);
+        let line = match line.trim_end() {
+            "/mail" => "/mail list",
+            _ => line,
+        };
         let result = if line.starts_with('/') {
             self.hub.counts.commands += 1;
             let actor = Actor::Player {
@@ -1331,6 +1397,11 @@ impl Connections {
                 Ok(Reply::Page(Box::new(sheet.await?)))
             }
             Show(place) => {
+                let bag = self.for_sale(state, slot);
+                let mail = self.mail_page(names, bag, account, &place, now).await;
+                if let Some(sheet) = mail {
+                    return Ok(Reply::Page(Box::new(sheet?)));
+                }
                 if let Some(sheet) = self.wares(state, slot, account, &place).await? {
                     return Ok(Reply::Page(Box::new(sheet)));
                 }
@@ -1341,6 +1412,10 @@ impl Connections {
                 self.essential(state, slot, account, intent, now).await
             }
             Persona(wish) => self.wish(slot, account, wish),
+            Mail(errand) => {
+                self.run_errand(names, state, slot, account, errand, now)
+                    .await
+            }
             Mission(act, id) => {
                 let done = self
                     .act_on_mission(account, act, &id, ledger::now_ms())
@@ -1650,6 +1725,7 @@ impl Connections {
     /// Stores reports, sanctions and friendships beside the simulation, and tells
     /// players about what is stored by now. On shutdown it waits for all of it.
     pub(super) async fn save_records(&mut self, wait: bool) {
+        self.mail_step(wait).await;
         loop {
             let (hub, ledger) = (&mut self.hub, &self.ledger);
             let due = hub
@@ -1691,7 +1767,7 @@ impl Connections {
             }
         }
     }
-    fn follow(&mut self, then: Follow, kept: bool) {
+    pub(super) fn follow(&mut self, then: Follow, kept: bool) {
         // What is stored counts, whatever became of this change.
         if let Some(target) = then.ban {
             self.enforce_ban(target, then.now);
