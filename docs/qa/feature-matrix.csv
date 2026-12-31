@@ -212,7 +212,7 @@ D090,dialog,src/listener/persona.rs,Kelp fab1285,,,titles page syarat,,titles_ne
 D091,dialog,src/listener/persona.rs,Kelp fab1285,,,"titles page, /title NAME",,world_qa garden,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,"Pratinjau hanya memakai title, belum ada layar tersendiri"
 D092,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Badge belum ada
 D093,dialog,src/listener/persona.rs,Kelp fab1285,,,"status page, /status",,world_qa menus,SEBAGIAN,001f602,baris pemetaan dialog KELP-04,Visibilitas hanya status kehadiran
-D094,dialog,src/listener/studio.rs,Kelp fab1285,,,"dialog studio, /dialogs, /panel",,studio.rs tests; world_qa pages,SELESAI,fab1285,baris pemetaan dialog KELP-04,
+D094,dialog,src/listener/studio.rs,Kelp fab1285,,,"dialog studio, /dialogs, /panel",,listener::studio::tests::edits_previews_and_saves_once; listener::studio::tests::output_is_what_clients_have_been_shown; listener::studio::tests::rejected_input_stays_open_and_keeps_text; listener::studio::tests::failures_and_limits_leave_the_preview_open; listener::studio::tests::other_dialogs_pass_through_and_old_ones_expire,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D095,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report NAME",,moderation_is_authorized_and_retained,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,"Alasan berupa teks bebas, bukan daftar pilihan"
 D096,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report",,world_qa cases,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,Ringkasan menyatu dengan form laporan
 D097,dialog,src/listener/menus.rs,Kelp fab1285,,,"case page, /reports",,world_qa cases,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
@@ -238,7 +238,7 @@ D116,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Kontrol musi
 D117,dialog,src/devtools,Kelp fab1285,,,/dev,,dev world-export,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Status penyimpanan hanya alat pengembang
 D118,dialog,src/economy/exchange.rs,Kelp fab1285,,,console ledger-inspect,,archiving_keeps_receipts_that_running_auctions_need,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Riwayat transaksi hanya untuk operator, bukan halaman pemain"
 D119,dialog,src/storage/mod.rs; src/listener/ledger/backups.rs,Kelp fab1285,,,jalur pemulihan,,crash_qa.py; world_qa garden,SEBAGIAN,2235d8a,baris pemetaan dialog KELP-04,Progres pemulihan tidak ditampilkan
-D120,dialog,src/devtools,Kelp fab1285,,,dev ledger-inspect,,dev ledger-inspect,SELESAI,fab1285,baris pemetaan dialog KELP-04,
+D120,dialog,src/devtools,Kelp fab1285,,,dev ledger-inspect,,world_qa run; worlds_owners_and_edits_survive_crash_autosave_and_shutdown,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D121,dialog,src/listener/menus.rs,Kelp fab1285,,,"worlds page, /worlds",,world_qa menus; worlds_are_saved_whole_and_incrementally,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D122,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Riwayat kunjungan belum ada
 D123,dialog,src/listener/lines.rs,Kelp fab1285,,,lines.rs,,both_lines_move_and_neither_grows_without_end,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,"Status antrean hanya di dalam server, tanpa halaman"
@@ -252,5 +252,5 @@ X02,cross,tools/world_qa.py,Kelp fab1285,,,"world_qa cards, menus",,trades_need_
 X03,cross,src/social/league.rs; src/listener/guilds.rs,Kelp fab1285,,,world_qa guilds,,switching_guilds_freezes_membership_and_never_double_counts,SEBAGIAN,9a306c9,baris pemetaan lintas fitur KELP-04,Pergantian musim dan bonus saat offline belum
 X04,cross,tests/formats.rs; src/text,Kelp fab1285,,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,SEBAGIAN,fab1285,baris pemetaan lintas fitur KELP-04,Client lama dan audio mati hanya bisa dicek pemilik
 X05,cross,tests/faults.rs,Kelp fab1285,,,every_write_may_fail_and_work_still_finishes_once; economy_survives_a_crash_at_every_log_position; auctions_survive_a_failure_at_every_write,,every_write_may_fail_and_work_still_finishes_once; economy_survives_a_crash_at_every_log_position; auctions_survive_a_failure_at_every_write,SELESAI,fab1285,baris pemetaan lintas fitur KELP-04,
-X06,cross,tools/load_qa.py; tools/soak.py,Kelp fab1285,,,tools/load_qa.py; tools/soak.py,,tools/load_qa.py; tools/soak.py,SEBAGIAN,,baris pemetaan lintas fitur KELP-04,Diukur pada item 5 laporan; angka sementara
+X06,cross,tools/soak.py,Kelp fab1285,,,tools/soak.py,,tools/soak.py,SEBAGIAN,,baris pemetaan lintas fitur KELP-04,Diukur pada item 5 laporan; angka sementara
 X07,cross,,Kelp fab1285,,,,,,BLOCKED,,baris pemetaan lintas fitur KELP-04,Bukti visual butuh client asli; hanya pemilik

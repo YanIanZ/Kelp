@@ -8,8 +8,13 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 - **Done so far:** the honest map of the 128 dialog needs (D001–D128) and the seven cross-feature
   scenarios (X01–X07) into `docs/qa/feature-matrix.csv`, one row for each, next to this report.
   Nothing here was seen in a stock client.
-- **Next:** broken input (packs, dialog fields, commands, `.kwrld`, event packs), anticheat,
-  rights of every operator and owner command, and the load runs for R11.04, R15.03, R15.04, X06.
+- **REVIEW-04 fixed:** `tests/fuzz.rs` (item 2) now runs and each of its seven readers has an
+  answer below. The matrix rows D094, D120 and X06 no longer name a test that does not run:
+  D094 names its five `listener::studio::tests::*`, D120 names
+  `worlds_owners_and_edits_survive_crash_autosave_and_shutdown` and `world_qa run`, and X06 no
+  longer names `tools/load_qa.py`, which does not exist.
+- **Next:** anticheat, rights of every operator and owner command, and the load runs for
+  R11.04, R15.03, R15.04, X06.
 - **Waits for the owner:** anything that needs the real client (X07, F35–F50), the bank (R05.04),
   payments and the casino.
 
@@ -124,7 +129,7 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | D091 | Title preview | `titles` page wear step, `/title NAME` | `world_qa garden` | SEBAGIAN |
 | D092 | Badge | — | — | BELUM |
 | D093 | Visibility | `status` page, `/status` | `world_qa menus` | SEBAGIAN |
-| D094 | Panel style | dialog studio, `/dialogs`, `/panel` (`studio.rs`) | `studio tests`, `world_qa pages` | SELESAI |
+| D094 | Panel style | dialog studio, `/dialogs`, `/panel` (`studio.rs`) | `listener::studio::tests::edits_previews_and_saves_once` and four more studio tests | SELESAI |
 | D095 | Choose reason | `report` page, `/report NAME` (`menus.rs`) | `moderation_is_authorized_and_retained` | SEBAGIAN |
 | D096 | Report summary | `report` page, `/report` | `world_qa cases` | SEBAGIAN |
 | D097 | Case status | `case` page, `/reports` (`menus.rs`) | `world_qa cases` | SELESAI |
@@ -150,7 +155,7 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | D117 | Storage status | dev tools (`/dev`) | `dev world-export` | SEBAGIAN |
 | D118 | Transaction history | `economy/exchange.rs` receipts, console `ledger-inspect` | `archiving_keeps_receipts_that_running_auctions_need` | SEBAGIAN |
 | D119 | Recovery progress | restore path | `crash_qa.py`, `world_qa garden` | SEBAGIAN |
-| D120 | Operator consistency report | `dev ledger-inspect` (console) | `dev ledger-inspect` | SELESAI |
+| D120 | Operator consistency report | `dev ledger-inspect` (console) | `listener::ledger::tests::worlds_owners_and_edits_survive_crash_autosave_and_shutdown`, `world_qa run` | SELESAI |
 | D121 | Choose world | `worlds` page, `/worlds` (`menus.rs`) | `world_qa menus`, `worlds_are_saved_whole_and_incrementally` | SELESAI |
 | D122 | Visit history | — | — | BELUM |
 | D123 | Queue status | `listener/lines.rs` | `both_lines_move_and_neither_grows_without_end` | SEBAGIAN |
@@ -169,7 +174,7 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | X03 | Guild role, season and bonus sources change while offline | `switching_guilds_freezes_membership_and_never_double_counts`, `world_qa guilds` | SEBAGIAN |
 | X04 | Old client, full QA client, muted audio, missing assets, long text, delayed connection | `damaged_and_missing_parts_are_reported_not_loaded`, `damaged_and_forged_files_are_refused` | SEBAGIAN |
 | X05 | Local failure injection before and after every write, virtual time, seeded RNG | `every_write_may_fail_and_work_still_finishes_once`, `economy_survives_a_crash_at_every_log_position`, `auctions_survive_a_failure_at_every_write` | SELESAI |
-| X06 | Local QA simulation while login, storage and effects are busy | `tools/load_qa.py` (this branch), `tools/soak.py` | SEBAGIAN |
+| X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; load runs of item 5 still to do | SEBAGIAN |
 | X07 | Visual evidence from Kelp itself | — | BLOCKED |
 
 ## Facts worth repeating
