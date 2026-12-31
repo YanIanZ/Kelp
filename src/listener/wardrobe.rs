@@ -21,12 +21,14 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
         .chain(&sewing::BOLTS)
         .chain(&forging::SUPPLIES)
         .chain(&worms::SUPPLIES)
-        .chain(&effects::SHELF);
+        .chain(&effects::SHELF)
+        .chain(&decor::SHELF);
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
-    if u32::from(effects::ELIXIR.0) == raw {
-        return Some((1, effects::ELIXIR.1));
+    let mut single = [effects::ELIXIR].into_iter().chain(decor::STRONG);
+    if let Some(one) = single.find(|s| u32::from(s.0) == raw) {
+        return Some((1, one.1));
     }
     if let Some(tool) = synth::TOOLS.iter().find(|t| u32::from(t.0) == raw) {
         return Some((1, tool.1));
@@ -107,7 +109,9 @@ fn goods(find: &str) -> Vec<Good> {
     let fun = effects::SHELF.iter().map(|s| several(s, "Potion"));
     let fun = fun.chain([(effects::ELIXIR.0, effects::ELIXIR.1, 1, "Potion")]);
     let shelf = food.chain(cloth).chain(tools).chain(supplies);
-    let shelf = shelf.chain(care).chain(fun);
+    let looks = decor::SHELF.iter().map(|s| several(s, "Tool"));
+    let looks = looks.chain(decor::STRONG.iter().map(|s| (s.0, s.1, 1, "Tool")));
+    let shelf = shelf.chain(care).chain(fun).chain(looks);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {

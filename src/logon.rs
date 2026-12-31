@@ -367,14 +367,15 @@ pub(crate) fn world_entry(
                 .map_err(|_| ComfortError::validation("invalid world item"))?;
             map.extend_from_slice(&fg.to_le_bytes());
             map.extend_from_slice(&tile.bg_raw.to_le_bytes());
+            let look = crate::listener::decor::drawn(tile.flags);
             if tile.fg_raw == crate::listener::terrain::EXIT {
                 map.extend_from_slice(&0x0001_0000u32.to_le_bytes());
                 map.extend_from_slice(b"\x01\x04\x00EXIT\x00");
             } else if let Some((flag, bytes)) = attachments.get(&(tx, ty)) {
-                map.extend_from_slice(&flag.to_le_bytes());
+                map.extend_from_slice(&(flag | look).to_le_bytes());
                 map.extend_from_slice(bytes);
             } else {
-                map.extend_from_slice(&[0; 4]);
+                map.extend_from_slice(&look.to_le_bytes());
             }
         }
     }

@@ -30,9 +30,11 @@ pub(super) fn tile_frame(
     update[52..56].copy_from_slice(&y.to_le_bytes());
     update[60..62].copy_from_slice(&(cell.fg_raw as u16).to_le_bytes());
     update[62..64].copy_from_slice(&cell.bg_raw.to_le_bytes());
+    let look = decor::drawn(cell.flags);
+    update[64..68].copy_from_slice(&look.to_le_bytes());
     if let Some((flag, bytes)) = attached {
         update.resize(TILE_SIZE.max(68 + bytes.len()), 0);
-        update[64..68].copy_from_slice(&flag.to_le_bytes());
+        update[64..68].copy_from_slice(&(flag | look).to_le_bytes());
         update[68..68 + bytes.len()].copy_from_slice(bytes);
     }
     update
@@ -381,7 +383,8 @@ impl Connections {
                             | Used::Forges(_)
                             | Used::Tends(..)
                             | Used::Eats(_)
-                            | Used::Consumes(..)),
+                            | Used::Consumes(..)
+                            | Used::Touches(..)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
@@ -389,6 +392,7 @@ impl Connections {
                                 Used::Fuels(_) | Used::Forges(_) => "That Forge isn't yours!",
                                 Used::Tends(..) => "That silkworm isn't yours!",
                                 Used::Synthesizes(..) => "That Chemsynth Processor isn't yours!",
+                                Used::Touches(..) => "You may not do this in this world.",
                                 _ => "This storage belongs to the owner of the world.",
                             };
                             let done = match used {
@@ -418,6 +422,9 @@ impl Connections {
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
                                 Used::Consumes(raw, place) => {
                                     self.consume(state, i, account, raw, place).await
+                                }
+                                Used::Touches(tool, place) => {
+                                    self.decorate(state, i, account, tool, place).await
                                 }
                                 _ => Ok(()),
                             };
@@ -786,6 +793,8 @@ enum Used {
     Eats(u32),
     /// Something for whoever stands at the tile.
     Consumes(u32, (u32, u32)),
+    /// A tool on a tile that stays what it is.
+    Touches(u16, (u32, u32)),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -1084,6 +1093,9 @@ async fn use_tool(
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
     }
+    if decor::is_tool(tool) {
+        return Ok(Used::Touches(tool as u16, place));
+    }
     if effects::usable(tool) {
         return Ok(Used::Consumes(tool, place));
     }
@@ -1249,6 +1261,12 @@ async fn use_tool(
         };
         let Some(placed) = placed else {
             return Ok(notice("Something is already here.").into());
+        };
+        /// The bit of a player who looks to the left.
+        const LEFT: u8 = 0x10;
+        let placed = match placed.fg_raw != front {
+            true => decor::facing(placed, h[12] & LEFT != 0),
+            false => placed,
         };
         // Nobody can get stuck in a block that is not solid.
         if placed.is_solid()

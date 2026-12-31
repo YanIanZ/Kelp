@@ -339,6 +339,14 @@ pub(super) struct Extra {
     pub words: Option<Words>,
 }
 
+/// What a tool changes about a tile without replacing it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Touch {
+    Looks(crate::worlds::TileFlags),
+    /// A tree of this seed gets older.
+    Grows(u32, Plant),
+}
+
 /// Everything the live listener knows.
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
     let more = super::blocks::all().iter().map(|b| b.definition());
@@ -1069,6 +1077,54 @@ impl Ledger {
             ticket,
         })
     }
+    /// Spends a tool on a tile. `was` is the tile that the caller saw. Whether the player may do
+    /// this is checked for looks only, because anyone may help a tree.
+    pub async fn touch_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), was): ((u32, u32), TileCell),
+        tool: u16,
+        touch: Touch,
+    ) -> ComfortResult<(u64, TileCell)> {
+        let gone = || ComfortError::conflict("It is gone.");
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let bag = self.open_bag(state, account)?;
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        let tile = world.tile(p).filter(|t| comfort_world::cell(*t) == was);
+        let mut tile = tile.ok_or_else(gone)?;
+        let mut tx = world.begin(1);
+        match touch {
+            Touch::Looks(flags) => {
+                world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
+                tile.flags = flags;
+                tx.set(world, p, tile)?;
+            }
+            Touch::Grows(seed, plant) => tx.set_detail(world, p, Some(plant.detail(seed)))?,
+        }
+        let edit = world.stage(&tx, Authority::Server)?;
+        let all = state.economy.containers();
+        let mut items = all.begin();
+        items.remove(all, bag, item(tool.into()), 1)?;
+        let prepared = state.economy.prepare_terrain(items, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).ok_or_else(gone)?;
+        live.world.apply_edit(&edit)?;
+        Ok((ticket, comfort_world::cell(tile)))
+    }
+    /// Tiles that burn in a world.
+    pub async fn fires(&self, id: &WorldId) -> usize {
+        let state = self.state.lock().await;
+        let Some(world) = state.worlds.get(id).map(|live| &live.world) else {
+            return 0;
+        };
+        let tiles = world.grid().iter();
+        tiles.filter(|t| super::decor::burns(t.1.flags)).count()
+    }
+
     /// Whether a player may do something with a tile, before anything changes.
     pub async fn may(
         &self,
@@ -1160,7 +1216,7 @@ impl Ledger {
             }
         }
         if let (Words::Switch(on), Some(block)) = (words, super::blocks::find(raw)) {
-            tile.flags = block.kind.flags(*on);
+            tile.flags = super::decor::keeps(tile.flags, block.kind.flags(*on));
         }
         // A world has one weather, so the machine before this one stops with the same entry.
         let makes_weather = matches!(words, Words::Sky(_)) || super::blocks::weather(raw).is_some();

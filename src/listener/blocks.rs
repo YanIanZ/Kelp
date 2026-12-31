@@ -3,6 +3,7 @@
 //! Numbers, names and kinds were read from the item
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
+use super::decor;
 use super::effects;
 use super::farm;
 use super::forging;
@@ -217,6 +218,8 @@ pub(super) struct Table {
     blocks: Vec<Block>,
     clothes: Vec<Cloth>,
     goods: Vec<Good>,
+    /// Blocks with a left and a right side.
+    flips: Vec<u16>,
 }
 /// Set once at start, before anything asks for an item, and never changed.
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -232,6 +235,11 @@ pub(super) fn clothes() -> &'static [Cloth] {
 }
 pub(super) fn goods() -> &'static [Good] {
     TABLE.get().map_or(&[], |t| &t.goods)
+}
+/// Whether a block has a left and a right side.
+pub(super) fn flips(raw: u32) -> bool {
+    let all = TABLE.get().map_or(&[][..], |t| &t.flips);
+    u16::try_from(raw).is_ok_and(|raw| all.binary_search(&raw).is_ok())
 }
 fn good(raw: u32) -> Option<&'static Good> {
     goods().iter().find(|g| u32::from(g.id) == raw)
@@ -828,7 +836,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         }
     }
     let made = sewing::made().chain(mixing::made()).chain(forging::made());
-    for id in made.chain(worms::pets()) {
+    for id in made.chain(worms::pets()).chain([decor::BRUSH]) {
         let item = all.get(&id.into());
         let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
@@ -858,6 +866,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         if cloth.id == forging::APRON {
             cloth.price = forging::APRON_PRICE;
         }
+        if cloth.id == decor::BRUSH {
+            cloth.price = decor::BRUSH_PRICE;
+        }
     }
     // Results that nobody wears or places are only held.
     let held = mixing::made().chain(forging::made()).filter(|id| {
@@ -871,6 +882,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(forging::goods())
         .chain(worms::goods())
         .chain(effects::goods())
+        .chain(decor::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
@@ -885,7 +897,13 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         name: forever(name),
         grows: grown.contains(&id),
     });
+    const SIDES: u8 = 0x01;
+    let two_sided = |id: &&u16| {
+        let item = all.get(&u32::from(**id));
+        item.is_some_and(|i| i.editable & SIDES != 0)
+    };
     facts.table = Table {
+        flips: blocks.keys().filter(two_sided).copied().collect(),
         goods: goods.collect(),
         blocks: blocks.into_values().collect(),
         clothes,

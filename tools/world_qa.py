@@ -40,6 +40,8 @@ class Player:
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
         self.layers, self.trees, self.signs, self.doors = {}, {}, {}, {}
+        # Paint, glue, fire and the side that a block shows, as clients get it.
+        self.decor = {}
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
         # What lies around, by the number that clients give it: item, count, x, y.
@@ -172,6 +174,10 @@ class Player:
 
     def under(self, place, b, at):
         """Notes the lock that a tile is under, and takes its number out of the bytes."""
+        decor = struct.unpack_from("<I", b, at)[0] & 0xF8200000
+        self.decor[place] = decor
+        if decor:
+            b = b[:at] + struct.pack("<I", struct.unpack_from("<I", b, at)[0] & ~decor) + b[at + 4:]
         if not b[at + 2] & 2:
             self.parents.pop(place, None)
             return b
@@ -1067,8 +1073,10 @@ def item_file():
               3338: ("Silk Bolt - Green", 8, 1, 0, 0), 3634: ("Leashed Silkworm - Green", 20, 1, 5, 0),
               # A block here, because sewing one needs a high level.
               3628: ("Silkworm Leash", 17, 0, 0, 0),
-              528: ("Lucky Clover", 8, 0, 0, 0x14), 752: ("Flipping Coin", 8, 0, 0, 0x14), 1368: ("Snowball", 8, 0, 0, 0x14), 384: ("Valentine", 8, 0, 0, 0x34),
-              3064: ("Water Balloon", 8, 0, 0, 0), 3742: ("Spray Tan", 8, 0, 0, 0x14), 1488: ("Experience Potion", 8, 0, 0, 0x14),
+              528: ("Lucky Clover", 8, 0, 0, 0), 752: ("Flipping Coin", 8, 0, 0, 0), 1368: ("Snowball", 8, 0, 0, 0), 384: ("Valentine", 8, 0, 0, 0),
+              3064: ("Water Balloon", 8, 0, 0, 0), 3742: ("Spray Tan", 8, 0, 0, 0), 1488: ("Experience Potion", 8, 0, 0, 0),
+              3494: ("Paintbrush", 20, 1, 5, 0), 3478: ("Paint Bucket - Red", 8, 0, 0, 0), 3492: ("Paint Bucket - Varnish", 8, 0, 0, 0), 1866: ("Block Glue", 8, 0, 0, 0),
+              2966: ("Enchanted Spatula", 8, 0, 0, 0), 3062: ("Pocket Lighter", 8, 0, 0, 0), 228: ("Grow Spray Fertilizer", 8, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1079,7 +1087,8 @@ def item_file():
     items |= {48: ("Jeans", 20, 1, 2, 0), 98: ("Pickaxe", 20, 1, 5, 0), 156: ("Fairy Wings", 20, 1, 6, 0), 1542: ("Battle Trout", 20, 1, 5, 0), 700: ("Private Hat", 20, 1, 0, 0x80)}
     key, out = b"PBG892FXX982ABC*", bytearray(struct.pack("<hi", 27, len(items)))
     for n, (name, action, collision, slot, bits) in sorted(items.items()):
-        out += struct.pack("<iBBBBH", n, 0, bits, action, 0, len(name))
+        # An arrow has two sides.
+        out += struct.pack("<iBBBBH", n, int(n == 482), bits, action, 0, len(name))
         out += bytes(c ^ key[(i + n) % 16] for i, c in enumerate(name.encode()))
         # A laboratory takes ten punches, because each one opens or closes it. Anything else takes
         # three punches, eight seconds until it heals, a rarity of one. Trees and hens take four
@@ -1087,7 +1096,7 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 528, 752, 1368, 384, 3742, 1488) else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 3494, 528, 752, 1368, 384, 3742, 1488) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
@@ -2642,6 +2651,126 @@ def enchanting(a, b, c, *others):
     print("Effects: a tan, luck, ice, a rest, a valentine, a coin, a shield, an antidote, later visitors and refusals passed.")
 
 
+def painting(a, b, *others):
+    """Alpha paints, glues, turns and burns blocks, and sprays a tree. Bravo watches and may not."""
+    brush, red, varnish, glue, spatula, lighter, spray = 3494, 3478, 3492, 1866, 2966, 3062, 228
+    arrow, torch, well, water, seed = 482, 696, 2798, 822, 3
+    crimson, glued, burning, left = 0x20000000, 0x08000000, 0x10000000, 0x00200000
+    purse(a, others)
+    order(b, glue, "glue")
+    for item, name in {brush: "paintbrush", red: "bucket - red", varnish: "varnish", glue: "glue", spatula: "spatula",
+                       lighter: "lighter", spray: "grow spray", arrow: "big arrow", torch: "torch", well: "well"}.items():
+        order(a, item, name)
+    door = a.map.index(6)
+    x, y = door % a.width, door // a.width
+    spot, spring = (x - 1, y), (x + 1, y)
+    for at in (spot, spring):
+        require(a.layers[at] == (0, 0), "no free tile")
+
+    def use(item, at=None, extra=None):
+        time.sleep(0.3)
+        a.use(item, *(at or spot), extra)
+
+    def shows(look, *players):
+        for p in players or (a, b):
+            p.wait(lambda: p.decor.get(spot, 0) == look, f"a look {look:x}, not {p.decor.get(spot, 0):x}")
+
+    def refused(p, item, why):
+        p.over.clear()
+        time.sleep(0.3)
+        p.use(item, *spot)
+        p.wait(lambda: any(why in s for s in p.over), f"{why!r} in {p.over}")
+    use(well, spring)
+    # A block looks where the player looks, and a spatula turns it.
+    use(arrow)
+    a.wait(lambda: a.layers[spot][0] == arrow, "an arrow")
+    shows(0)
+    use(spatula)
+    shows(left)
+    # Without a brush in the hand paint is only paint.
+    refused(a, red, "Paintbrush")
+    a.ask("/wardrobe", "Paintbrush", panel=True)
+    a.press(f"wear.{brush}")
+    a.wait(lambda: brush in a.worn.get(int(a.ids["Alpha"]), []), "a brush")
+    use(red)
+    shows(left | crimson)
+    refused(a, red, "already painted")
+    require(a.bag[red] == 4, f"paint that was wasted, {a.bag}")
+    use(glue)
+    shows(left | crimson | glued)
+    use(lighter)
+    shows(left | crimson | glued | burning)
+    # Everybody who comes later sees all of it, and a stranger may change nothing.
+    b.leave(), b.join("HARBOR")
+    shows(left | crimson | glued | burning, b)
+    held = a.bag.get(water, 0)
+    end = time.monotonic() + 15
+    while a.bag.get(water, 0) == held:
+        require(time.monotonic() < end, "a dry well")
+        a.use(FIST, *spring)
+        a.drain()
+        if a.at(*spring):
+            a.gather(*spring)
+            a.drain()
+    refused(b, glue, "may not")
+    use(water)
+    shows(left | crimson | glued)
+    use(varnish)
+    shows(left | glued)
+    # The look is gone with the block.
+    a.crack(*spot), a.crack(*spot)
+    use(FIST)
+    a.wait(lambda: a.layers[spot][0] == 0, "no arrow")
+    shows(0)
+    a.gather(*spot)
+    use(arrow, extra={16: 0x10})
+    a.wait(lambda: a.layers[spot][0] == arrow, "another arrow")
+    shows(left)
+    a.crack(*spot), a.crack(*spot)
+    use(FIST)
+    a.wait(lambda: a.layers[spot][0] == 0, "no arrow again")
+    # A switch keeps its paint when it is turned.
+    use(torch)
+    a.wait(lambda: a.layers[spot][0] == torch, "a torch")
+    use(red)
+    shows(crimson)
+    a.crack(*spot)
+    a.wait(lambda: spot in a.on, "a torch that is on")
+    shows(crimson)
+    refused(a, spray, "growing tree")
+    # The punch that turned it was the first of three, unless it healed.
+    for _ in range(6):
+        if a.layers[spot][0] == torch:
+            use(FIST)
+            a.read(0.3)
+    require(a.layers[spot][0] == 0, "a torch that is still there")
+    a.gather(*spot)
+    # Higher up, where nobody stands.
+    spot = x - 1, y - 2
+    require(a.layers[spot] == (0, 0), "no free tile above")
+    a.buy("dirt")
+    # Dirt leaves a seed now and then. Its tree takes seconds, and the spray gives an hour.
+    while not a.bag.get(seed):
+        require(a.bag.get(DIRT), "no seed in all the dirt")
+        use(DIRT)
+        a.wait(lambda: a.layers[spot][0] == DIRT, "dirt")
+        a.crack(*spot), a.crack(*spot)
+        use(FIST)
+        a.wait(lambda: a.layers[spot][0] == 0, "no dirt")
+        a.drain()
+        if a.at(*spot):
+            a.gather(*spot)
+            a.drain()
+    use(seed)
+    a.wait(lambda: a.trees[spot], "a tree")
+    at = len(a.lines)
+    use(spray)
+    a.hears("Dirt Tree grew to full size", at)
+    b.wait(lambda: b.trees[spot] and b.trees[spot][0] == 4, f"a ripe tree, not {b.trees[spot]}")
+    refused(a, spray, "already bloomed")
+    print("Decoration: turning, a brush, paint, glue, fire, water, varnish, facing, a switch, visitors and strangers passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -3326,6 +3455,11 @@ def potions(transport, binary):
         enchanting(*players)
 
 
+def colors(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        painting(*players)
+
+
 def graves(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         mourning(*players)
@@ -3606,8 +3740,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

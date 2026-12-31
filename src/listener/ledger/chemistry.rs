@@ -72,7 +72,7 @@ impl Ledger {
             .ok_or_else(gone)?;
         world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         let kind = super::super::blocks::find(raw).ok_or_else(gone)?.kind;
-        tile.flags = kind.flags(false);
+        tile.flags = super::super::decor::keeps(tile.flags, kind.flags(false));
         let mut tx = world.begin(1);
         tx.set(world, p, tile)?;
         tx.set_detail(world, p, Some(Words::Switch(false).detail()))?;

@@ -7,6 +7,7 @@ mod browsers;
 mod cards;
 mod cases;
 mod cracks;
+pub(crate) mod decor;
 mod dialogs;
 mod dice;
 mod door;

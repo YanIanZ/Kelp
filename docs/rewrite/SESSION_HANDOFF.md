@@ -54,6 +54,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Effects on players](EFFECTS.md) use packet kind 19, so rebuild the transport after pulling them.
 
+[Paint, glue, fire and sprays](DECORATION.md) keep the look of a tile in spare bits of its flags.
+
 **Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 
