@@ -1077,6 +1077,7 @@ def item_file():
               3064: ("Water Balloon", 8, 0, 0, 0), 3742: ("Spray Tan", 8, 0, 0, 0), 1488: ("Experience Potion", 8, 0, 0, 0),
               3494: ("Paintbrush", 20, 1, 5, 0), 3478: ("Paint Bucket - Red", 8, 0, 0, 0), 3492: ("Paint Bucket - Varnish", 8, 0, 0, 0), 1866: ("Block Glue", 8, 0, 0, 0),
               2966: ("Enchanted Spatula", 8, 0, 0, 0), 3062: ("Pocket Lighter", 8, 0, 0, 0), 228: ("Grow Spray Fertilizer", 8, 0, 0, 0),
+              230: ("Bathtub", 11, 0, 0, 0), 5468: ("Bathroom Mirror", 21, 0, 0, 0), 3822: ("Red Hair Dye", 8, 0, 0, 0), 3830: ("Shampoo", 8, 0, 0, 0), 5458: ("Red Eye Drops", 8, 0, 0, 0),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -2651,6 +2652,78 @@ def enchanting(a, b, c, *others):
     print("Effects: a tan, luck, ice, a rest, a valentine, a coin, a shield, an antidote, later visitors and refusals passed.")
 
 
+def dyeing(a, b, *others):
+    """Alpha chooses a skin and dyes hair and eyes at the right places. Bravo watches."""
+    tub, mirror, hair, shampoo, drops = 230, 5468, 3822, 3830, 5458
+    purse(a, others)
+    for item, name in {tub: "bathtub", mirror: "mirror", hair: "hair dye", shampoo: "shampoo", drops: "eye drops"}.items():
+        order(a, item, name)
+    me, own = int(a.ids["Alpha"]), a.stands["Alpha"]
+    # Nothing can be built at the entrance, so she takes a step aside.
+    own = own[0] - 1, own[1]
+    require(a.layers[own] == (0, 0), "no free tile")
+    frame = bytearray(61)
+    frame[0] = 4
+    frame[28:44] = struct.pack("<ffff", own[0] * 32 + 6.0, own[1] * 32 + 2.0, 0.0, 0.0)
+    time.sleep(0.3)
+    a.send(bytes(frame))
+    light, tan = 0xC8E5FFFF, 0x8295C3FF
+
+    def looks(*players, skin=light, pupils=0, hair=0, eyes=0):
+        for p in players or (a, b):
+            def seen():
+                raw = p.looks.get(me) or bytes(61)
+                return p.skins.get(me), *struct.unpack_from("<I", raw, 12), *struct.unpack_from("<II", raw, 48)
+            p.wait(lambda: seen() == (skin, pupils, hair, eyes), f"colors {(skin, pupils, hair, eyes)}, not {seen()}")
+
+    def use(item, at=own):
+        time.sleep(0.3)
+        a.use(item, *at)
+
+    def refused(item, why, at=own):
+        a.over.clear()
+        held = a.bag[item]
+        use(item, at)
+        a.wait(lambda: any(why in s for s in a.over), f"{why!r} in {a.over}")
+        require(a.bag[item] == held, "something was used up")
+    # Clients send the color of their own picker, and nothing else is a skin.
+    for wrong in ("1", "red", str(0xFF0000FF)):
+        time.sleep(0.6)
+        a.text(f"action|setSkin\ncolor|{wrong}")
+    time.sleep(0.6)
+    a.text(f"action|setSkin\ncolor|{light - (1 << 32)}")
+    looks()
+    require(tan not in (a.skins[me], b.skins[me]), "the old skin")
+    refused(hair, "outside the Bathtub")
+    refused(drops, "Bathroom Mirror")
+    use(tub)
+    a.wait(lambda: a.layers[own][0] == tub, "a bathtub")
+    refused(shampoo, "already clean")
+    refused(hair, "used on yourself", (own[0], own[1] - 3))
+    use(hair)
+    looks(hair=0xEFEFFFFF)
+    use(hair)
+    looks(hair=0xDFDFFFFF)
+    use(shampoo)
+    looks()
+    use(hair)
+    looks(hair=0xEFEFFFFF)
+    a.crack(*own), a.crack(*own)
+    use(FIST)
+    a.wait(lambda: a.layers[own][0] == 0, "no bathtub")
+    use(mirror)
+    a.wait(lambda: a.layers[own][0] == mirror, "a mirror")
+    use(drops)
+    looks(hair=0xEFEFFFFF, eyes=0xEFEFFFFF)
+    # Both stay for whoever comes later, and after coming back.
+    b.leave(), b.join("HARBOR")
+    looks(b, hair=0xEFEFFFFF, eyes=0xEFEFFFFF)
+    a.leave(), a.join("HARBOR")
+    me = int(a.ids["Alpha"])
+    looks(hair=0xEFEFFFFF, eyes=0xEFEFFFFF)
+    print("Colors: a skin, wrong ones, hair, shampoo, eyes, wrong places, a visitor and coming back passed.")
+
+
 def painting(a, b, *others):
     """Alpha paints, glues, turns and burns blocks, and sprays a tree. Bravo watches and may not."""
     brush, red, varnish, glue, spatula, lighter, spray = 3494, 3478, 3492, 1866, 2966, 3062, 228
@@ -3460,6 +3533,11 @@ def colors(transport, binary):
         painting(*players)
 
 
+def dyes(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        dyeing(*players)
+
+
 def graves(transport, binary):
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
         mourning(*players)
@@ -3740,8 +3818,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

@@ -22,7 +22,8 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
         .chain(&forging::SUPPLIES)
         .chain(&worms::SUPPLIES)
         .chain(&effects::SHELF)
-        .chain(&decor::SHELF);
+        .chain(&decor::SHELF)
+        .chain(&colors::SHELF);
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
     }
@@ -111,7 +112,8 @@ fn goods(find: &str) -> Vec<Good> {
     let shelf = food.chain(cloth).chain(tools).chain(supplies);
     let looks = decor::SHELF.iter().map(|s| several(s, "Tool"));
     let looks = looks.chain(decor::STRONG.iter().map(|s| (s.0, s.1, 1, "Tool")));
-    let shelf = shelf.chain(care).chain(fun).chain(looks);
+    let dyes = colors::SHELF.iter().map(|s| several(s, "Dye"));
+    let shelf = shelf.chain(care).chain(fun).chain(looks).chain(dyes);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {

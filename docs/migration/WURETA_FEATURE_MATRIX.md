@@ -43,7 +43,7 @@ has the decision REUSE.
 | W17 | Store and daily deals | 10 | 10,970 | 79 | 9 | ADAPT | Kelp Supply | W04 | 0.9.5 |
 | W18 | Real payments, supporter | 3 | 3,246 | 13 | 3 | DEFER | None | Legal and owner decision | After 1.0 |
 | W19 | Casino and number games | 1 | 451 | 2 | 1 | REMOVE_WITH_OWNER_APPROVAL | None | Owner decision | Not planned |
-| W20 | Clothing, wardrobe, equipment | 6 | 4,500 | 34 | 6 | REWRITE | 621 clothes to buy and wear, 55 with abilities. No skins or colors | W04. Authorized looks | 0.9.4 |
+| W20 | Clothing, wardrobe, equipment | 6 | 4,500 | 34 | 6 | REWRITE | 621 clothes to buy and wear, 55 with abilities. Eight skins, dyes for hair and eyes | W04. Authorized looks | 0.9.4 |
 | W21 | Consumables, effects | 6 | 10,662 | 47 | 6 | DEFER | Meals with four effects, and 30 things to use on players, paint, glue, fire and sprays, behind `KELP_QA_BLOCKS` | W04, W09 | After 1.0 |
 | W22 | Chat, friends, messages, blocking | 3 | 2,830 | 11 | 3 | ALREADY_PRESENT | `KELP_QA_SOCIAL` | - | 0.9.6 |
 | W23 | Guilds | 6 | 15,902 | 33 | 6 | DEFER | `social` groups, not connected | W22 | After 1.0 |

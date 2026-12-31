@@ -264,6 +264,12 @@ pub(crate) fn bubble(player: i32, text: &str) -> Vec<u8> {
         Argument::Signed(0),
     ])
 }
+/// Lets a player do something, like `/dance`.
+pub(crate) fn acts(player: u32, what: &str) -> Vec<u8> {
+    let mut packet = variant(&[Argument::Text("OnAction"), Argument::Text(what)]);
+    packet[8..12].copy_from_slice(&player.to_le_bytes());
+    packet
+}
 /// A line in the middle of the screen for a moment.
 pub(crate) fn overlay(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnTextOverlay"), Argument::Text(text)])
@@ -421,7 +427,7 @@ fn clothes(player: u32, outfit: &crate::inventory::Outfit, mood: &Mood) -> Vec<u
         .skin
         .unwrap_or_else(|| match crate::listener::abilities::of(outfit).shadow {
             true => SHADOW,
-            false => SKIN,
+            false => mood.own.skin.unwrap_or(SKIN),
         });
     let three =
         |at: usize| Argument::Vector([outfit[at], outfit[at + 1], outfit[at + 2]].map(f32::from));
@@ -472,6 +478,14 @@ pub(crate) fn dressed(player: u32, outfit: &crate::inventory::Outfit, mood: &Moo
     state[8..12].copy_from_slice(&player.to_le_bytes());
     let bits = mood.bits | if able.wings { WINGS } else { 0 };
     state[24..28].copy_from_slice(&bits.to_le_bytes());
+    let own = [
+        (12, mood.own.pupils),
+        (48, mood.own.hair),
+        (52, mood.own.eyes),
+    ];
+    for (at, color) in own {
+        state[at..at + 4].copy_from_slice(&color.unwrap_or(0).to_le_bytes());
+    }
     // Speed in water, acceleration, force of a punch, speed, gravity.
     for (at, value) in [
         (20, 125f32),

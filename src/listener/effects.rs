@@ -156,6 +156,8 @@ pub(crate) struct Mood {
     pub gravity: Option<f32>,
     pub lucky: bool,
     pub proof: bool,
+    /// What stays when the rest is over.
+    pub own: crate::inventory::Colors,
 }
 
 /// What still lasts for a player, the newest last. Forgotten when the server stops, like meals.
@@ -237,14 +239,18 @@ fn thrown(raw: u16, from: PlayerId, to: PlayerId, (x, y): (f32, f32)) -> Vec<u8>
 impl Connections {
     pub(super) fn mood_of(&self, account: AccountId) -> Mood {
         let effects = self.hub.effects.get(&account);
-        effects.map_or_else(Mood::default, |e| e.mood(ledger::now_ms()))
+        let mood = effects.map_or_else(Mood::default, |e| e.mood(ledger::now_ms()));
+        Mood {
+            own: self.colors_of(account),
+            ..mood
+        }
     }
     pub(super) fn mood(&self, slot: usize) -> Mood {
         self.writers[slot].map_or_else(Mood::default, |a| self.mood_of(a))
     }
 
     /// Everyone sees how a player looks now.
-    fn redraw(&mut self, state: &EngineState, slot: usize) {
+    pub(super) fn redraw(&mut self, state: &EngineState, slot: usize) {
         if let Some((player, world)) = self.here(state, slot) {
             let mood = self.mood(slot);
             for look in logon::dressed(player.get() as u32, &self.worn[slot], &mood) {

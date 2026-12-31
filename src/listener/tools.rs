@@ -169,6 +169,16 @@ impl Connections {
                     if let Some(reply) = self.asks_to_part(state, i, account, text) {
                         return Ok(reply);
                     }
+                    if dialogs::field(text, "action") == Some("setSkin") {
+                        if tick >= self.tool_after[i] {
+                            let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                            self.tool_after[i] = tick.saturating_add(hz.div_ceil(2));
+                            if let Err(e) = self.pick_skin(state, i, account, text) {
+                                return Ok(notice(e.message()));
+                            }
+                        }
+                        return Ok(Arc::from([]));
+                    }
                     if dialogs::field(text, "action") == Some("wrench") {
                         return Ok(self.wrenched(state, i, text).await);
                     }
@@ -384,7 +394,8 @@ impl Connections {
                             | Used::Tends(..)
                             | Used::Eats(_)
                             | Used::Consumes(..)
-                            | Used::Touches(..)),
+                            | Used::Touches(..)
+                            | Used::Dyes(..)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
@@ -422,6 +433,9 @@ impl Connections {
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
                                 Used::Consumes(raw, place) => {
                                     self.consume(state, i, account, raw, place).await
+                                }
+                                Used::Dyes(dye, place) => {
+                                    self.dye(state, i, account, dye, place).await
                                 }
                                 Used::Touches(tool, place) => {
                                     self.decorate(state, i, account, tool, place).await
@@ -795,6 +809,8 @@ enum Used {
     Consumes(u32, (u32, u32)),
     /// A tool on a tile that stays what it is.
     Touches(u16, (u32, u32)),
+    /// A dye for whoever stands at the tile.
+    Dyes(u16, (u32, u32)),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -1092,6 +1108,9 @@ async fn use_tool(
     };
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
+    }
+    if colors::is_dye(tool) {
+        return Ok(Used::Dyes(tool as u16, place));
     }
     if decor::is_tool(tool) {
         return Ok(Used::Touches(tool as u16, place));

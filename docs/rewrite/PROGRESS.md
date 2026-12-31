@@ -13,7 +13,7 @@ moves to Comfort 1.7 and that every eligible feature of Wureta is written anew.
 | R3 | Formats | [`.kwrld`](KWRLD.md) done. The others wait until something needs them |
 | R4 | Players and accounts | Logins, levels, clothes, [status, titles and notebook](PERSONA.md). No other settings |
 | R5 | Worlds and gameplay | Worlds, movement, blocks, signs, [boards and mailboxes](BOARDS.md), doors and portals, [hazards, checkpoints, switches, gates](ACTING_BLOCKS.md), [dice](DICE.md), [blocks that hold goods](CASES.md), [storage boxes](STORAGE.md), [weather](WEATHER.md) |
-| R6 | Items | Bag, store, [the ground](GROUND.md), trash, [cooking and meals](KITCHEN.md), [sewing](SEWING.md), [chemistry](CHEMISTRY.md), [forge](FORGE.md), [silkworms](SILKWORMS.md), [abilities of clothes](ABILITIES.md), [effects on players](EFFECTS.md), [paint, glue and sprays](DECORATION.md) |
+| R6 | Items | Bag, store, [the ground](GROUND.md), trash, [cooking and meals](KITCHEN.md), [sewing](SEWING.md), [chemistry](CHEMISTRY.md), [forge](FORGE.md), [silkworms](SILKWORMS.md), [abilities of clothes](ABILITIES.md), [colors of a player](COLORS.md), [effects on players](EFFECTS.md), [paint, glue and sprays](DECORATION.md) |
 | R7 | Farming | Seeds, trees, mixing, harvests, gems in trees and blocks, [providers](PROVIDERS.md) |
 | R8 | Ownership | Whole worlds, and [areas](LOCKS.md) under four locks |
 | R9 | Economy | Gems, 1:1 from test credits |

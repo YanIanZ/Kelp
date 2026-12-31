@@ -37,4 +37,4 @@ the fastest clothes need 10, so its check of movement stays as it was.
 
 ## Not built yet
 
-Fireproof boots, luck and gifts, and everything whose clothes come from events. Colors of the skin and the hair.
+Fireproof boots, luck and gifts, and everything whose clothes come from events.

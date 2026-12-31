@@ -6,6 +6,7 @@ mod boards;
 mod browsers;
 mod cards;
 mod cases;
+mod colors;
 mod cracks;
 pub(crate) mod decor;
 mod dialogs;

@@ -5,5 +5,5 @@ mod container;
 mod looks;
 mod transaction;
 pub use container::{Container, ContainerKind, ItemMeta, ItemStack, SlotFilter};
-pub use looks::{Looks, Outfit};
+pub use looks::{Colors, Looks, Outfit};
 pub use transaction::{Containers, InventoryTransaction};

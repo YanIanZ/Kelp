@@ -3,6 +3,7 @@
 //! Numbers, names and kinds were read from the item
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
+use super::colors;
 use super::decor;
 use super::effects;
 use super::farm;
@@ -836,7 +837,10 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         }
     }
     let made = sewing::made().chain(mixing::made()).chain(forging::made());
-    for id in made.chain(worms::pets()).chain([decor::BRUSH]) {
+    for id in made
+        .chain(worms::pets())
+        .chain([decor::BRUSH, colors::MIRROR])
+    {
         let item = all.get(&id.into());
         let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let Some(item) = item.filter(|_| !blocks.contains_key(&id)) else {
@@ -855,6 +859,9 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
             facts.tough.insert(id.into(), tough);
             blocks.insert(id, b(id, forever(&format!("block{id}")), name, kind, 0));
         }
+    }
+    if let Some(mirror) = blocks.get_mut(&colors::MIRROR) {
+        mirror.price = colors::MIRROR_PRICE;
     }
     clothes.sort_unstable_by_key(|c| c.id);
     clothes.dedup_by_key(|c| c.id);
@@ -883,6 +890,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(worms::goods())
         .chain(effects::goods())
         .chain(decor::goods())
+        .chain(colors::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
