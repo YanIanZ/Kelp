@@ -405,18 +405,19 @@ pub(super) fn seeds() -> impl Iterator<Item = ComfortResult<ItemDefinition>> {
     })
 }
 
-/// An item by its number, or by its name in lower case with `_` for spaces.
+/// An item by its number, or by its displayed name (with spaces or `_`).
 pub(super) fn named(text: &str) -> Option<u32> {
+    let text = text.trim();
     if let Ok(raw) = text.parse() {
         return Some(raw).filter(|raw| exists(*raw));
     }
-    let same = |name: &str| {
-        let letters = name.bytes().map(|b| match b {
+    fn norm(s: &str) -> impl Iterator<Item = u8> + '_ {
+        s.bytes().map(|b| match b {
             b' ' => b'_',
             b => b.to_ascii_lowercase(),
-        });
-        letters.eq(text.bytes().map(|b| b.to_ascii_lowercase()))
-    };
+        })
+    }
+    let same = |name: &str| norm(name).eq(norm(text));
     let blocks = all().iter().map(|b| (u32::from(b.id), b.name));
     let clothes = clothes().iter().map(|c| (u32::from(c.id), c.name));
     let mut all = [(2, "Dirt"), (10, "Rock")]
@@ -427,10 +428,12 @@ pub(super) fn named(text: &str) -> Option<u32> {
     if let Some((raw, _)) = all.find(|(_, name)| same(name)) {
         return Some(raw);
     }
-    let block = named(
-        text.strip_suffix("_seed")
-            .filter(|t| t.parse::<u32>().is_err())?,
-    )?;
+    let lower = text.to_ascii_lowercase();
+    let stem = lower
+        .strip_suffix("_seed")
+        .or_else(|| lower.strip_suffix(" seed"))
+        .filter(|t| t.parse::<u32>().is_err())?;
+    let block = named(stem)?;
     Some(block + 1).filter(|raw| is_seed(*raw))
 }
 
@@ -1169,5 +1172,16 @@ mod tests {
     #[test]
     fn another_item_file_is_refused() {
         assert!(read(&[7; 4096]).is_err() && read(&[]).is_err());
+    }
+
+    #[test]
+    fn named_accepts_spaces_underscores_and_seeds() {
+        assert_eq!(named("14"), Some(14));
+        assert_eq!(named("cave background"), Some(14));
+        assert_eq!(named("Cave_Background"), Some(14));
+        assert_eq!(named("Cave Background Seed"), Some(15));
+        assert_eq!(named("cave_background_seed"), Some(15));
+        assert_eq!(named("wood block"), Some(100));
+        assert_eq!(named("dirt seed"), Some(3));
     }
 }

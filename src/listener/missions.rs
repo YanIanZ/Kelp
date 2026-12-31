@@ -233,14 +233,15 @@ impl Connections {
                 done.push(m.quest.name.as_str());
             }
         }
-        if *log == before {
-            return;
+        if *log != before {
+            self.keep_quests(KEEP);
+            for name in done {
+                let text =
+                    format!("`2Mission done:`` {name}. Type `w/missions`` to take your reward.");
+                self.tell(account, &text);
+            }
         }
-        self.keep_quests(KEEP);
-        for name in done {
-            let text = format!("`2Mission done:`` {name}. Type `w/missions`` to take your reward.");
-            self.tell(account, &text);
-        }
+        self.record_guild_deed(account, deed, now);
     }
 
     pub(super) async fn act_on_mission(

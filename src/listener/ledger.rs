@@ -13,6 +13,7 @@ mod forging;
 mod ground;
 mod kitchen;
 mod land;
+pub(super) mod league;
 #[cfg(test)]
 mod load;
 mod lockers;
@@ -45,7 +46,7 @@ use crate::integrations::comfort_world;
 use crate::inventory::{Container, ContainerKind, ItemStack};
 use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
 use crate::permissions::{Access, WorldAction};
-use crate::social::{Groups, Moderation, Relations};
+use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
 use crate::worlds::{Authority, Tile, TileDetail, World};
 use comfort::prelude::{
@@ -864,11 +865,7 @@ impl Ledger {
             }
         };
         let key = format!("supply:allowance:{}", account.get());
-        if state
-            .economy
-            .receipt_for(&IdempotencyKey::parse(&key)?)
-            .is_none()
-        {
+        if !state.economy.is_used(&IdempotencyKey::parse(&key)?) {
             let start = Bundle::default()
                 .money(&credit(), *GIVEN.get().unwrap_or(&ALLOWANCE))
                 .item(item(18), 1)
@@ -1566,6 +1563,9 @@ impl Ledger {
     }
     pub async fn groups(&self) -> ComfortResult<(Groups, Version)> {
         self.repo().load_groups().await
+    }
+    pub async fn guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
+        self.repo().load_guild_league().await
     }
     pub async fn progress_of_all(&self) -> ComfortResult<(crate::gameplay::Progress, Version)> {
         self.repo().load_progress().await

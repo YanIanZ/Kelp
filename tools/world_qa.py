@@ -4817,28 +4817,37 @@ def guilds(transport, binary):
             a.ask("/guild vault policy leader", "require leader or higher")
             b.ask("/guild vault take dirt 1", "only leader or higher")
             a.ask("/guild vault", "Withdraw rank: leader(.|\\n)*Dirt \\(id 2\\): 1", panel=True)
-            a.ask("/guild vault log", "Bravo deposited 4 Dirt(.|\\n)*Bravo withdrew 2 Dirt", panel=True)
+            a.ask("/guild vault log", "Bravo withdrew 2 Dirt(.|\\n)*Bravo deposited 4 Dirt", panel=True)
+            # Cycle contributions, milestones, and late-visitor refusal (R07.03).
+            a.buy("dirt")
+            b.ask("/guild contribute dirt 6", "Contributed 6 Dirt \\(\\+60 pts.*Guild total: 60 pts")
+            a.ask("/guild contribute dirt 4", "Guild total: 100 pts.*Milestone reached: 100")
+            b.hears("Coral Reef reached the 100 contribution milestone")
+            a.ask("/guild contributions", "Cycle #1 - Coral Reef.*Total: 100 pts", panel=True)
             # Leadership transfer and guild chat.
             a.ask("/guild transfer Bravo", "Bravo is now the leader")
             b.hears("You are now the leader of Coral Reef")
             b.ask("/guild chat hello crew", r"\[guild\] Bravo: hello crew")
             a.hears(r"\[guild\] Bravo: hello crew")
             c.hears(r"\[guild\] Bravo: hello crew")
-            # Late visitor sees the guild in directory and cannot use guild chat or vault.
+            # Late visitor sees the guild in directory and cannot use guild chat, vault, or contributions.
             (d,) = enter(port, "Delta")
             d.ask("/guild list", "Coral Reef \\(coral-reef\\) - 3 members", panel=True)
             d.ask("/guild chat intruder", "not in a guild")
             d.ask("/guild vault", "not in a guild")
             d.ask("/guild vault put dirt 1", "not in a guild")
+            d.ask("/guild contributions", "not in a guild")
+            d.ask("/guild contribute dirt 1", "not in a guild")
             for p in (a, b, c, d):
                 p.quit()
-        # Server killed with SIGKILL. Membership, leader, ranks, vault items, policy, and receipts must survive.
+        # Server killed with SIGKILL. Membership, leader, ranks, vault items, policy, receipts, and contributions must survive.
         with listener(binary, root, host, env) as port:
             a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
             b.ask("/guild", "Coral Reef(.|\\n)*Your rank: leader", panel=True)
             b.ask("/guild members", "Bravo: leader(.|\\n)*Alpha: officer", panel=True)
             b.ask("/guild vault", "Withdraw rank: leader(.|\\n)*Dirt \\(id 2\\): 1", panel=True)
             b.ask("/guild vault log", "Bravo deposited 4 Dirt", panel=True)
+            b.ask("/guild contributions", "Total: 100 pts(.|\\n)*Milestones: 1 / 4", panel=True)
             # Leader Bravo leaves -> Officer Alpha becomes Leader; Charlie also notified.
             b.ask("/guild leave", "You left Coral Reef")
             a.hears("Bravo left Coral Reef. You are now the leader")
@@ -4852,9 +4861,17 @@ def guilds(transport, binary):
             # Now Charlie leaves -> guild dissolved.
             c.ask("/guild leave", "dissolved")
             c.ask("/guild list", "No guilds exist yet", panel=True)
-            # Stale dialog page from an old guild is refused after switching guilds.
+            # Recreated guild with same name does not inherit old vault log or contributions.
+            c.ask("/guild create Coral Reef", "Coral Reef \\(coral-reef\\) created")
+            c.ask("/guild vault log", "No vault transactions yet", panel=True)
+            c.ask("/guild contributions", "Total: 0 pts", panel=True)
+            c.ask("/guild leave", "dissolved")
+            # Stale dialog page from an old guild is refused after switching guilds,
+            # and frozen contributor Bravo cannot contribute to a different guild in the same cycle.
             a.ask("/guild create Reef One", "Reef One \\(reef-one\\) created")
             b.ask("/guild create Reef Two", "Reef Two \\(reef-two\\) created")
+            b.ask("/guild contribute dirt 1", "locked to another guild")
+            b.ask("/guild contributions", "frozen to guild Coral Reef", panel=True)
             a.ask("/guild invite Charlie", "Invited Charlie")
             b.ask("/guild invite Charlie", "Invited Charlie")
             c.ask("/guild accept reef-one", "You joined Reef One")
@@ -4869,7 +4886,7 @@ def guilds(transport, binary):
             c.ask("/guild", "Reef Two", panel=True)
             for p in (a, b, c):
                 p.quit()
-    print("Guilds: membership, rights, vault, stale pages, transfer, chat, late visitor, crash and succession passed.")
+    print("Guilds: membership, rights, vault, contributions, stale pages, transfer, chat, late visitor, crash and succession passed.")
 
 
 if __name__ == "__main__":

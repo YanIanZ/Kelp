@@ -61,8 +61,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Battle pets: cages, a leash for two, 172 powers, trainers, six gyms, a tournament and duels. `/pets` and `/petbattle`.
 - Letters to players, also while they are away, with goods for friends. `/mail`.
 - Guild membership, ranks, expiring invitations, leadership transfer, guild chat, directory
-  pages, and a ledger-backed guild vault with configurable withdrawal rank and receipt log in
-  `/guild` and `/guild vault`.
+  pages, a ledger-backed guild vault with configurable withdrawal rank, backpack/vault pickers,
+  and receipt log, plus cycle-based guild contributions (item donations and gameplay deeds),
+  milestones, and guild-switch freeze in `/guild`, `/guild vault`, and `/guild contribute`.
 - Missions with rewards in `/missions`, and the title Garden Keeper for one of them.
 - Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
 - Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.

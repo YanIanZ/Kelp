@@ -93,6 +93,10 @@ pub(super) enum Change {
     Mission(crate::base::DefId),
     /// The goods of a letter are stored, so it can be sent.
     Post(Box<super::mail::Post>),
+    /// A guild vault move is stored, so container ID and audit log can be persisted.
+    GuildVault(Box<super::ledger::vault::VaultMove>),
+    /// Items contributed to a guild cycle are stored, so points can be credited.
+    GuildContribution(Box<super::ledger::league::Contributed>),
     /// All gems of a player.
     Purse(i32),
     /// The bag changed without a tile, so it is shown again with this text.
@@ -592,6 +596,8 @@ impl Connections {
         let (mut gained, mut deeds) = (Vec::new(), Vec::new());
         let mut splices = Vec::new();
         let (mut paid, mut posts) = (Vec::new(), Vec::new());
+        let mut guild_vaults = Vec::new();
+        let mut guild_contribs = Vec::new();
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
@@ -668,6 +674,18 @@ impl Connections {
                         posts.push((account, *post));
                     }
                 }
+                Change::GuildVault(moved) => {
+                    if kept {
+                        stored.insert(account);
+                        guild_vaults.push(*moved);
+                    }
+                }
+                Change::GuildContribution(contrib) => {
+                    if kept {
+                        stored.insert(account);
+                        guild_contribs.push(*contrib);
+                    }
+                }
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
@@ -717,6 +735,12 @@ impl Connections {
         for (account, post) in posts {
             self.posted(account, post, ledger::now_ms());
         }
+        for moved in guild_vaults {
+            self.finish_guild_vault(moved);
+        }
+        for contrib in guild_contribs {
+            self.finish_guild_contribution(contrib, ledger::now_ms());
+        }
         for (account, id, kept) in paid {
             self.rewarded(account, id, kept, ledger::now_ms());
         }
@@ -751,6 +775,8 @@ impl Connections {
                 | Change::Splice { .. }
                 | Change::Mission(_)
                 | Change::Post(_)
+                | Change::GuildVault(_)
+                | Change::GuildContribution(_)
                 | Change::Bag(_) => {}
                 Change::Purchase {
                     credits,

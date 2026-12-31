@@ -14,7 +14,7 @@ use crate::inventory::{Kennels, Looks};
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
 use crate::players::PlayerSnapshot;
-use crate::social::{Groups, Moderation, Relations};
+use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::worlds::{World, WorldEdit};
 use comfort::prelude::{KeyValueStore, StorageActor, VersionToken};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,11 @@ const RELATIONS: Schema = Schema {
 };
 const GROUPS: Schema = Schema {
     kind: "kelp-groups",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const GUILD_LEAGUE: Schema = Schema {
+    kind: "kelp-guild-league",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -634,6 +639,18 @@ impl<'a> Repository<'a> {
     pub async fn load_groups(&self) -> ComfortResult<(Groups, Version)> {
         let found = self.load_document(&GROUPS, "all").await?;
         Ok(found.unwrap_or((Groups::default(), Version::NEW)))
+    }
+    pub async fn save_guild_league(
+        &self,
+        league: &GuildLeague,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&GUILD_LEAGUE, "all", league, expected)
+            .await
+    }
+    pub async fn load_guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
+        let found = self.load_document(&GUILD_LEAGUE, "all").await?;
+        Ok(found.unwrap_or((GuildLeague::default(), Version::NEW)))
     }
     pub async fn save_progress(
         &self,

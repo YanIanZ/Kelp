@@ -56,7 +56,13 @@ pub(super) enum Place {
     GuildTransfer,
     GuildLeave,
     GuildVault(usize),
+    GuildVaultPick(usize),
+    GuildVaultPut(u32),
+    GuildVaultTake(u32),
     GuildVaultLog(usize),
+    GuildContributions(usize),
+    GuildContribPick(usize),
+    GuildContribPut(u32),
     Notebook(usize),
     Writing(usize),
     World,
@@ -968,7 +974,13 @@ impl Connections {
             | Place::GuildTransfer
             | Place::GuildLeave
             | Place::GuildVault(_)
-            | Place::GuildVaultLog(_) => Err(gone()),
+            | Place::GuildVaultPick(_)
+            | Place::GuildVaultPut(_)
+            | Place::GuildVaultTake(_)
+            | Place::GuildVaultLog(_)
+            | Place::GuildContributions(_)
+            | Place::GuildContribPick(_)
+            | Place::GuildContribPut(_) => Err(gone()),
             // Drawn above.
             Place::Status
             | Place::Titles

@@ -19,7 +19,8 @@ use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
 use crate::players::{Location, Presence, Title};
 use crate::social::{
-    Channel, Chat, ChatContext, Groups, Moderation, Relations, SanctionKind, WordFilter,
+    Channel, Chat, ChatContext, Groups, GuildLeague, Moderation, Relations, SanctionKind,
+    WordFilter,
 };
 use crate::text::{escape_native, format, RichText};
 use crate::worlds::{Policy, WorldSettings};
@@ -160,7 +161,9 @@ pub(super) struct Hub {
     pub(super) progress_due: Option<Instant>,
     next_purge: u64,
     pub(super) groups: Document<Groups>,
+    pub(super) league: Document<GuildLeague>,
     pub(super) vault_seq: u64,
+    pub(super) contrib_seq: u64,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
     /// Recipient of a world, then world, owner and end of the offer.
@@ -975,7 +978,9 @@ impl Hub {
             cues: Vec::new(),
             next_purge: 0,
             groups: Document::default(),
+            league: Document::default(),
             vault_seq: 0,
+            contrib_seq: 0,
             permissions,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
@@ -1046,8 +1051,44 @@ impl Hub {
     pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
         let (relations, version) = ledger.relations().await?;
         self.relations = Document::new(relations, version);
-        let (groups, version) = ledger.groups().await?;
-        self.groups = Document::new(groups, version);
+        let (mut groups, version) = ledger.groups().await?;
+        let mut groups_reconciled = false;
+        let serials: Vec<u64> = groups
+            .list(crate::social::GroupKind::Guild)
+            .into_iter()
+            .map(|(_, g)| g.serial())
+            .collect();
+        for serial in serials {
+            for (cid, entry) in ledger.vault_receipts_of(serial).await {
+                groups_reconciled |= groups.record_vault_by_serial(serial, cid, entry);
+            }
+        }
+        self.groups = Document::new(groups.clone(), version);
+        if groups_reconciled {
+            let _ = self.groups.change(groups, Follow::default());
+        }
+        let (mut league, version) = ledger.guild_league().await?;
+        let mut reconciled = false;
+        for r in ledger.contribution_receipts(league.cycle).await {
+            let (gid, gname) = match self.groups.newest().find_by_serial(r.guild_serial) {
+                Some((id, g)) => (Some(id.clone()), g.name.clone()),
+                None => (None, format!("Guild #{}", r.guild_serial)),
+            };
+            reconciled |= league.reconcile_receipt(
+                r.cycle,
+                r.guild_serial,
+                gid,
+                gname,
+                r.account,
+                r.points,
+                r.at,
+                r.receipt,
+            );
+        }
+        self.league = Document::new(league.clone(), version);
+        if reconciled {
+            let _ = self.league.change(league, Follow::default());
+        }
         let (moderation, version) = ledger.moderation().await?;
         self.moderation = Document::new(moderation, version);
         let (looks, version) = ledger.looks().await?;
@@ -1548,11 +1589,13 @@ impl Connections {
             }
             Show(place) => {
                 let bag = self.for_sale(state, slot);
-                let mail = self.mail_page(names, bag, account, &place, now).await;
+                let mail = self
+                    .mail_page(names, bag.clone(), account, &place, now)
+                    .await;
                 if let Some(sheet) = mail {
                     return Ok(Reply::Page(Box::new(sheet?)));
                 }
-                if let Some(sheet) = self.guild_page(names, account, &place, now).await {
+                if let Some(sheet) = self.guild_page(names, bag, account, &place, now).await {
                     return Ok(Reply::Page(Box::new(sheet?)));
                 }
                 if let Some(sheet) = self.wares(state, slot, account, &place).await? {
@@ -1935,6 +1978,7 @@ impl Connections {
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
             done.extend(hub.groups.step(ledger, wait).await);
+            done.extend(hub.league.step(ledger, wait).await);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
@@ -1948,6 +1992,7 @@ impl Connections {
                 || hub.moderation.idle()
                     && hub.relations.idle()
                     && hub.groups.idle()
+                    && hub.league.idle()
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()

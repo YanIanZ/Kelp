@@ -1,6 +1,6 @@
 use crate::base::{AccountId, ComfortError, ComfortResult, ContainerId, DefId};
 use crate::text::TextRules;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 
 /// Maximum number of permanent guilds stored on one server.
@@ -62,6 +62,9 @@ pub struct VaultEntry {
 /// Always has exactly one leader.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Group {
+    /// Never-reused monotonic identifier assigned when the group is created.
+    #[serde(default)]
+    serial: u64,
     pub name: String,
     pub kind: GroupKind,
     members: BTreeMap<AccountId, Rank>,
@@ -80,6 +83,9 @@ pub struct Group {
 }
 
 impl Group {
+    pub fn serial(&self) -> u64 {
+        self.serial
+    }
     pub fn members(&self) -> &BTreeMap<AccountId, Rank> {
         &self.members
     }
@@ -129,8 +135,64 @@ impl Group {
 }
 
 /// An account belongs to at most one group of each kind.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Groups(BTreeMap<DefId, Group>);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Groups {
+    next_serial: u64,
+    groups: BTreeMap<DefId, Group>,
+}
+
+impl Default for Groups {
+    fn default() -> Self {
+        Self {
+            next_serial: 1,
+            groups: BTreeMap::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Groups {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Groups;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a groups map or versioned groups object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut stored_next = 0u64;
+                let mut groups = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "next_serial" {
+                        stored_next = map.next_value()?;
+                    } else if key == "groups" {
+                        let inner: BTreeMap<DefId, Group> = map.next_value()?;
+                        groups.extend(inner);
+                    } else {
+                        let id = DefId::parse(&key).map_err(serde::de::Error::custom)?;
+                        let group: Group = map.next_value()?;
+                        groups.insert(id, group);
+                    }
+                }
+                let max_serial = groups.values().map(|g| g.serial).max().unwrap_or(0);
+                let mut next = stored_next.max(max_serial.saturating_add(1)).max(1);
+                for g in groups.values_mut() {
+                    if g.serial == 0 {
+                        g.serial = next;
+                        next = next.saturating_add(1);
+                    }
+                }
+                Ok(Groups {
+                    next_serial: next,
+                    groups,
+                })
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
 
 impl Groups {
     /// Builds a valid slug from a group display name.
@@ -164,22 +226,25 @@ impl Groups {
     }
 
     pub fn get(&self, id: &DefId) -> ComfortResult<&Group> {
-        self.0
+        self.groups
             .get(id)
             .ok_or_else(|| ComfortError::not_found(format!("group {id}")))
     }
     fn edit(&mut self, id: &DefId) -> ComfortResult<&mut Group> {
-        self.0
+        self.groups
             .get_mut(id)
             .ok_or_else(|| ComfortError::not_found(format!("group {id}")))
     }
+    pub fn find_by_serial(&self, serial: u64) -> Option<(&DefId, &Group)> {
+        self.groups.iter().find(|(_, g)| g.serial == serial)
+    }
     pub fn of(&self, account: AccountId, kind: GroupKind) -> Option<(&DefId, &Group)> {
-        self.0
+        self.groups
             .iter()
             .find(|(_, g)| g.kind == kind && g.members.contains_key(&account))
     }
     pub fn list(&self, kind: GroupKind) -> Vec<(&DefId, &Group)> {
-        self.0.iter().filter(|(_, g)| g.kind == kind).collect()
+        self.groups.iter().filter(|(_, g)| g.kind == kind).collect()
     }
     pub fn invites_for(
         &self,
@@ -187,7 +252,7 @@ impl Groups {
         kind: GroupKind,
         now: u64,
     ) -> Vec<(&DefId, &Group, u64)> {
-        self.0
+        self.groups
             .iter()
             .filter_map(|(id, g)| {
                 if g.kind != kind {
@@ -208,7 +273,7 @@ impl Groups {
         TextRules::line(2, 32).check(name)?;
         if kind == GroupKind::Guild
             && self
-                .0
+                .groups
                 .values()
                 .filter(|g| g.kind == GroupKind::Guild)
                 .count()
@@ -217,18 +282,21 @@ impl Groups {
             return Err(ComfortError::limit_exceeded("too many guilds"));
         }
         let taken = self
-            .0
+            .groups
             .values()
             .any(|g| g.kind == kind && g.name.eq_ignore_ascii_case(name));
-        if self.0.contains_key(&id) || taken || self.of(leader, kind).is_some() {
+        if self.groups.contains_key(&id) || taken || self.of(leader, kind).is_some() {
             return Err(ComfortError::conflict(
                 "group exists or you are already in one",
             ));
         }
+        let serial = self.next_serial.max(1);
+        self.next_serial = serial.saturating_add(1);
         let members = BTreeMap::from([(leader, Rank::Leader)]);
-        self.0.insert(
+        self.groups.insert(
             id,
             Group {
+                serial,
                 name: name.into(),
                 kind,
                 members,
@@ -334,7 +402,7 @@ impl Groups {
             }
         }
         if g.members.is_empty() {
-            self.0.remove(id);
+            self.groups.remove(id);
         }
         Ok(())
     }
@@ -373,26 +441,31 @@ impl Groups {
         g.vault_withdraw_rank = min_rank;
         Ok(())
     }
-    /// Records a confirmed ledger vault movement and binds the container ID on first use.
-    pub fn record_vault(
+    /// Records a confirmed ledger vault movement by guild serial and binds the
+    /// container ID on first use. Returns `true` if the guild record changed.
+    pub fn record_vault_by_serial(
         &mut self,
-        id: &DefId,
+        serial: u64,
         container: ContainerId,
         entry: VaultEntry,
-    ) -> ComfortResult<()> {
-        let g = self.edit(id)?;
+    ) -> bool {
+        let Some(g) = self.groups.values_mut().find(|g| g.serial == serial) else {
+            return false;
+        };
+        let mut changed = false;
         if g.vault.is_none() {
             g.vault = Some(container);
+            changed = true;
         }
-        if g.vault_log.iter().any(|e| e.receipt == entry.receipt) {
-            return Ok(());
+        if !g.vault_log.iter().any(|e| e.receipt == entry.receipt) {
+            g.vault_log.push(entry);
+            if g.vault_log.len() > MAX_VAULT_LOG {
+                let drop = g.vault_log.len() - MAX_VAULT_LOG;
+                g.vault_log.drain(..drop);
+            }
+            changed = true;
         }
-        g.vault_log.push(entry);
-        if g.vault_log.len() > MAX_VAULT_LOG {
-            let drop = g.vault_log.len() - MAX_VAULT_LOG;
-            g.vault_log.drain(..drop);
-        }
-        Ok(())
+        changed
     }
 }
 
@@ -508,12 +581,43 @@ mod tests {
     }
 
     #[test]
+    fn serials_never_repeat_and_legacy_v1_json_loads_cleanly() {
+        let mut groups = Groups::default();
+        let gid = id("tide");
+        groups
+            .create(gid.clone(), GroupKind::Guild, "Tide", who(1))
+            .unwrap();
+        let first = groups.get(&gid).unwrap().serial();
+        assert_eq!(first, 1);
+        groups.remove(&gid, who(1), who(1)).unwrap();
+        groups
+            .create(gid.clone(), GroupKind::Guild, "Tide", who(2))
+            .unwrap();
+        let second = groups.get(&gid).unwrap().serial();
+        assert_eq!(second, 2);
+        assert_ne!(first, second);
+
+        // Legacy V1 flat map JSON without next_serial or serial fields loads with unique serials.
+        let v1 = r#"{"alpha":{"name":"Alpha","kind":"guild","members":{"1":"leader"}},"beta":{"name":"Beta","kind":"guild","members":{"2":"leader"}}}"#;
+        let mut parsed: Groups = serde_json::from_str(v1).unwrap();
+        let s1 = parsed.get(&id("alpha")).unwrap().serial();
+        let s2 = parsed.get(&id("beta")).unwrap().serial();
+        assert!(s1 > 0 && s2 > 0 && s1 != s2);
+        parsed
+            .create(id("gamma"), GroupKind::Guild, "Gamma", who(3))
+            .unwrap();
+        let s3 = parsed.get(&id("gamma")).unwrap().serial();
+        assert!(s3 > s1 && s3 > s2);
+    }
+
+    #[test]
     fn vault_rights_revocation_policy_and_bounded_log() {
         let mut groups = Groups::default();
         let gid = id("vault-test");
         groups
             .create(gid.clone(), GroupKind::Guild, "Vault Test", who(1))
             .unwrap();
+        let serial = groups.get(&gid).unwrap().serial();
         groups.invite_at(&gid, who(1), who(2), 0, 100).unwrap();
         groups.accept(&gid, who(2), 1).unwrap();
         // Default policy: Officer+ can withdraw; Member can deposit but not withdraw.
@@ -542,36 +646,32 @@ mod tests {
         // Log is deduplicated by receipt and bounded by MAX_VAULT_LOG.
         let cid = ContainerId::new(77).unwrap();
         for r in 1..=(MAX_VAULT_LOG as u64 + 5) {
-            groups
-                .record_vault(
-                    &gid,
-                    cid,
-                    VaultEntry {
-                        receipt: r,
-                        actor: who(1),
-                        deposit: true,
-                        item: 2,
-                        count: 1,
-                        at: r * 10,
-                    },
-                )
-                .unwrap();
-        }
-        // Duplicate receipt is ignored.
-        groups
-            .record_vault(
-                &gid,
+            assert!(groups.record_vault_by_serial(
+                serial,
                 cid,
                 VaultEntry {
-                    receipt: MAX_VAULT_LOG as u64 + 5,
+                    receipt: r,
                     actor: who(1),
                     deposit: true,
                     item: 2,
                     count: 1,
-                    at: 999,
+                    at: r * 10,
                 },
-            )
-            .unwrap();
+            ));
+        }
+        // Duplicate receipt is ignored.
+        assert!(!groups.record_vault_by_serial(
+            serial,
+            cid,
+            VaultEntry {
+                receipt: MAX_VAULT_LOG as u64 + 5,
+                actor: who(1),
+                deposit: true,
+                item: 2,
+                count: 1,
+                at: 999,
+            },
+        ));
         let g = groups.get(&gid).unwrap();
         assert_eq!(g.vault(), Some(cid));
         assert_eq!(g.vault_log().len(), MAX_VAULT_LOG);

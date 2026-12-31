@@ -40,17 +40,21 @@ Started on 2026-12-31 in the worktree `Kelp-next`, branch `engineering/comfort-1
 13. **R07.01** [guilds](../rewrite/GUILDS.md) membership, ranks, expiring invites, leadership transfer,
     guild chat, stale-page guild ID checks, group-wide notifications, and dialog pages (`/guild`, `world_qa.py guilds`).
 14. **R07.02** [guild vault](../rewrite/GUILDS.md) rank-based withdrawal policy, atomic ledger deposits
-    and withdrawals with idempotent keys, receipt log (`/guild vault`, `/guild vault log`), and
-    dissolve guard when non-empty.
+    and withdrawals with idempotent keys, persistent vault state & receipt log (`/guild vault`,
+    `/guild vault log`), backpack/vault pickers, monotonic guild serials, and dissolve guard when
+    non-empty.
+15. **R07.03** [guild contributions](../rewrite/GUILDS.md) atomic item donations (`/guild contribute`),
+    gameplay deed contributions (break/harvest/mission), deterministic milestones (100/300/600/1000),
+    top contributors display, guild-switch cycle freeze, and crash-safe startup reconciliation.
 
 ## Next, in this order
 
-1. **R07.03–R07.04** guild contributions, leaderboard, and claims; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
+1. **R07.04** guild leaderboard and reward claims; **R08** calendar and events; **R12.02**; **R06**; **R04.03**; **R10.03**; **R09**; **R03**; **R13**.
 2. D001 to D128, E01 to E24 and X01 to X07 have no rows of their own yet.
 3. X06: 10, 100 and more active players.
 
 ## Waits for the owner
 
-- Checks F35 to F49 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
+- Checks F35 to F50 in a stock client, with sound, see the [checklist](MANUAL_CLIENT_CHECKLIST.md).
 - The bank in R05.04, payments and the casino.
 - Any push, merge, tag or release.
