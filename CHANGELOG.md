@@ -13,6 +13,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - A punch at a block that never breaks says so above the player, with a sound. A punch into the
   air is no longer answered.
 - Missions count along in the middle of the screen while you play.
+- After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
+  Start. Missions can count placed blocks.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both

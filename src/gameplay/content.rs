@@ -96,6 +96,7 @@ impl ContentPack {
                     Goal::Visit(_)
                     | Goal::Level
                     | Goal::AnyBroken
+                    | Goal::AnyPlaced
                     | Goal::AnyPlanted
                     | Goal::AnyHarvested
                     | Goal::AnyBought

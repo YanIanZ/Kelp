@@ -21,6 +21,7 @@ const KEEP: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Deed {
     Broke(u32),
+    Placed(u32),
     Planted(u32),
     Harvested(u32),
     Bought(u32, u32),
@@ -36,6 +37,10 @@ impl Deed {
                 player,
                 world: world.clone(),
                 pos: crate::base::TilePos::new(0, 0),
+                item: of(raw)?,
+            },
+            Self::Placed(raw) => DomainEvent::BlockPlaced {
+                player,
                 item: of(raw)?,
             },
             Self::Planted(raw) => DomainEvent::Planted {
@@ -92,6 +97,25 @@ static ALL: LazyLock<Vec<Mission>> = LazyLock::new(|| {
             10,
             None,
         ),
+        // Two ways to go on. Whoever takes one leaves the other closed, unless they give it up.
+        make(
+            QuestBuilder::new("tutorial-grow", "A Gardener's Start")
+                .objective("plant", "Plant seeds", Goal::AnyPlanted, of(5))
+                .objective("harvest", "Harvest ripe trees", Goal::AnyHarvested, of(5))
+                .after("first-furrow"),
+            "Choose this one to live from trees.",
+            20,
+            None,
+        ),
+        make(
+            QuestBuilder::new("tutorial-build", "A Builder's Start")
+                .objective("place", "Place blocks", Goal::AnyPlaced, of(25))
+                .objective("break", "Break blocks", Goal::AnyBroken, of(10))
+                .after("first-furrow"),
+            "Choose this one to shape a world of your own.",
+            20,
+            None,
+        ),
         make(
             QuestBuilder::new("garden-keeper", "Garden Keeper")
                 .objective("plant", "Plant seeds", Goal::AnyPlanted, of(20))
@@ -120,6 +144,32 @@ static ALL: LazyLock<Vec<Mission>> = LazyLock::new(|| {
     ]
 });
 
+/// The branches after First Furrow.
+const TUTORIAL: [&str; 2] = ["tutorial-grow", "tutorial-build"];
+
+fn is_tutorial(id: &str) -> bool {
+    TUTORIAL.contains(&id)
+}
+
+/// The other branch of the tutorial, if `id` is one of them.
+fn other_tutorial(id: &str) -> Option<&'static Mission> {
+    if !is_tutorial(id) {
+        return None;
+    }
+    TUTORIAL
+        .iter()
+        .find(|o| **o != id)
+        .and_then(|o| find(o).ok())
+}
+
+fn is_taken(status: QuestStatus) -> bool {
+    !matches!(status, QuestStatus::Locked | QuestStatus::Available)
+}
+/// Whether the player went the other way.
+fn is_closed(id: &str, log: &QuestLog, now: u64) -> bool {
+    other_tutorial(id).is_some_and(|o| is_taken(log.status(&o.quest, now)))
+}
+
 fn find(id: &str) -> ComfortResult<&'static Mission> {
     let found = ALL.iter().find(|m| m.quest.id.as_str() == id);
     found.ok_or_else(|| ComfortError::not_found("there is no such mission"))
@@ -147,7 +197,10 @@ pub(super) struct Hint {
 }
 /// The first reward that waits, or else a mission under way, or else a new one.
 pub(super) fn next_goal(log: &QuestLog, now: u64) -> Option<Hint> {
-    let with = |wanted: QuestStatus| ALL.iter().find(|m| log.status(&m.quest, now) == wanted);
+    let with = |wanted: QuestStatus| {
+        let mut open = ALL.iter().filter(|m| log.status(&m.quest, now) == wanted);
+        open.find(|m| !is_closed(m.quest.id.as_str(), log, now))
+    };
     let name = |m: &Mission| m.quest.name.clone();
     let of = |m: &Mission, text| Hint {
         text,
@@ -228,6 +281,9 @@ fn page(log: &QuestLog, now: u64) -> ComfortResult<Sheet> {
                 .filter_map(|id| find(id.as_str()).ok());
             let first: Vec<_> = first.map(|m| m.quest.name.as_str()).collect();
             return s.text(format!("Finish {} first.", first.join(" and ")));
+        }
+        if is_closed(id, log, now) {
+            return s.text("You chose the other start, so this one stays closed.");
         }
         let mut prize = format!("{} gems", m.gems);
         if let Some(title) = m.title {
@@ -324,7 +380,13 @@ impl Connections {
         let mission = find(id)?;
         let (quest, name) = (&mission.quest, &mission.quest.name);
         match act {
-            Act::Start => self.hub.quests.log(account).start(quest, now)?,
+            Act::Start => {
+                if is_closed(id, self.hub.quests.of(account), now) {
+                    let text = "you chose the other start already";
+                    return Err(ComfortError::conflict(text));
+                }
+                self.hub.quests.log(account).start(quest, now)?;
+            }
             Act::Drop if quest.automatic => {
                 return Err(ComfortError::conflict("this mission goes on by itself"))
             }
@@ -398,6 +460,7 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ledger::tests::Dir;
     use super::*;
     use crate::dialogs::render::{NativeRenderer, Renderer};
 
@@ -503,6 +566,91 @@ mod tests {
             QuestStatus::Claimed
         );
         assert_eq!(slots.ledger.bag(id).await?.1, gems);
+        Ok(())
+    }
+
+    /// A tutorial branch is taken once. The other one stays closed, also after a restart,
+    /// and a player who comes back gets no second starter pack.
+    #[tokio::test]
+    async fn a_tutorial_branch_is_taken_once_and_the_step_survives_a_restart() -> Result<()> {
+        let dir = Dir::new();
+        let (id, world) = {
+            let mut slots = super::super::tests::connections().await?;
+            slots.ledger = dir.open().await;
+            slots.hub.load(&slots.ledger).await?;
+            let (_, [id]) = Store::with(&slots.ledger, ["Player"]).await?;
+
+            let world = WorldId::parse("FIELD")?;
+            // The branches open after the first mission.
+            assert!(slots
+                .act_on_mission(id, Act::Start, "tutorial-grow", 5)
+                .await
+                .is_err());
+            for deed in [Deed::Broke(2), Deed::Broke(2), Deed::Broke(2)] {
+                slots.did(id, &world, deed, 5);
+            }
+            slots.did(id, &world, Deed::Planted(3), 5);
+            slots.did(id, &world, Deed::Harvested(3), 5);
+            slots
+                .act_on_mission(id, Act::Claim, "first-furrow", 5)
+                .await?;
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            let hint = next_goal(slots.hub.quests.of(id), 5).unwrap();
+            assert!(hint.text.contains("A Gardener's Start"), "{}", hint.text);
+            slots
+                .act_on_mission(id, Act::Start, "tutorial-grow", 5)
+                .await?;
+            assert!(drawn(slots.hub.quests.of(id)).contains("under way"));
+            // The other branch cannot be started, before or after the first is finished.
+            assert!(slots
+                .act_on_mission(id, Act::Start, "tutorial-build", 5)
+                .await
+                .is_err());
+            assert!(drawn(slots.hub.quests.of(id)).contains("stays closed"));
+            // The step is counted once it is stored.
+            for _ in 0..5 {
+                slots.did(id, &world, Deed::Planted(3), 5);
+                slots.did(id, &world, Deed::Harvested(3), 5);
+            }
+            assert!(drawn(slots.hub.quests.of(id)).contains("|claim.tutorial-grow|"));
+            slots.save_records(true).await;
+            let gems = slots.ledger.bag(id).await?.1;
+
+            slots
+                .act_on_mission(id, Act::Claim, "tutorial-grow", 5)
+                .await?;
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            slots.save_records(true).await;
+            assert!(slots
+                .act_on_mission(id, Act::Start, "tutorial-build", 5)
+                .await
+                .is_err());
+            let after = slots.ledger.bag(id).await?.1;
+
+            assert_eq!(after, gems + 20);
+            slots.ledger.shut().await?;
+            (id, world)
+        };
+        // A restart reads the logs again. The branch is still taken, and nothing is paid again.
+        let mut slots = super::super::tests::connections().await?;
+        slots.ledger = dir.open().await;
+        slots.hub.load(&slots.ledger).await?;
+        assert!(slots
+            .act_on_mission(id, Act::Start, "tutorial-build", 5)
+            .await
+            .is_err());
+        assert!(drawn(slots.hub.quests.of(id)).contains("finished"));
+        let (_, credits, _) = slots.ledger.bag(id).await?;
+
+        assert_eq!(credits, 130, "one starter pack only");
+        slots.save_records(true).await;
+        let _ = world;
         Ok(())
     }
 }

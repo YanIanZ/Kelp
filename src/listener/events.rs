@@ -382,7 +382,7 @@ impl Connections {
             Deed::Broke(_) => Work::Break,
             Deed::Harvested(_) => Work::Harvest,
             Deed::Caught(_) => Work::Fish,
-            Deed::Planted(_) | Deed::Bought(..) | Deed::Sold(..) => return,
+            Deed::Placed(_) | Deed::Planted(_) | Deed::Bought(..) | Deed::Sold(..) => return,
         };
         let hub = &mut self.hub;
         let (changed, reached) = hub.calendar.did(&hub.packs, account, work, now);

@@ -19,6 +19,7 @@ pub enum Goal {
     Level,
     /// Any item, whichever it is.
     AnyBroken,
+    AnyPlaced,
     AnyPlanted,
     AnyHarvested,
     AnyBought,
@@ -58,6 +59,7 @@ impl Goal {
                 Progress::Reach(*level)
             }
             (Self::AnyBroken, E::BlockBroken { player: p, .. })
+            | (Self::AnyPlaced, E::BlockPlaced { player: p, .. })
             | (Self::AnyPlanted, E::Planted { player: p, .. })
             | (Self::AnyHarvested, E::Harvested { player: p, .. })
                 if *p == player =>

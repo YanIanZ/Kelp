@@ -1599,6 +1599,7 @@ pub(super) async fn use_tool(
     }));
     let deed = match (breaks, tree) {
         (false, _) if sowing => Some(Deed::Planted(tool)),
+        (false, _) => Some(Deed::Placed(builds)),
         (true, Some(_)) if !provides && ripens == Some(0) => Some(Deed::Harvested(front)),
         (true, None) if caught.is_none() => Some(Deed::Broke(target)),
         _ => None,

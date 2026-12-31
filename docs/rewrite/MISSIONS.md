@@ -7,9 +7,14 @@ Part of W31. `/missions`, or the tile in the player menu, lists all of them with
 | First Furrow | Break 3 blocks, plant a seed, harvest a ripe tree. Runs by itself for everyone | 10 gems |
 | Garden Keeper | After First Furrow: plant 20 seeds, harvest 20 trees, sell 10 goods in a vending machine | 60 gems and a [title](PERSONA.md) |
 | A Day in the Field | After First Furrow, new every day at 0:00 UTC: break 40 blocks, harvest 8 trees | 12 gems |
+| A Gardener's Start | After First Furrow, one of two ways: plant 5 seeds, harvest 5 trees | 20 gems |
+| A Builder's Start | After First Furrow, the other way: place 25 blocks, break 10 | 20 gems |
 
-`/mission start NAME`, `/mission claim NAME` and `/mission drop NAME` do the same as the buttons.
-Giving up forgets the counts.
+## Two ways to go on
+
+`tutorial-grow` and `tutorial-build` open after First Furrow. Whoever starts one cannot start the
+other, also after it is finished and after a restart. Giving it up before the reward opens both
+again. Coming back never brings a second starter pack.
 
 ## What players see without a page
 

@@ -28,6 +28,7 @@ events! {
     WorldUnloaded { world: WorldId },
     TilesChanged { world: WorldId, revision: u64, tiles: Vec<TilePos> },
     BlockBroken { player: PlayerId, world: WorldId, pos: TilePos, item: ItemId },
+    BlockPlaced { player: PlayerId, item: ItemId },
     ItemGained { player: PlayerId, item: ItemId, count: u32 },
     ItemUsed { player: PlayerId, item: ItemId },
     Harvested { player: PlayerId, item: ItemId },
