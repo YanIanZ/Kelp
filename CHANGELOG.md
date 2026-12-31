@@ -107,6 +107,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - A player is no longer reported as unknown when the account could not be read.
 - A wall that is put behind a tree no longer resets the tree on the screen.
 - Clothes come off for everyone when they leave the bag, also after a sale or a drop.
+- The reach and the rate of a tool packet are proven from the outside: a tile ten tiles away is
+  refused, a second edit on one step is dropped, and a step further than one tile is answered with
+  the true place. See [docs/rewrite/ANTICHEAT.md](docs/rewrite/ANTICHEAT.md).
 
 ### Removed
 

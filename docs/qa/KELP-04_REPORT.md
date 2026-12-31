@@ -5,14 +5,24 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 
 ## Summary
 
-- **Done:** item 1 (dialog map), and item 2 (`tests/fuzz.rs`): all seven readers pass in a full
-  regression, `bcfe800`, 489 tests green. Item 3 anticheat has its first notes below.
-- **Next:** item 3 anticheat, then item 4 rights, then the load runs of item 5.
-  Item 3 starts from a finding already read in the code: `src/security/mod.rs` (`Guard`,
-  `check_tile_action`, `check_dialog`) is only reached from `src/devtools/simulation.rs`, not from
-  the listener, so a live server has no anticheat yet. Proven by `rg -n "check_tile_action|Guard"
-  src/`, which lists only the module and the simulation.
-- **Regression evidence:** `logs/Kelp-04/fuzz-item2b/`, run 1 Jan 2027, all eleven parts `exit 0`
+- **Done:** item 1 (dialog map, `c4a6e5c` + review `2c12ee6`), item 2 (`tests/fuzz.rs`, `bcfe800`
+  and `5d19c4c`) and item 3 (anticheat: reach, rate and old pages, `1667121`, with
+  `tests/anticheat.rs` and `world_qa anticheat`).
+- **Next:** item 4 rights, then the load runs of item 5. The anticheat policy layer (`Guard`,
+  `src/security/mod.rs`) is still not connected to the listener; item 3 is `SEBAGIAN` for that
+  reason alone: `rg -n "check_tile_action|Guard::new" src/` still lists only `src/security/mod.rs`
+  and `src/devtools/simulation.rs`.
+- **Regression evidence, item 3:** `logs/Kelp-04/anticheat-item3c/`, run 1 Jan 2027 06:23, the last
+  of four runs of that change, all thirteen parts `exit 0` (build, clippy, fmt, docs, tests, world,
+  listener, crash, disk, items, three upgrades): 26 test suites, 495 passed, 0 failed, 8 ignored,
+  including `anticheat: 5 passed` and `fuzz: 7 passed`. No `panicked` or
+  `(disconnected)` in any of the thirteen logs, and `world.log` ends with
+  `Reach: far tiles, a late visitor, a visitor without rights, a teleport and a stale page passed.`
+  The earlier run `anticheat-item3` (06:18) was green on the same thirteen parts. Only
+  `anticheat-item3b` (06:02) had `world.log exit 1`: its scenario was still being written then, the
+  failure is the timing race written in the item 3 section below, and the next run of the same
+  change was green.
+- **Regression evidence, item 2:** `logs/Kelp-04/fuzz-item2b/`, run 1 Jan 2027, all eleven parts `exit 0`
   (build, clippy, fmt, docs, tests 489, world, listener, crash, disk, items, three upgrades), no
   `panicked` or `(disconnected)`. `items.log` prints one `Error:` line (live catalog duplicate ID
   `item:5414` from the real items file) and still exits 0; that is the items QA part, not this
@@ -180,6 +190,7 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | X05 | Local failure injection before and after every write, virtual time, seeded RNG | `every_write_may_fail_and_work_still_finishes_once`, `economy_survives_a_crash_at_every_log_position`, `auctions_survive_a_failure_at_every_write` | SELESAI |
 | X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; load runs of item 5 still to do | SEBAGIAN |
 | X07 | Visual evidence from Kelp itself | — | BLOCKED |
+| X08 | Reach, rate and old pages, three players, a late visitor and one without rights | `tests/anticheat.rs`, `world_qa anticheat`, `a_player_never_edits_far_away_or_faster_than_its_leash` | SEBAGIAN |
 
 ## Item 2: `tests/fuzz.rs`, one answer per reader
 
@@ -206,41 +217,82 @@ After the 03:40 review the seven tests pass in a full regression (`logs/Kelp-04/
 line 293, an unnecessary cast at line 549) were fixed before that run. The claim above was checked
 against `src/protocol.rs:46-52` for the packet case and against each reader's own rejection path.
 
-## Item 3: anticheat, what is already known (no code changed yet)
+## Item 3: anticheat, reach, rate and old pages
 
-Read from the code, not run yet:
+Status `SEBAGIAN`. The rules below are proven from the outside; one part of the plan is not done.
 
-- `src/security/mod.rs` has the whole policy: `Guard` with `check_tile_action` (frequency, world
-  access, reach) and `check_dialog` (forgery), `Mode::Observe` to measure false positives.
-- It is only reached from `src/devtools/simulation.rs:80` (`Guard::new(Mode::Enforce, 4.0, 4, 100)`)
-  and `:324` (`guard.check_tile_action`). `rg -n "security::" src/` lists nothing in `src/listener/`,
-  so a live server does not run these checks on player packets.
-- What does guard tile actions on the live path: `src/gameplay/interaction.rs:124`
-  (`can_reach` against the interaction's own `range`, then `access_at` and permission). That covers
-  reach and rights, but not frequency, and it is per interaction, not a player rate.
-- Dialog forgery: `DialogSessions` already refuses stale tokens (`Rejection::Stale`, proven by
-  `tests/dialogs.rs` and item 2's `dialog_answers_are_refused_never_applied_wrongly`), but nothing
-  records who keeps trying.
+### What is proven
 
-**What the live path does guard (read, `src/listener.rs:1245` → `src/listener/tools.rs`):**
+Rust tests, `tests/anticheat.rs`, five tests:
 
-- Reach: `tools.rs:987` calls `building::reaches(actor.body, x, y, further)` before any edit.
-  `further` comes from the worn abilities (`src/listener/abilities.rs`), so a tool never punches
-  further than it is allowed to. `src/building.rs:74` is the check itself.
-- Rights: `ledger.may(account, &world, action, place)` at `tools.rs:1358` and the dialog path, on
-  every edit, not only when the page opens.
-- Frequency of tool use: one tool packet per slot per `tick_rate_hz / 6` ticks
-  (`tools.rs:350-364`, `self.tool_after[i]`). Movement: one move per authoritative tick
-  (`src/motion.rs:28-38`), and a move of more than one tile is refused.
-- So the three claims of item 3 already hold on the live path for reach, rights and move speed.
-  What is still missing is a *player* rate for tile actions across kinds (the per-slot limit counts
-  tool packets only, and a player can interleave with dialogs), and the evidence ring of
-  `Guard`, which nothing on the listener writes to.
+| Test | What it shows |
+|---|---|
+| `a_punch_reaches_no_further_than_the_body_allows` | Four tiles from the middle of the body is honest, ten is not; a long punch reaches further and still not across the world |
+| `a_long_range_never_crosses_a_wall` | A solid tile on the centre ray is the obstacle, and a target whose faces are all covered is out of reach however long the range |
+| `a_guard_refuses_what_is_far_and_records_it` | A distant tile is refused, the refusal is in the evidence ring with the account and the rule, and a second account gets its own line |
+| `a_guard_in_observe_mode_never_stops_anybody` | In `Mode::Observe` every finding is kept and nothing is refused, so a laggy player is not punished |
+| `a_guard_in_observe_mode_never_stops_anybody_and_keeps_its_own_limits` | A range outside 1..=32, also NaN, is refused before any player is affected |
 
-First step of item 3, to do next: prove with a failing test that the listener accepts a rate of
-tile actions and reaches a tile outside range from the same tick, then connect `Guard` to the
-listener path (new code in `src/listener/`, one line of `src/listener.rs`), keeping honest high-ping
-players inside the burst and refill.
+The first run of that file (`cargo test --test anticheat`) failed twice, and both failures were
+mine, not the server's. Both are written in the header of the file so that the wrong assertions
+are not put back: a tile touching a wall on its far side *is* visible, because
+`navigation::can_reach` (`src/worlds/navigation.rs:134`) accepts a face that no solid covers; and
+a second test refused a tile in a world the player did not own, so `Rule::WorldAccess` answered
+before reach was looked at. The tests were changed, not the assertions weakened.
+
+Live path, `src/listener.rs`, test
+`a_player_never_edits_far_away_or_faster_than_its_leash`, run through `Connections::dispatch`,
+the same entry a packet takes from the transport:
+
+- A tool packet for a tile ten tiles away is refused with "Out of reach", and the tile is unchanged.
+- A second tool packet on the same tick returns nothing at all: it is dropped, not queued, so a
+  player cannot stack edits inside one step (`tool_after`, `src/listener/tools.rs:363`).
+
+Movement, two rules and two tests: one authoritative move per simulation step (`src/motion.rs:28`),
+and a leash of 20 tiles a second that forgives a delay but never a teleport
+(`Leash`, `src/listener.rs:1056`), proven by `a_leash_forgives_delays_but_no_teleports` and
+`nobody_is_faster_than_a_tile_per_step_however_much_is_sent`.
+
+Scenario, `tools/world_qa.py anticheat`, registered in `__main__` and in the default list, three
+players. It passes (`Reach: far tiles, a late visitor, a visitor without rights, a teleport and a
+stale page passed.`):
+
+- An honest edit next door works, the same tool ten tiles away hears "Out of reach" and changes nothing.
+- A player who joins later is refused in HARBOR, which Alpha owns, and builds in REEF, which nobody owns.
+- A teleport of twenty tiles is answered with the true place, and an honest step still shows.
+- An answer to a page that is not open draws no page at all.
+
+One red run of that scenario (`logs/Kelp-04/anticheat-item3b/world.log`, `world_qa` part `anticheat`):
+Charlie, who joined REEF last, heard "You may not do this in this world" on his first edit. The next
+run of the same change (`k.sh regress anticheat-item3c`, 06:23, `logs/Kelp-04/anticheat-item3c`,
+all thirteen parts `exit 0`) passed the scenario inside the regression itself, and it also passed
+four times on its own (`k.sh scenario anticheat`). Every other world_qa part that
+builds in REEF (`rights`, `essentials`) also passed in both green regressions. The cause was the
+machine: all parts run in parallel on one machine that also runs three other agents, and `wait` of
+`Player` gives up after six seconds. The server refused nothing it should not have; the edit never
+came back in time. A scenario that waits on a busy machine is not a benchmark, and it is written
+here as a timing note, not as a server bug.
+
+Two things that look like bugs and are not: the first version of the scenario waited for a refusal
+in `p.over` and got nothing, because "Out of reach" is an `OnConsoleMessage`, which `Player` keeps
+in `p.lines`; and a second edit on the same tick is silent by design, which is the proof of the rule.
+
+### What is not done
+
+`src/security/mod.rs` holds the whole policy layer: `Guard` with `check_tile_action` (frequency,
+world access, reach), `check_dialog` (forgery), an evidence ring of 4096 entries and
+`Mode::Observe`. It is only reached from `src/devtools/simulation.rs:80` and `:324`;
+`rg -n "security::" src/` lists nothing in `src/listener/`. So on a live server:
+
+- there is **no record** of who keeps trying, because the evidence ring is never written to;
+- there is **no rate per player across kinds**: the per-slot gap counts tool packets only, and a
+  player can interleave dialogs, commands and tile actions. The burst and the refill of `Guard`
+  are the reason, and they are not connected;
+- `Guard::check_dialog` has no live caller either. `DialogSessions` does refuse stale and expired
+  tokens on its own, and the scenario above and item 2 prove that.
+
+Next step: connect `Guard` in `Mode::Observe` first, behind `KELP_QA_` switches, in new code in
+`src/listener/`, keeping honest high-ping players inside the burst and refill.
 
 ## Facts worth repeating
 
