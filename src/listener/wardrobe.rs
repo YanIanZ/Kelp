@@ -20,9 +20,13 @@ pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
         .iter()
         .chain(&sewing::BOLTS)
         .chain(&forging::SUPPLIES)
-        .chain(&worms::SUPPLIES);
+        .chain(&worms::SUPPLIES)
+        .chain(&effects::SHELF);
     if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
         return Some((kitchen::PORTION, food.1));
+    }
+    if u32::from(effects::ELIXIR.0) == raw {
+        return Some((1, effects::ELIXIR.1));
     }
     if let Some(tool) = synth::TOOLS.iter().find(|t| u32::from(t.0) == raw) {
         return Some((1, tool.1));
@@ -100,7 +104,10 @@ fn goods(find: &str) -> Vec<Good> {
     let tools = synth::TOOLS.iter().map(|t| (t.0, t.1, 1, "Chemsynth"));
     let supplies = forging::SUPPLIES.iter().map(|s| several(s, "Forging"));
     let care = worms::SUPPLIES.iter().map(|s| several(s, "Silkworm"));
-    let shelf = food.chain(cloth).chain(tools).chain(supplies).chain(care);
+    let fun = effects::SHELF.iter().map(|s| several(s, "Potion"));
+    let fun = fun.chain([(effects::ELIXIR.0, effects::ELIXIR.1, 1, "Potion")]);
+    let shelf = food.chain(cloth).chain(tools).chain(supplies);
+    let shelf = shelf.chain(care).chain(fun);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {
@@ -293,7 +300,8 @@ impl Connections {
             ..Follow::default()
         };
         self.hub.looks.change(next, then)?;
-        for look in crate::logon::dressed(player.get() as u32, &outfit) {
+        let mood = self.mood(slot);
+        for look in crate::logon::dressed(player.get() as u32, &outfit, &mood) {
             self.show(state, &world, &look);
         }
         Ok(())
@@ -323,7 +331,8 @@ impl Connections {
                 ..Follow::default()
             },
         );
-        for look in crate::logon::dressed(player.get() as u32, &outfit) {
+        let mood = self.mood(slot);
+        for look in crate::logon::dressed(player.get() as u32, &outfit, &mood) {
             self.show(state, &world, &look);
         }
     }

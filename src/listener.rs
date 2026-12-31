@@ -10,6 +10,7 @@ mod cracks;
 mod dialogs;
 mod dice;
 mod door;
+pub(crate) mod effects;
 mod essentials;
 mod exposure;
 mod farm;
@@ -797,6 +798,7 @@ impl Connections {
                                 &self.attachments,
                                 &self.objects,
                                 &self.worn[i],
+                                &self.mood_of(account),
                                 self.sky.number,
                             ),
                         )?;
@@ -974,7 +976,7 @@ impl Connections {
             return Ok(packet.into());
         }
         self.strides[i].note(&mut self.pace, tick, hz, (dx, dy));
-        if terrain::hurt(state, id) {
+        if terrain::hurt(state, id) && !self.mood(i).proof {
             return self.respawn(state, i, id, tick);
         }
         // Direction, steps, jumps and punches are drawn from the state and the speeds.
@@ -1102,6 +1104,7 @@ async fn pump(
             }
             connections.market_step(engine.state_mut()).await;
             connections.purge_step(ledger::now_ms());
+            connections.effects_step(engine.state(), ledger::now_ms());
             if tick % 20 == 0 {
                 let now = ledger::now_ms();
                 connections.turn_skies(engine.state(), now).await;

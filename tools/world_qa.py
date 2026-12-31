@@ -35,7 +35,7 @@ class Player:
         # Player, strength and place of every punch that did not break a block.
         self.hits = []
         # Clothes of every player in sight, by place on the body.
-        self.worn = {}
+        self.worn, self.skins, self.bubbles, self.stands = {}, {}, [], {}
         # The trade window: who with, what each side shows, and lines on the screen.
         self.trading, self.offers, self.over = None, {}, []
         # Foreground and background of each changed tile, by place.
@@ -98,6 +98,9 @@ class Player:
             if name == "OnSetClothing":
                 worn = [round(n) for v in values[1:4] for n in struct.unpack("<fff", v)]
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
+                self.skins[struct.unpack_from("<I", b, 8)[0]] = struct.unpack("<I", values[4])[0]
+            elif name == "OnTalkBubble":
+                self.bubbles.append(values[2])
             if name == "OnConsoleMessage":
                 self.lines.append(values[1])
             elif name == "OnStartTrade":
@@ -122,6 +125,8 @@ class Player:
                     self.own = values[1]
                 fields = dict(line.split("|", 1) for line in values[1].splitlines() if "|" in line)
                 self.ids[fields["name"]] = fields["netID"]
+                left, top = fields["posXY"].split("|")
+                self.stands[fields["name"]] = (int(float(left)) + 10) // 32, int(float(top)) // 32
             elif name == "OnDialogRequest":
                 self.panels.append(values[1])
             elif name == "OnFailedToEnterWorld":
@@ -1062,6 +1067,8 @@ def item_file():
               3338: ("Silk Bolt - Green", 8, 1, 0, 0), 3634: ("Leashed Silkworm - Green", 20, 1, 5, 0),
               # A block here, because sewing one needs a high level.
               3628: ("Silkworm Leash", 17, 0, 0, 0),
+              528: ("Lucky Clover", 8, 0, 0, 0x14), 752: ("Flipping Coin", 8, 0, 0, 0x14), 1368: ("Snowball", 8, 0, 0, 0x14), 384: ("Valentine", 8, 0, 0, 0x34),
+              3064: ("Water Balloon", 8, 0, 0, 0), 3742: ("Spray Tan", 8, 0, 0, 0x14), 1488: ("Experience Potion", 8, 0, 0, 0x14),
               3832: ("Rain Machine - Stuff", 89, 0, 0, 0), 5958: ("Epoch Machine", 89, 0, 0, 0),
               10058: ("Infinity Machine", 134, 0, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
@@ -1080,7 +1087,7 @@ def item_file():
         seed = action == 19
         # Grass is rare, so that its tree has up to 50 gems.
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
-        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634) else 1
+        rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 528, 752, 1368, 384, 3742, 1488) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
         out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
         out += struct.pack("<hh", *((3, 3) if n == 17 else (0, 0))) + bytes(1 + 2 + 5 + 2)
@@ -2550,6 +2557,91 @@ def mourning(a, b, *others):
     print("Silkworm: illness, death, a visitor, a refusal and breaking passed.")
 
 
+def enchanting(a, b, c, *others):
+    """Alpha uses potions on herself and on Bravo, and throws things. Charlie watches."""
+    clover, coin, snow, balloon, tan, antidote, juice, love = 528, 752, 1368, 3064, 3742, 782, 1662, 384
+    plain, bronze, icy, pink = 0x8295C3FF, 0x24981FFF, 0xFF6464FF, 0x9696FFFF
+    purse(a, (b, c, *others))
+    # Everybody else leaves, so that only two can be hit.
+    for p in others:
+        p.leave()
+    names = {clover: "lucky clover", coin: "flipping coin", snow: "snowball", balloon: "water balloon",
+             tan: "spray tan", antidote: "antidote", juice: "spike juice", love: "valentine"}
+    for item, name in names.items():
+        order(a, item, name)
+    a.ask("/find experience potion", "5000", panel=True)
+    own, hers = (a.stands[n] for n in ("Alpha", "Bravo"))
+    require(own != hers, "two players at one place")
+    me, her = int(a.ids["Alpha"]), int(a.ids["Bravo"])
+
+    def looks(who, skin=plain, bits=0, gravity=1000.0):
+        for p in (a, b, c):
+            def seen():
+                raw = p.looks[who]
+                return p.skins[who], struct.unpack_from("<I", raw, 24)[0], struct.unpack_from("<f", raw, 40)[0]
+            p.wait(lambda: seen() == (skin, bits, gravity), f"a look {(skin, bits, gravity)}, not {seen()}")
+
+    def refused(p, item, at, why):
+        p.over.clear()
+        held = p.bag.get(item, 0)
+        time.sleep(0.3)
+        p.use(item, *at)
+        p.wait(lambda: any(why in s for s in p.over), f"{why!r} in {p.over}")
+        require(p.bag.get(item, 0) == held, "something was used up")
+
+    def spend(item, at=own):
+        held = a.bag[item]
+        time.sleep(0.3)
+        a.use(item, *at)
+        a.wait(lambda: a.bag.get(item, 0) == held - 1, f"one less of {item}")
+    c.leave()
+    looks_of = (a, b)
+    # Things need somebody at the place where they are used.
+    refused(a, tan, (own[0], own[1] - 3), "Must be used on a person")
+    at = len(a.lines)
+    spend(tan)
+    a.hears("Spray Tan: a spray tan for 30m", at)
+    spend(clover)
+    for p in looks_of:
+        p.wait(lambda: p.skins[me] == bronze and struct.unpack_from("<I", p.looks[me], 24)[0] == 1 << 15, "a tan and sparkles")
+    a.ask("/profile", r"Effect: a spray tan, 29m", panel=True)
+    require("Effect: luck" in a.panels[-1], a.panels[-1])
+    # A visitor sees both, and they last until they end.
+    c.join("HARBOR")
+    looks(me, bronze, 1 << 15)
+    # What is thrown hits somebody else, and only for a moment.
+    c.leave()
+    at = len(b.lines)
+    refused(a, snow, own, "somebody else")
+    spend(snow, hers)
+    b.hears("Alpha used Snowball on you: frozen", at)
+    for p in looks_of:
+        p.wait(lambda: p.skins[her] == icy and struct.unpack_from("<I", p.looks[her], 24)[0] == 1 << 11, "ice")
+    refused(a, snow, hers, "Leave Bravo alone")
+    b.hears("It is over: frozen", at)
+    for p in looks_of:
+        p.wait(lambda: p.skins[her] == plain and struct.unpack_from("<I", p.looks[her], 24)[0] == 0, "no ice")
+    at = len(b.lines)
+    spend(love, hers)
+    b.hears("Bravo is now Alpha's valentine", at)
+    b.wait(lambda: b.skins[her] == pink, "a blush")
+    b.bubbles.clear()
+    spend(coin)
+    b.wait(lambda: any(s in ("HEADS", "TAILS") for s in b.bubbles), "a coin")
+    a.wait(lambda: a.bag[juice] == 5, "juice")
+    spend(juice)
+    a.wait(lambda: struct.unpack_from("<I", a.looks[me], 24)[0] == 1 << 15 | 1 << 10, "a shield")
+    # An antidote ends everything at once.
+    spend(antidote)
+    for p in looks_of:
+        p.wait(lambda: p.skins[me] == plain and struct.unpack_from("<I", p.looks[me], 24)[0] == 0, "no effects")
+    # Whoever does not read somebody is not hit by them either.
+    b.ask("/ignore Alpha", "no longer read")
+    spend(balloon)
+    refused(a, balloon, hers, "don't want anything from you")
+    print("Effects: a tan, luck, ice, a rest, a valentine, a coin, a shield, an antidote, later visitors and refusals passed.")
+
+
 def asking(a, b, c):
     """Alpha sets up a door with a password and a gateway. Bravo and Charlie are strangers."""
     door, gateway, wrench = 762, 1682, 32
@@ -3007,7 +3099,7 @@ def keeping(a, b, c):
     # An egg is no block, but it can change hands.
     at = len(a.lines)
     use(a, egg)
-    a.hears("Cannot edit", at)
+    a.wait(lambda: any("used on a person" in s for s in a.over), "an egg for nobody")
     offer = re.search(r"Offer (\d+)", a.ask(f"/offer sell {egg} 1 5 1", "is listed"))[1]
     b.ask(f"/offer buy {offer} 1 1", "Bought 1")
     b.wait(lambda: b.bag.get(egg) == 1, "a bought egg")
@@ -3227,6 +3319,11 @@ def tailors(transport, binary):
 def silks(transport, binary):
     with played(transport, binary, *CREW) as players:
         worming(*players)
+
+
+def potions(transport, binary):
+    with played(transport, binary, *CREW) as players:
+        enchanting(*players)
 
 
 def graves(transport, binary):
@@ -3509,8 +3606,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "ways"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, ways) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "ways"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, ways) if part.__name__ in named]
     require(parts, "unknown part")
     with ThreadPoolExecutor(len(parts)) as pool:
         for part in [pool.submit(part, *where) for part in parts]:

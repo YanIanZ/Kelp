@@ -1,4 +1,5 @@
 //! Legacy client initialization using an explicitly supplied local item catalog.
+use crate::listener::effects::Mood;
 use std::{
     fs::File,
     io::{self, Read},
@@ -332,10 +333,11 @@ pub(crate) fn world_entry(
     (x, y): (f32, f32),
     population: usize,
     inventory: &comfort::prelude::Inventory,
-    (attachments, objects, outfit, sky): (
+    (attachments, objects, outfit, mood, sky): (
         &crate::listener::Attachments,
         &crate::listener::Objects,
         &crate::inventory::Outfit,
+        &Mood,
         u8,
     ),
 ) -> comfort::prelude::ComfortResult<Vec<u8>> {
@@ -387,7 +389,7 @@ pub(crate) fn world_entry(
         Argument::Text("OnConsoleMessage"),
         Argument::Text(&format!("Welcome to {name}! {population} {players} here. Use the EXIT door to return to world selection.")),
     ]);
-    let look = look(player, outfit, badge);
+    let look = look(player, outfit, mood, badge);
     let flags = features();
     let bag = inventory_frame(inventory)?;
     // The bag comes before the map. After it, the stock client showed empty slots.
@@ -411,13 +413,15 @@ pub(crate) fn features() -> Vec<u8> {
 }
 
 /// Skin and everything that is worn.
-fn clothes(player: u32, outfit: &crate::inventory::Outfit) -> Vec<u8> {
+fn clothes(player: u32, outfit: &crate::inventory::Outfit, mood: &Mood) -> Vec<u8> {
     const SKIN: u32 = 0x8295_c3ff;
     const SHADOW: u32 = 0x6464_6496;
-    let skin = match crate::listener::abilities::of(outfit).shadow {
-        true => SHADOW,
-        false => SKIN,
-    };
+    let skin = mood
+        .skin
+        .unwrap_or_else(|| match crate::listener::abilities::of(outfit).shadow {
+            true => SHADOW,
+            false => SKIN,
+        });
     let three =
         |at: usize| Argument::Vector([outfit[at], outfit[at + 1], outfit[at + 2]].map(f32::from));
     let mut clothes = variant(&[
@@ -455,8 +459,8 @@ pub(crate) fn renamed(player: u32, name: &str) -> Vec<u8> {
     packet
 }
 
-/// Clothes of an avatar and what they let it do.
-pub(crate) fn dressed(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8>; 2] {
+/// Clothes and effects of an avatar and what they let it do.
+pub(crate) fn dressed(player: u32, outfit: &crate::inventory::Outfit, mood: &Mood) -> [Vec<u8>; 2] {
     /// Reach for building and for punching, without a bonus.
     const REACH: u8 = 128;
     const WINGS: u32 = 1 << 1;
@@ -465,7 +469,7 @@ pub(crate) fn dressed(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8
     (state[0], state[4], state[5]) = (4, 20, able.picture);
     (state[6], state[7]) = (REACH, REACH + able.far);
     state[8..12].copy_from_slice(&player.to_le_bytes());
-    let bits = if able.wings { WINGS } else { 0 };
+    let bits = mood.bits | if able.wings { WINGS } else { 0 };
     state[24..28].copy_from_slice(&bits.to_le_bytes());
     // Speed in water, acceleration, force of a punch, speed, gravity.
     for (at, value) in [
@@ -473,16 +477,21 @@ pub(crate) fn dressed(player: u32, outfit: &crate::inventory::Outfit) -> [Vec<u8
         (28, 1200.),
         (32, able.force),
         (36, able.speed),
-        (40, able.gravity),
+        (40, mood.gravity.unwrap_or(able.gravity)),
     ] {
         state[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    [clothes(player, outfit), state]
+    [clothes(player, outfit, mood), state]
 }
 
 /// Country, badges, skin and abilities of an avatar. Without them clients draw it gray.
-pub(crate) fn look(player: u32, outfit: &crate::inventory::Outfit, badge: bool) -> [Vec<u8>; 5] {
-    let [clothes, state] = dressed(player, outfit);
+pub(crate) fn look(
+    player: u32,
+    outfit: &crate::inventory::Outfit,
+    mood: &Mood,
+    badge: bool,
+) -> [Vec<u8>; 5] {
+    let [clothes, state] = dressed(player, outfit, mood);
     let named = |arguments: &[Argument<'_>]| {
         let mut packet = variant(arguments);
         packet[8..12].copy_from_slice(&player.to_le_bytes());

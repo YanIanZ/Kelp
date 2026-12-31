@@ -123,7 +123,7 @@ pub(super) struct Own {
     pub home: Option<String>,
     pub at: (i32, i32),
     pub standing: crate::gameplay::Standing,
-    /// What meals still do.
+    /// What meals and effects still do.
     pub meals: Vec<String>,
 }
 
@@ -475,8 +475,12 @@ impl Connections {
                 standing
             },
             meals: {
+                let now = ledger::now_ms();
                 let meals = self.hub.meals.get(&account).copied().unwrap_or_default();
-                meals.lines(ledger::now_ms())
+                let effects = self.hub.effects.get(&account);
+                let mut lines = meals.lines(now);
+                lines.extend(effects.into_iter().flat_map(|e| e.lines(now)));
+                lines
             },
             home: self.points[slot].as_ref().map(|p| p.world.as_str().into()),
             at: (

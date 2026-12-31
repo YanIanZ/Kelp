@@ -52,6 +52,8 @@ helper has to know packet kind 15: `bash tools/build_transport.sh target/enet ta
 
 [Abilities of clothes](ABILITIES.md) reach clients in packet kind 20, and the server checks reach and damage.
 
+[Effects on players](EFFECTS.md) use packet kind 19, so rebuild the transport after pulling them.
+
 **Next:** choose the next feature from the
 [matrix](../migration/WURETA_FEATURE_MATRIX.md).
 

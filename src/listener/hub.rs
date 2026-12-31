@@ -29,7 +29,7 @@ const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
 /// Kinds of game packets that the network helper passes on. It has the same list.
-const SHARED_KINDS: [u8; 8] = [0, 1, 5, 8, 9, 14, 15, 20];
+const SHARED_KINDS: [u8; 9] = [0, 1, 5, 8, 9, 14, 15, 19, 20];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -146,6 +146,7 @@ pub(super) struct Hub {
     /// Who sent the last private line to an account.
     pub(super) heard_from: BTreeMap<AccountId, AccountId>,
     pub(super) meals: BTreeMap<AccountId, super::kitchen::Meals>,
+    pub(super) effects: BTreeMap<AccountId, super::effects::Effects>,
     pub(super) guesses: super::passage::Guesses,
     pub(super) since: Instant,
 }
@@ -756,6 +757,7 @@ impl Hub {
             queue: VecDeque::new(),
             heard_from: BTreeMap::new(),
             meals: BTreeMap::new(),
+            effects: BTreeMap::new(),
             guesses: Default::default(),
             since: Instant::now(),
         })

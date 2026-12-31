@@ -324,6 +324,7 @@ impl Connections {
                             .max(1),
                     );
                     let id = self.gate.player_id(peer).ok_or_else(storage_error)?;
+                    let lucky = self.mood(i).lucky;
                     let result = use_tool(
                         &self.ledger,
                         &mut self.unconfirmed,
@@ -341,6 +342,7 @@ impl Connections {
                                 / u64::from(state.config.engine.tick_rate_hz.max(1)),
                             meals: self.hub.meals.get(&account).copied().unwrap_or_default(),
                             able: abilities::of(&self.worn[i]),
+                            lucky,
                         },
                     )
                     .await;
@@ -378,7 +380,8 @@ impl Connections {
                             | Used::Fuels(_)
                             | Used::Forges(_)
                             | Used::Tends(..)
-                            | Used::Eats(_)),
+                            | Used::Eats(_)
+                            | Used::Consumes(..)),
                         ) => {
                             let owned = match used {
                                 Used::Cooks(..) => "That oven isn't yours!",
@@ -413,6 +416,9 @@ impl Connections {
                                     self.synthesize(state, i, account, place, act).await
                                 }
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
+                                Used::Consumes(raw, place) => {
+                                    self.consume(state, i, account, raw, place).await
+                                }
                                 _ => Ok(()),
                             };
                             match done {
@@ -593,7 +599,9 @@ impl Connections {
                 }
                 Change::Bag(text) if kept => {
                     stored.insert(account);
-                    answers.push((account, Change::Answer(text)));
+                    if !text.is_empty() {
+                        answers.push((account, Change::Answer(text)));
+                    }
                 }
                 change if kept => {
                     if matches!(change, Change::Purchase { .. }) {
@@ -744,6 +752,8 @@ struct Hand<'a> {
     meals: kitchen::Meals,
     /// What the clothes of the player do.
     able: abilities::Abilities,
+    /// Whether a clover or the like still helps.
+    lucky: bool,
 }
 
 enum Used {
@@ -774,6 +784,8 @@ enum Used {
     /// Food and the like on a silkworm, or a punch on one that has thread.
     Tends(signs::Sign, worms::Act),
     Eats(u32),
+    /// Something for whoever stands at the tile.
+    Consumes(u32, (u32, u32)),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
     /// Everyone in the world sees another crack, and whoever punched may read something.
@@ -1072,6 +1084,9 @@ async fn use_tool(
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
     }
+    if effects::usable(tool) {
+        return Ok(Used::Consumes(tool, place));
+    }
     let more = |raw: u32| blocks::find(raw).filter(|_| ledger.sells_blocks());
     let known = |raw: u32| matches!(raw, 2 | 10) || more(raw).is_some();
     let sowing = hand.farm.is_seed(tool);
@@ -1173,6 +1188,9 @@ async fn use_tool(
         // Only for blocks that are lost, or one that always comes back would make gems for ever.
         let lost = tree.is_none() && worm.is_none() && goods.iter().all(|g| g.0 != target);
         if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
+            goods.push((crate::entities::GEMS.get() as u32, 1));
+        }
+        if lost && hand.lucky && hand.farm.below(8) == 0 {
             goods.push((crate::entities::GEMS.get() as u32, 1));
         }
         if let Some(raw) = forging::hidden(target, |n| hand.farm.below(n)).filter(|_| lost) {
@@ -1433,6 +1451,7 @@ mod tests {
             clock,
             now,
             meals: Default::default(),
+            lucky: false,
             able: abilities::of(&Default::default()),
         }
     }

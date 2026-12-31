@@ -3,6 +3,7 @@
 //! Numbers, names and kinds were read from the item
 //! file of client 5.63 (version 27). [`read`] compares the names again at start.
 use super::cases::Form;
+use super::effects;
 use super::farm;
 use super::forging;
 use super::kitchen::{self, CROPS, OVENS};
@@ -869,6 +870,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     let shelves = shelves
         .chain(forging::goods())
         .chain(worms::goods())
+        .chain(effects::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
