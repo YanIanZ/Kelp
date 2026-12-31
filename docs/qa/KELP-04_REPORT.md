@@ -5,16 +5,20 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 
 ## Summary
 
-- **Done so far:** the honest map of the 128 dialog needs (D001–D128) and the seven cross-feature
-  scenarios (X01–X07) into `docs/qa/feature-matrix.csv`, one row for each, next to this report.
-  Nothing here was seen in a stock client. Item 2 (`tests/fuzz.rs`) is fixed and its seven readers
-  pass; the six failures of the 03:40 review were all bad test data, none was a server bug, and the
-  report names each one in "Item 2" below.
+- **Done:** item 1 (dialog map), and item 2 (`tests/fuzz.rs`): all seven readers pass in a full
+  regression, `bcfe800`, 489 tests green. Item 3 anticheat has its first notes below.
 - **Next:** item 3 anticheat, then item 4 rights, then the load runs of item 5.
   Item 3 starts from a finding already read in the code: `src/security/mod.rs` (`Guard`,
   `check_tile_action`, `check_dialog`) is only reached from `src/devtools/simulation.rs`, not from
   the listener, so a live server has no anticheat yet. Proven by `rg -n "check_tile_action|Guard"
   src/`, which lists only the module and the simulation.
+- **Regression evidence:** `logs/Kelp-04/fuzz-item2b/`, run 1 Jan 2027, all eleven parts `exit 0`
+  (build, clippy, fmt, docs, tests 489, world, listener, crash, disk, items, three upgrades), no
+  `panicked` or `(disconnected)`. `items.log` prints one `Error:` line (live catalog duplicate ID
+  `item:5414` from the real items file) and still exits 0; that is the items QA part, not this
+  change, and the first run `fuzz-item2` showed the same line. The first run also had
+  `clippy.log exit 101` for two style errors in `tests/fuzz.rs`; both were fixed and the run above
+  is green.
 - **Waits for the owner:** anything that needs the real client (X07, F35–F50), the bank (R05.04),
   payments and the casino.
 
@@ -217,6 +221,21 @@ Read from the code, not run yet:
 - Dialog forgery: `DialogSessions` already refuses stale tokens (`Rejection::Stale`, proven by
   `tests/dialogs.rs` and item 2's `dialog_answers_are_refused_never_applied_wrongly`), but nothing
   records who keeps trying.
+
+**What the live path does guard (read, `src/listener.rs:1245` → `src/listener/tools.rs`):**
+
+- Reach: `tools.rs:987` calls `building::reaches(actor.body, x, y, further)` before any edit.
+  `further` comes from the worn abilities (`src/listener/abilities.rs`), so a tool never punches
+  further than it is allowed to. `src/building.rs:74` is the check itself.
+- Rights: `ledger.may(account, &world, action, place)` at `tools.rs:1358` and the dialog path, on
+  every edit, not only when the page opens.
+- Frequency of tool use: one tool packet per slot per `tick_rate_hz / 6` ticks
+  (`tools.rs:350-364`, `self.tool_after[i]`). Movement: one move per authoritative tick
+  (`src/motion.rs:28-38`), and a move of more than one tile is refused.
+- So the three claims of item 3 already hold on the live path for reach, rights and move speed.
+  What is still missing is a *player* rate for tile actions across kinds (the per-slot limit counts
+  tool packets only, and a player can interleave with dialogs), and the evidence ring of
+  `Guard`, which nothing on the listener writes to.
 
 First step of item 3, to do next: prove with a failing test that the listener accepts a rate of
 tile actions and reaches a tile outside range from the same tick, then connect `Guard` to the
