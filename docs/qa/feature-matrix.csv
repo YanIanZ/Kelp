@@ -5,8 +5,8 @@ R01.02,domain,src/social/relations.rs,Kelp fab1285,social.rs,src/social/relation
 R01.02,runtime,tools/world_qa.py,Kelp fab1285,social.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R01.03,domain,src/social/chat.rs,Kelp fab1285,commands.rs,src/social/chat.rs,,KELP_QA_SOCIAL,tests/people.rs chat_*,SELESAI,fab1285,tools/run_tests.sh,Pengumuman berbayar belum ada
 R01.03,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SEBAGIAN,fab1285,world_qa run,Client asli belum melihatnya. Pengumuman berbayar belum ada
-R01.04,domain,,Kelp fab1285,commands.rs,,,,,BELUM,,,Kode penukaran belum ada
-R01.04,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,,,,,BELUM,,,Kode penukaran belum ada
+R01.04,domain,src/listener/codes.rs,Kelp fab1285,commands.rs,src/listener/codes.rs,,,a_code_pays_one_account_once; a_file_with_a_mistake_is_refused_without_showing_the_code,SELESAI,9078fb1,tools/run_tests.sh,
+R01.04,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa garden,client uji lokal,,world_qa garden,SELESAI,9078fb1,world_qa garden,Client asli belum melihatnya. 
 R02.01,domain,src/listener/ledger/land.rs,Kelp fab1285,locks.rs,src/listener/ledger/land.rs,,,a_world_is_made_once_whatever_the_store_answers,SELESAI,fab1285,tools/run_tests.sh,
 R02.01,runtime,tools/world_qa.py,Kelp fab1285,locks.rs,world_qa run,client uji lokal,,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R02.02,domain,src/listener/locks.rs,Kelp fab1285,locks_dialog.rs,src/listener/locks.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,a_lock_its_members_and_tiles_survive_a_crash; areas_do_not_overlap_and_their_rules_replace_those_of_the_world,SELESAI,84e49d4,tools/run_tests.sh,
