@@ -7,14 +7,14 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 
 - **Done so far:** the honest map of the 128 dialog needs (D001–D128) and the seven cross-feature
   scenarios (X01–X07) into `docs/qa/feature-matrix.csv`, one row for each, next to this report.
-  Nothing here was seen in a stock client.
-- **REVIEW-04 fixed:** `tests/fuzz.rs` (item 2) now runs and each of its seven readers has an
-  answer below. The matrix rows D094, D120 and X06 no longer name a test that does not run:
-  D094 names its five `listener::studio::tests::*`, D120 names
-  `worlds_owners_and_edits_survive_crash_autosave_and_shutdown` and `world_qa run`, and X06 no
-  longer names `tools/load_qa.py`, which does not exist.
-- **Next:** anticheat, rights of every operator and owner command, and the load runs for
-  R11.04, R15.03, R15.04, X06.
+  Nothing here was seen in a stock client. Item 2 (`tests/fuzz.rs`) is fixed and its seven readers
+  pass; the six failures of the 03:40 review were all bad test data, none was a server bug, and the
+  report names each one in "Item 2" below.
+- **Next:** item 3 anticheat, then item 4 rights, then the load runs of item 5.
+  Item 3 starts from a finding already read in the code: `src/security/mod.rs` (`Guard`,
+  `check_tile_action`, `check_dialog`) is only reached from `src/devtools/simulation.rs`, not from
+  the listener, so a live server has no anticheat yet. Proven by `rg -n "check_tile_action|Guard"
+  src/`, which lists only the module and the simulation.
 - **Waits for the owner:** anything that needs the real client (X07, F35–F50), the bank (R05.04),
   payments and the casino.
 
@@ -176,6 +176,52 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | X05 | Local failure injection before and after every write, virtual time, seeded RNG | `every_write_may_fail_and_work_still_finishes_once`, `economy_survives_a_crash_at_every_log_position`, `auctions_survive_a_failure_at_every_write` | SELESAI |
 | X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; load runs of item 5 still to do | SEBAGIAN |
 | X07 | Visual evidence from Kelp itself | — | BLOCKED |
+
+## Item 2: `tests/fuzz.rs`, one answer per reader
+
+Run: `cargo test --offline --locked --test fuzz`, seven tests, seven pass. Every draw comes from a
+fixed `Seed`, so a failure names its seed. No reader panicked, hung, or took a value it had not
+checked in these runs. The six failures of the 03:40 review were all bad test data, not server
+bugs; each is named below with what was wrong. Clippy was run with `-D warnings` and passes.
+
+| Reader | Test | What was wrong in the test | Server bug? |
+|---|---|---|---|
+| packets | `packets_are_refused_never_misread` | the kind was written as one byte, but the header word is little endian over four bytes, so no draw ever held a legal kind and nothing was accepted; channels other than 0 are never real packets and were counted too | no |
+| login | `login_is_read_once_and_never_half` | none, it passed at 03:40 | no |
+| dialog | `dialog_answers_are_refused_never_applied_wrongly` | `Rule::at_most("count", "pin")` compared a number with a password field; the rule check refuses it at build time, as it must | no |
+| commands | `commands_are_refused_never_guessed` | `text` was not the last argument, an optional argument was followed by a required one, and `deep` had both a handler and subcommands; the registry refuses each of these | no |
+| `.kwrld` | `world_files_are_refused_never_half_read` | `..kwrld` is a plain name whose extension is `kwrld`, so the registry writes it; the four names that are not the format's own are still refused | no |
+| event packs | `event_packs_are_refused_never_silently_dropped` | every draw was outside the pack rules (version 0, names up to 300 bytes, goals up to 199 999, gems to 1999, twelve places, places not in order, experience 0..400), so nothing could be added and the count was always zero | no |
+| file sections | `sections_of_a_file_are_read_once_and_never_trusted` | three sections were written into a file declared for four, and `finish` refuses that | no |
+
+Two things stay open: the fuzz draws stop at 71 bytes and at `DRAWS`, so they reach the shape of
+readers, not their long inputs; and no client saw any of this.
+
+After the 03:40 review the seven tests pass in a full regression (`logs/Kelp-04/fuzz-item2`,
+`fuzz: test result: ok. 7 passed`). Two clippy lints in this same file (a literal bool compare at
+line 293, an unnecessary cast at line 549) were fixed before that run. The claim above was checked
+against `src/protocol.rs:46-52` for the packet case and against each reader's own rejection path.
+
+## Item 3: anticheat, what is already known (no code changed yet)
+
+Read from the code, not run yet:
+
+- `src/security/mod.rs` has the whole policy: `Guard` with `check_tile_action` (frequency, world
+  access, reach) and `check_dialog` (forgery), `Mode::Observe` to measure false positives.
+- It is only reached from `src/devtools/simulation.rs:80` (`Guard::new(Mode::Enforce, 4.0, 4, 100)`)
+  and `:324` (`guard.check_tile_action`). `rg -n "security::" src/` lists nothing in `src/listener/`,
+  so a live server does not run these checks on player packets.
+- What does guard tile actions on the live path: `src/gameplay/interaction.rs:124`
+  (`can_reach` against the interaction's own `range`, then `access_at` and permission). That covers
+  reach and rights, but not frequency, and it is per interaction, not a player rate.
+- Dialog forgery: `DialogSessions` already refuses stale tokens (`Rejection::Stale`, proven by
+  `tests/dialogs.rs` and item 2's `dialog_answers_are_refused_never_applied_wrongly`), but nothing
+  records who keeps trying.
+
+First step of item 3, to do next: prove with a failing test that the listener accepts a rate of
+tile actions and reaches a tile outside range from the same tick, then connect `Guard` to the
+listener path (new code in `src/listener/`, one line of `src/listener.rs`), keeping honest high-ping
+players inside the burst and refill.
 
 ## Facts worth repeating
 
