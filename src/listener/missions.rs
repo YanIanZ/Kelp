@@ -117,8 +117,61 @@ static ALL: LazyLock<Vec<Mission>> = LazyLock::new(|| {
             12,
             None,
         ),
+        // Tutorial branches. A player picks one, and the other one stays closed for good. A
+        // player who comes back does not get a second starter pack either.
+        make(
+            QuestBuilder::new("tutorial-grow", "A Gardener's Start").objective(
+                "plant",
+                "Plant a seed",
+                Goal::AnyPlanted,
+                of(1),
+            ),
+            "Seeds grow into trees. That is the loop of a garden.",
+            10,
+            None,
+        ),
+        make(
+            QuestBuilder::new("tutorial-build", "A Builder's Start").objective(
+                "break",
+                "Break a block",
+                Goal::AnyBroken,
+                of(3),
+            ),
+            "Blocks become walls, floors and bridges. That is the loop of a build.",
+            10,
+            None,
+        ),
     ]
 });
+
+/// The tutorial branches. While one is under way the other is closed, and the tutorial does not
+/// begin again with a second starter pack.
+const TUTORIAL: [&str; 2] = ["tutorial-grow", "tutorial-build"];
+
+fn is_tutorial(id: &str) -> bool {
+    TUTORIAL.contains(&id)
+}
+
+/// The other branch of the tutorial, if `id` is one of them.
+fn other_tutorial(id: &str) -> Option<&'static Mission> {
+    if !is_tutorial(id) {
+        return None;
+    }
+    TUTORIAL
+        .iter()
+        .find(|o| **o != id)
+        .and_then(|o| find(o).ok())
+}
+
+/// The branch of the tutorial that this account has taken, if any.
+fn taken_branch(log: &QuestLog, now: u64) -> Option<&'static str> {
+    TUTORIAL
+        .iter()
+        .copied()
+        .filter_map(|id| find(id).ok())
+        .find(|m| log.status(&m.quest, now) != QuestStatus::Available)
+        .map(|m| m.quest.id.as_str())
+}
 
 fn find(id: &str) -> ComfortResult<&'static Mission> {
     let found = ALL.iter().find(|m| m.quest.id.as_str() == id);
@@ -170,6 +223,9 @@ fn page(log: &QuestLog, now: u64) -> ComfortResult<Sheet> {
                 .filter_map(|id| find(id.as_str()).ok());
             let first: Vec<_> = first.map(|m| m.quest.name.as_str()).collect();
             return s.text(format!("Finish {} first.", first.join(" and ")));
+        }
+        if is_tutorial(id) && taken_branch(log, now).is_some_and(|t| t != id) {
+            return s.text("Your other tutorial branch is taken. This one stays closed.");
         }
         let mut prize = format!("{} gems", m.gems);
         if let Some(title) = m.title {
@@ -259,7 +315,19 @@ impl Connections {
         let mission = find(id)?;
         let (quest, name) = (&mission.quest, &mission.quest.name);
         match act {
-            Act::Start => self.hub.quests.log(account).start(quest, now)?,
+            Act::Start => {
+                // One branch of the tutorial only. The other stays closed for good.
+                if let Some(other) = other_tutorial(id) {
+                    let status = self.hub.quests.of(account).status(&other.quest, now);
+                    if status != QuestStatus::Available {
+                        return Err(ComfortError::conflict(format!(
+                            "{} is already taken",
+                            other.quest.name
+                        )));
+                    }
+                }
+                self.hub.quests.log(account).start(quest, now)?;
+            }
             Act::Drop if quest.automatic => {
                 return Err(ComfortError::conflict("this mission goes on by itself"))
             }
@@ -333,6 +401,7 @@ impl Connections {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ledger::tests::Dir;
     use super::*;
     use crate::dialogs::render::{NativeRenderer, Renderer};
 
@@ -428,6 +497,69 @@ mod tests {
             QuestStatus::Claimed
         );
         assert_eq!(slots.ledger.bag(id).await?.1, gems);
+        Ok(())
+    }
+
+    /// A tutorial branch is taken once. The other one stays closed, also after a restart,
+    /// and a player who comes back gets no second starter pack.
+    #[tokio::test]
+    async fn a_tutorial_branch_is_taken_once_and_the_step_survives_a_restart() -> Result<()> {
+        let dir = Dir::new();
+        let (id, world) = {
+            let mut slots = super::super::tests::connections().await?;
+            slots.ledger = dir.open().await;
+            slots.hub.load(&slots.ledger).await?;
+            let (_, [id]) = Store::with(&slots.ledger, ["Player"]).await?;
+
+            let world = WorldId::parse("FIELD")?;
+            slots
+                .act_on_mission(id, Act::Start, "tutorial-grow", 5)
+                .await?;
+            assert!(drawn(slots.hub.quests.of(id)).contains("under way"));
+            // The other branch cannot be started, before or after the first is finished.
+            assert!(slots
+                .act_on_mission(id, Act::Start, "tutorial-build", 5)
+                .await
+                .is_err());
+            assert!(drawn(slots.hub.quests.of(id)).contains("stays closed"));
+            // The step is counted once it is stored.
+            slots.did(id, &world, Deed::Planted(3), 5);
+            assert!(drawn(slots.hub.quests.of(id)).contains("|claim.tutorial-grow|"));
+            slots.save_records(true).await;
+            let gems = slots.ledger.bag(id).await?.1;
+
+            slots
+                .act_on_mission(id, Act::Claim, "tutorial-grow", 5)
+                .await?;
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            slots.save_records(true).await;
+            assert!(slots
+                .act_on_mission(id, Act::Start, "tutorial-build", 5)
+                .await
+                .is_err());
+            let after = slots.ledger.bag(id).await?.1;
+
+            assert_eq!(after, gems + 10);
+            slots.ledger.shut().await?;
+            (id, world)
+        };
+        // A restart reads the logs again. The branch is still taken, and nothing is paid again.
+        let mut slots = super::super::tests::connections().await?;
+        slots.ledger = dir.open().await;
+        slots.hub.load(&slots.ledger).await?;
+        assert!(slots
+            .act_on_mission(id, Act::Start, "tutorial-build", 5)
+            .await
+            .is_err());
+        assert!(drawn(slots.hub.quests.of(id)).contains("finished"));
+        let (_, credits, _) = slots.ledger.bag(id).await?;
+
+        assert_eq!(credits, 110, "one starter pack only");
+        slots.save_records(true).await;
+        let _ = world;
         Ok(())
     }
 }

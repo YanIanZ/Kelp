@@ -4025,6 +4025,82 @@ def garden(transport, binary):
     print("Garden: planting, an old offer, a sale, a mission, its title, one sound, a late visitor, a code, a killed server and a restored backup passed.")
 
 
+def tutorial(transport, binary):
+    """The branching tutorial: one branch is taken, the other stays closed, the step is stored,
+    a killed server brings the player back to the same place, and no second starter pack.
+    Charlie comes late and has both branches."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    dirt_seed = 3
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="300", KELP_QA_QUICK_MISSIONS="1")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+            # One branch only. The other one stays closed for good.
+            a.ask("/mission start tutorial-build", "Mission started")
+            a.ask("/mission start tutorial-grow", "is already taken")
+            a.ask("/missions", "stays closed", panel=True)
+            a.ask("/missions", "under way", panel=True)
+            # The step of the taken branch counts once it is stored.
+            for _ in range(60):
+                if a.bag.get(DIRT, 0) < 8:
+                    time.sleep(0.6)
+                    a.buy("soil", "locks")
+                a.edits(DIRT, x, y, True)
+                a.edits(FIST, x, y, True)
+            a.hears("Mission done:`` A Builder's Start")
+            a.ask("/missions", "claim.tutorial-build", panel=True)
+            gems = a.credits
+            a.press("claim.tutorial-build")
+            a.wait(lambda: a.credits == gems + 10, "the tutorial reward")
+            # A late player has both branches and may take one.
+            (c,) = enter(port, "Charlie")
+            c.ask("/missions", "A Gardener's Start", panel=True)
+            c.ask("/missions", "A Builder's Start", panel=True)
+            c.ask("/mission start tutorial-grow", "Mission started")
+            # The server is killed. Alpha comes back to the same branch, and nothing is paid again.
+            money, bag = a.credits, dict(a.bag)
+            for p in (a, b, c):
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            a, b = enter(port, "Alpha", "Bravo")
+            for p in (a, b):
+                p.text("action|store")
+                p.wait(lambda: p.credits is not None, "gems")
+            a.ask("/missions", "A Builder's Start.*finished", panel=True)
+            a.ask("/mission start tutorial-grow", "is already taken")
+            a.ask("/mission start tutorial-build", "quest cannot be started")
+            require([p.credits for p in (a, b)] == [money, 300], f"gems {[a.credits, b.credits]}, not {[money, 300]}")
+            require(dict(a.bag) == bag, "the bag after a restart")
+            # Bravo, who took nothing, still has both branches and gets one starter pack.
+            b.ask("/missions", "A Gardener's Start", panel=True)
+            b.ask("/missions", "A Builder's Start", panel=True)
+            b.ask("/mission start tutorial-grow", "Mission started")
+            b.ask("/mission start tutorial-build", "is already taken")
+            require(b.credits == 300, f"a second starter pack: {b.credits}")
+            for p in (a, b):
+                p.quit()
+    print("Tutorial: one branch taken, the other closed, a stored step, a killed server, no second pack and a late player passed.")
+
+
 def steams(transport, binary):
     """Alpha leads steam from a stomper to a lamp, a door and spikes. Bravo has no rights. The
     server is killed while a door is open."""
@@ -5041,8 +5117,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "diary", "steams", "guilds", "fairs"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "tutorial", "letters", "diary", "steams", "guilds", "fairs"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, tutorial, letters, diary, steams, guilds, fairs) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

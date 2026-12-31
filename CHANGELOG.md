@@ -6,6 +6,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- The tutorial has two branches, A Gardener's Start and A Builder's Start. A player picks one,
+  the other stays closed, and no second starter pack is paid.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both

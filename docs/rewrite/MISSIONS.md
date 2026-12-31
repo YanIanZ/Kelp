@@ -7,6 +7,14 @@ Part of W31. `/missions`, or the tile in the player menu, lists all of them with
 | First Furrow | Break 3 blocks, plant a seed, harvest a ripe tree. Runs by itself for everyone | 10 gems |
 | Garden Keeper | After First Furrow: plant 20 seeds, harvest 20 trees, sell 10 goods in a vending machine | 60 gems and a [title](PERSONA.md) |
 | A Day in the Field | After First Furrow, new every day at 0:00 UTC: break 40 blocks, harvest 8 trees | 12 gems |
+| A Gardener's Start | Tutorial branch: plant a seed. One of the two branches only | 10 gems |
+| A Builder's Start | Tutorial branch: break a block. One of the two branches only | 10 gems |
+
+## Tutorial branches
+
+`tutorial-grow` and `tutorial-build` are the two branches of the tutorial. A player picks one
+with `/mission start`. The other one stays closed for good, also after a restart. A player who
+has begun a branch keeps no starter pack for coming back: the pack is paid once per account.
 
 `/mission start NAME`, `/mission claim NAME` and `/mission drop NAME` do the same as the buttons.
 Giving up forgets the counts.
