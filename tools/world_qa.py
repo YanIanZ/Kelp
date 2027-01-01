@@ -5244,7 +5244,9 @@ def anticheat(transport, binary):
         catalog.write_bytes(item_file())
         env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
                    KELP_QA_ALLOWANCE="300")
-        with listener(binary, root, host, env) as port:
+        errors = root.parent / "server.err"
+        kept = open(errors, "wb")
+        with listener(binary, root, host, env, errors=kept) as port:
             for name in ("Alpha", "Bravo", "Charlie"):
                 require(request(root, 1, password, name.encode()) == 1, "registration")
             a, b, c = [Player(pipe, port, name, request(root, 2, password, name.encode()),
@@ -5298,8 +5300,22 @@ def anticheat(transport, binary):
             a.text("action|dialog_return\ndialog_name|kd_no_such_page\nbuttonClicked|take\n")
             a.read(0.6)
             require(len(a.panels) == shown, "a page from nothing was drawn")
+            # A cheat who keeps tapping far tiles is written to stderr; the honest
+            # players who built and punched next door are not.
+            watched = lambda: [s for s in errors.read_text().splitlines() if s.startswith("qa watch ")]
+            require(not watched(), f"a watch line before the cheat: {watched()}")
+            for _ in range(25):
+                a.use(FIST, *far)
+            a.read(0.6)
             for p in (a, b, c):
                 p.quit()
+        kept.close()
+        watch = [json.loads(s[9:]) for s in errors.read_text().splitlines()
+                 if s.startswith("qa watch ")]
+        # Only the account that kept tapping far tiles has a watch line; the two
+        # honest players have none.
+        require(len({w["account"] for w in watch}) == 1 and watch[0]["score"] > 60
+                and watch[0]["rule"] == "Reach", f"the watch lines are wrong: {watch}")
     print("Reach: far tiles, a late visitor, a visitor without rights, a teleport and a stale page passed.")
 
 

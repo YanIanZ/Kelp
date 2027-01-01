@@ -77,10 +77,10 @@ def check_logout(root, client, port, password):
 
 
 @contextmanager
-def listener(binary, root, host, env=None, crash=False):
-    """Stops with SIGINT, or with SIGKILL and no chance to save if `crash`."""
+def listener(binary, root, host, env=None, crash=False, errors=None):
+    """Stops with SIGINT, or with SIGKILL and no chance to save if `crash`. `errors` keeps stderr."""
     with subprocess.Popen([binary, "loopback", root, host],
-                          stdout=subprocess.PIPE, env=env) as process:
+                          stdout=subprocess.PIPE, stderr=errors, env=env) as process:
         try:
             require(select.select([process.stdout], [], [], 30)[0], "startup timeout")
             status = json.loads(process.stdout.readline())

@@ -160,3 +160,33 @@ fn a_guard_in_observe_mode_never_stops_anybody_and_keeps_its_own_limits() {
     assert!(Guard::new(Mode::Observe, 33., 1, 1).is_err());
     assert!(Guard::new(Mode::Enforce, f32::NAN, 1, 1).is_err());
 }
+
+/// Stock clients let their players punch whatever they like, so a refusal says nothing.
+#[test]
+fn punches_at_blocks_of_others_are_noted_and_never_suspicious() {
+    use kelp_server::security::{Guard, Mode, Rule};
+    let account = AccountId::new(5).unwrap();
+    let mut guard = Guard::new(Mode::Observe, 6., 40, 100).unwrap();
+    for n in 0..500 {
+        let noted = guard.flag(account, Rule::TileRights, "HARBOR".into(), n);
+        assert!(noted.is_ok());
+    }
+    assert_eq!(
+        (guard.score(account, 500), guard.evidence().iter().count()),
+        (0, 500)
+    );
+    guard
+        .flag(account, Rule::Reach, "HARBOR".into(), 500)
+        .unwrap();
+    assert_eq!(guard.score(account, 500), 3);
+}
+
+#[test]
+fn a_watch_line_is_json_with_a_number_and_no_name() {
+    let account = AccountId::new(77).unwrap();
+    let line = kelp_server::security::watch_line(account, 63, "Reach");
+    assert_eq!(
+        line,
+        "qa watch {\"account\":77,\"score\":63,\"rule\":\"Reach\"}"
+    );
+}

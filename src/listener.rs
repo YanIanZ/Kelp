@@ -1894,15 +1894,128 @@ mod tests {
         assert!(String::from_utf8_lossy(&answer).contains("Out of reach"));
         let after = state.worlds[&world].get_tile(far_x, far_y);
         assert_eq!(before, after);
-        // Twice on the same tick: the second is dropped, not queued. The first
-        // one sets `tool_after` for the next ticks, so nothing runs until then.
         let near = tool(here.0, here.1 + 1);
         let first = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
+        assert!(first.is_empty(), "the near edit answered: {first:?}");
+        // Twice on the same tick: the second is dropped, not queued. The first
+        // one sets `tool_after` for the next ticks, so nothing runs until then.
         let again = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
         assert!(again.is_empty(), "a second edit on one tick ran: {again:?}");
         // One tick is not enough: the gap is a whole number of ticks.
         let next = slots.dispatch(&store, state, 3, slot, &near, 12).await?;
-        let _ = (first, next);
+        assert!(next.is_empty(), "an edit one tick later ran: {next:?}");
+        Ok(())
+    }
+
+    /// The same wire a player uses to act on a tile.
+    fn tool_frame(x: u32, y: u32) -> Vec<u8> {
+        let mut h = [0u8; 56];
+        h[0] = 3;
+        for (offset, v) in [(20usize, 18u32), (44, x), (48, y)] {
+            h[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        [b"\x04\0\0\0".as_slice(), &h].concat()
+    }
+
+    #[tokio::test]
+    async fn tapping_forbidden_tiles_thirty_times_is_recorded_and_still_playable() -> Result<()> {
+        let (mut engine, mut slots, slot, player) = playing_one().await?;
+        let state = engine.state_mut();
+        let body = state.players[&player].body;
+        let (far_x, far_y) = (body.x.floor() as u32 + 10, body.y.floor() as u32);
+        let store = Store(slots.ledger.records());
+        let account = AccountId::new(1).unwrap();
+        let now = 1_000;
+        for step in 0..30u64 {
+            let answer = slots
+                .dispatch(
+                    &store,
+                    state,
+                    3,
+                    slot,
+                    &tool_frame(far_x, far_y),
+                    now + step * 10,
+                )
+                .await?;
+            assert!(
+                String::from_utf8_lossy(&answer).contains("Out of reach"),
+                "the far tap answered: {}",
+                String::from_utf8_lossy(&answer)
+            );
+        }
+        let found: Vec<_> = slots
+            .hub
+            .guard
+            .evidence()
+            .iter()
+            .filter(|e| e.account == account && e.rule == crate::security::Rule::Reach)
+            .collect();
+        assert_eq!(found.len(), 30, "every far tap is on record");
+        assert!(
+            found.iter().all(|e| !e.enforced),
+            "observe mode never stops"
+        );
+        assert!(slots.hub.guard.score(account, now + 290) > 0);
+        // The same player may still act on a tile right next to them.
+        let (near_x, near_y) = (body.x.floor() as u32, body.y.floor() as u32 + 1);
+        let answer = slots
+            .dispatch(
+                &store,
+                state,
+                3,
+                slot,
+                &tool_frame(near_x, near_y),
+                now + 320,
+            )
+            .await?;
+        assert!(
+            !String::from_utf8_lossy(&answer).contains("Out of reach"),
+            "an honest action was refused"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn honest_building_two_hundred_blocks_keeps_the_score_at_zero() -> Result<()> {
+        let (mut engine, mut slots, slot, player) = playing_one().await?;
+        let state = engine.state_mut();
+        let body = state.players[&player].body;
+        let (x0, y0) = (body.x.floor() as u32, body.y.floor() as u32 + 1);
+        let account = AccountId::new(1).unwrap();
+        let store = Store(slots.ledger.records());
+        let dirt = ItemId::new(2).unwrap();
+        state
+            .players
+            .get_mut(&player)
+            .unwrap()
+            .inventory
+            .try_add(&state.items, dirt, 200)?;
+        let mut placed = 0;
+        for step in 0..200u64 {
+            let x = x0 + (step as u32 % 4);
+            let y = y0 + (step as u32 / 4) % 8;
+            let mut h = [0u8; 56];
+            h[0] = 3;
+            for (offset, v) in [(20usize, 2u32), (44, x), (48, y)] {
+                h[offset..offset + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            let frame = [b"\x04\0\0\0".as_slice(), &h].concat();
+            // The player walks to the tile before placing it.
+            let walked = state.players.get_mut(&player).unwrap();
+            walked.body.x = x as f32 - 0.5;
+            walked.body.y = y as f32 + 0.5;
+            let answer = slots
+                .dispatch(&store, state, 3, slot, &frame, 1_000 + step)
+                .await?;
+            let answer = String::from_utf8_lossy(&answer);
+            assert!(!answer.contains("Out of reach"), "{step}: {answer}");
+            placed += 1;
+        }
+        assert_eq!(
+            slots.hub.guard.score(account, 1_000 + placed),
+            0,
+            "an honest builder is flagged"
+        );
         Ok(())
     }
 

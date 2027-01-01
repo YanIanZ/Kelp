@@ -210,6 +210,8 @@ pub(super) struct Hub {
     /// Where players meet outside of the game.
     pub(super) community: Option<String>,
     pub(super) guesses: super::passage::Guesses,
+    /// Records suspicious actions. Observe mode only: nothing is refused.
+    pub(super) guard: crate::security::Guard,
     pub(super) since: Instant,
 }
 
@@ -1102,6 +1104,7 @@ impl Hub {
             announce: Default::default(),
             community: None,
             guesses: Default::default(),
+            guard: crate::security::Guard::new(crate::security::Mode::Observe, 6.0, 40, 100)?,
             since: Instant::now(),
         })
     }

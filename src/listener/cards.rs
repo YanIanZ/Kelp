@@ -649,6 +649,12 @@ impl Connections {
             .cards
             .sessions
             .respond(session, &response, now, |_| false);
+        if let Err(ref rejected) = answer {
+            // The same clock as everywhere else in the guard.
+            let clock = ledger::now_ms();
+            let _ = self.hub.guard.check_dialog(account, rejected, clock);
+            self.hub.guard.watch(account, clock);
+        }
         let sent = match answer {
             Ok(Outcome::Submitted(sent)) => sent,
             Err(Rejection::Invalid(_)) => {

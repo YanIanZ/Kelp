@@ -23,6 +23,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   Start. Missions can count placed blocks.
 - Gems go with a letter, or on their own with `/mail gems NAME AMOUNT TEXT`. Those that wait with
   goods are a balance of their own, so they outlast a crash and old receipts.
+- The observe guard is connected to the listener: denied edits, unreached tile actions and
+  forged dialog answers are recorded per account. The last two count, and a score above 60 writes one
+  `qa watch` line to stderr per account per ten minutes. Nothing is refused or kicked.
 - `tools/load_qa.py` runs 10, 25, 50 and 100 players for a minute each and prints login
   time, tick p50/p95/p99 and moves per second; `--listener` adds a real listener row per
   tier up to 64 players, with the server's own tick percentiles. The numbers and their

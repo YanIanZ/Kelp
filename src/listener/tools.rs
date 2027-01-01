@@ -446,6 +446,17 @@ impl Connections {
                         }
                         Err(e) if e.kind() == ErrorKind::Forbidden => {
                             self.hub.counts.denied_edits += 1;
+                            let world = self
+                                .here(state, i)
+                                .map(|(_, world)| world.to_string())
+                                .unwrap_or_default();
+                            let _ = self.hub.guard.flag(
+                                account,
+                                crate::security::Rule::TileRights,
+                                world,
+                                ledger::now_ms(),
+                            );
+                            self.hub.guard.watch(account, ledger::now_ms());
                             // An area says whose it is.
                             let area = e.message().starts_with("That area");
                             let world = "You may not do this in this world.";
@@ -457,6 +468,20 @@ impl Connections {
                                 self.hub.push(1 << i, logon::overlay(&text));
                             }
                             Ok(Arc::from([]))
+                        }
+                        Ok(Used::Unreached) => {
+                            let world = self
+                                .here(state, i)
+                                .map(|(_, world)| world.to_string())
+                                .unwrap_or_default();
+                            let _ = self.hub.guard.flag(
+                                account,
+                                crate::security::Rule::Reach,
+                                world,
+                                ledger::now_ms(),
+                            );
+                            self.hub.guard.watch(account, ledger::now_ms());
+                            Ok(notice("Out of reach."))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
                         Ok(
@@ -1006,6 +1031,8 @@ pub(super) enum Used {
     Casts(u16, (u32, u32)),
     /// A punch on a mannequin that wears something.
     Undresses(signs::Sign, cases::Case),
+    /// The tile was too far from where the player stands.
+    Unreached,
     /// Everyone in the world sees another crack, and whoever punched may read something.
     Damaged(WorldId, [u8; cracks::FRAME], Option<String>),
 }
@@ -1036,7 +1063,7 @@ pub(super) async fn use_tool(
     };
     let further = if tool == 18 { hand.able.far } else { 0 };
     if !building::reaches(actor.body, x, y, further) {
-        return Ok(notice("Out of reach.").into());
+        return Ok(Used::Unreached);
     }
     let Some(item) = ItemId::new(tool.into()) else {
         return Ok(Used::Answered(Arc::from([])));
