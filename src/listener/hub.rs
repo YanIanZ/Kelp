@@ -88,6 +88,14 @@ pub(super) enum Ask {
     Persona(Wish),
     Outfit(String),
     Redeem(String),
+    /// A paid announcement (R01.03).
+    Announce(String),
+    /// What it would say and cost, without paying.
+    AnnouncePreview(String),
+    /// Lines that are live now.
+    AnnounceList,
+    /// Takes the last line back and gives the price once.
+    Unannounce,
     Mail(super::mail::Errand),
     Guild(super::guilds::Act),
     Mission(super::missions::Act, String),
@@ -195,6 +203,8 @@ pub(super) struct Hub {
     pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
     pub(super) fights: super::pets::Fights,
     pub(super) codes: super::codes::Codes,
+    /// Announcements that were paid for and are still live.
+    pub(super) announce: super::announce::Announce,
     /// Where players meet outside of the game.
     pub(super) community: Option<String>,
     pub(super) guesses: super::passage::Guesses,
@@ -500,6 +510,34 @@ fn social_commands() -> Vec<Definitions> {
         command("friends", "Friends and open requests", [], |_| {
             Ok(Ask::Show(Place::Friends(0)))
         }),
+        group(
+            "announce",
+            "Say something to every world, for gems",
+            vec![
+                command(
+                    "text",
+                    "Pay for a line that every world hears",
+                    [Argument::text("text")],
+                    |c| Ok(Ask::Announce(c.text("text")?.to_owned())),
+                ),
+                command(
+                    "preview",
+                    "What a line would say and cost, without paying",
+                    [Argument::text("text")],
+                    |c| Ok(Ask::AnnouncePreview(c.text("text")?.to_owned())),
+                ),
+                command("list", "Lines that are live now", [], |_| {
+                    Ok(Ask::AnnounceList)
+                }),
+                command(
+                    "cancel",
+                    "Take your line back and get its price",
+                    [],
+                    |_| Ok(Ask::Unannounce),
+                ),
+            ],
+        )
+        .alias("news"),
         mail_commands(),
         super::guilds::commands(),
     ]
@@ -1054,6 +1092,7 @@ impl Hub {
             lines: BTreeMap::new(),
             fights: Default::default(),
             codes: super::codes::Codes::none()?,
+            announce: super::announce::Announce::none()?,
             community: None,
             guesses: Default::default(),
             since: Instant::now(),
@@ -1666,6 +1705,10 @@ impl Connections {
             }
             Persona(wish) => self.wish(state, slot, account, wish),
             Redeem(code) => self.redeem(account, &code, now).await,
+            AnnouncePreview(text) => self.preview(&text),
+            AnnounceList => Ok(self.notice(account, now)),
+            Announce(text) => self.announce(names, state, account, &text, now).await,
+            Unannounce => self.unannounce(state, account, now).await,
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)
@@ -2005,6 +2048,8 @@ impl Connections {
     /// players about what is stored by now. On shutdown it waits for all of it.
     pub(super) async fn save_records(&mut self, wait: bool) {
         self.mail_step(wait).await;
+        // A line that was never stored does not survive a restart on its own.
+        self.hub.announce.expire(ledger::now_ms());
         // After an error nobody waits for what is tried again later.
         let mut failed = false;
         loop {

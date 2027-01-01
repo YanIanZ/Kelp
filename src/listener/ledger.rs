@@ -5,6 +5,7 @@
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
+pub(super) mod announcements;
 pub(super) mod backups;
 mod cases;
 mod chemistry;
