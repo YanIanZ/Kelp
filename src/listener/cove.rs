@@ -233,13 +233,13 @@ fn way(m: &mut Map, from: (i32, i32), to: (i32, i32)) {
 
 /// Hollows with lava, only where everything around is still soil.
 fn lava(m: &mut Map, rng: &mut GameRng) {
-    let mut left = int(rng, 3, 4);
-    for _ in 0..200 {
+    let mut left = int(rng, 7, 9);
+    for _ in 0..2000 {
         if left == 0 {
             break;
         }
-        let wide = int(rng, 3, 6);
-        let (x, y) = (int(rng, 4, W - wide - 4), int(rng, 53, 55));
+        let wide = int(rng, 4, 8);
+        let (x, y) = (int(rng, 4, W - wide - 4), int(rng, 50, 55));
         let free = (-4..=1).all(|dy| (-3..=wide + 2).all(|dx| m.get(x + dx, y + dy) == Dirt));
         if !free {
             continue;
@@ -251,6 +251,18 @@ fn lava(m: &mut Map, rng: &mut GameRng) {
         }
         for dx in 0..wide {
             m.put(x + dx, y, Lava);
+        }
+    }
+}
+
+/// Loose lava just above the bedrock, as in other worlds. Comes after the caves have their dark
+/// soil, so that only those who dig meet it.
+fn embers(m: &mut Map, rng: &mut GameRng) {
+    for y in FLOOR - 4..FLOOR {
+        for x in 0..W {
+            if m.get(x, y) == Dirt && often(rng, 20) {
+                m.put(x, y, Lava);
+            }
         }
     }
 }
@@ -465,7 +477,8 @@ fn wreck(m: &mut Map, middle: i32) {
     for row in 0..6 {
         for n in 1 + row..12 {
             let (x, y) = (middle + side * n, LEVEL - 1 + row);
-            if !m.get(x, y).holds() {
+            // A hollow with lava can be right beside the pond.
+            if !m.get(x, y).holds() && (y < LEVEL || m.is_wet(x, y)) {
                 m.line(x, y, PLANKS);
             }
         }
@@ -536,6 +549,7 @@ fn draw(rng: &mut GameRng) -> (Map, Vec<i32>) {
     lava(&mut m, rng);
     rocks(&mut m, rng, &top);
     dress(&mut m, rng, &caves);
+    embers(&mut m, rng);
     for x in 1..W - 1 {
         let y = top[x as usize];
         if m.get(x, y) != Sand || y <= SEA {
@@ -679,6 +693,8 @@ mod tests {
                             assert!(held, "{n}: water beside {x},{y}");
                         }
                     }
+                    let hull = m.wall[(y * W + x) as usize] == PLANKS;
+                    assert!(!hull || y < LEVEL || m.is_wet(x, y), "{n}: hull at {x},{y}");
                     match m.get(x, y) {
                         Lava => assert!(y >= top[x as usize] + 8, "{n}: {x},{y}"),
                         Spike => assert!((1..=3).all(|d| !m.get(x, y + d).holds()), "{n}: {x},{y}"),
@@ -692,6 +708,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn there_is_a_lot_of_lava_but_none_beside_the_ways() {
+        let (mut least, mut all) = (usize::MAX, 0);
+        for n in 0..500 {
+            let (m, _) = draw(&mut Seed(n).rng());
+            let lava = m.front.iter().filter(|f| **f == Lava).count();
+            (least, all) = (least.min(lava), all + lava);
+            // Everything that can be reached without digging.
+            let start = (16..=21).find(|x| !m.get(*x, LEVEL - 1).holds()).unwrap();
+            let (mut seen, mut next) = (BTreeSet::new(), vec![(start, LEVEL - 1)]);
+            while let Some((x, y)) = next.pop() {
+                assert_ne!(m.get(x, y), Lava, "{n}: {x},{y}");
+                if !m.get(x, y).holds() && seen.insert((x, y)) {
+                    next.extend([(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]);
+                }
+            }
+        }
+        println!("lava: at least {least}, {} in the middle", all / 500);
+        assert!(least >= 70, "{least}");
     }
 
     #[test]
