@@ -162,7 +162,11 @@ impl Feats {
     }
     #[cfg(test)]
     pub(super) fn grant(&mut self, account: AccountId, id: &str) {
-        self.players.entry(account).or_default().earned.insert(id.into());
+        self.players
+            .entry(account)
+            .or_default()
+            .earned
+            .insert(id.into());
     }
     /// Whether the account has earned the achievement of this id.
     pub fn has(&self, account: AccountId, id: &str) -> bool {
