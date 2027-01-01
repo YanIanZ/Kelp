@@ -94,6 +94,16 @@ const ALL: [Feat; 19] = [
     f("kinds-3", "Curator", Track::Kinds, 200, 100),
     f("kinds-4", "Living Museum", Track::Kinds, 500, 250),
 ];
+/// The achievement of a name, for the titles it gives.
+pub(super) fn feat(id: &str) -> Option<&'static str> {
+    ALL.iter().find(|f| f.id == id).map(|f| f.name)
+}
+/// What it takes for the achievement of a name, for a page that says why.
+pub(super) fn requirement(id: &str) -> Option<String> {
+    ALL.iter()
+        .find(|f| f.id == id)
+        .map(|f| format!("{}: {}", f.track.about().to_lowercase(), f.needs))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,6 +158,14 @@ impl super::records::Record for Feats {
 impl Feats {
     pub fn wait(&self) -> bool {
         !self.waiting.is_empty()
+    }
+    #[cfg(test)]
+    pub(super) fn grant(&mut self, account: AccountId, id: &str) {
+        self.players.entry(account).or_default().earned.insert(id.into());
+    }
+    /// Whether the account has earned the achievement of this id.
+    pub fn has(&self, account: AccountId, id: &str) -> bool {
+        self.of(account).earned.contains(id)
     }
     fn of(&self, account: AccountId) -> &Record {
         static NONE: Record = Record {
