@@ -188,7 +188,7 @@ quests, seasons, rounds, effects) and are listed with the reason, not silently i
 | X03 | Guild role, season and bonus sources change while offline | `switching_guilds_freezes_membership_and_never_double_counts`, `world_qa guilds` | SEBAGIAN |
 | X04 | Old client, full QA client, muted audio, missing assets, long text, delayed connection | `damaged_and_missing_parts_are_reported_not_loaded`, `damaged_and_forged_files_are_refused` | SEBAGIAN |
 | X05 | Local failure injection before and after every write, virtual time, seeded RNG | `every_write_may_fail_and_work_still_finishes_once`, `economy_survives_a_crash_at_every_log_position`, `auctions_survive_a_failure_at_every_write` | SELESAI |
-| X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; load runs of item 5 still to do | SEBAGIAN |
+| X06 | Local QA simulation while login, storage and effects are busy | `tools/soak.py`; `tools/load_qa.py --listener` (tick percentiles from `qa metrics`) | SEBAGIAN |
 | X07 | Visual evidence from Kelp itself | — | BLOCKED |
 | X08 | Reach, rate and old pages, three players, a late visitor and one without rights | `tests/anticheat.rs`, `world_qa anticheat`, `a_player_never_edits_far_away_or_faster_than_its_leash` | SEBAGIAN |
 
@@ -298,49 +298,58 @@ Next step: connect `Guard` in `Mode::Observe` first, behind `KELP_QA_` switches,
 
 ### R11.04, a full report queue
 
-`Moderation` now bounds open reports at `MAX_OPEN_REPORTS` (4096) in
+`Moderation` bounds open reports at `MAX_OPEN_REPORTS` (4096) in
 `src/social/moderation.rs`. A report beyond the bound is refused with
 `ErrorKind::LimitExceeded`; a closed report makes room for exactly one more. Chat
 never shares that line: `a_full_report_queue_never_holds_up_chat` fills the queue
 from thousands of accounts and then shows ordinary chat still arriving. Tests:
 `a_full_report_queue_refuses_new_reports_and_keeps_operators_in` in
 `tests/gameplay.rs`, accepted at `25d32bc`, matrix row at `30b66d8`; the chat
-side is in `tests/people.rs`. The queue is proven in the library only; a flood of
-`/report` from real players is not.
+side is in `tests/people.rs`. The runtime path is now covered as well:
+`a_full_report_queue_refuses_a_player_and_chat_still_flows` in
+`src/listener/hub.rs` fills the queue, types `/report Other rude in chat` as a real
+player through `Connections::typed`, sees "the report queue is full", and then shows
+`/all still talking` delivered. A flood of `/report` from many live players is still
+not run against a server.
 
 ### R15.03 and R15.04, load from 10 to 100 players
 
 `tools/load_qa.py` runs the in-process example `examples/session_load` for 10, 25,
-50 and 100 players and prints one row per tier (login ms, tick p50/p95/p99 in µs,
-moves per second, and the machine load average). Full how-to and gaps:
-[docs/rewrite/LOAD.md](../rewrite/LOAD.md).
+50 and 100 players for a minute each (`--seconds`, default 60), prints one row per
+tier (login ms, tick p50/p95/p99 in µs, moves per second, and the machine load
+average), and with `--listener` adds a real listener row per tier. Full how-to and
+gaps: [docs/rewrite/LOAD.md](../rewrite/LOAD.md).
 
-Result on 8 cores (Apple M2), load 1.86 when the run began:
+Result on 8 cores (Apple M2), load 2.9 to 3.8 during the run, every tier 60 s:
 
-| players | login ms | tick p50 | tick p95 | tick p99 | moves/s |
-|---:|---:|---:|---:|---:|---:|
-| 10 | 127 | 4 | 5 | 5 | 2 006 942 |
-| 25 | 318 | 12 | 13 | 18 | 1 997 104 |
-| 50 | 659 | 24 | 25 | 32 | 2 016 773 |
-| 100 | 1267 | 48 | 52 | 60 | 2 027 712 |
+| players | path | login ms | tick p50 | tick p95 | tick p99 | moves/s |
+|---:|---|---:|---:|---:|---:|---:|
+| 10 | in-process | 143 | 72 | 102 | 140 | 200 |
+| 25 | in-process | 321 | 130 | 158 | 194 | 500 |
+| 50 | in-process | 639 | 243 | 291 | 330 | 1000 |
+| 100 | in-process | 1261 | 82 | 506 | 548 | 2000 |
+| 10 | listener | 1277 | 19 | 39 | 47 | 92 |
+| 25 | listener | 3948 | 19 | 31 | 39 | 227 |
+| 50 | listener | 7884 | 19 | 31 | 39 | 442 |
 
-A second run at load 2.20 gave 4/5/13, 12/13/18, 25/27/30 and 48/49/59 µs. The
-tick budget at 20 Hz is 50 000 µs, so even the 100-player p99 of 60 µs is far
-under it. The rows are the simulation only: `examples/session_load` has no ENet,
-no observer fanout and no storage.
+The tick budget at 20 Hz is 50 000 µs, so even the 100-player p99 of 548 µs is far
+under it. The in-process rows are the simulation only: `examples/session_load` has no
+ENet, no observer fanout and no storage. The listener rows now carry the server's own
+`qa metrics` step histogram (`KELP_METRICS=1`), which is why they are lower: fewer
+steps than the synthetic loop.
 
 What is not proven:
 
 - Tiers above 100 (500, 1 000, 5 000) were not measured on this machine.
 - A real listener run is capped at 64 players by `PEER_LIMIT` (`native/enet_host.c:19`)
-  and `LIMIT` (`src/listener.rs:95`). `--listener` exercises that path, but the
-  server's `KELP_METRICS=1` stderr lines are not parsed yet, so listener rows have
-  no tick percentiles.
+  and `LIMIT` (`src/listener.rs:95`), so the 100-player tier has no listener row.
+- The client-side measurements X06 asks for (render delay, audio drop, bandwidth) are
+  not recorded by any tool here.
 - No real client saw any of this.
 
 X06 keeps `tools/soak.py` as its long run (hours, login, storage, effects,
-restart); `load_qa.py` adds the short busy run. X06 remains `SEBAGIAN` for the
-same missing server tick times.
+restart); `load_qa.py` adds the short busy run, whose listener rows now carry server
+tick times. X06 remains `SEBAGIAN` for the missing client-side numbers.
 
 ## Facts worth repeating
 

@@ -2267,6 +2267,13 @@ mod tests {
     }
     use super::super::tests::connections;
     use super::*;
+    use crate::base::AccountId;
+    use crate::social::MAX_OPEN_REPORTS;
+    use crate::storage::Version;
+
+    fn account(n: u64) -> AccountId {
+        AccountId::new(n).unwrap()
+    }
 
     const BAN: SanctionKind = SanctionKind::Ban;
     const NAMES: [&str; 3] = ["Staff", "Player", "Other"];
@@ -2620,6 +2627,89 @@ mod tests {
         slots.act(&store, staff, ban(Some(100)), 1).await?;
         slots.event(engine.state_mut(), 1, 0, &[], 0)?;
         assert!(slots.event(engine.state_mut(), 3, 0, &wire, 0).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_full_report_queue_refuses_a_player_and_chat_still_flows() -> Result<()> {
+        let dir = Dir::new();
+        let mut slots = connections().await?;
+        let ledger = dir.open_with(ledger::Options::default()).await;
+        let (store, [staff, player, other]) = Store::with(&ledger, NAMES).await?;
+        // The `/report` command only exists when social features are on.
+        slots.hub = Hub::new(hub::Features {
+            social: true,
+            ..hub::Features::default()
+        })?;
+        slots.hub.load(&ledger).await?;
+        slots.hub.add_operator(staff)?;
+        slots.ledger = ledger;
+        (slots.writers[0], slots.writers[1], slots.writers[2]) =
+            (Some(staff), Some(player), Some(other));
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("MINE")?;
+        slots.ledger.enter(state, &world, None).await?;
+        let mut wires = Vec::new();
+        for slot in 0..3 {
+            let id = [staff, player, other][slot];
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(login(&mut slots, id, 0).unwrap().expose_bytes());
+            wires.push(wire);
+        }
+        for (slot, wire) in wires.iter().enumerate() {
+            slots.event(state, 1, slot, &[], 0)?;
+            slots.event(state, 3, slot, wire, 0)?;
+        }
+        // Fill the queue to its bound directly: many accounts reported in.
+        let mut next = slots.hub.moderation.newest().clone();
+        let mut made = 0usize;
+        let mut from = 10_000u64;
+        while made < MAX_OPEN_REPORTS {
+            let reporter = account(from);
+            for _ in 0..3 {
+                if made == MAX_OPEN_REPORTS {
+                    break;
+                }
+                next.report(reporter, player, "rude in chat", 0).unwrap();
+                made += 1;
+            }
+            from += 1;
+        }
+        slots.hub.moderation = records::Document::new(next, Version::NEW);
+        // A real player types the command: refused, and nothing was added. The name in
+        // the command is looked up first, so the question is answered before the reply.
+        let reply = slots
+            .typed(&store, state, 1, player, "/report Other rude in chat", 2)
+            .await?;
+        while !slots.questions.is_empty() {
+            tokio::task::yield_now().await;
+            slots.answer_questions(state).await;
+        }
+        let mut frames = observers::Frames::default();
+        slots.hub.drain(&mut frames);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&reply),
+            String::from_utf8_lossy(&frames.bytes)
+        );
+        assert!(
+            text.contains("report queue is full"),
+            "a full queue took a player's report: {text}"
+        );
+        // Ordinary chat is not behind that queue: it is still delivered.
+        let chat = slots
+            .typed(&store, state, 1, player, "/all still talking", 3)
+            .await?;
+        assert!(
+            String::from_utf8_lossy(&chat).is_empty(),
+            "chat answered with a refusal: {chat:?}"
+        );
+        let heard_chat = heard(&mut slots, 1);
+        assert!(
+            heard_chat.contains("still talking"),
+            "chat was held up by the report queue: {heard_chat}"
+        );
         Ok(())
     }
 
