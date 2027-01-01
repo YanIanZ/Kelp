@@ -125,9 +125,13 @@ fn titles(p: &Persona, level: u32, earned: impl Fn(Title) -> bool) -> ComfortRes
     let s = Title::ALL.into_iter().fold(s, |s, one| {
         let (name, label) = (one.name(), one.label());
         if !earned(one) {
-            let text = match one.level() {
-                Some(needs) => format!("{label}: from level {needs}, you have {level}"),
-                None => {
+            let text = match (one.feat(), one.level()) {
+                (Some(id), _) => {
+                    let what = achievements::requirement(id).unwrap_or_else(|| id.into());
+                    format!("{label}: for {what}")
+                }
+                (None, Some(needs)) => format!("{label}: from level {needs}, you have {level}"),
+                (None, None) => {
                     let mission = missions::mission_of(one).unwrap_or("a mission");
                     format!("{label}: for the mission {mission}")
                 }
@@ -208,9 +212,13 @@ impl Connections {
         let level = self.level_of(slot);
         let account = self.accounts[slot].or(self.writers[slot]);
         let log = account.map(|a| self.hub.quests.of(a));
-        move |title| match title.level() {
-            Some(needs) => level >= needs,
-            None => log.is_some_and(|l| missions::has_earned(l, title, ledger::now_ms())),
+        let feats = &self.hub.feats;
+        move |title| match title.feat() {
+            Some(id) => account.is_some_and(|a| feats.has(a, id)),
+            None => match title.level() {
+                Some(needs) => level >= needs,
+                None => log.is_some_and(|l| missions::has_earned(l, title, ledger::now_ms())),
+            },
         }
     }
 
@@ -400,6 +408,54 @@ mod tests {
         assert!(!shown.contains("|add_button|x"), "{shown}");
         // A page that does not exist is the last one.
         assert!(drawn(notebook(&p, 99)).contains("Page 5 of 5"));
+    }
+
+    #[tokio::test]
+    async fn a_title_of_an_achievement_is_worn_only_while_it_is_earned() -> Result<()> {
+        let mut slots = super::super::tests::connections().await?;
+        let (store, [id, other]) = Store::with(&slots.ledger, ["Player", "Other"]).await?;
+        let engine = ComfortEngine::new(ComfortConfig::default())?;
+        (slots.accounts[0], slots.writers[0]) = (Some(id), Some(id));
+        slots.native_names[0] = Some("Player".into());
+        slots.accounts[1] = Some(other);
+        slots.native_names[1] = Some("Other".into());
+        assert!(slots
+            .wish(engine.state(), 0, id, Wish::Title(Title::TownPlanner))
+            .is_err());
+        slots.hub.feats.grant(id, "placed-2");
+        slots.wish(engine.state(), 0, id, Wish::Title(Title::TownPlanner))?;
+        slots.confirm_personal(engine.state(), 0, true).await;
+        let worn = Some(("Player `6the Town Planner``".into(), false));
+        assert_eq!(slots.tag(0), worn);
+        let shown = drawn(titles(&slots.personas[0], 1, |t| {
+            t.feat().is_some_and(|feat| slots.hub.feats.has(id, feat))
+        }));
+        assert!(shown.contains("Take off: Town Planner"), "{shown}");
+        // The right is asked for again each time a name is drawn, never stored.
+        slots.hub.feats = super::super::achievements::Feats::default();
+        assert_eq!(slots.tag(0), Some(("Player".into(), false)));
+        let shown = drawn(titles(&slots.personas[0], 1, |t| {
+            t.feat().is_some_and(|feat| slots.hub.feats.has(id, feat))
+        }));
+        assert!(
+            shown.contains("Town Planner: for place blocks: 1000"),
+            "{shown}"
+        );
+        let kept = store.persona(id).await?;
+        assert_eq!(kept, slots.personas[0], "the choice stays for later");
+        // No mark of staff, no color of staff and no other name in a tag.
+        for t in Title::ALL {
+            if let Some(id) = t.feat() {
+                assert!(
+                    super::super::achievements::feat(id).is_some(),
+                    "{id} is not an achievement"
+                );
+            }
+        }
+        slots.hub.feats.grant(id, "placed-2");
+        let (name, _) = slots.tag(0).unwrap();
+        assert!(!name.contains('@') && !name.contains("Other") && !name.contains("`1"));
+        Ok(())
     }
 
     #[tokio::test]

@@ -8,7 +8,7 @@ Diperbarui: 1 Jan 2027.
 |---|---|---|---|
 | R05.04 | SELESAI | 44372bb, 6e53b1c | Permata lewat surat, satu entri ledger dengan barang, batas 20 parcel dan batas saldo. Bank tidak dikerjakan. |
 | R01.03 | SELESAI | d04ba04, 619cb30, bb5a9af, bfd7a17, defff02 | Pengumuman berbayar dengan pratinjau, harga, batas waktu, mute, blokir dan pemulihan setelah crash. |
-| R10.03 | BELUM | - | Hanya 3 gelar; perlu T01–T10. |
+| R10.03 | SEBAGIAN | 6d8553f + commit berikutnya | 7 gelar, 4 dari pencapaian. T06 dan T10 menunggu R09.02. |
 | R12.02 | BELUM | - | Mesin cuaca guild belum ada. |
 | R13.01–04 | BELUM | - | E01–E24, suara, batas partikel, pilihan tanpa efek. |
 
@@ -65,6 +65,35 @@ Status: **SELESAI** (commit `d04ba04`, `619cb30`, `bb5a9af`, `bfd7a17`, `defff02
   mati di antara harga dan baris, baris yang belum tercatat dibuang dan harganya dikembalikan
   satu kali oleh `recover_announcements`. Pratinjau menyebut jumlah penerima yang tidak
   mengabaikan pengirim.
+
+## R10.03 gelar dan lencana
+
+Status: **SEBAGIAN** (commit `6d8553f`, `76a9c12`, `a2b604b`).
+
+- File utama: `src/players/persona.rs`, `src/listener/persona.rs`, `src/listener/achievements.rs`,
+  `tools/world_qa.py`, `docs/rewrite/PERSONA.md`.
+- Perintah pemain: `/title`, `/title green|planner|salt|curator` (juga badge, black, gardener).
+  `/title` menunjukkan yang belum didapat berwarna abu-abu dengan syarat dari tabel pencapaian.
+- Tes Rust: `titles_from_achievements_take_their_feat_and_only_one_suffix_is_worn`,
+  `a_title_of_an_achievement_is_worn_only_while_it_is_earned`.
+- Skenario: `world_qa titles` (tiga pemain, pengamat terlambat, server dibunuh SIGKILL):
+  Bravo tidak bisa memakai gelar, halaman `/title` menyebut syaratnya, Alpha memanen pohon
+  sampai Green Fingers, memasangnya, Bravo melihat nama sekali, Charlie yang datang terlambat
+  melihat nama yang sama tanpa suara lama, dan sesudah server dibunuh gelar masih terpakai.
+- Catatan regresi: percobaan pertama `R10.03` gagal di `world_qa goods` (klien Alpha belum
+  menerima pakaian kedua); `goods` lolos saat dijalankan sendiri, percobaan ulang regresi juga
+  `world.log` lolos. Percobaan kedua gagal di `fmt` karena `grant` di `achievements.rs`
+  belum terformat (sejak `6d8553f`), diperbaiki di `a2b604b`; percobaan ketiga 518 tes hijau.
+- T01–T05, T07–T09: dicakup (katalog 7 gelar, hak milik, sumber, satu akhiran, konflik,
+  replikasi). T06 masa berlaku dan T10 Juara Arus: **menunggu R09.02** (musim).
+- Regresi: `/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-03/R10.03/`, semua `exit 0`,
+  518 tes.
+- Belum dibuktikan: client asli belum melihat halaman `/title` (baris F68 di
+  `docs/qa/MANUAL_CLIENT_CHECKLIST.md`).
+- Keputusan sendiri: hak gelar pencapaian dibaca ulang dari `Feats::has` tiap kali nama digambar,
+  tidak disimpan di Persona; pilihan yang tersimpan tetap ada dan dipakai lagi bila hak kembali.
+  Skenario memakai Green Fingers (10 panen) karena Town Planner (1000 blok) terlalu lama untuk
+  regresi; jalur kodenya sama.
 
 ## Log langkah
 

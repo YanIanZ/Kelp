@@ -37,26 +37,64 @@ pub enum Title {
     BlackName,
     /// Words after the name, for a mission.
     GardenKeeper,
+    /// Words after the name, for an achievement.
+    GreenFingers,
+    TownPlanner,
+    OldSalt,
+    Curator,
 }
 impl Title {
-    pub const ALL: [Self; 3] = [Self::Badge, Self::BlackName, Self::GardenKeeper];
-    /// The level it takes, as in Wureta. None if a mission gives it.
+    pub const ALL: [Self; 7] = [
+        Self::Badge,
+        Self::BlackName,
+        Self::GardenKeeper,
+        Self::GreenFingers,
+        Self::TownPlanner,
+        Self::OldSalt,
+        Self::Curator,
+    ];
+    /// The level it takes, as in Wureta. None if a mission or an achievement gives it.
     pub fn level(self) -> Option<u32> {
         match self {
             Self::Badge => Some(125),
             Self::BlackName => Some(250),
-            Self::GardenKeeper => None,
+            Self::GardenKeeper
+            | Self::GreenFingers
+            | Self::TownPlanner
+            | Self::OldSalt
+            | Self::Curator => None,
+        }
+    }
+    /// The achievement that gives it, if one does.
+    pub fn feat(self) -> Option<&'static str> {
+        match self {
+            Self::GreenFingers => Some("harvested-1"),
+            Self::TownPlanner => Some("placed-2"),
+            Self::OldSalt => Some("caught-2"),
+            Self::Curator => Some("kinds-3"),
+            _ => None,
         }
     }
     /// Words that stand after the name. Only one title of this kind can be worn.
     pub fn suffix(self) -> Option<&'static str> {
-        (self == Self::GardenKeeper).then_some("the Garden Keeper")
+        match self {
+            Self::GardenKeeper => Some("the Garden Keeper"),
+            Self::GreenFingers => Some("the Green Fingers"),
+            Self::TownPlanner => Some("the Town Planner"),
+            Self::OldSalt => Some("the Old Salt"),
+            Self::Curator => Some("the Curator"),
+            _ => None,
+        }
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::Badge => "badge",
             Self::BlackName => "black",
             Self::GardenKeeper => "gardener",
+            Self::GreenFingers => "green",
+            Self::TownPlanner => "planner",
+            Self::OldSalt => "salt",
+            Self::Curator => "curator",
         }
     }
     pub fn label(self) -> &'static str {
@@ -64,6 +102,10 @@ impl Title {
             Self::Badge => "Level 125",
             Self::BlackName => "Black Name",
             Self::GardenKeeper => "Garden Keeper",
+            Self::GreenFingers => "Green Fingers",
+            Self::TownPlanner => "Town Planner",
+            Self::OldSalt => "Old Salt",
+            Self::Curator => "Curator",
         }
     }
     pub fn parse(name: &str) -> Option<Self> {
@@ -203,6 +245,34 @@ mod tests {
         for t in Title::ALL {
             assert_eq!(Title::parse(t.name()), Some(t));
         }
+    }
+
+    #[test]
+    fn titles_from_achievements_take_their_feat_and_only_one_suffix_is_worn() {
+        let feat = |t: Title| t.feat().is_some();
+        for (t, id) in [
+            (Title::GreenFingers, "harvested-1"),
+            (Title::TownPlanner, "placed-2"),
+            (Title::OldSalt, "caught-2"),
+            (Title::Curator, "kinds-3"),
+        ] {
+            assert_eq!(t.feat(), Some(id));
+            assert_eq!(t.level(), None);
+            assert!(t.suffix().is_some());
+        }
+        for t in [Title::Badge, Title::BlackName, Title::GardenKeeper] {
+            assert_eq!(t.feat(), None);
+        }
+        let mut p = Persona::default();
+        p.toggle(Title::GardenKeeper, |_| true).unwrap();
+        p.toggle(Title::GreenFingers, feat).unwrap();
+        p.toggle(Title::TownPlanner, feat).unwrap();
+        let worn = Title::ALL.into_iter().filter(|t| p.shows(*t, feat));
+        assert_eq!(worn.count(), 1);
+        assert!(p.shows(Title::TownPlanner, feat));
+        // A suffix that is not earned any more is not shown.
+        assert!(!p.shows(Title::TownPlanner, |_| false));
+        assert!(p.toggle(Title::OldSalt, |_| false).is_err());
     }
 
     #[test]

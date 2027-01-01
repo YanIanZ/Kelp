@@ -23,6 +23,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck.
   Pools of lava and loose lava wait for those who dig deeper. What stands there leaves nothing when it is broken, and the chest is always empty. Worlds that
   exist already stay as they are.
+- Four titles from achievements: `/title green` (Green Fingers), `/title planner` (Town Planner),
+  `/title salt` (Old Salt) and `/title curator` (Curator). `/title` shows the missing ones in
+  grey with what the achievement takes, and a title leaves a name as soon as it is not earned.
 - Whoever enters a world reads how many are there, which events run and what to do next. The
   others see and hear who enters and leaves.
 - Clients animate and play what happens to tiles: placing, planting, breaking and harvesting. They
