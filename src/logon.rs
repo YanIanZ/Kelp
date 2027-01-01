@@ -62,7 +62,7 @@ pub(crate) fn acceptance(protocol: u32, catalog: u32, cdn: Option<&str>) -> Vec<
         None => "cache/".to_owned(),
     };
     let properties = format!(
-        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|enableInventoryTab=1|bigBackpack=1|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
+        r#"proto={protocol}|choosemusic=|active_holiday=0|wing_week_day=0|ubi_week_day=0|server_tick=0|game_theme=growtopia|clash_active=0|isPayingUser=0|enableInventoryTab=1|bigBackpack=1|{BOOK}|m_clientBits=|eventButtons={{"EventButtonData":[]}}"#
     );
     variant(&[
         Argument::Text("OnSuperMainStartAcceptLogonHrdxs47254722215a"),
@@ -218,10 +218,39 @@ pub(crate) fn window(name: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnDialogRequestRML"), Argument::Text(name)])
 }
 /// Blocks in the seed diary of the client. The second part is whether their seed was planted.
-pub(crate) fn seed_diary(blocks: impl Iterator<Item = (u16, bool)>) -> Vec<u8> {
+pub(crate) fn book(blocks: impl Iterator<Item = (u16, bool)>) -> Vec<u8> {
     let entry = |(id, planted): (u16, bool)| (id | u16::from(planted) << 15).to_le_bytes();
-    let all: Vec<u8> = blocks.flat_map(entry).collect();
-    variant(&[Argument::Text("OnSendSeedDiaryData"), Argument::Bytes(&all)])
+    blocks.flat_map(entry).collect()
+}
+pub(crate) fn seed_diary(book: &[u8]) -> Vec<u8> {
+    variant(&[Argument::Text("OnSendSeedDiaryData"), Argument::Bytes(book)])
+}
+/// The checksum with which clients compare files and the seed diary.
+pub(crate) fn checksum(bytes: &[u8]) -> u32 {
+    let add = |h: u32, b: &u8| h.rotate_left(5).wrapping_add(u32::from(*b));
+    bytes.iter().fold(0x5555_5555, add)
+}
+const BOOK: &str = "seed_diary_hash=0000000000";
+/// The answer to a login with the checksum of this player's seed diary in its place.
+pub(crate) fn with_book(acceptance: &[u8], checksum: u32) -> Vec<u8> {
+    let mut all = acceptance.to_vec();
+    let place = all.windows(BOOK.len()).position(|w| w == BOOK.as_bytes());
+    if let Some(at) = place {
+        let text = format!("seed_diary_hash={checksum:010}");
+        all[at..at + BOOK.len()].copy_from_slice(text.as_bytes());
+    }
+    all
+}
+/// Pearls and Grow Vouchers, which Kelp does not have. The original says so at every login.
+pub(crate) fn pearls() -> Vec<u8> {
+    variant(&[
+        Argument::Text("OnSetPearl"),
+        Argument::Signed(0),
+        Argument::Signed(1),
+    ])
+}
+pub(crate) fn vouchers() -> Vec<u8> {
+    variant(&[Argument::Text("OnSetVouchers"), Argument::Signed(0)])
 }
 
 pub(crate) fn store_page(text: &str) -> Vec<u8> {
@@ -649,5 +678,11 @@ mod tests {
             &response[67 + first.len()..73 + first.len()],
             &[1, 5, 0x78, 0x56, 0x34, 0x12]
         );
+        // An empty diary has this checksum, and the packet keeps its length.
+        assert_eq!(super::checksum(b""), 0x5555_5555);
+        let own = super::with_book(&response, 1431655765);
+        assert_eq!(own.len(), response.len());
+        let text = b"|seed_diary_hash=1431655765|";
+        assert!(own.windows(text.len()).any(|w| w == text));
     }
 }

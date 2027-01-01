@@ -30,6 +30,12 @@ pub(super) enum Place {
     Friends(usize),
     /// All of them.
     Everyone(usize),
+    /// Adds and removes friends by name.
+    EditFriends,
+    /// A part of the portal that Kelp does not have yet.
+    Missing(&'static str),
+    /// What a player has traded.
+    Trades,
     Ignored(usize),
     Contact(AccountId),
     /// Text for a player with this name.
@@ -149,6 +155,8 @@ pub(super) fn filled(command: &str, values: &Values) -> String {
 pub(super) struct Sheet {
     dialog: DialogBuilder,
     steps: Steps,
+    /// On the button of the client below the page.
+    end: &'static str,
 }
 
 impl Sheet {
@@ -156,6 +164,7 @@ impl Sheet {
         Ok(Self {
             dialog: card(&format!("menu.{id}"), title, icon)?,
             steps: Steps::new(),
+            end: "Close",
         })
     }
     pub(super) fn with(mut self, change: impl FnOnce(DialogBuilder) -> DialogBuilder) -> Self {
@@ -164,6 +173,10 @@ impl Sheet {
     }
     pub(super) fn text(self, text: impl Into<RichText>) -> Self {
         self.with(|d| d.text(text))
+    }
+    pub(super) fn ends(mut self, label: &'static str) -> Self {
+        self.end = label;
+        self
     }
     pub(super) fn space(self) -> Self {
         self.with(DialogBuilder::spacer)
@@ -245,7 +258,7 @@ impl Sheet {
         self.space().types("back", "Back", Tone::Plain, "/profile")
     }
     pub(super) fn finish(self) -> ComfortResult<(Dialog, View)> {
-        let dialog = self.dialog.close_button("Close").build()?;
+        let dialog = self.dialog.close_button(self.end).build()?;
         Ok((dialog, View::Menu(self.steps)))
     }
 }
@@ -259,11 +272,12 @@ pub(super) struct Sight {
 
 /// For a button of the player menu whose feature does not exist yet.
 pub(super) fn later(label: &str) -> ComfortResult<Sheet> {
+    Ok(missing(label)?.back_to_profile())
+}
+fn missing(label: &str) -> ComfortResult<Sheet> {
     Ok(Sheet::new("later", label, WRENCH)?
-        .text("This part of Wureta has not been brought to Kelp yet.")
-        .text("Nothing is lost. The button starts to work once it is here.")
-        .space()
-        .types("back", "Back", Tone::Plain, "/profile"))
+        .text("This part of the original game has not been brought to Kelp yet.")
+        .text("Nothing is lost. The button starts to work once it is here."))
 }
 
 fn commands(lines: &[String]) -> ComfortResult<Sheet> {
@@ -904,6 +918,9 @@ impl Connections {
             Place::Portal
             | Place::Friends(_)
             | Place::Everyone(_)
+            | Place::EditFriends
+            | Place::Trades
+            | Place::Missing(_)
             | Place::Ignored(_)
             | Place::Contact(_) => !sight.social,
             Place::Message(_) | Place::Report(_) => !sight.social,
@@ -968,26 +985,27 @@ impl Connections {
                 Ok(s.back_to_profile())
             }
             Place::Portal => {
-                let asking = relations.requests_to(account).count();
-                let friends = match asking {
-                    0 => "Show Friends".into(),
-                    n => format!("Show Friends ({n} new)"),
-                };
-                let guild = match self
-                    .hub
-                    .groups
-                    .newest()
-                    .of(account, GroupKind::Guild)
-                    .is_some()
-                {
-                    true => "Show Guild",
+                let groups = self.hub.groups.newest();
+                let guild = match groups.of(account, GroupKind::Guild).is_some() {
+                    true => "Show Guild Members",
                     false => "Create Guild",
                 };
                 Ok(Sheet::new("portal", "Social Portal", PORTAL)?
-                    .space()
-                    .go("friends", &friends, Place::Friends(0))
+                    .go("friends", "Show Friends", Place::Friends(0))
+                    .go("hub", "Community Hub", Place::Missing("Community Hub"))
+                    .go("pupils", "Show Apprentices", Place::Missing("Apprentices"))
                     .go("guild", guild, Place::Guild)
-                    .go("mail", "Mail", Place::Mail(0)))
+                    .go("trades", "Trade History", Place::Trades)
+                    .ends("Back"))
+            }
+            Place::Missing(label) => Ok(missing(label)?.back(Place::Portal)),
+            Place::Trades => {
+                let me = self.name_of(slot);
+                let all = self.hub.diaries.of(account).trades();
+                let s = Sheet::new("trades", &format!("{me}'s Trade History"), 242)?;
+                let s = all.iter().fold(s, |s, t| s.text(t.as_str()).space());
+                let s = s.when(all.is_empty(), |s| s.text("Nothing to show yet.").space());
+                Ok(s.back(Place::Portal))
             }
             Place::Friends(page) => {
                 let all: Vec<_> = relations.friends(account).collect();
@@ -995,23 +1013,22 @@ impl Connections {
                 let here: Vec<_> = here.collect();
                 let title = format!("{} of {} Friends Online", here.len(), all.len());
                 let asking: Vec<_> = relations.requests_to(account).collect();
-                let s = Sheet::new("friends", &title, PORTAL)?.space();
+                let s = Sheet::new("friends", &title, PORTAL)?;
                 let s = asking.iter().take(ROWS).fold(s, |s, id| {
                     let label = format!("{} wants to be your friend", names.show(*id));
-                    let to = Place::Contact(*id);
-                    s.button(
-                        &format!("ask.{}", id.get()),
-                        &label,
-                        Tone::Primary,
-                        Step::Go(to),
-                    )
+                    let step = Step::Go(Place::Contact(*id));
+                    s.button(&format!("ask.{}", id.get()), &label, Tone::Primary, step)
                 });
                 let s = match (all.is_empty(), here.is_empty()) {
                     (true, _) => s.text(
-                        "You have no friends yet. To make some, use your wrench on a person, then \
-                         choose Add as friend.",
+                        RichText::new(
+                            "You currently have no friends.  That's just sad.  To make some, press \
+                             a person's wrench icon, then choose ",
+                        )
+                        .colored("Add as friend", TextColor::Purple)
+                        .text("."),
                     ),
-                    (_, true) => s.text("None of your friends are online now."),
+                    (_, true) => s.text("None of your friends are currently online."),
                     _ => s.rows(&here, *page, Place::Friends, |(id, i)| {
                         let there = match self.personas[*i].presence {
                             Presence::Online => "",
@@ -1022,20 +1039,25 @@ impl Connections {
                         (format!("{}{there}", names.show(*id)), Some(step))
                     }),
                 };
+                let more = "Show offline and ignored too";
                 Ok(s.space()
-                    .go(
-                        "everyone",
-                        "Show offline and ignored too",
-                        Place::Everyone(0),
-                    )
-                    .write("player", "Name of a player", 3, 20)
-                    .submit("add", "Add as friend", Tone::Primary, "/friend {player}")
+                    .go("everyone", more, Place::Everyone(0))
+                    .go("edit", "Edit Friends", Place::EditFriends)
                     .back(Place::Portal))
             }
+            Place::EditFriends => Ok(Sheet::new("edit", "Edit Friends", PORTAL)?
+                .write("player", "Name of a player", 3, 20)
+                .submit("add", "Add as friend", Tone::Plain, "/friend {player}")
+                .submit(
+                    "remove",
+                    "Remove as friend",
+                    Tone::Plain,
+                    "/unfriend {player}",
+                )
+                .back(Place::Friends(0))),
             Place::Everyone(page) => {
                 let all: Vec<_> = relations.friends(account).collect();
                 let s = Sheet::new("everyone", "All Friends", PORTAL)?
-                    .space()
                     .when(all.is_empty(), |s| s.text("Nobody yet."))
                     .rows(&all, *page, Place::Everyone, |id| {
                         let there = match self.slot_of(*id) {
@@ -1062,14 +1084,23 @@ impl Connections {
                 let (name, online) = (names.show(*id), self.slot_of(*id).is_some());
                 let friends = relations.are_friends(account, *id);
                 let asks = relations.requests_to(account).any(|from| from == *id);
-                let state = match (friends, online) {
-                    _ if relations.ignores(account, *id) => "You do not read this player.",
-                    _ if asks => "Asks to be your friend.",
-                    (true, true) => "Your friend, in a world now.",
-                    (true, false) => "Your friend, not here now.",
-                    _ => "Not your friend.",
+                let is = |word, color, end| {
+                    RichText::new(format!("{name} is "))
+                        .colored(word, color)
+                        .text(end)
                 };
-                let s = Sheet::new("contact", &name, FIST)?.text(state).space();
+                let state = match (friends, online) {
+                    _ if relations.ignores(account, *id) => "You do not read this player.".into(),
+                    _ if asks => "Asks to be your friend.".into(),
+                    (true, true) => is(
+                        "online",
+                        TextColor::Green,
+                        " now, but has not made their location public to friends.",
+                    ),
+                    (true, false) => is("offline", TextColor::Red, "."),
+                    _ => "Not your friend.".into(),
+                };
+                let s = Sheet::new("contact", &name, PORTAL)?.text(state).space();
                 let s = if relations.ignores(account, *id) {
                     let line = format!("/unignore {name}");
                     s.types("read", "Read again", Tone::Primary, line)
@@ -1083,10 +1114,10 @@ impl Connections {
                         )
                 } else {
                     let message = Place::Message(name.clone());
-                    s.when(online, |s| s.go("message", "Send a message", message))
+                    s.when(online, |s| s.go("message", "Send message", message))
                         .when(friends, |s| {
                             let line = format!("/unfriend {name}");
-                            s.types("unfriend", "Remove friend", Tone::Danger, line)
+                            s.types("unfriend", "Remove as friend", Tone::Plain, line)
                         })
                 };
                 Ok(s.back(Place::Friends(0)))

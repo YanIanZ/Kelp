@@ -289,7 +289,10 @@ mod tests {
         let heard = t.heard();
         assert_eq!(heard.matches("Other was asked").count(), 1, "{heard:?}");
         // Names in answers, unknown names, and names that cannot exist.
-        assert!(t.say("/friends").await.contains("You have no friends yet"));
+        assert!(t
+            .say("/friends")
+            .await
+            .contains("currently have no friends"));
         // The other one accepts, so that there is a name to show.
         let mut next = t.slots.hub.relations.newest().clone();
         assert!(next.request(t.ids[1], t.ids[0])?);

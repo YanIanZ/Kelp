@@ -17,6 +17,11 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Most discoveries one account can hold, more than any item file has seeds to mix.
 pub(super) const MAX_ENTRIES: usize = 4096;
 const ROWS: usize = 8;
+const BOOKS_EVERY_MS: u64 = 2_000;
+/// Clients know no blocks above this number.
+const LAST: u16 = 0x40c8;
+/// Trades that a player can look up.
+const TRADES: usize = 20;
 const SEARCH: TextRules = TextRules::line(0, 30);
 const DIARIES: Schema = Schema {
     kind: "kelp-diaries",
@@ -38,9 +43,15 @@ pub(super) struct Diary {
     /// Seeds that the player has put into the ground.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     planted: BTreeSet<u32>,
+    /// Finished trades in words, the newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trades: Vec<String>,
 }
 
 impl Diary {
+    pub fn trades(&self) -> &[String] {
+        &self.trades
+    }
     pub fn entries(&self) -> &[Discovery] {
         &self.entries
     }
@@ -64,12 +75,18 @@ impl Diaries {
         static EMPTY: Diary = Diary {
             entries: Vec::new(),
             planted: BTreeSet::new(),
+            trades: Vec::new(),
         };
         self.0.get(&account).unwrap_or(&EMPTY)
     }
     fn planted(&mut self, account: AccountId, seed: u32) -> bool {
         let diary = self.0.entry(account).or_default();
         diary.planted.len() < MAX_ENTRIES && diary.planted.insert(seed)
+    }
+    pub fn traded(&mut self, account: AccountId, line: String) {
+        let trades = &mut self.0.entry(account).or_default().trades;
+        trades.insert(0, line);
+        trades.truncate(TRADES);
     }
     pub fn note(&mut self, account: AccountId, seed: u32, parents: (u32, u32)) -> bool {
         self.0.entry(account).or_default().note(seed, parents)
@@ -92,7 +109,7 @@ fn known(diary: &Diary, had: &[u32]) -> BTreeMap<u16, bool> {
     let block = |raw: u32| {
         let id = u16::try_from(raw - raw % 2).ok()?;
         // Only what grows has a page there, and the highest bit says that it was planted.
-        (id < 1 << 15 && raw > 1 && blocks::exists(u32::from(id) + 1)).then_some(id)
+        (id <= LAST && raw > 1 && blocks::exists(u32::from(id) + 1)).then_some(id)
     };
     let mixed = diary.entries.iter().map(|d| d.seed);
     let grown = mixed.chain(diary.planted.iter().copied());
@@ -191,20 +208,56 @@ fn page(diary: &Diary, farm: &farm::Farm, find: &str, page: usize) -> ComfortRes
 }
 
 impl Connections {
-    fn diary_data(&self, account: AccountId) -> Vec<u8> {
+    /// What the book of the client holds.
+    pub(super) fn book(&self, account: AccountId) -> Vec<u8> {
         let had = self.hub.feats.kinds(account);
-        let all = known(self.hub.diaries.of(account), had);
-        crate::logon::seed_diary(all.into_iter())
+        crate::logon::book(known(self.hub.diaries.of(account), had).into_iter())
     }
-    /// The book that clients have themselves. It is filled first, so that it opens up to date.
-    pub(super) fn open_diary(&self, account: AccountId) -> Arc<[u8]> {
+    /// The book for a client that has another one. Clients draw all of it again with every copy,
+    /// which blinks, so they never get the same one twice.
+    pub(super) fn fresh_book(&mut self, slot: usize, account: AccountId) -> Option<Vec<u8>> {
+        let book = self.book(account);
+        let sum = Some(crate::logon::checksum(&book));
+        if self.books[slot] == sum {
+            return None;
+        }
+        self.books[slot] = sum;
+        Some(crate::logon::seed_diary(&book))
+    }
+    /// Fills the books of everybody now and then, long before they open them.
+    pub(super) fn books_step(&mut self, now: u64) {
+        if now < self.hub.books_after {
+            return;
+        }
+        self.hub.books_after = now + BOOKS_EVERY_MS;
+        for slot in 0..LIMIT {
+            let here = self.writers[slot].filter(|_| self.native_spawned[slot]);
+            let book = here.and_then(|a| self.fresh_book(slot, a));
+            if let Some(book) = book {
+                self.hub.push(1 << slot, book);
+            }
+        }
+    }
+    /// The book that clients have themselves.
+    pub(super) fn open_diary(&mut self, slot: usize, account: AccountId) -> Arc<[u8]> {
         let open = crate::logon::window("show_seed_diary_ui");
-        crate::logon::ordered_packets(&[&self.diary_data(account), &open]).into()
+        match self.fresh_book(slot, account) {
+            Some(book) => crate::logon::ordered_packets(&[&book, &open]).into(),
+            None => open.into(),
+        }
     }
     /// What clients ask for, or none if the packet is about something else.
-    pub(super) fn answer_diary(&self, account: AccountId, text: &str) -> Option<Arc<[u8]>> {
-        let asked = dialogs::field(text, "action") == Some("get_seed_diary_data");
-        asked.then(|| self.diary_data(account).into())
+    pub(super) fn answer_diary(
+        &mut self,
+        slot: usize,
+        account: AccountId,
+        text: &str,
+    ) -> Option<Arc<[u8]>> {
+        if dialogs::field(text, "action") != Some("get_seed_diary_data") {
+            return None;
+        }
+        self.books[slot] = None;
+        self.fresh_book(slot, account).map(Into::into)
     }
     /// A seed is in the ground, and that is stored.
     pub(super) fn planted(&mut self, account: AccountId, seed: u32) {
@@ -596,7 +649,8 @@ mod tests {
             book.into_iter().collect::<Vec<_>>(),
             [(2, true), (10, false), (16, true)]
         );
-        let packet = crate::logon::seed_diary([(2, true), (10, false)].into_iter());
+        let packet =
+            crate::logon::seed_diary(&crate::logon::book([(2, true), (10, false)].into_iter()));
         assert!(packet.ends_with(&[1, 2, 4, 0, 0, 0, 2, 0x80, 10, 0]));
         let old: Diary = serde_json::from_str("{\"entries\":[]}").unwrap();
         assert_eq!(old, Diary::default());

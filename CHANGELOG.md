@@ -18,6 +18,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Info in the bag shows what the item file says about an item, its rarity and how its seed is
   made. Dropping, trashing and trading ask how many in the words of the original game. Trash
   begins at zero, and zero destroys nothing.
+- The Social Portal has the buttons of the original game. Trade History lists the last 20 trades.
+  Community Hub and Show Apprentices are not here yet and say so. Mail is reached with `/mail`.
+- `tools/stock_items.py` writes an item file that asks clients only for files they have, so that
+  they no longer say "A download failed".
 - Gifts in a box and clothes on a mannequin are taken back with checks, as in the original game.
 - New worlds are a cove where the item file knows its blocks: a level island with the entrance,
   a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck.
@@ -134,6 +138,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- The tile above the white door can be built on. Everybody comes out of the door, also when others
+  stand in it or a block is above it, and a checkpoint can be shared.
+- The seed diary of the client is filled before it is opened and only when something is new, so it
+  no longer blinks.
 - `tools/qa_client.py up` ends when one of its servers does, instead of looking alive.
 - The server goes on when its network helper stands still for up to 20 seconds, for example on a
   machine that is far too busy. Before, 4 seconds ended the game for everybody.

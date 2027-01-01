@@ -785,6 +785,20 @@ def market(a, b, c):
     return number
 
 
+def aside(player, *watchers):
+    """Walks three tiles away from the door, out of which everybody comes."""
+    x, y = map(int, re.search(r"posXY\|(\d+)\|(\d+)", player.own).groups())
+    for n in range(1, 9):
+        frame = bytearray(61)
+        frame[0] = 4
+        frame[16:20] = struct.pack("<I", 0x20)
+        frame[28:44] = struct.pack("<ffff", x + 12 * n, y, 250.0, 0.0)
+        player.send(bytes(frame))
+        time.sleep(0.06)
+    for p in (player, *watchers):
+        p.stands[player.name] = (x + 96 + 10) // 32, y // 32
+
+
 def movement(a, b):
     """What the other player sees when one moves, and what the server refuses."""
     me, spot = int(a.ids[a.name]), re.search(r"posXY\|(\d+)\|(\d+)", a.own)
@@ -913,6 +927,9 @@ def cards(a, b):
     for player in (a, b):
         player.hears("Trade complete")
         player.hears("Alpha traded 2 Dirt to Bravo")
+    b.sees_new(lambda: b.text("action|friends"))
+    b.sees_new(lambda: b.press("trades"))
+    b.sees("Bravo's Trade History", "Traded nothing to Alpha for 2 Dirt")
     # Taken back, canceled, and refused at the last question.
     time.sleep(1)
     a.type("/trade Bravo")
@@ -983,7 +1000,7 @@ def menus(a, b, c):
     a.press("friends")
     opens(a, "1 of 1 Friends Online", "Bravo")
     a.press("row.0")
-    opens(a, "Your friend, in a world now")
+    opens(a, "is `2online`` now, but has not made their location public")
     a.press("message")
     opens(a, "Message to Bravo")
     old, at = a.panels[-1], len(b.lines)
@@ -1470,6 +1487,16 @@ def drops(a, b, c):
     a.drain()
     require("About Dirt" in a.panels[-1] and len(a.panels) == at, a.panels[-1])
     require(a.bag[DIRT] == held - 4, "zero is not nothing")
+    # A block stands above the door, and whoever enters still comes out of the door.
+    door = a.map.index(6)
+    x, y = door % a.width, door // a.width
+    a.edits(DIRT, x, y - 1, True)
+    c.leave()
+    c.join("HARBOR")
+    spot = re.search(r"posXY\|(\d+)\|(\d+)", c.own)
+    there = (int(spot[1]) + 10) // 32, int(spot[2]) // 32
+    require(there[1] == y and c.layers[x, y - 1][0] == DIRT, f"came out at {there}, the door is at {x}, {y}")
+    a.edits(FIST, x, y - 1, True)
     print("Ground: dropping, joining, taking once, later visitors, refusals and trash passed.")
 
 
@@ -2755,6 +2782,7 @@ def enchanting(a, b, c, *others):
     for item, name in names.items():
         order(a, item, name)
     a.ask("/find experience potion", "5000", panel=True)
+    aside(b, a)
     own, hers = (a.stands[n] for n in ("Alpha", "Bravo"))
     require(own != hers, "two players at one place")
     me, her = int(a.ids["Alpha"]), int(a.ids["Bravo"])
@@ -3967,9 +3995,13 @@ def original(transport, binary):
 
         a.ask("/friend Bravo", "was asked")
         b.sees_new(lambda: b.text("action|friends"))
-        b.sees("Social Portal", r"Show Friends \(1 new\)", "Create Guild")
+        b.sees("Social Portal", "Show Friends", "Community Hub", "Show Apprentices", "Create Guild", "Trade History", r"end_dialog\|[^|]+\|Back\|")
+        b.sees_new(lambda: b.press("trades"))
+        b.sees("Bravo's Trade History", "Nothing to show yet")
+        b.press("back")
+        b.sees("Social Portal")
         b.sees_new(lambda: b.press("friends"))
-        b.sees("0 of 0 Friends Online", "Alpha wants to be your friend", "no friends yet")
+        b.sees("0 of 0 Friends Online", "Alpha wants to be your friend", "currently have no friends")
         b.ask("/friend Alpha", "your friend now")
         b.sees_new(lambda: b.text("action|friends"))
         b.sees_new(lambda: b.press("friends"))
@@ -3984,6 +4016,14 @@ def original(transport, binary):
         a.wait(lambda: any(b"OnSendSeedDiaryData" in p for p in pages), "the seed diary")
         data = next(p for p in pages if b"OnSendSeedDiaryData" in p)
         require(data.endswith(struct.pack("<HHH", 2, 12, 20)) or struct.pack("<HH", 12, 20) in data, data)
+        # The book opens without being filled again, or it would blink.
+        for _ in range(2):
+            a.ask("/profile", "Current world", panel=True)
+            pages.clear()
+            a.press("diary")
+            a.wait(lambda: any(b"show_seed_diary_ui" in p for p in pages), "the book")
+            a.drain()
+            require(not any(b"OnSendSeedDiaryData" in p for p in pages), "the same book was sent again")
     print("Original store: tabs, prices, a pack, refusals, friends behind their button and the seed diary passed.")
 
 
@@ -4550,9 +4590,17 @@ def diary(transport, binary):
 
             # Profile Seed Diary tile and multi-word search ("Cave Background").
             a.sees_new(lambda: a.type("/profile"))
+            # Something new reaches the book within two seconds.
+            time.sleep(2.5)
+            a.drain()
             book = raw_packets(a)
             a.press("diary")
             a.wait(lambda: any(b"show_seed_diary_ui" in p for p in book), "the diary of the client")
+            # It was filled before, or else it would blink. Clients can ask for it again.
+            a.drain()
+            require(not any(b"OnSendSeedDiaryData" in p for p in book), "a book that was filled twice")
+            a.text("action|get_seed_diary_data")
+            a.wait(lambda: any(b"OnSendSeedDiaryData" in p for p in book), "what the diary holds")
             filled = next(p for p in book if b"OnSendSeedDiaryData" in p)
             # Cave Background was mixed, so it has the highest bit.
             require(struct.pack("<H", 14 | 0x8000) in filled, filled)
@@ -5142,7 +5190,7 @@ def run(transport, binary):
             b.edits(DIRT, *spot, True)
             c.edits(FIST, *spot, False)
             c.ask("/auction list", rf"{auction}: 5 Dirt.*you lead", panel=True)
-            c.ask("/friends", "You have no friends yet", panel=True)
+            c.ask("/friends", "currently have no friends", panel=True)
             a.ask("/friends", "Bravo", panel=True)
             at = len(c.lines)
             b.type("after the restart")

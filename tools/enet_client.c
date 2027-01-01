@@ -134,7 +134,8 @@ int main(int argc, char **argv) {
         const int variant = len > 80 && b[0] == 4 && b[4] == 1;
         if ((variant && (!memcmp(b + 67, "OnSetFeatureEnableFlags", 23) || !memcmp(b + 67, "OnFlagMay2019", 13) ||
                          !memcmp(b + 67, "OnCountryState", 14) || !memcmp(b + 67, "OnSetRoleSkinsAndIcons", 22) ||
-                         !memcmp(b + 67, "SetHasAccountSecured", 20) || (menu && !memcmp(b + 67, "OnSetBux", 8)))) ||
+                         !memcmp(b + 67, "SetHasAccountSecured", 20) || !memcmp(b + 67, "OnSetPearl", 10) ||
+                         !memcmp(b + 67, "OnSetVouchers", 13) || !memcmp(b + 67, "OnSendSeedDiaryData", 19) || (menu && !memcmp(b + 67, "OnSetBux", 8)))) ||
             (menu && len > 60 && b[0] == 4 && b[4] == 9)) {
         } else if (world && variant && ((!memcmp(b + 67, "OnConsoleMessage", 16) &&
                        (contains_text(b, len, "World `w") || contains_text(b, len, "First Furrow:"))) ||

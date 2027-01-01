@@ -45,6 +45,24 @@ pub(super) fn shrink(state: &mut EngineState, id: PlayerId) -> ComfortResult<()>
     Ok(())
 }
 
+/// Where Comfort can create a player who is to stand at `(x, y)`: it makes them taller than they
+/// are here, so below a low ceiling they have to begin somewhere else.
+pub(super) fn birthplace(
+    state: &EngineState,
+    id: &WorldId,
+    (x, y): (f32, f32),
+) -> Option<(f32, f32)> {
+    let world = state.worlds.get(id)?;
+    let free = |&(x, y): &(f32, f32)| {
+        y >= 0. && Aabb2D::new(x, y, 0.8, ENTRY).is_ok_and(|b| !world.intersects_solid(b))
+    };
+    let all = (0..world.height_tiles().saturating_sub(1))
+        .flat_map(|y| (0..world.width_tiles()).map(move |x| (x as f32, y as f32)));
+    std::iter::once((x, y + HEIGHT - ENTRY))
+        .chain(all)
+        .find(free)
+}
+
 /// A player in a world, without a connection.
 #[cfg(test)]
 pub(super) fn enter(
@@ -101,6 +119,17 @@ pub(super) fn safe_position(
         .get(id)
         .ok_or_else(|| ComfortError::not_found("missing world"))?;
     let width = world.width_tiles();
+    // At the door like everybody else, whoever stands there and whatever is built above it.
+    let door = |y: &u32| {
+        world
+            .get_tile(width / 2, *y)
+            .is_some_and(|t| t.fg_raw == EXIT)
+    };
+    if let Some(y) = (0..world.height_tiles()).find(door) {
+        if let Some(body) = standing(world, width / 2, y + 1) {
+            return Ok(Some((body.x, body.y)));
+        }
+    }
     for i in 0..width {
         let x = if i % 2 == 0 {
             width / 2 + i / 2
@@ -119,24 +148,24 @@ pub(super) fn safe_position(
     Ok(None)
 }
 
-pub(super) fn supported(
+/// An avatar on this block, if there is room for one.
+pub(super) fn standing(world: &WorldInstance, x: u32, floor: u32) -> Option<Aabb2D> {
+    let ground = world.get_tile(x, floor)?;
+    if floor < 2 || !ground.is_solid() || super::blocks::hurts(ground.fg_raw) {
+        return None;
+    }
+    let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, WIDTH, HEIGHT).ok()?;
+    (!world.intersects_solid(body)).then_some(body)
+}
+
+fn supported(
     state: &EngineState,
     id: &WorldId,
     x: u32,
     floor: u32,
     ignore: Option<PlayerId>,
 ) -> Option<(f32, f32)> {
-    let world = state.worlds.get(id)?;
-    let ground = world.get_tile(x, floor)?;
-    if floor < 2 || !ground.is_solid() || super::blocks::hurts(ground.fg_raw) {
-        return None;
-    }
-    let body = Aabb2D::new(x as f32, floor as f32 - HEIGHT, WIDTH, HEIGHT).ok()?;
-    // Comfort creates players taller than they are here.
-    let entering = Aabb2D::new(body.x, floor as f32 - ENTRY, 0.8, ENTRY).ok()?;
-    if world.intersects_solid(entering) {
-        return None;
-    }
+    let body = standing(state.worlds.get(id)?, x, floor)?;
     let occupied = state.players.iter().any(|(pid, p)| {
         let b = &p.body;
         Some(*pid) != ignore
@@ -177,8 +206,18 @@ mod tests {
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("KELP")?;
-        let mut used = std::collections::BTreeSet::new();
-        for i in 1..=super::super::LIMIT {
+        // Everybody comes out of the same door.
+        let door = generated::landing(state, &world, false)?.unwrap();
+        for i in 1..=3 {
+            enter(state, i, &world, door)?;
+            assert_eq!(generated::landing(state, &world, false)?, Some(door));
+        }
+        let (x, y) = (door.0 as u32, (door.1 + HEIGHT).round() as u32 - 1);
+        let map = state.worlds.get_mut(&world).unwrap();
+        map.set_tile(x, y, TileCell::AIR)?;
+        // Without a door each one gets a place of their own.
+        let mut used = std::collections::BTreeSet::from([x]);
+        for i in 4..=super::super::LIMIT {
             let (x, y) = generated::landing(state, &world, false)?.unwrap();
             assert!(used.insert(x as u32));
             let player = enter(state, i as u64, &world, (x, y))?;
@@ -196,6 +235,29 @@ mod tests {
             map.set_tile(x, 0, TileCell::solid(ItemId::new(8).unwrap()))?;
         }
         assert_eq!(generated::landing(state, &world, false)?, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_block_above_the_door_moves_nobody() -> ComfortResult<()> {
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("KELP")?;
+        let at = generated::landing(state, &world, false)?.unwrap();
+        let (x, y) = (at.0 as u32, (at.1 + HEIGHT).round() as u32 - 1);
+        let rock = TileCell::solid(ItemId::new(10).unwrap());
+        let map = state.worlds.get_mut(&world).unwrap();
+        assert_eq!(map.get_tile(x, y).unwrap().fg_raw, EXIT);
+        map.set_tile(x, y - 1, rock)?;
+        assert_eq!(safe_position(state, &world, None)?, Some(at));
+        // Comfort would refuse to make somebody that tall there.
+        let begin = birthplace(state, &world, at).unwrap();
+        assert!(begin.1 + ENTRY <= y as f32);
+        let session = SessionId::new(1).unwrap();
+        let id = state.spawn_player(session, world.clone(), begin.0, begin.1)?;
+        shrink(state, id)?;
+        state.teleport_player(id, at.0, at.1)?;
+        assert!(at_exit(state, id, x, y));
         Ok(())
     }
 

@@ -21,20 +21,17 @@ impl Checkpoint {
             x: (p.body.x + p.body.width / 2.).floor() as u32,
             floor: floor.round() as u32,
         };
-        target.position(state, &p.world_id, Some(id))?;
+        target.position(state, &p.world_id)?;
         Some(target)
     }
 
-    pub fn position(
-        &self,
-        state: &EngineState,
-        world: &WorldId,
-        ignore: Option<PlayerId>,
-    ) -> Option<(f32, f32)> {
+    /// Where somebody stands there. Players can share a place.
+    pub fn position(&self, state: &EngineState, world: &WorldId) -> Option<(f32, f32)> {
         if world != &self.world {
             return None;
         }
-        terrain::supported(state, world, self.x, self.floor, ignore)
+        let world = state.worlds.get(world)?;
+        terrain::standing(world, self.x, self.floor).map(|body| (body.x, body.y))
     }
 }
 
@@ -88,10 +85,8 @@ mod tests {
             );
         }
         let saved = Checkpoint::capture(state, id).unwrap();
-        assert!(saved.position(state, &world, None).is_none());
-        assert!(saved
-            .position(state, &WorldId::parse("REEF")?, Some(id))
-            .is_none());
+        assert_eq!(saved.position(state, &world), Some((x, y)));
+        assert!(saved.position(state, &WorldId::parse("REEF")?).is_none());
         assert!(!terrain::hurt(state, id));
         state.worlds.get_mut(&world).unwrap().set_tile(
             saved.x,
@@ -100,7 +95,7 @@ mod tests {
         )?;
         assert!(terrain::hurt(state, id));
         assert!(Checkpoint::capture(state, id).is_none());
-        assert!(saved.position(state, &world, Some(id)).is_none());
+        assert!(saved.position(state, &world).is_none());
         let (x, y) = terrain::safe_position(state, &world, Some(id))?.unwrap();
         state.teleport_player(id, x, y)?;
         assert!(!terrain::hurt(state, id));

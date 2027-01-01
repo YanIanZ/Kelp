@@ -76,6 +76,8 @@ is sent after logon and again on `enter_game` when the client completes item
 initialization. `join_request` for KELP sends the Comfort map
 and local spawn in order. The independent client can assert this flow with
 `world` mode. Observer rosters follow active Comfort worlds.
+An item file of a private server asks for pictures that stock clients do not have. Make one without
+them first: `python3 tools/stock_items.py ITEMS.DAT Growtopia.app/Contents/Resources OUTPUT`.
 
 For a remembered WebView login, control operation 3 accepts the same name and
 password as operation 2 and returns two length-prefixed tickets in order:

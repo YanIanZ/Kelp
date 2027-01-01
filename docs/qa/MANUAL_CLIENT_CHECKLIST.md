@@ -169,3 +169,7 @@ looks like.
 [LISTENER.md](../LISTENER.md#isolated-client). It does not replace A to D.
 
 | F68 | With `KELP_QA_ALLOWANCE=1000` and the store's soil, plant and harvest 10 trees so Green Fingers is earned. Type `/title` and press Green Fingers. Let a second player watch, and a third one enter later | The grey line says what the achievement takes. The words stand after the name for both others, once, and again for a visitor who enters late |  |
+| F69 | Start with an item file from `tools/stock_items.py`, log in and open the store | No "A download failed". Things of private servers look like another item | |
+| F70 | Open Seed Diary twice, plant something new and open it again | The book does not blink. The new plant is in it | |
+| F71 | Put a block above the white door, leave and enter again, also while a friend stands in the door | The block can be placed. Both come out of the door | |
+| F72 | Press the button for friends of the client and compare with the original game | Social Portal with Show Friends, Community Hub, Show Apprentices, Create Guild or Show Guild Members, Trade History and Back. The hub and the apprentices say that they are not here yet | |

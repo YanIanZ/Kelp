@@ -691,7 +691,7 @@ impl Connections {
         }
         if matches!(view, View::Profile(_)) && sent.action == "diary" && self.ledger.sells_blocks()
         {
-            return Some(Ok(self.open_diary(account)));
+            return Some(Ok(self.open_diary(slot, account)));
         }
         if let (View::Profile(name), action) = (&view, sent.action.as_str()) {
             let place = match action {

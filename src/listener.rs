@@ -469,6 +469,8 @@ struct Connections {
     native_logon: Option<Arc<[u8]>>,
     catalog: Option<Arc<[u8]>>,
     catalog_sent: [bool; LIMIT],
+    /// Checksum of the seed diary that each client has.
+    books: [Option<u32>; LIMIT],
     native_spawned: [bool; LIMIT],
     names: VecDeque<Known>,
     pace: Pace,
@@ -587,6 +589,7 @@ impl Connections {
         self.arrivals.retain(|a| a.slot() != i);
         self.questions.retain(|q| q.slot() != i);
         self.catalog_sent[i] = false;
+        self.books[i] = None;
         self.menu_due[i] = 0;
         self.native_spawned[i] = false;
         self.hub.disconnect(i, self.writers[i].take());
@@ -628,6 +631,9 @@ impl Connections {
 
     /// The answer to a login that was accepted.
     fn accepted(&self, i: usize, acceptance: &[u8]) -> ComfortResult<Arc<[u8]>> {
+        // With the right checksum clients do not ask for the diary again and again.
+        let book = crate::logon::checksum(&self.book(self.account_of(i)?));
+        let acceptance = &crate::logon::with_book(acceptance, book);
         let identity = self.own_identity(i)?;
         let secured = crate::logon::account_secured();
         Ok(crate::logon::ordered_packets(&[acceptance, &identity, &secured]).into())
@@ -659,11 +665,19 @@ impl Connections {
             .ok_or_else(|| ComfortError::validation("inventory wire bounds"))?;
         let credits = crate::logon::credits(credits);
         let flags = crate::logon::features();
+        let (pearls, vouchers) = (crate::logon::pearls(), crate::logon::vouchers());
+        let book = self.fresh_book(i, account).unwrap_or_default();
         let menu = self
             .directory
             .menu(state, account, Page::Home, self.personas[i].favorites());
         // The name came with the answer to the login.
-        Ok(crate::logon::ordered_packets(&[&credits, &bag, &flags, &menu]).into())
+        let all = [&credits, &pearls, &vouchers, &bag, &flags, &book, &menu];
+        let all: Vec<&[u8]> = all
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .map(|p| &p[..])
+            .collect();
+        Ok(crate::logon::ordered_packets(&all).into())
     }
 
     /// The menu of worlds for a verified slot, even if the client never joins a world.
@@ -723,7 +737,7 @@ impl Connections {
             .world_id;
         let point = self.points[i]
             .as_ref()
-            .and_then(|p| p.position(state, world, Some(id)));
+            .and_then(|p| p.position(state, world));
         let pos = match self.touched_point(state, i, world).or(point) {
             Some(p) => Some(p),
             None => terrain::safe_position(state, world, Some(id))?,
@@ -803,6 +817,9 @@ impl Connections {
                             .menu(state, account, page, self.personas[i].favorites())
                             .into());
                     }
+                    if let Some(reply) = self.answer_diary(i, account, text) {
+                        return Ok(reply);
+                    }
                     if text.lines().any(|line| line == "action|enter_game") {
                         return self.native_menu(state, i);
                     }
@@ -814,14 +831,21 @@ impl Connections {
                         };
                         let Some((x, y)) = self.points[i]
                             .as_ref()
-                            .and_then(|p| p.position(state, &world_id, None))
+                            .and_then(|p| p.position(state, &world_id))
                             .or(terrain::safe_position(state, &world_id, None)?)
                         else {
                             return Ok(crate::logon::failed_entry().into());
                         };
-                        let top = y + terrain::HEIGHT - terrain::ENTRY;
-                        let player = self.gate.spawn(state, peer, world_id.clone(), x, top)?;
+                        let Some(begin) = terrain::birthplace(state, &world_id, (x, y)) else {
+                            return Ok(crate::logon::failed_entry().into());
+                        };
+                        let player =
+                            self.gate
+                                .spawn(state, peer, world_id.clone(), begin.0, begin.1)?;
                         terrain::shrink(state, player)?;
+                        if begin != (x, y + terrain::HEIGHT - terrain::ENTRY) {
+                            state.teleport_player(player, x, y)?;
+                        }
                         player::equip(state, player)?;
                         for &(item, qty) in &self.entering {
                             if !matches!(item, 18 | 32) {
@@ -1337,6 +1361,7 @@ async fn pump(
             }
         }
         connections.greet_step(engine.state(), ledger::now_ms());
+        connections.books_step(now);
         connections.announce_step(ledger::now_ms()).await;
         connections.hub.drain(&mut frames);
         let mut reply = [0u8; 12];
@@ -1509,6 +1534,7 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         native_logon,
         catalog: catalog.map(|catalog| catalog.packet),
         catalog_sent: [false; LIMIT],
+        books: [None; LIMIT],
         native_spawned: [false; LIMIT],
         names: VecDeque::new(),
         pace: Pace::default(),
@@ -1698,6 +1724,7 @@ mod tests {
             native_logon: None,
             catalog: None,
             catalog_sent: [false; LIMIT],
+            books: [None; LIMIT],
             native_spawned: [false; LIMIT],
             names: VecDeque::new(),
             pace: Pace::default(),
@@ -2163,7 +2190,10 @@ mod tests {
             assert_eq!(
                 &*accepted,
                 crate::logon::ordered_packets(&[
-                    &crate::logon::acceptance(228, 0, None),
+                    &crate::logon::with_book(
+                        &crate::logon::acceptance(228, 0, None),
+                        crate::logon::checksum(b""),
+                    ),
                     &identity,
                     &crate::logon::account_secured(),
                 ])

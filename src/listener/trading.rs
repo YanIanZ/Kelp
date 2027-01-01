@@ -517,6 +517,14 @@ impl Connections {
                 self.show(state, &world, &crate::logon::console(&text));
             }
         }
+        for (who, with, gave, got) in [
+            (account, &them, &mine, &theirs),
+            (other, &me, &theirs, &mine),
+        ] {
+            let line = format!("Traded {gave} to {with} for {got}.");
+            self.hub.diaries.traded(who, line);
+        }
+        self.hub.diaries_due = Some(Instant::now());
         self.notify(other, "Trade complete.");
         self.notify(account, "Trade complete.");
         say("")

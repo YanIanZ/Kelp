@@ -166,6 +166,8 @@ pub(super) struct Hub {
     pub(super) diaries: super::diary::Diaries,
     diary_logs: Document<super::diary::Diaries>,
     pub(super) diaries_due: Option<Instant>,
+    /// When seed diaries are compared again.
+    pub(super) books_after: u64,
     /// Rewards whose payment is not stored yet.
     pub(super) claiming: BTreeSet<(AccountId, crate::base::DefId)>,
     #[cfg(test)]
@@ -1070,6 +1072,7 @@ impl Hub {
             diaries: Default::default(),
             diary_logs: Document::default(),
             diaries_due: None,
+            books_after: 0,
             claiming: BTreeSet::new(),
             #[cfg(test)]
             cues: Vec::new(),

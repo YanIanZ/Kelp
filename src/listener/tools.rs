@@ -228,7 +228,7 @@ impl Connections {
                             None => reply,
                         };
                     }
-                    if let Some(reply) = self.answer_diary(account, text) {
+                    if let Some(reply) = self.answer_diary(i, account, text) {
                         return Ok(reply);
                     }
                     if dialogs::field(text, "action") == Some("friends") {
@@ -1417,12 +1417,7 @@ pub(super) async fn use_tool(
             _ => Ok(notice("Cannot edit this tile.").into()),
         };
     }
-    if tile.flags.0 & TileFlags::PROTECTED.0 != 0
-        || (x == world.width_tiles() / 2
-            && world
-                .get_tile(x, y + 1)
-                .is_some_and(|t| t.fg_raw == terrain::EXIT))
-    {
+    if tile.flags.0 & TileFlags::PROTECTED.0 != 0 {
         return match tool {
             18 => strong(),
             _ => Ok(notice("Protected tile.").into()),
@@ -1875,7 +1870,6 @@ mod tests {
             request(18, x, y),
             request(18, x, y - 1),
             request(18, x + 8, y),
-            request(2, x, y - 2),
             request(10, x + 1, y - 1),
             request(18, u32::MAX, y),
         ] {
