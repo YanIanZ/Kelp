@@ -42,6 +42,17 @@ Seeds, trees and the seed diary need `KELP_QA_BLOCKS` and `KELP_QA_ITEMS`.
 Farmable are the 207 names in `src/listener/farmables.rs`, the list of Wureta: Dirt, Rock, Grass, Lava,
 Laser Grid, Fish Tank, Chandelier and others. Meals can add one more.
 
+## Compared with Wureta
+
+Checked on 2027-01-01 against its code, its table of gems and the item file of client 5.63:
+
+| | Result |
+|---|---|
+| Level and experience | The same: `50 * (level² + 2)` for the next level, a fifth of the rarity for each block |
+| Most gems of a block | Of 1,038 blocks in both, 1,017 differ by at most one. The others are 15 Bountiful blocks, four lucky tokens, Fertile Soil Block and one made up by another server |
+| What a broken block leaves | The same draws in the same order |
+| Time to grow | Both take it from the item file |
+
 ## Different from Wureta
 
 Damage at a block heals after the time in the item file, mostly eight seconds, because clients
