@@ -1580,6 +1580,9 @@ impl Ledger {
     pub async fn diaries(&self) -> ComfortResult<(super::diary::Diaries, Version)> {
         <super::diary::Diaries as records::Record>::load(&self.repo()).await
     }
+    pub async fn announcements(&self) -> ComfortResult<(super::announce::Announce, Version)> {
+        <super::announce::Announce as records::Record>::load(&self.repo()).await
+    }
     /// Spliced trees in all stored worlds, to recover discoveries after a crash.
     pub async fn splices(&self) -> Vec<(AccountId, u32, (u32, u32))> {
         let state = self.settled().await;

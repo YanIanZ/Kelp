@@ -23,7 +23,7 @@ pub(super) const BODY: TextRules = TextRules::line(1, 200);
 
 /// A line that was paid for. `key` names the ledger entry that holds its price, so the price
 /// can be given back once, and found again after a restart.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Notice {
     pub key: String,
     pub account: AccountId,
@@ -43,22 +43,57 @@ impl Notice {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub(super) struct Announce {
     lines: Vec<Notice>,
+}
+
+const ANNOUNCE: crate::base::schema::Schema = crate::base::schema::Schema {
+    kind: "kelp-announce",
+    migrations: &[],
+    max_bytes: 64 * 1024,
+};
+
+/// The stored form of the live lines, so a crash between the price and the line is not lost.
+impl super::records::Record for Announce {
+    async fn load(
+        repo: &crate::storage::Repository<'_>,
+    ) -> ComfortResult<(Self, crate::storage::Version)> {
+        let found = repo.load_document(&ANNOUNCE, "all").await?;
+        Ok(found.unwrap_or((Self::default(), crate::storage::Version::NEW)))
+    }
+    async fn save(
+        &self,
+        repo: &crate::storage::Repository<'_>,
+        version: crate::storage::Version,
+    ) -> ComfortResult<crate::storage::Version> {
+        repo.save_document(&ANNOUNCE, "all", self, version).await
+    }
 }
 
 impl Announce {
     pub fn none() -> ComfortResult<Self> {
         Ok(Self { lines: Vec::new() })
     }
-    /// Drops what has gone out of date. Called at the end of `save_records`, so a line that
-    /// was never stored does not survive a restart on its own.
-    pub fn expire(&mut self, now: u64) {
+    /// Drops what has gone out of date, and says whether anything was dropped.
+    pub fn expire(&mut self, now: u64) -> bool {
+        let before = self.lines.len();
         self.lines.retain(|n| n.live(now));
+        self.lines.len() != before
     }
     #[cfg(test)]
     pub fn live(&self) -> &[Notice] {
         &self.lines
+    }
+    pub fn lines(&self) -> &[Notice] {
+        &self.lines
+    }
+    pub fn keys(&self) -> impl Iterator<Item = String> + '_ {
+        self.lines.iter().map(|n| n.key.clone())
+    }
+    pub fn from_lines(lines: Vec<Notice>) -> Self {
+        Self { lines }
     }
     /// Whether this player may pay for another line. A live line of their own holds the next
     /// one back until it is gone or taken back.
@@ -95,10 +130,16 @@ fn checked(text: &str) -> ComfortResult<String> {
 
 impl Connections {
     /// What a line would cost and say. It costs nothing and stores nothing.
-    pub(super) fn preview(&self, text: &str) -> ComfortResult<Reply> {
+    pub(super) fn preview(&self, account: AccountId, text: &str) -> ComfortResult<Reply> {
         let line = checked(text)?;
+        let hearers = self
+            .writers
+            .iter()
+            .flatten()
+            .filter(|who| **who != account && !self.hub.relations.newest().ignores(**who, account))
+            .count();
         say(format!(
-            "To every world, for {PRICE} gems: \"{line}\" -- /announce cancel takes it back for 60 seconds."
+            "To every world, for {PRICE} gems: \"{line}\" -- {hearers} players will hear it. /announce cancel takes it back for 60 seconds."
         ))
     }
     /// What is live now, for `/announce list`.
@@ -213,6 +254,7 @@ impl Connections {
             return say("The price was given back already.");
         };
         self.hub.announce.forget(&notice.key);
+        self.hub.announce_due = Some(Instant::now());
         let _ = state;
         self.unconfirmed.extend(
             [
@@ -426,9 +468,12 @@ mod tests {
             out.contains("hello there") && out.contains("25 gems"),
             "{out}"
         );
+        assert!(out.contains("2 players will hear it"), "{out}");
         assert_eq!(t.slots.ledger.bag(t.ids[0]).await?.1, before, "no cost");
         // Someone who ignores the sender is left out without being told.
         let _ = t.say(1, "/ignore Alpha").await;
+        let out = t.say(0, "/announce preview hello again").await;
+        assert!(out.contains("1 players will hear it"), "{out}");
         let out = t.say(0, "/announce text hello there").await;
         assert!(out.contains("costs 25 gems"), "{out}");
         assert_eq!(t.slots.ledger.bag(t.ids[0]).await?.1, before - 25);
@@ -467,6 +512,38 @@ mod tests {
             before - PRICE as i32,
             "a lost line is not paid back by a cancel"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_price_without_a_line_comes_back_after_a_restart() -> Result<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let me = who(1);
+        let before = ledger.bag(me).await?.1;
+        let _ = ledger.price_later(me, "announce:1:77").await?;
+        let _ = ledger.store_edits().await;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(
+            ledger.bag(me).await?.1,
+            before - PRICE as i32,
+            "the price survived"
+        );
+        let done = ledger.recover_announcements(&[]).await?;
+        assert_eq!(done, 1, "one lost line came back");
+        let _ = ledger.store_edits().await;
+        assert_eq!(ledger.bag(me).await?.1, before, "the price came back once");
+        assert_eq!(
+            ledger.recover_announcements(&[]).await?,
+            0,
+            "it is not given twice"
+        );
+        // A line that is still live keeps its price.
+        let (_, _purse) = ledger.price_later(me, "announce:1:78").await?;
+        let _ = ledger.store_edits().await;
+        let done = ledger.recover_announcements(&["announce:1:78".into()]).await?;
+        assert_eq!(done, 0, "a live line is not refunded");
         Ok(())
     }
 

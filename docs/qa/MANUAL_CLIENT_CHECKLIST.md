@@ -147,6 +147,7 @@ looks like.
 | F19 | Jump on a mushroom and slide over ice | It feels as usual, and you are not put back | |
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
+| F52 | Type `/announce preview hello there`, then `/announce text hello there`, then `/announce cancel` | The preview names the price and how many players hear it, nothing leaves the purse, the line is shown to every player as `[news]`, and the cancel gives the 25 gems back once | |
 
 ## Checks without a stock client
 

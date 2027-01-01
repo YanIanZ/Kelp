@@ -205,6 +205,8 @@ pub(super) struct Hub {
     pub(super) codes: super::codes::Codes,
     /// Announcements that were paid for and are still live.
     pub(super) announce: super::announce::Announce,
+    pub(super) announce_log: Document<super::announce::Announce>,
+    pub(super) announce_due: Option<Instant>,
     /// Where players meet outside of the game.
     pub(super) community: Option<String>,
     pub(super) guesses: super::passage::Guesses,
@@ -1093,6 +1095,8 @@ impl Hub {
             fights: Default::default(),
             codes: super::codes::Codes::none()?,
             announce: super::announce::Announce::none()?,
+            announce_log: Document::default(),
+            announce_due: None,
             community: None,
             guesses: Default::default(),
             since: Instant::now(),
@@ -1200,6 +1204,17 @@ impl Hub {
         let (progress, version) = ledger.progress_of_all().await?;
         self.standings = progress.clone();
         self.progress = Document::new(progress, version);
+        let (announce, version) = ledger.announcements().await?;
+        let mut kept = Vec::new();
+        for notice in announce.lines() {
+            if ledger.announce_paid(&notice.key).await {
+                kept.push(notice.clone());
+            }
+        }
+        self.announce = super::announce::Announce::from_lines(kept);
+        let known: Vec<String> = self.announce.keys().collect();
+        let _ = ledger.recover_announcements(&known).await;
+        self.announce_log = Document::new(self.announce.clone(), version);
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
@@ -1705,7 +1720,7 @@ impl Connections {
             }
             Persona(wish) => self.wish(state, slot, account, wish),
             Redeem(code) => self.redeem(account, &code, now).await,
-            AnnouncePreview(text) => self.preview(&text),
+            AnnouncePreview(text) => self.preview(account, &text),
             AnnounceList => Ok(self.notice(account, now)),
             Announce(text) => self.announce(slot, state, account, &text, now).await,
             Unannounce => self.unannounce(state, account, now).await,
@@ -2049,7 +2064,9 @@ impl Connections {
     pub(super) async fn save_records(&mut self, wait: bool) {
         self.mail_step(wait).await;
         // A line that was never stored does not survive a restart on its own.
-        self.hub.announce.expire(ledger::now_ms());
+        if self.hub.announce.expire(ledger::now_ms()) {
+            self.hub.announce_due = Some(Instant::now());
+        }
         // After an error nobody waits for what is tried again later.
         let mut failed = false;
         loop {
@@ -2102,6 +2119,15 @@ impl Connections {
                     failed = true;
                 }
             }
+            let due = hub.announce_due.is_some_and(|at| at <= Instant::now());
+            if due && hub.announce_log.idle() {
+                hub.announce_due = None;
+                let now = hub.announce.clone();
+                if hub.announce_log.change(now, Follow::default()).is_err() {
+                    hub.announce_due = Some(Instant::now() + super::guilds::RETRY);
+                    failed = true;
+                }
+            }
             let due = hub.vaults_due.is_some_and(|at| at <= Instant::now());
             if due && hub.groups.idle() {
                 hub.vaults_due = None;
@@ -2131,6 +2157,12 @@ impl Connections {
                 failed = true;
             }
             done.extend(calendar);
+            let announce = hub.announce_log.step(ledger, wait).await;
+            if announce.iter().any(|(_, kept)| !kept) {
+                hub.announce_due = Some(Instant::now() + super::guilds::RETRY);
+                failed = true;
+            }
+            done.extend(announce);
             done.extend(hub.looks.step(ledger, wait).await);
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
@@ -2147,6 +2179,7 @@ impl Connections {
                 hub.diaries_due,
                 hub.league_due,
                 hub.calendar_due,
+                hub.announce_due,
             ];
             if !wait
                 || (failed || due.iter().all(Option::is_none))
@@ -2155,6 +2188,7 @@ impl Connections {
                     && hub.groups.idle()
                     && hub.league_log.idle()
                     && hub.calendar_log.idle()
+                    && hub.announce_log.idle()
                     && hub.looks.idle()
                     && hub.kennels.idle()
                     && hub.progress.idle()

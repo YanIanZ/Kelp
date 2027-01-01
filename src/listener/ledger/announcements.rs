@@ -31,6 +31,53 @@ impl Ledger {
         Ok((ticket, purse))
     }
 
+    /// Whether the price of this announcement is stored, even if its receipt was archived.
+    pub async fn announce_paid(&self, key: &str) -> bool {
+        let Ok(parsed) = IdempotencyKey::parse(key) else {
+            return false;
+        };
+        let state = self.state.lock().await;
+        state.economy.is_used(&parsed)
+    }
+
+    /// Gives back the price of every announcement whose line is not in `known`, once each.
+    /// A server that stopped between the price and the line leaves such an entry behind.
+    pub async fn recover_announcements(&self, known: &[String]) -> ComfortResult<usize> {
+        let mut orphaned = Vec::new();
+        {
+            let guard = self.state.lock().await;
+            for receipt in guard.economy.all_receipts() {
+                let key = receipt.key.as_str();
+                if receipt.reason != "announcement"
+                    || !key.starts_with("announce:")
+                    || key.ends_with(":back")
+                {
+                    continue;
+                }
+                if known.iter().any(|k| k == key) {
+                    continue;
+                }
+                let account = receipt.entries.iter().find_map(|entry| match entry {
+                    Entry::Money {
+                        from: Some(Holder::Account(account)),
+                        ..
+                    } => Some(*account),
+                    _ => None,
+                });
+                if let Some(account) = account {
+                    orphaned.push((account, key.to_owned()));
+                }
+            }
+        }
+        let mut done = 0;
+        for (account, key) in orphaned {
+            if let Ok(Returned::Paid(..)) = self.unpay(account, &key).await {
+                done += 1;
+            }
+        }
+        Ok(done)
+    }
+
     /// Gives the price of an announcement back once for a key. A key that was returned before
     /// is refused, so a cancel that is asked twice pays back once.
     pub async fn unpay(&self, account: AccountId, key: &str) -> ComfortResult<Returned> {

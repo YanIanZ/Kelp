@@ -4444,6 +4444,84 @@ def lettergems(transport, binary):
     print("Letter gems: a gift of gems alone, paid once, and a purse that cannot pay passed.")
 
 
+def announce(transport, binary):
+    """Three players, one announcement paid and taken back, an ignored player left out,
+    a muted player refused, and a server killed between the price and the line."""
+    names = ("Alpha", "Bravo", "Charlie")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="200", KELP_QA_OPERATORS="Alpha")
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+
+        plain = {k: v for k, v in env.items() if k != "KELP_QA_OPERATORS"}
+        with listener(binary, root, host, plain) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+        with listener(binary, root, host, env, crash=True) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            a.wait(lambda: a.credits is not None, "the purse of Alpha")
+            purse = a.credits
+            # A preview costs nothing and counts the players who will hear it.
+            a.ask("/announce preview hello there", "25 gems.*hello there.*2 players will hear it")
+            require(a.credits == purse, f"a preview cost {purse - a.credits} gems")
+            # Charlie ignores Alpha, so only Bravo hears the next line.
+            c.ask("/ignore Alpha", "no longer read")
+            a.ask("/announce preview hello again", "25 gems.*hello again.*1 players will hear it")
+            a.ask("/announce text hello there", "costs 25 gems")
+            a.wait(lambda: a.credits == purse - 25, f"25 gems out of {purse}")
+            b.hears("\\[news\\] Alpha: hello there")
+            require(not any("hello there" in s for s in c.lines), "an ignored sender was heard")
+            # A second line waits for the first to go or be taken back.
+            a.ask("/announce text too soon", "Too many announcements")
+            # A cancel within the window gives the price back once.
+            a.ask("/announce cancel", "price is back")
+            a.wait(lambda: a.credits == purse, f"the price back, not {a.credits}")
+            a.ask("/announce cancel", "nothing of yours")
+            # A muted player cannot announce, and no gems leave.
+            a.ask("/sanction mute Bravo 1h spam", "Bravo is restricted")
+            b.ask("/announce text not allowed", "may not announce")
+            require(b.credits is not None, "the purse of Bravo")
+            a.wait(lambda: a.credits == purse, "no cost from a mute")
+            a.ask("/pardon mute Bravo spam", "Bravo")
+            # The last line is only paid: the server is killed between price and line.
+            a.ask("/announce text before the kill", "costs 25 gems")
+            a.wait(lambda: a.credits == purse - 25, "the price of the last line")
+            for p in (a, b, c):
+                p.process.kill()
+                p.process.wait()
+        with listener(binary, root, host, env) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            a.wait(lambda: a.credits is not None, "the purse of Alpha after a kill")
+            # A kill can land before the line is stored (the price comes back)
+            # or after (the line is live and its price is spent once).
+            if a.credits == purse - 25:
+                a.ask("/announce cancel", "price is back")
+                a.wait(lambda: a.credits == purse, f"the price back, not {a.credits}")
+                a.ask("/announce cancel", "nothing of yours")
+            else:
+                require(a.credits == purse, f"the price either back or spent once, not {a.credits}")
+            a.ask("/announce list", "No announcement is live")
+            a.ask("/announce text after the restart", "costs 25 gems")
+            a.wait(lambda: a.credits == purse - 25, "the price of a new line")
+            b.hears("\\[news\\] Alpha: after the restart")
+            a.ask("/announce cancel", "price is back")
+            a.wait(lambda: a.credits == purse, "the price back after a restart")
+            for p in (a, b, c):
+                p.quit()
+    print("Announcements: preview, price, cancel once, ignore, mute and a killed server passed.")
+
+
 def pages(transport, binary):
     """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
@@ -5108,8 +5186,8 @@ if __name__ == "__main__":
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "lettergems", "diary", "steams", "guilds", "fairs"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "letters", "lettergems", "announce", "diary", "steams", "guilds", "fairs"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, letters, diary, steams, guilds, fairs, announce) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:

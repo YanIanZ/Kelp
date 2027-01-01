@@ -777,6 +777,7 @@ impl Connections {
         for (account, name, notice) in news {
             let line = notice.text.clone();
             self.hub.announce.remember(notice);
+            self.hub.announce_due = Some(Instant::now());
             self.show_news(&name, &line, account);
         }
         for moved in guild_vaults {
