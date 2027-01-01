@@ -6,6 +6,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- Achievements and a collection: `/achievements` (and Achievements in `/profile`) shows what a
+  player has come by once and what they have earned. Moving a thing or putting a block down is
+  not coming by it again, each achievement pays once with a fixed key, and a bag stored before
+  collections existed is filled in with no reward.
 - The tutorial has two branches, A Gardener's Start and A Builder's Start. A player picks one,
   the other stays closed, and no second starter pack is paid.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.

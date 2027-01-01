@@ -36,8 +36,34 @@ Giving up forgets the counts.
 
 Tests set `KELP_QA_QUICK_MISSIONS=1`, which divides all counts by ten.
 
+## Achievements and the collection
+
+`/achievements` (also `Achievements` in the player menu, and `/collection`) lists what a player has
+come by and what they have earned, and the ten newest discoveries with where each came from.
+
+| Achievement | What it takes | Reward |
+|---|---|---|
+| First Seed | Come by a seed, item 3 | none |
+| First Stone | Come by stone, item 2 | none |
+| First Tree | Come by wood, item 10 | none |
+| Young Collector | Come by 5 different things | 5 gems |
+
+- **Coming by a thing** is a break, a harvest, a catch, or a purchase. Selling it is not, and
+  neither is taking a block out of the bag and putting it down. A thing already in the collection
+  is only moved, never come by a second time. The tools nobody can lose, items 18 and 32, are not
+  counted.
+- **The record** is `kelp-collections` in the ledger's own storage, with at most 2048 entries and
+  256 kept discoveries per account, written every five seconds and at once after a new
+  achievement. Entries carry `#[serde(default)]`, so a record written before this feature reads.
+- **Reward:** paid once for a player and an achievement, with the fixed key
+  `achievement:{account}:{id}`. `Known` means it was paid before the server stopped, and only the
+  note was lost.
+- **Backfill:** a bag that was stored before collections existed is filled in the next time the
+  account enters a world, each item once, with no reward. A second login over the same bag adds
+  nothing.
+
 ## Different from Wureta
 
 Names, texts, counts and rewards are Kelp's own. Wureta has quests of roles, achievements and
-goals of a week with items. They need features that Kelp does not have yet: roles and
-achievements with collections. For events see [EVENTS](EVENTS.md).
+goals of a week with items. Kelp has no roles; achievements and the collection are its own.
+For events see [EVENTS](EVENTS.md).

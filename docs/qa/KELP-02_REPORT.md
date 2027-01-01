@@ -14,7 +14,7 @@ Sudah diperbaiki, `cargo clippy -D warnings` lokal hijau. Regresi `R06.01` dijal
 
 ## Ringkasan
 
-- Yang selesai: R06.01 (`40bfca1`)
+- Yang selesai: R06.01 (`40bfca1`), R06.03 (`1bb426a`, `f9f09b3`)
 - Langkah berikutnya: R06.02 (pergantian hari di server dan profesi)
 - Menunggu pemilik: tidak ada
 
@@ -76,13 +76,53 @@ docs, tests, world, listener, crash, disk, items, tiga upgrade: semua `exit 0`; 
 - Tampilan di client asli (F43a, pemilik yang memeriksa).
 
 
+## R06.03 · Pencapaian dan koleksi
+
+Status: **SELESAI** (commit `1bb426a` aturan, hadiah dan halaman; `f9f09b3` aturan temuan)
+
+### Yang dibuat
+
+- Aturan murni di `src/gameplay/achievements.rs` (commit `66a1e0b` sudah ada di HEAD, tidak
+  ditulis ulang): `Collection::found` (satu temuan per barang), `backfill`, `earn`, `reward_key`,
+  `Achievement::met`, `achievements()` (First Seed, First Stone, First Tree, Young Collector 5
+  gems). Tambahan di commit ini: `earned_now`, `Collection::paid`/`mark_paid`, `Achievement::gems`.
+- `src/listener/missions.rs`: `Deed::discovery` (pecah, panen, ikan, beli; menjual, menanam, dan
+  memindahkan barang tidak dihitung), `found`, `collect_achievements` (hadiah lewat
+  `reward_later` dengan kunci tetap `achievement:{akun}:{id}`, `Reward::Known` tidak membayar
+  lagi), `fill_collection` (backfill dari `ledger.bag` saat akun masuk, tanpa hadiah, alat 18 dan
+  32 dilewati), halaman `collection_page` dengan tombol kembali ke `/profile`.
+- `src/listener/tools.rs`, `src/listener.rs`: antrean `earning`, `Change::Achievements(names)`,
+  `collect_achievements` dipanggil di `confirm_edits`; backfill di `Payload::Join`.
+- `src/listener/hub.rs`, `cards.rs`, `menus.rs`, `records.rs`, `ledger.rs`, `storage/mod.rs`:
+  perintah `/achievements` (alias `/collection`), `Place::Achievements`, dokumen
+  `kelp-collections`, `collections_due` di `save_records`.
+- Tes: `an_achievement_is_earned_and_paid_once_across_a_restart`,
+  `a_backfill_of_a_stored_bag_is_written_once_and_pays_nothing`,
+  `a_backfill_of_a_stored_record_earns_each_achievement_once`,
+  `a_record_without_the_new_fields_still_reads`, plus empat tes modul `achievements` yang sudah
+  ada. 12 tes `missions` lulus.
+- Skenario: `world_qa achievements` (dua pemain, pemain terlambat Charlie, SIGKILL, halaman
+  kosong untuk Bravo dan Charlie) lulus.
+- Dokumen: `docs/rewrite/MISSIONS.md`, `CHANGELOG.md`, `MANUAL_CLIENT_CHECKLIST.md` (F43b),
+  dua baris matriks R06.03 menjadi SELESAI.
+
+### Commit dan regresi
+
+Commit `1bb426a` "Pay achievements once and show the collection page", `f9f09b3` "Count a thing
+once when it is come by, not when it is put down". Regresi `R06.03`:
+`/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.03` (diisi di langkah ini).
+
+### Yang belum dibuktikan
+
+- Tampilan di client asli (F43b, pemilik yang memeriksa).
+
 ## Status nomor
 
 | ID | Status | Commit |
 |---|---|---|
 | R06.01 | SELESAI | `40bfca1` |
 | R06.02 | BELUM DIMULAI | |
-| R06.03 | BELUM DIMULAI | |
+| R06.03 | SELESAI | `1bb426a`, `f9f09b3` |
 | R06.04 | BELUM DIMULAI | |
 | R09.01 | BELUM DIMULAI | |
 | R09.02 | BELUM DIMULAI | |
