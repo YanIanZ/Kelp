@@ -62,12 +62,13 @@ impl Deed {
     }
 
     /// What this deed is to a collection: the item and how it came by it. Selling a thing is
-    /// not coming by it, and moving it from place to place gives no deed at all.
+    /// not coming by it, and moving it from place to place, such as taking a block out of the
+    /// bag and putting it down, gives no deed at all.
     fn discovery(self) -> Option<(ItemId, Source)> {
         let of = |raw: u32| ItemId::new(u64::from(raw));
         Some(match self {
             Self::Broke(raw) => (of(raw)?, Source::Gathered),
-            Self::Planted(raw) => (of(raw)?, Source::Gathered),
+            Self::Planted(_) => return None,
             Self::Harvested(raw) => (of(raw)?, Source::Gathered),
             Self::Bought(raw, _) => (of(raw)?, Source::Bought),
             Self::Sold(..) => return None,
@@ -450,7 +451,13 @@ impl Connections {
     /// made before collections existed. Nothing is paid for it, and it never runs twice.
     pub(super) fn fill_collection(&mut self, account: AccountId, held: &[(ItemId, u32)], now: u64) {
         let collection = self.hub.collections.collection(account);
-        let Ok(added) = collection.backfill(held, now) else {
+        // The tools nobody can lose are not things a player came by.
+        let held: Vec<(ItemId, u32)> = held
+            .iter()
+            .filter(|(item, _)| !matches!(item.get(), 18 | 32))
+            .copied()
+            .collect();
+        let Ok(added) = collection.backfill(&held, now) else {
             return;
         };
         // What a stored bag completes is written down as earned by itself, and its
@@ -678,8 +685,10 @@ mod tests {
             let world = WorldId::parse("FIELD")?;
             let gems = slots.ledger.bag(id).await?.1;
 
-            // Coming by seed, then stone, once each.
+            // Coming by a seed and a stone. Planting the seed is not coming by it.
             slots.did(id, &world, Deed::Planted(3), 10);
+            assert_eq!(slots.hub.collections.of(id).count(), 0);
+            slots.did(id, &world, Deed::Harvested(3), 10);
             slots.did(id, &world, Deed::Broke(2), 20);
             slots.save_records(true).await;
             slots.ledger.store_edits().await;

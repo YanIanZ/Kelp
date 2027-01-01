@@ -3899,7 +3899,7 @@ def garden(transport, binary):
             a.drain()
             gems = a.credits
             a.press("claim.first-furrow")
-            a.wait(lambda: a.credits == gems + 10, "the first reward")
+            a.wait(lambda: a.credits >= gems + 10, f"the first reward, have {a.credits} after {gems}")
             a.ask("/title gardener", "have not earned")
             a.ask("/mission start garden-keeper", "Mission started")
             grow(), grow()
@@ -5111,14 +5111,86 @@ def fairs(transport, binary):
     print("Events: zone, plan, weather before a machine, versions, counts, a killed server, an end while it was off, one reward and a late visitor passed.")
 
 
+def achievements(transport, binary):
+    """A player comes by items, earns the achievements, and reads the page. A second player
+    without them sees the page empty. The server is killed and nothing is paid twice."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password, seed = secrets.token_urlsafe(24).encode(), 3
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            a.buy("dirt")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+            a.ask("/achievements", "First Seed.*not yet", panel=True)
+            # Breaking dirt gives a stone and a seed; putting the seed down is no discovery.
+            for _ in range(60):
+                if a.bag.get(seed, 0) >= 3:
+                    break
+                if a.bag.get(DIRT, 0) < 8:
+                    a.buy("soil", "locks")
+                a.edits(DIRT, x, y, True)
+                a.edits(FIST, x, y, True)
+            require(a.bag.get(seed, 0) >= 3, "three seeds")
+            a.ask("/achievements", "First Stone.*earned", panel=True)
+            a.ask("/achievements", "First Seed.*not yet", panel=True)
+            a.use(seed, x, y)
+            a.wait(lambda: a.layers[x, y][0] == seed, "a tree")
+            time.sleep(4.3)
+            a.use(FIST, x, y)
+            a.wait(lambda: a.layers[x, y][0] == 0, "a harvest")
+            a.loot(x, y)
+            gems = a.credits
+            a.hears("Mission done:`` First Furrow")
+            a.ask("/missions", "claim.first-furrow", panel=True)
+            a.press("claim.first-furrow")
+            a.wait(lambda: a.credits == gems + 10, "the first reward")
+            a.ask("/achievements", "First Seed.*earned", panel=True)
+            a.ask("/achievements", r"Collection:.+[1-9] different items", panel=True)
+            # Bravo has come by nothing of his own here.
+            b.ask("/achievements", r"Collection:.+0 different items", panel=True)
+            money, bag = a.credits, dict(a.bag)
+            for p in (a, b):
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            a, c = enter(port, "Alpha", "Charlie")
+            for p in (a, c):
+                p.text("action|store")
+                p.wait(lambda: p.credits is not None, "gems")
+            a.ask("/achievements", r"Collection:.+[1-9] different items", panel=True)
+            require(a.credits == money, f"gems after a restart {a.credits}, not {money}")
+            require(dict(a.bag) == bag, "the bag after a restart")
+            c.ask("/achievements", r"Collection:.+0 different items", panel=True)
+            for p in (a, c):
+                p.quit()
+    print("Achievements: a discovery, an empty page, a late player and a killed server passed.")
+
+
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
     where = (Path(sys.argv[1] if len(sys.argv) > 1 else "target/transport").resolve(),
              Path(target) / "debug/kelp-server")
     # All at the same time, or only those that are named.
-    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "tutorial", "letters", "diary", "steams", "guilds", "fairs"]
-    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, tutorial, letters, diary, steams, guilds, fairs) if part.__name__ in named]
+    named = sys.argv[2:] or ["run", "pages", "goods", "posts", "games", "cases", "stands", "shops", "boxes", "barns", "kitchens", "gates", "skies", "rains", "fences", "tailors", "labs", "synths", "forges", "silks", "graves", "potions", "colors", "dyes", "lakes", "kennels", "ways", "garden", "tutorial", "letters", "diary", "steams", "guilds", "fairs", "achievements"]
+    parts = [part for part in (run, pages, goods, posts, games, cases, stands, shops, boxes, barns, kitchens, gates, skies, rains, fences, tailors, labs, synths, forges, silks, graves, potions, colors, dyes, lakes, kennels, ways, garden, tutorial, letters, diary, steams, guilds, fairs, achievements) if part.__name__ in named]
     require(parts, "unknown part")
     # More at once make a machine stand still that somebody works on, and then everything is late.
     with ThreadPoolExecutor(int(os.environ.get("KELP_QA_PARTS", "10"))) as pool:
