@@ -294,6 +294,54 @@ world access, reach), `check_dialog` (forgery), an evidence ring of 4096 entries
 Next step: connect `Guard` in `Mode::Observe` first, behind `KELP_QA_` switches, in new code in
 `src/listener/`, keeping honest high-ping players inside the burst and refill.
 
+## Item 4: R11.04, R15.03, R15.04 and X06
+
+### R11.04, a full report queue
+
+`Moderation` now bounds open reports at `MAX_OPEN_REPORTS` (4096) in
+`src/social/moderation.rs`. A report beyond the bound is refused with
+`ErrorKind::LimitExceeded`; a closed report makes room for exactly one more. Chat
+never shares that line: `a_full_report_queue_never_holds_up_chat` fills the queue
+from thousands of accounts and then shows ordinary chat still arriving. Tests:
+`a_full_report_queue_refuses_new_reports_and_keeps_operators_in` in
+`tests/gameplay.rs`, accepted at `25d32bc`, matrix row at `30b66d8`; the chat
+side is in `tests/people.rs`. The queue is proven in the library only; a flood of
+`/report` from real players is not.
+
+### R15.03 and R15.04, load from 10 to 100 players
+
+`tools/load_qa.py` runs the in-process example `examples/session_load` for 10, 25,
+50 and 100 players and prints one row per tier (login ms, tick p50/p95/p99 in µs,
+moves per second, and the machine load average). Full how-to and gaps:
+[docs/rewrite/LOAD.md](../rewrite/LOAD.md).
+
+Result on 8 cores (Apple M2), load 1.86 when the run began:
+
+| players | login ms | tick p50 | tick p95 | tick p99 | moves/s |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 127 | 4 | 5 | 5 | 2 006 942 |
+| 25 | 318 | 12 | 13 | 18 | 1 997 104 |
+| 50 | 659 | 24 | 25 | 32 | 2 016 773 |
+| 100 | 1267 | 48 | 52 | 60 | 2 027 712 |
+
+A second run at load 2.20 gave 4/5/13, 12/13/18, 25/27/30 and 48/49/59 µs. The
+tick budget at 20 Hz is 50 000 µs, so even the 100-player p99 of 60 µs is far
+under it. The rows are the simulation only: `examples/session_load` has no ENet,
+no observer fanout and no storage.
+
+What is not proven:
+
+- Tiers above 100 (500, 1 000, 5 000) were not measured on this machine.
+- A real listener run is capped at 64 players by `PEER_LIMIT` (`native/enet_host.c:19`)
+  and `LIMIT` (`src/listener.rs:95`). `--listener` exercises that path, but the
+  server's `KELP_METRICS=1` stderr lines are not parsed yet, so listener rows have
+  no tick percentiles.
+- No real client saw any of this.
+
+X06 keeps `tools/soak.py` as its long run (hours, login, storage, effects,
+restart); `load_qa.py` adds the short busy run. X06 remains `SEBAGIAN` for the
+same missing server tick times.
+
 ## Facts worth repeating
 
 - No page above was seen in a stock client. Only the owner can judge that (`MANUAL_CLIENT_CHECKLIST.md`).
