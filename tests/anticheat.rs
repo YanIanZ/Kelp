@@ -160,3 +160,13 @@ fn a_guard_in_observe_mode_never_stops_anybody_and_keeps_its_own_limits() {
     assert!(Guard::new(Mode::Observe, 33., 1, 1).is_err());
     assert!(Guard::new(Mode::Enforce, f32::NAN, 1, 1).is_err());
 }
+
+#[test]
+fn a_watch_line_is_json_with_a_number_and_no_name() {
+    let account = AccountId::new(77).unwrap();
+    let line = kelp_server::security::watch_line(account, 63, "Reach");
+    assert_eq!(
+        line,
+        "qa watch {\"account\":77,\"score\":63,\"rule\":\"Reach\"}"
+    );
+}

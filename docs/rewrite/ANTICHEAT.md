@@ -22,14 +22,29 @@ Three kinds of cheat are checked here, and each has a rule of its own in the cod
 - **Late visitors and players without rights.** They get their own refusal, and the refusal of one
   is not counted against another.
 
-## Where the policy layer still is
+## The observe guard on the live listener
 
-`src/security/mod.rs` holds `Guard`: `check_tile_action` (frequency, world access, reach),
-`check_dialog` (forgery) and an evidence ring of 4096 entries, with `Mode::Observe` to measure
-false positives before enforcing. It is proven by `tests/anticheat.rs`, and it is reached from
-`src/devtools/simulation.rs` only. **It is not connected to the live listener.** The checks the
-listener does make are the ones above, which are per packet, not a rate per player across kinds,
-and they leave no record of who keeps trying. Connecting `Guard` is the next step and is not done.
+`src/security/mod.rs` holds `Guard`. Since `083786d` the listener has one in `Hub`, created
+with `Guard::new(Mode::Observe, 6.0, 40, 100)` (`src/listener/hub.rs`). It only records:
+
+| Finding | Rule | Live caller |
+|---|---|---|
+| An edit the ledger refused for rights | `TileRights` | `src/listener/tools.rs`, where `denied_edits` is counted |
+| A tile action out of the building reach | `Reach` | `src/listener/tools.rs` on `Used::Unreached`, not `check_tile_action` (its range differs from `within_reach`, so honest players would be flagged) |
+| An answer to a dialog that was not offered | `DialogForgery` | `src/listener/cards.rs`, every `Err` of `respond` goes through `check_dialog` |
+
+No mode is `Enforce`: nothing new is kicked, banned or refused, and the answer to the player is
+unchanged. When the score of an account passes 60, one line goes to stderr per account per ten
+minutes, as JSON with the account number and no name or message text:
+`qa watch {"account":ID,"score":N,"rule":"Reach"}` (`watch_line` in `src/security/mod.rs`).
+
+Proof: `listener::tests::tapping_forbidden_tiles_thirty_times_is_recorded_and_still_playable`
+(30 far taps are recorded, none enforced, the same player still acts next door),
+`listener::tests::honest_building_two_hundred_blocks_keeps_the_score_at_zero`,
+`tests/anticheat.rs::a_watch_line_is_json_with_a_number_and_no_name`, and `world_qa anticheat`
+(the cheat has a watch line, the two honest players have none).
+
+Still open: `check_tile_action` (frequency across kinds) has no live caller.
 
 ## What is not proven
 

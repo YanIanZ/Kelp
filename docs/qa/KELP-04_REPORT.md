@@ -8,10 +8,16 @@ Every claim below is either a test name, a scenario name, or marked as not prove
 - **Done:** item 1 (dialog map, `c4a6e5c` + review `2c12ee6`), item 2 (`tests/fuzz.rs`, `bcfe800`
   and `5d19c4c`) and item 3 (anticheat: reach, rate and old pages, `1667121`, with
   `tests/anticheat.rs` and `world_qa anticheat`).
-- **Next:** item 4 rights, then the load runs of item 5. The anticheat policy layer (`Guard`,
-  `src/security/mod.rs`) is still not connected to the listener; item 3 is `SEBAGIAN` for that
-  reason alone: `rg -n "check_tile_action|Guard::new" src/` still lists only `src/security/mod.rs`
-  and `src/devtools/simulation.rs`.
+- **Done, task `Guard` in the listener (Observe):** steps 1–5 and 7 of REVIEW-04 are in the
+  listener: `Hub` holds `Guard::new(Mode::Observe, 6.0, 40, 100)` (`083786d`), denied edits are
+  recorded as `TileRights` (`fe9a8da`), rejected dialog answers go through `check_dialog`
+  (`f84963a`), unreached tile actions are recorded as `Reach` on `Used::Unreached`
+  (`728dc56`), and a score above 60 writes one `qa watch` line per account per ten minutes.
+  Step 6: the two Rust tests and the `world_qa anticheat` watch check are in this commit. The
+  watch line first printed `"account":acct:1`, which is not JSON; `watch_line` now prints the
+  number and a test checks the exact line. Nothing is kicked, banned or refused, and `Enforce`
+  is not connected. `check_tile_action` (frequency across kinds) still has no live caller.
+- **Next:** item 4 rights, then the load runs of item 5.
 - **Regression evidence, item 3:** `logs/Kelp-04/anticheat-item3c/`, run 1 Jan 2027 06:23, the last
   of four runs of that change, all thirteen parts `exit 0` (build, clippy, fmt, docs, tests, world,
   listener, crash, disk, items, three upgrades): 26 test suites, 495 passed, 0 failed, 8 ignored,

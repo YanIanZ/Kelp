@@ -134,10 +134,7 @@ impl Guard {
             .rev()
             .find(|e| e.account == account)
             .map_or("Reach", |e| e.rule.name());
-        eprintln!(
-            "qa watch {{\"account\":{},\"score\":{},\"rule\":\"{}\"}}",
-            account, score, rule
-        );
+        eprintln!("{}", watch_line(account, score, rule));
     }
 
     /// Records a finding. Returns an error in enforce mode.
@@ -223,6 +220,17 @@ impl Guard {
             _ => Ok(()),
         }
     }
+}
+
+/// One line of stderr for a score above the limit: JSON, a number for the account,
+/// and no name or message text.
+pub fn watch_line(account: AccountId, score: u32, rule: &str) -> String {
+    format!(
+        "qa watch {{\"account\":{},\"score\":{},\"rule\":\"{}\"}}",
+        account.get(),
+        score,
+        rule
+    )
 }
 
 /// Economy invariants that must hold at all times. Run periodically and after
