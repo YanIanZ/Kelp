@@ -11,38 +11,6 @@ const ROWS: usize = 6;
 
 const SOIL: [(u16, &str, u16); 2] = [(2, "Dirt", 10), (10, "Rock", 30)];
 
-/// How many of an item the store sells at once, and for how many gems.
-pub(super) fn store_price(raw: u32) -> Option<(u8, u16)> {
-    if let Some(soil) = SOIL.iter().find(|s| u32::from(s.0) == raw) {
-        return Some((blocks::PACK, soil.2));
-    }
-    let mut shelf = kitchen::PANTRY
-        .iter()
-        .chain(&sewing::BOLTS)
-        .chain(&forging::SUPPLIES)
-        .chain(&worms::SUPPLIES)
-        .chain(&effects::SHELF)
-        .chain(&decor::SHELF)
-        .chain(&colors::SHELF)
-        .chain(&fishing::SHELF);
-    if let Some(food) = shelf.find(|p| u32::from(p.0) == raw) {
-        return Some((kitchen::PORTION, food.1));
-    }
-    let mut single = [effects::ELIXIR, pets::WHISTLE]
-        .into_iter()
-        .chain(decor::STRONG);
-    if let Some(one) = single.find(|s| u32::from(s.0) == raw) {
-        return Some((1, one.1));
-    }
-    if let Some(tool) = synth::TOOLS.iter().find(|t| u32::from(t.0) == raw) {
-        return Some((1, tool.1));
-    }
-    let block = blocks::find(raw).map(|b| (b.pack(), b.price));
-    let sold = block.or_else(|| blocks::cloth(raw).map(|c| (1, c.price)));
-    // Without a price it is only made or found.
-    sold.filter(|s| s.1 > 0)
-}
-
 /// One line of the list of items.
 struct Good {
     id: u16,
@@ -132,7 +100,8 @@ fn goods(find: &str) -> Vec<Good> {
     let baits = fishing::SHELF.iter().map(|s| several(s, "Bait"));
     let shelf = shelf.chain(baits);
     let whistle = (pets::WHISTLE.0, pets::WHISTLE.1, 1, "Battle Pet");
-    let shelf = shelf.chain([whistle]);
+    let lock = (wealth::WORLD as u16, wealth::PRICE, 1, "Lock");
+    let shelf = shelf.chain([whistle, lock]);
     let pantry = shelf.filter_map(|(id, price, count, what)| {
         let name = blocks::goods().iter().find(|g| g.id == id)?.name;
         Some(Good {

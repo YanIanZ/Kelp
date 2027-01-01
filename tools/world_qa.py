@@ -1161,7 +1161,7 @@ def item_file(mixes={17: (3, 3)}, more={}):
               5414: ("Gingerbread Man", 20, 1, 0, 0), 5452: ("Gingerbread Cookie", 8, 0, 0, 0),
               932: ("Weather Machine - Sunny", 41, 0, 0, 0), 934: ("Weather Machine - Night", 41, 0, 0, 0),
               936: ("Weather Machine - Staff", 41, 0, 0, 0x80),
-              202: ("Small Lock", 3, 1, 0, 0),
+              202: ("Small Lock", 3, 1, 0, 0), 242: ("World Lock", 3, 1, 0, 0), 1796: ("Diamond Lock", 3, 1, 0, 0),
               3354: ("Sewing Machine", 73, 0, 0, 0), 3888: ("Sheep", 38, 0, 0, 0), 3890: ("Wool", 8, 1, 0, 0),
               3336: ("Silk Bolt - Red", 8, 1, 0, 0), 3344: ("Silk Bolt - White", 8, 1, 0, 0), 3892: ("Wool Bolt", 8, 1, 0, 0),
               3358: ("Patchwork Mess", 20, 1, 8, 0), 3360: ("Silk Vest - Red", 20, 1, 1, 0),
@@ -3522,24 +3522,45 @@ def dressing(a, b, c):
     print("Mannequins: dressing, sign, swapping, punches, rights, visitors and breaking passed.")
 
 
+def purchase(player, tab, key, times=1):
+    """Buys from the store of the original game."""
+    for _ in range(times):
+        pages = raw_packets(player)
+        time.sleep(0.6)
+        player.text(f"action|buy\nitem|{tab}_menu")
+        player.wait(lambda: any(b"OnStoreRequest" in p for p in pages), "a store page")
+        found = next(p for p in pages if b"OnStoreRequest" in p).decode("latin1")
+        left = player.credits
+        player.text("action|buy\nitem|" + re.search(rf"kelp_{key}_[0-9a-f]{{16}}", found)[0])
+        player.wait(lambda: player.credits < left, f"a purchase of {key}")
+
+
 def vending(a, b, c):
-    """Alpha sells dirt in a machine. Bravo buys, and Charlie finds it from another world."""
-    machine, digivend, wrench = 2978, 9268, 32
+    """Alpha sells dirt in a machine for World Locks. Bravo buys, and Charlie finds it from
+    another world."""
+    machine, digivend, wrench, lock, diamond = 2978, 9268, 32, 242, 1796
     door = a.map.index(6)
     x, y = door % a.width + 2, door // a.width - 1
-    # Enough gems for a machine and the upgrade.
-    a.buy("dirt")
-    offer = re.search(r"Offer (\d+)", a.ask("/offer sell dirt 1 60 2", "is listed"))[1]
-    for p in (b, c):
-        p.ask(f"/offer buy {offer} 1 1", "Bought 1")
+    for p in (a, b):
+        p.ask("/find dirt", "Buy 10 for", panel=True)
+        p.press("buy.2")
+        p.wait(lambda: p.bag.get(DIRT, 0) >= 10, "dirt")
     a.ask("/find vending machine", "1 items", panel=True)
     a.press(f"buy.{machine}")
     a.wait(lambda: a.bag.get(machine) == 1, "a machine")
     have = a.bag[DIRT]
+    purchase(b, "locks", "world_lock", 4)
+    purchase(c, "locks", "world_lock", 2)
+    b.wait(lambda: b.bag.get(lock) == 4, "World Locks")
 
     def use(p, item):
         time.sleep(0.4)
         p.use(item, x, y)
+
+    def refused(p, text, act):
+        p.over.clear()
+        act()
+        p.wait(lambda: any(text in s for s in p.over), f"{text!r} in {p.over}")
 
     def shows(*players, item=0, price=0):
         for p in players:
@@ -3549,82 +3570,89 @@ def vending(a, b, c):
         time.sleep(0.4)
         p.sees_new(lambda: p.use(wrench, x, y))
         return p.panels[-1]
+
+    def prices(number, per_item, per_lock):
+        look(a)
+        a.press("save", price=number, per_item=per_item, per_lock=per_lock)
+    refused(b, "Tap yourself", lambda: use(b, lock))
     use(a, machine)
     shows(a, b, c)
     require("out of order" in look(b), b.panels[-1])
-    b.over.clear()
-    use(b, DIRT)
-    b.wait(lambda: any("Only the owner can place" in s for s in b.over), "a refusal")
+    refused(b, "Only the owner can place", lambda: use(b, DIRT))
     time.sleep(0.4)
     a.sees_new(lambda: a.use(DIRT, x, y))
     a.sees("Sell Dirt")
     a.press("stock", count=6)
     shows(a, b, c, item=DIRT)
     a.wait(lambda: a.bag.get(DIRT) == have - 6, "dirt that left the bag")
-    look(a)
+    require("Not currently for sale!" in look(a) and "a total of 6 Dirt" in a.panels[-1], a.panels[-1])
     require("out of order" in look(b), b.panels[-1])
-    look(a)
-    a.press("save", pack=2, price=20)
-    shows(a, b, c, item=DIRT, price=10)
+    refused(a, "You don't have enough in there", lambda: prices(7, 0, 1))
+    prices(2, 0, 1)
+    shows(a, b, c, item=DIRT, price=-2)
     b.ask("/shops dirt", "No DigiVend", panel=True)
 
     def buys(p, packs, left):
-        gems, dirt, owner = p.credits, p.bag.get(DIRT, 0), a.credits
+        locks, dirt = p.bag.get(lock, 0), p.bag.get(DIRT, 0)
         require(f"{left} left" in look(p), p.panels[-1])
         at = len(a.lines)
         p.sees_new(lambda: p.press("buy", packs=packs))
-        require(f"|{20 * packs} Gems|" in p.panels[-1], p.panels[-1])
+        require("Purchase Confirmation" in p.panels[-1] and f"{packs} World Lock" in p.panels[-1], p.panels[-1])
         sure = p.panels[-1]
         p.press("pay")
-        p.wait(lambda: (p.credits, p.bag.get(DIRT, 0)) == (gems - 20 * packs, dirt + 2 * packs), "bought dirt")
-        a.wait(lambda: a.credits == owner + 20 * packs, "gems of a sale")
-        a.hears(f"{p.name} bought {2 * packs} Dirt for {20 * packs} gems in HARBOR", at)
+        p.wait(lambda: (p.bag.get(lock, 0), p.bag.get(DIRT, 0)) == (locks - packs, dirt + 2 * packs), "bought dirt")
+        a.hears(f"{p.name} bought {2 * packs} Dirt for {packs} World Locks? in HARBOR", at)
         # The same answer again buys nothing.
         p.press("pay", sure)
         p.drain()
-        require(p.credits == gems - 20 * packs, "paid twice")
-    # An offer that changed meanwhile is not sold.
+        require(p.bag.get(lock, 0) == locks - packs, "paid twice")
+    # An offer that changed meanwhile is not sold. A newly ticked box counts more than the old one.
     look(b)
     page = b.panels[-1]
-    look(a)
-    a.press("save", pack=1, price=30)
-    shows(b, item=DIRT, price=30)
+    prices(3, 1, 1)
+    shows(b, item=DIRT, price=3)
     b.sees_new(lambda: b.press("buy", page, packs=1))
-    b.over.clear()
-    b.press("pay")
-    b.wait(lambda: any("offer changed" in s for s in b.over), "a refusal")
-    look(a)
-    a.press("save", pack=2, price=20)
-    shows(a, b, c, item=DIRT, price=10)
+    refused(b, "offer changed", lambda: b.press("pay"))
+    prices(2, 1, 1)
+    shows(a, b, c, item=DIRT, price=-2)
     buys(b, 1, 6)
     buys(c, 1, 4)
-    a.over.clear()
-    use(a, FIST)
-    a.wait(lambda: any("Empty the Vending Machine" in s for s in a.over), "a refusal")
-    require("Bravo: 2 for 20 gems" in look(a) and "4 sold for 40 gems" in a.panels[-1], a.panels[-1])
+    require("Bravo: 2 for 1 World Lock" in look(a) and "4 sold for 2 World Locks" in a.panels[-1], a.panels[-1])
+    require("collect" not in look(b), "a visitor can collect")
+    gems = a.credits
+    look(a)
     a.press("upgrade")
     for p in (a, b, c):
         p.wait(lambda: p.layers[x, y][0] == digivend, "a DigiVend")
-    shows(a, b, c, item=DIRT, price=10)
-    a.wait(lambda: a.credits == 0, "gems of the upgrade")
+    shows(a, b, c, item=DIRT, price=-2)
+    a.wait(lambda: a.credits < gems, "gems of the upgrade")
     # Charlie finds it from another world and goes there.
     c.leave()
     c.join("REEF")
     c.ask("/shops rock", "No DigiVend", panel=True)
-    c.ask("/shops dirt", "2 Dirt for 20 gems, 2 left, HARBOR", panel=True)
+    c.ask("/shops dirt", "2 Dirt for 1 World Lock, 2 left, HARBOR", panel=True)
     c.map = None
     c.press("row.0")
-    c.wait(lambda: c.map and c.cases.get((x, y)) == ("machine", DIRT, 10), "the way to the machine")
+    c.wait(lambda: c.map and c.cases.get((x, y)) == ("machine", DIRT, -2), "the way to the machine")
     b.ask("/shops", "you are here", panel=True)
     buys(b, 1, 2)
     shows(a, b, c)
     require("Sold out" in look(b), b.panels[-1])
     b.ask("/shops dirt", "No DigiVend", panel=True)
+    # World Locks in it protect it like goods do. They are taken once.
+    refused(a, "Empty the DigiVend", lambda: use(a, FIST))
+    require("Collect 3 World Locks" in look(a), a.panels[-1])
+    page = a.panels[-1]
+    a.press("collect")
+    a.wait(lambda: a.bag.get(lock) == 3, "World Locks from the machine")
+    a.press("collect", page)
+    a.drain()
+    require(a.bag.get(lock) == 3, "collected twice")
     # It still knows what it sold.
     time.sleep(0.4)
     a.sees_new(lambda: a.use(DIRT, x, y))
     a.press("stock", count=2)
-    shows(a, b, c, item=DIRT, price=10)
+    shows(a, b, c, item=DIRT, price=-2)
     look(a)
     a.press("empty")
     shows(a, b, c)
@@ -3637,7 +3665,7 @@ def vending(a, b, c):
         p.wait(lambda: p.layers[x, y][0] == 0 and p.cases[x, y] is None, "nothing there")
     a.gather(x, y)
     a.wait(lambda: a.bag.get(digivend) == 1, "a machine that came back")
-    print("Vending: stock, prices, sales, old offers, upgrade, search, travel, selling out and breaking passed.")
+    print("Vending: stock, prices in World Locks, sales, old offers, upgrade, search, travel, collecting, selling out and breaking passed.")
 
 
 def storing(a, b, c):
@@ -4079,7 +4107,7 @@ def garden(transport, binary):
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(item_file())
         env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
-                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1",
+                   KELP_QA_ALLOWANCE="10000", KELP_QA_QUICK_MISSIONS="1",
                    KELP_CODES=str(root.parent / "codes"), KELP_COMMUNITY_URL="https://example.org/kelp")
         code = secrets.token_hex(8).upper()
         (root.parent / "codes").write_text(f"{code} 7\n")
@@ -4153,6 +4181,8 @@ def garden(transport, binary):
             a.ask("/mission start garden-keeper", "Mission started")
             grow(), grow()
             # Bravo looks at an offer that changes meanwhile.
+            for _ in range(2):
+                order(b, 242, "world lock")
             order(a, machine, "vending machine")
             a.edits(machine, x, y, True)
             time.sleep(0.5)
@@ -4163,25 +4193,25 @@ def garden(transport, binary):
             def look(p):
                 time.sleep(0.5)
                 p.sees_new(lambda: p.use(32, x, y))
-            look(a), a.press("save", pack=2, price=20)
-            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 10), "an offer")
+            look(a), a.press("save", price=2, per_item=0, per_lock=1)
+            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, -2), "an offer")
             look(b), b.sees_new(lambda: b.press("buy", packs=1))
-            b.sees("Purchase Confirmation", "20 Gems")
-            look(a), a.press("save", pack=2, price=30)
-            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 15), "another offer")
+            b.sees("Purchase Confirmation", "1 World Lock")
+            look(a), a.press("save", price=2, per_item=1, per_lock=0)
+            b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 2), "another offer")
             had, earned = b.credits, a.credits
             b.over.clear()
             b.sees_new(lambda: b.press("pay"))
             b.wait(lambda: any("offer changed" in s for s in b.over), "a refusal")
-            b.sees("2 .*Dirt.*30|30 gems")
-            require((b.credits, a.credits) == (had, earned), "gems for an old offer")
+            b.sees("2 x World Lock", "1 x Dirt")
+            require(b.bag.get(242) == 2, "World Locks for an old offer")
             require("done:`` Garden" not in " ".join(a.lines), "a sale that never happened")
             b.sees_new(lambda: b.press("buy", packs=1))
             sure = b.panels[-1]
             b.press("pay"), b.press("pay", sure)
             a.hears("Mission done:`` Garden Keeper")
             b.drain(), a.drain()
-            require((b.credits, a.credits) == (had - 30, earned + 30), f"gems {b.credits, a.credits} after {had, earned}")
+            require((b.credits, a.credits) == (had, earned) and 242 not in b.bag, f"gems {b.credits, a.credits} after {had, earned}, {b.bag}")
             require(not b.sounds and a.sounds == [reward], f"sounds {a.sounds}, {b.sounds}")
             # Twice at once, and from an old page as well.
             a.ask("/missions", "claim.garden-keeper", panel=True)
@@ -4223,7 +4253,7 @@ def garden(transport, binary):
         saved.mkdir(mode=0o700)
 
         def restore(*to):
-            return subprocess.run([binary, "dev", "restore", "--from", file, *to], capture_output=True, text=True)
+            return subprocess.run([binary, "dev", "restore", "--from", file, *to], env=env, capture_output=True, text=True)
         with listener(binary, root, host, dict(env, KELP_BACKUP_DIR=str(saved))) as port:
             end = time.monotonic() + 30
             while not (done := list(saved.glob("kelp-*.json"))):
@@ -4242,7 +4272,7 @@ def garden(transport, binary):
             a.drain(), b.drain()
             require([p.credits for p in (a, b)] == money, f"gems {[p.credits for p in (a, b)]}, not {money}")
             require([p.bag for p in (a, b)] == bags, "bags after a restart")
-            require(b.cases[x, y] == ("machine", DIRT, 15), "the machine after a restart")
+            require(b.cases[x, y] == ("machine", DIRT, 2), "the machine after a restart")
             require(f"Alpha {title}" in b.ids, f"the title after a restart {list(b.ids)}")
             a.ask(f"/redeem {code}", "used this code already")
             a.ask("/mission claim garden-keeper", "not done")
@@ -4262,7 +4292,7 @@ def garden(transport, binary):
                 p.wait(lambda: p.credits is not None, "gems")
             require([p.credits for p in (a, b)] == money, f"restored gems {[p.credits for p in (a, b)]}, not {money}")
             require([p.bag for p in (a, b)] == bags, "bags from the backup")
-            require(b.cases[x, y] == ("machine", DIRT, 15), "the machine from the backup")
+            require(b.cases[x, y] == ("machine", DIRT, 2), "the machine from the backup")
             require(f"Alpha {title}" in b.ids, f"the title from the backup {list(b.ids)}")
             a.ask(f"/redeem {code}", "used this code already")
             a.ask("/mission claim garden-keeper", "not done")
@@ -4923,7 +4953,7 @@ def stands(transport, binary):
 
 
 def shops(transport, binary):
-    with played(transport, binary, "Alpha", "Bravo", "Charlie") as players:
+    with played(transport, binary, "Alpha", "Bravo", "Charlie", KELP_QA_STORE="", KELP_QA_ALLOWANCE="10000") as players:
         vending(*players)
 
 

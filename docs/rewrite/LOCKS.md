@@ -55,5 +55,6 @@ The owner and the members are numbers made from their names, `logon::user`. The 
 
 ## Not built yet
 
-World Locks and their relatives. A world belongs to whoever enters it first, and `/world` has its
+World Locks on a world. They and Diamond Locks are items for [trades and machines](VENDING.md), and the
+store sells them. A world belongs to whoever enters it first, and `/world` has its
 settings. Guild Locks need guilds. Locks do not disappear when their owner stays away.

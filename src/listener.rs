@@ -63,6 +63,7 @@ mod trading;
 mod vending;
 mod wardrobe;
 mod wares;
+mod wealth;
 use player::Checkpoint;
 mod store;
 mod studio;
@@ -1433,6 +1434,20 @@ pub(crate) fn nemo_release(
         release.items().count(),
         release.unknown_to(&live).count()
     ))
+}
+
+/// For commands beside the server: what players own is known only with the item file.
+pub(crate) fn know_items() -> ComfortResult<()> {
+    let Some(path) = std::env::var_os("KELP_QA_ITEMS") else {
+        return Ok(());
+    };
+    let file = crate::logon::load_catalog(Path::new(&path))
+        .map_err(|e| ComfortError::config(format!("KELP_QA_ITEMS: {e}")))?;
+    // Any other file is ignored here as it is by the server.
+    if let Ok(read) = blocks::read(file.items()) {
+        blocks::install(read.table);
+    }
+    Ok(())
 }
 
 pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result<()> {

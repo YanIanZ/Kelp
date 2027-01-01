@@ -121,6 +121,8 @@ hashes and private messages. Keep a copy on another disk.
 - The server goes on meanwhile. The copy is one state that existed, never a mix of two.
 - `dev backup --root DIR --to DIR` makes one while the server is stopped.
 - `dev restore --from FILE` only checks it, on a copy.
+- Set `KELP_QA_ITEMS` for these commands to the item file of the server. Without it only the four basic
+  items are known, and a player with anything else makes them stop with "unknown item".
 - `dev restore --from FILE --root NEW` makes a directory from which a server can start. It
   refuses one that exists. Balances, bags, worlds and rights are compared with the backup.
 - Nobody is logged in after that. Otherwise a browser that was logged out later would be back.

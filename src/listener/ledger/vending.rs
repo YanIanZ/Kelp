@@ -1,7 +1,9 @@
-//! What happens with vending machines. Goods, gems and what the tile says change in one entry.
+//! What happens with vending machines. Goods, World Locks and what the tile says change in one entry.
 use super::super::blocks;
 use super::super::vending::{Act, Offer, Vend, DIGIVEND, UPGRADE, VENDING};
+use super::super::wealth::{self as money, is_lock};
 use super::cases::{gone, spot, At};
+use super::wealth::locks;
 use super::*;
 use crate::base::TileId;
 
@@ -23,6 +25,8 @@ pub(in crate::listener) struct Found {
     pub offer: Offer,
     pub stock: u32,
 }
+/// Places for the goods, and one for each kind of lock.
+const PLACES: usize = (super::super::vending::STOCK / CAPACITY) as usize + 2;
 /// Most machines in an answer.
 const MOST_FOUND: usize = 60;
 
@@ -38,7 +42,7 @@ impl Ledger {
         at: At,
         act: Act,
     ) -> ComfortResult<Vended> {
-        // Gems go from one player to another.
+        // Something goes from one player to another.
         self.market()?;
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
@@ -69,6 +73,9 @@ impl Ledger {
                 let what = market::sellable(&self.catalog, raw.into())?;
                 if matches!(raw, 18 | 32) {
                     return Err(ComfortError::conflict("You'd be sorry if you lost that!"));
+                }
+                if is_lock(raw) {
+                    return Err(ComfortError::conflict("Locks are what others pay with."));
                 }
                 let next = vend.stocked(raw, count)?;
                 if !held.contains(what, count) {
@@ -119,7 +126,7 @@ impl Ledger {
                 if seller == account {
                     return Err(ComfortError::conflict("This is your own machine."));
                 }
-                let (next, count, gems) = vend.after_sale((offer, packs), name.clone(), now)?;
+                let (next, count, price) = vend.after_sale((offer, packs), name.clone(), now)?;
                 let from = container.ok_or_else(gone)?;
                 let what = item(offer.raw.into());
                 let fits = held.count(what) + u64::from(count) <= u64::from(CAPACITY);
@@ -128,23 +135,53 @@ impl Ledger {
                         "You don't have room in your backpack!",
                     ));
                 }
-                if state.economy.balance(account, &credit()) < gems {
+                let purse = locks(held);
+                let Some(left) = purse.total().checked_sub(price) else {
                     return Err(ComfortError::conflict("You can't afford that many!"));
+                };
+                let full = || ComfortError::conflict("The machine is full of World Locks.");
+                if all.get(from)?.slots().len() < PLACES {
+                    items.grow(all, from, PLACES)?;
                 }
-                if state.economy.balance(seller, &credit()) + gems > MOST_GEMS {
-                    return Err(ComfortError::conflict("The owner cannot hold more gems."));
-                }
-                let sale = tx("vending sale")?.pay(account, seller, &credit(), gems);
-                paid = Some(sale.move_items(from, bag, what, count));
-                let what = called(offer.raw, count);
-                let text = format!("{name} bought {what} for {gems} gems in {id}.");
+                let till = locks(all.get(from)?);
+                let till = till.with_total(till.total() + price).ok_or_else(full)?;
+                let left = purse.with_total(left).ok_or_else(gone)?;
+                self.set_locks(all, &mut items, bag, left)?;
+                self.set_locks(all, &mut items, from, till)?;
+                items.transfer(all, &self.catalog, from, bag, what, count)?;
+                let (what, price) = (called(offer.raw, count), money::called(price));
+                let text = format!("{name} bought {what} for {price} in {id}.");
                 owner = Some((seller, text));
-                (next, format!("You bought {what} for {gems} gems."))
+                (next, format!("You bought {what} for {price}."))
             }
+            Act::Collect => {
+                let from = container.ok_or_else(gone)?;
+                let (till, purse) = (locks(all.get(from)?), locks(held));
+                let taken = till
+                    .total()
+                    .min(money::MOST - purse.total().min(money::MOST));
+                if taken == 0 {
+                    let text = "You don't have room to pick that up!";
+                    return Err(ComfortError::limit_exceeded(text));
+                }
+                let more = purse.with_total(purse.total() + taken).ok_or_else(gone)?;
+                let less = till.with_total(till.total() - taken).ok_or_else(gone)?;
+                self.set_locks(all, &mut items, from, less)?;
+                self.set_locks(all, &mut items, bag, more)?;
+                (
+                    vend.clone(),
+                    format!("You collected {}.", money::called(taken)),
+                )
+            }
+        };
+        let mut next = next;
+        next.kept = match container {
+            Some(container) => locks(items.view(all, container)?).total(),
+            None => 0,
         };
         let world = &state.worlds.get(id).ok_or_else(gone)?.world;
         let detail = TileDetail {
-            container: container.filter(|_| next.stock > 0),
+            container: container.filter(|_| next.stock > 0 || next.kept > 0),
             ..Words::Vend(next.clone()).detail()
         };
         let mut change = world.begin(1);
@@ -268,55 +305,82 @@ mod tests {
         Act::Buy(shown, packs, "Bravo".into(), 7)
     }
 
+    /// World Locks and Diamond Locks of a player.
+    async fn purse(ledger: &Ledger, n: u64) -> (u16, u16) {
+        let bag = ledger.bag(who(n)).await.unwrap().0;
+        let count = |what| bag.iter().find(|(raw, _)| *raw == what).map_or(0, |b| b.1);
+        (count(242), count(1796))
+    }
+    async fn pay_in(ledger: &Ledger, n: u64, page: u64, locks: u32) -> ComfortResult<()> {
+        let order = Order {
+            goods: vec![(242, locks)],
+            ..order(page, 0, 0, 1)
+        };
+        ledger.purchase(who(n), order).await.map(|_| ())
+    }
+
     #[tokio::test]
-    async fn goods_and_gems_change_hands_together_and_survive_a_crash() -> ComfortResult<()> {
+    async fn goods_and_locks_change_hands_together_and_survive_a_crash() -> ComfortResult<()> {
         let dir = Dir::new();
         let ledger = dir.open_with(on()).await;
         let id = start(&ledger, "SHOP").await?;
+        pay_in(&ledger, 2, 1, 150).await?;
         let act = |n, act| ledger.vend_later(who(n), &id, AT, act);
         assert!(act(2, Act::Stock(2, 1)).await.is_err());
         for bad in [
             Act::Stock(2, 21),
             Act::Stock(18, 1),
+            Act::Stock(242, 1),
             Act::Empty,
+            Act::Collect,
             Act::Upgrade,
         ] {
             assert!(act(1, bad).await.is_err());
         }
         act(1, Act::Stock(2, 12)).await?;
-        let shown = offer(2, 3, 10);
+        let shown = offer(2, 1, 20);
         assert!(act(2, buy(shown, 1)).await.is_err(), "no price yet");
         act(1, Act::Price(shown)).await?;
         assert!(act(1, buy(shown, 1)).await.is_err(), "own machine");
-        assert!(act(2, buy(offer(2, 3, 9), 1)).await.is_err(), "old price");
-        assert!(act(2, buy(shown, 5)).await.is_err(), "more than there are");
-        // Two sales in one batch.
+        assert!(act(2, buy(offer(2, 1, 19), 1)).await.is_err(), "old price");
+        assert!(act(2, buy(shown, 13)).await.is_err(), "more than there are");
+        assert!(act(2, buy(shown, 8)).await.is_err(), "too dear");
+        // A Diamond Lock is broken for the change.
+        ledger.change_lock_later(who(2), 242).await?;
+        assert_eq!(purse(&ledger, 2).await, (50, 1));
         act(2, buy(shown, 1)).await?;
         let sold = act(2, buy(shown, 2)).await?;
+        let vend = &sold.vend;
         assert_eq!(
-            (sold.vend.stock, sold.vend.sold, sold.vend.earned),
-            (3, 9, 30)
+            (vend.stock, vend.sold, vend.earned, vend.kept),
+            (9, 3, 60, 60)
         );
         assert_eq!(sold.owner.map(|o| o.0), Some(who(1)));
-        let after = [(8, 129), (9, 70)];
-        assert_eq!([has(&ledger, 1).await, has(&ledger, 2).await], after);
+        assert_eq!(purse(&ledger, 2).await, (90, 0));
+        assert_eq!(purse(&ledger, 1).await, (0, 0), "they wait in the machine");
+        assert!(act(2, Act::Collect).await.is_err(), "not the owner");
         assert!(ledger.store_edits().await.is_empty());
         drop(ledger);
 
-        // Recovery compares the totals of items and gems.
+        // Recovery compares the totals of items.
         let ledger = dir.open_with(on()).await;
-        assert_eq!([has(&ledger, 1).await, has(&ledger, 2).await], after);
+        assert_eq!(purse(&ledger, 2).await, (90, 0));
         let act = |n, act| ledger.vend_later(who(n), &id, AT, act);
-        let bag = vec![(2, 9), (18, 1), (32, 1)];
+        act(1, Act::Empty).await?;
+        let bag = vec![(2, 18), (18, 1), (32, 1)];
         let dig = ledger.edit_later(who(1), &id, (0, 0), TileCell::AIR, &bag);
         assert!(dig.await.unwrap_err().message().contains("Empty it"));
-        let last = act(2, buy(shown, 1)).await?.vend;
-        assert_eq!((last.stock, last.offer), (0, shown));
-        assert!(act(2, buy(shown, 1)).await.is_err() && act(1, Act::Empty).await.is_err());
-        // Sold out, so it can be filled again, or sell something else, or be broken.
+        let taken = act(1, Act::Collect).await?;
+        assert_eq!((taken.vend.kept, taken.vend.offer), (0, shown));
+        assert_eq!(purse(&ledger, 1).await, (60, 0));
+        assert!(
+            act(1, Act::Collect).await.is_err(),
+            "nothing is taken twice"
+        );
+        // It still knows its price.
         assert!(act(1, Act::Stock(2, 3)).await?.vend.sells());
         act(1, Act::Empty).await?;
-        assert_eq!(has(&ledger, 1).await, (8, 139));
+        let bag = vec![(2, 18), (18, 1), (32, 1), (242, 60)];
         ledger
             .edit_later(who(1), &id, (0, 0), TileCell::AIR, &bag)
             .await?;
@@ -328,20 +392,23 @@ mod tests {
     async fn a_sale_that_is_not_stored_never_happened() -> ComfortResult<()> {
         let ledger = Ledger::unreliable(on()).await?;
         let id = start(&ledger, "SHOP2").await?;
+        pay_in(&ledger, 2, 1, 100).await?;
         let act = |n, act| ledger.vend_later(who(n), &id, AT, act);
         let shown = offer(2, 1, 60);
         act(1, Act::Stock(2, 5)).await?;
         act(1, Act::Price(shown)).await?;
         assert!(act(2, buy(shown, 2)).await.is_err(), "too dear");
         assert!(ledger.store_edits().await.is_empty());
-        let before = [has(&ledger, 1).await, has(&ledger, 2).await];
+        let before = [has(&ledger, 2).await.0, purse(&ledger, 2).await.0];
         ledger.fault(1);
         let sale = act(2, buy(shown, 1)).await?;
         assert_eq!(ledger.store_edits().await, [sale.ticket]);
         ledger.fault(0);
-        assert_eq!([has(&ledger, 1).await, has(&ledger, 2).await], before);
-        assert_eq!(act(2, buy(shown, 1)).await?.vend.stock, 4);
-        assert_eq!(has(&ledger, 2).await, (1, 40));
+        let after = [has(&ledger, 2).await.0, purse(&ledger, 2).await.0];
+        assert_eq!(after, before);
+        let again = act(2, buy(shown, 1)).await?.vend;
+        assert_eq!((again.stock, again.kept), (4, 60));
+        assert_eq!(purse(&ledger, 2).await, (40, 0));
         Ok(())
     }
 

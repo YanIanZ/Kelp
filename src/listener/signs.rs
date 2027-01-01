@@ -279,7 +279,7 @@ impl Words {
         if let Some(all) = detail.data.get("vend") {
             let mut vend: Vend = serde_json::from_str(all).ok()?;
             if detail.container.is_none() {
-                vend.stock = 0;
+                (vend.stock, vend.kept) = (0, 0);
             }
             return Some(Self::Vend(vend));
         }

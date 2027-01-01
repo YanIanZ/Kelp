@@ -508,6 +508,7 @@ impl Connections {
                             | Used::Forges(_)
                             | Used::Tends(..)
                             | Used::Eats(_)
+                            | Used::Changes(_)
                             | Used::Consumes(..)
                             | Used::Touches(..)
                             | Used::Dyes(..)
@@ -548,6 +549,9 @@ impl Connections {
                                     self.synthesize(state, i, account, place, act).await
                                 }
                                 Used::Eats(raw) => self.eat(state, account, raw).await,
+                                Used::Changes(raw) => {
+                                    self.change_lock(state, i, account, raw).await
+                                }
                                 Used::Consumes(raw, place) => {
                                     self.consume(state, i, account, raw, place).await
                                 }
@@ -1033,6 +1037,8 @@ pub(super) enum Used {
     /// Food and the like on a silkworm, or a punch on one that has thread.
     Tends(signs::Sign, worms::Act),
     Eats(u32),
+    /// World Locks for a Diamond Lock, or back.
+    Changes(u32),
     /// Something for whoever stands at the tile.
     Consumes(u32, (u32, u32)),
     /// A tool on a tile that stays what it is.
@@ -1276,7 +1282,7 @@ pub(super) async fn use_tool(
             return Ok(Used::Fills(there, tool));
         }
         let words = ledger.words(&actor.world_id, place).await;
-        if matches!(words, Some(signs::Words::Vend(v)) if v.stock > 0) {
+        if matches!(words, Some(signs::Words::Vend(v)) if v.stock > 0 || v.kept > 0) {
             let name = blocks::name(front).unwrap_or("machine".into());
             let text = format!("Empty the {name} before breaking it!");
             return Ok(Used::Answered(logon::overlay(&text).into()));
@@ -1372,6 +1378,14 @@ pub(super) async fn use_tool(
         },
         _ => None,
     };
+    if wealth::is_lock(tool) {
+        // On oneself, as in the original. Worlds are not locked with them yet.
+        if building::overlaps(actor.body, place.0, place.1) {
+            return Ok(Used::Changes(tool));
+        }
+        let text = "Tap yourself to change World Locks into Diamond Locks, or back.";
+        return Ok(Used::Answered(logon::overlay(text).into()));
+    }
     if kitchen::edible(tool) {
         return Ok(Used::Eats(tool));
     }

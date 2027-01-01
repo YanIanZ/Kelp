@@ -27,6 +27,7 @@ mod sewing;
 pub(super) mod steam;
 pub(super) mod vault;
 pub(super) mod vending;
+mod wealth;
 mod worms;
 pub(crate) use backups::{backup, restore};
 pub(crate) use database::{export, import, inspect, migrate};
@@ -393,7 +394,9 @@ pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
     let more = more.chain(clothes).chain(goods);
     // Without an item file there is nothing that makes a pet.
     #[cfg(test)]
-    let more = more.chain(pets::tests::toys());
+    let more = more
+        .chain(pets::tests::toys())
+        .chain(wealth::tests::locks());
     collect(
         basics()?
             .into_iter()

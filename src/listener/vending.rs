@@ -1,4 +1,4 @@
-//! Vending machines. The owner of a world sells one kind of item for gems, also while away.
+//! Vending machines. The owner of a world sells one kind of item for World Locks, also while away.
 //! DigiVends can be found from every world with `/shops`.
 use super::cards::{act, card, item, View};
 use super::signs::{Sign, Words};
@@ -16,37 +16,42 @@ pub(super) const UPGRADE: u64 = 100;
 pub(super) const STOCK: u32 = 20 * ledger::CAPACITY;
 /// Items in one pack, because more would never fit into a bag.
 const PACK: u32 = ledger::CAPACITY;
-/// Gems for one pack.
-const DEAREST: u64 = 100_000;
+/// World Locks for one item. More would not fit into a bag.
+const DEAREST: u64 = 20_000;
 /// Sales that the owner can read about.
 const SALES: usize = 10;
 
-/// A pack and its price. Buyers name what they were shown.
+/// Some items for some World Locks. One of both is always 1. Buyers name what they were shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Offer {
     /// Zero for an empty machine.
     pub raw: u32,
     pub pack: u32,
-    /// Zero if it is not for sale.
+    /// World Locks. Zero if it is not for sale. Machines of before had gems under another name,
+    /// so those are not for sale until they get a new price.
+    #[serde(default, rename = "locks")]
     pub price: u64,
 }
 impl Offer {
-    pub fn line(&self) -> String {
-        format!("{} for {} gems", called(self.raw, self.pack), self.price)
-    }
-    /// How it compares with the store, if that sells it.
-    fn compared(&self) -> Option<String> {
-        let (count, gems) = wardrobe::store_price(self.raw)?;
-        let here = self.price * u64::from(count) * 100;
-        let there = u64::from(gems) * u64::from(self.pack.max(1));
-        let what = match here / there.max(1) {
-            100 => "the same price".to_owned(),
-            n if n < 100 => format!("{}% cheaper here", 100 - n),
-            n => format!("{}% more here", n - 100),
+    /// From the number that the owner types and the box that is ticked.
+    fn typed(raw: u32, number: u64, per_item: bool) -> Self {
+        let (pack, price) = match (number, per_item) {
+            (0, _) => (1, 0),
+            (n, true) => (1, n),
+            (n, false) => (u32::try_from(n).unwrap_or(u32::MAX), 1),
         };
-        Some(format!(
-            "Kelp Supply sells {count} for {gems} gems: {what}."
-        ))
+        Self { raw, pack, price }
+    }
+    /// A number of World Locks for an item, and not of items for a World Lock.
+    fn per_item(&self) -> bool {
+        self.pack <= 1 && self.price > 1
+    }
+    pub fn line(&self) -> String {
+        format!(
+            "{} for {}",
+            called(self.raw, self.pack),
+            wealth::called(self.price)
+        )
     }
 }
 
@@ -60,7 +65,7 @@ pub(super) struct Sale {
     /// Of the buyer at that time.
     pub name: String,
     pub count: u32,
-    pub gems: u64,
+    pub locks: u64,
     pub at: u64,
 }
 
@@ -69,9 +74,15 @@ pub(super) struct Vend {
     /// What it sells stays when it is sold out, so that it only needs to be filled again.
     pub offer: Offer,
     pub stock: u32,
-    /// The oldest first.
+    /// World Locks that wait in the machine until the owner takes them.
+    #[serde(default)]
+    pub kept: u64,
+    /// The oldest first. Sales for gems, from before, are not among them.
+    #[serde(default, rename = "sales_for_locks")]
     pub sales: Vec<Sale>,
+    #[serde(default, rename = "sold_for_locks")]
     pub sold: u64,
+    #[serde(default, rename = "earned_locks")]
     pub earned: u64,
 }
 
@@ -80,6 +91,8 @@ pub(super) struct Vend {
 pub(super) enum Act {
     Stock(u32, u32),
     Empty,
+    /// Takes the World Locks out.
+    Collect,
     Price(Offer),
     Upgrade,
     /// How many packs, by whom, and when.
@@ -133,15 +146,20 @@ impl Vend {
         if self.offer.raw == 0 || self.offer.raw != offer.raw {
             return Err(ComfortError::conflict("The machine changed. Look again."));
         }
-        if !(1..=PACK).contains(&offer.pack) || offer.price > DEAREST {
+        let one = offer.pack == 1 || offer.price == 1;
+        if !one || !(1..=PACK).contains(&offer.pack) || offer.price > DEAREST {
             return Err(ComfortError::validation("This price is not possible."));
+        }
+        if offer.pack > self.stock.max(1) {
+            let text = "You don't have enough in there for anyone to buy at that price!";
+            return Err(ComfortError::conflict(text));
         }
         Ok(Self {
             offer,
             ..self.clone()
         })
     }
-    /// After a sale, with the number of items and gems.
+    /// After a sale, with the number of items and World Locks.
     pub fn after_sale(
         &self,
         (shown, packs): (Offer, u32),
@@ -165,20 +183,20 @@ impl Vend {
         if count > self.stock {
             return refuse("There aren't enough available to fulfill your order!");
         }
-        let gems = shown.price * u64::from(packs);
+        let locks = shown.price * u64::from(packs);
         let mut next = self.clone();
         next.stock -= count;
         next.sold += u64::from(count);
-        next.earned += gems;
+        next.earned += locks;
         next.sales.push(Sale {
             name,
             count,
-            gems,
+            locks,
             at,
         });
         let more = next.sales.len().saturating_sub(SALES);
         next.sales.drain(..more);
-        Ok((next, count, gems))
+        Ok((next, count, locks))
     }
 }
 
@@ -189,11 +207,8 @@ fn manage(raw: u32, vend: &Vend, held: u32, now: u64) -> ComfortResult<Dialog> {
         pack,
         price,
     } = vend.offer;
-    let mut new = card(
-        "card.vend",
-        &blocks::name(raw).unwrap_or("Machine".into()),
-        raw,
-    )?;
+    let name = blocks::name(raw).unwrap_or("Machine".into());
+    let mut new = card("card.vend", &name, raw)?;
     if what == 0 {
         new = new
             .text("This machine is empty.")
@@ -201,71 +216,79 @@ fn manage(raw: u32, vend: &Vend, held: u32, now: u64) -> ComfortResult<Dialog> {
     } else {
         let stock = match vend.stock {
             0 => format!(
-                "{} is sold out",
-                blocks::name(what).unwrap_or("This".into())
+                "It is sold out of {}.",
+                blocks::name(what).unwrap_or("this".into())
             ),
-            n => format!("{} in stock", called(what, n)),
+            n => format!("The machine contains a total of {}", called(what, n)),
         };
         new = new.entry(item(what)?, stock);
-        new = match (price, vend.sells()) {
-            (0, _) => new.notice(NoticeKind::Warning, "Not for sale until you set a price."),
-            (_, false) => new.notice(NoticeKind::Warning, "Fill it, or nobody can buy a pack."),
-            _ => new.text(format!("It sells {}.", vend.offer.line())),
+        new = match price {
+            0 => new.text("Not currently for sale!"),
+            _ => new
+                .text("For a cost of:")
+                .entry(item(wealth::WORLD)?, format!("{price} x World Lock"))
+                .text("You will get:")
+                .entry(
+                    item(what)?,
+                    format!("{pack} x {}", blocks::name(what).unwrap_or_default()),
+                ),
         };
-        if let Some(line) = vend.offer.compared().filter(|_| price > 0) {
-            new = new.text(line);
+        if vend.stock > 0 {
+            new = new.push_button(act("empty", "Empty the machine", Tone::Plain));
         }
         if held > 0 && vend.stock < STOCK {
             let label = format!("Add some of your {held}");
-            new = new.push_button(act("add", &label, Tone::Primary));
+            new = new.push_button(act("add", &label, Tone::Plain));
         }
-        if vend.stock > 0 {
-            new = new.push_button(act("empty", "Take back what fits", Tone::Plain));
-        }
-        let (pack, price) = (i64::from(pack), price as i64);
+        let number = match vend.offer.per_item() {
+            _ if price == 0 => 0,
+            true => price as i64,
+            false => pack.into(),
+        };
+        let per_item = vend.offer.per_item();
         new = new
             .spacer()
-            .number("pack", "Items in a pack", pack, 1, PACK.into())
-            .number(
-                "price",
-                "Gems for a pack, 0 to stop",
-                price,
-                0,
-                DEAREST as i64,
-            )
+            .text(format!("({name} will not function when price is set to 0)"))
+            .number("price", "Price", number, 0, DEAREST as i64)
+            .toggle("per_item", "World Locks per Item", per_item)
+            .toggle("per_lock", "Items per World Lock", !per_item)
             .push_button(Button::new("save", "Update", ButtonKind::Submit).by_default());
+    }
+    if vend.kept > 0 {
+        let label = format!("Collect {}", wealth::called(vend.kept));
+        new = new
+            .spacer()
+            .push_button(act("collect", &label, Tone::Primary));
     }
     if vend.sold > 0 {
         let row = |s: &Sale| {
             let ago = format::duration(now.saturating_sub(s.at));
-            format!("{}: {} for {} gems, {ago} ago", s.name, s.count, s.gems)
+            let locks = wealth::called(s.locks);
+            format!("{}: {} for {locks}, {ago} ago", s.name, s.count)
         };
         new = new
             .spacer()
             .header("Sales")
             .text(format!(
-                "{} sold for {} gems. The owner of the world got them at once.",
-                vend.sold, vend.earned
+                "{} sold for {}.",
+                vend.sold,
+                wealth::called(vend.earned)
             ))
             .list(vend.sales.iter().rev().map(row));
     }
     if raw == VENDING {
-        let label = format!("Upgrade to a DigiVend for {UPGRADE} gems");
         new = new
             .spacer()
-            .text("Everyone can find a DigiVend with /shops, from every world.")
-            .push_button(act("upgrade", &label, Tone::Plain));
+            .text(format!("Upgrade to a DigiVend Machine for {UPGRADE} Gems. Everyone can find it with /shops."))
+            .push_button(act("upgrade", "Upgrade to DigiVend", Tone::Plain));
     }
     new.close_button("Close").build()
 }
 
 /// For everyone else.
-fn counter(raw: u32, vend: &Vend, gems: u64) -> ComfortResult<Dialog> {
-    let new = card(
-        "card.vend",
-        &blocks::name(raw).unwrap_or("Machine".into()),
-        raw,
-    )?;
+fn counter(raw: u32, vend: &Vend, locks: u64) -> ComfortResult<Dialog> {
+    let name = blocks::name(raw).unwrap_or("Machine".into());
+    let new = card("card.vend", &name, raw)?;
     let Offer {
         raw: what,
         pack,
@@ -277,42 +300,45 @@ fn counter(raw: u32, vend: &Vend, gems: u64) -> ComfortResult<Dialog> {
             .close_button("Close")
             .build();
     }
-    let mut new = new.entry(item(what)?, vend.offer.line());
-    if let Some(line) = vend.offer.compared() {
-        new = new.text(line);
-    }
+    let new = new
+        .text("For a cost of:")
+        .entry(item(wealth::WORLD)?, format!("{price} x World Lock"))
+        .text("You will get:")
+        .entry(
+            item(what)?,
+            format!("{pack} x {}", blocks::name(what).unwrap_or_default()),
+        );
     if !vend.sells() {
         return new
             .notice(NoticeKind::Warning, "Sold out. The owner has to fill it.")
             .close_button("Close")
             .build();
     }
-    new = new.text(format!("{} left. You have {gems} gems.", vend.stock));
-    let most = u64::from((vend.stock / pack).min(PACK / pack)).min(gems / price);
+    let have = wealth::called(locks);
+    let new = new.text(format!("{} left. You have {have}.", vend.stock));
+    let most = u64::from((vend.stock / pack).min(PACK / pack)).min(locks / price);
     if most == 0 {
         return new
-            .text("You cannot afford a pack yet.")
+            .text("You can't afford that yet.")
             .close_button("Close")
             .build();
     }
-    new.number(
-        "packs",
-        "How many packs would you like to buy?",
-        1,
-        1,
-        most as i64,
-    )
-    .push_button(Button::new("buy", "Buy", ButtonKind::Submit).by_default())
-    .close_button("Close")
-    .build()
+    let label = match pack {
+        1 => "How many would you like to buy?",
+        _ => "For how many World Locks would you like to buy?",
+    };
+    new.number("packs", label, 1, 1, most as i64)
+        .push_button(Button::new("buy", "Buy", ButtonKind::Submit).by_default())
+        .close_button("Close")
+        .build()
 }
 
 fn confirm(offer: Offer, packs: u32) -> ComfortResult<Dialog> {
     let count = offer.pack.saturating_mul(packs);
-    let gems = offer.price.saturating_mul(packs.into());
+    let locks = offer.price.saturating_mul(packs.into());
     card("card.pay", "Purchase Confirmation", 1366)?
         .text(RichText::default().colored("You'll give:", TextColor::Red))
-        .text(format!("{gems} Gems"))
+        .entry(item(wealth::WORLD)?, wealth::called(locks))
         .text(RichText::default().colored("You'll get:", TextColor::Green))
         .entry(item(offer.raw)?, called(offer.raw, count))
         .text("Are you sure you want to make this purchase?")
@@ -346,8 +372,7 @@ impl Connections {
             };
             manage(place.raw, &vend, held, ledger::now_ms())
         } else {
-            let gems = u64::try_from(self.shops[slot].credits).unwrap_or(0);
-            counter(place.raw, &vend, gems)
+            counter(place.raw, &vend, self.locks(state, slot).total())
         };
         self.show_card(slot, dialog, View::Vend(place, vend));
     }
@@ -396,13 +421,20 @@ impl Connections {
                 self.ask_to_fill(state, slot, place, vend.offer.raw);
                 return Ok(());
             }
-            "save" => Act::Price(Offer {
-                raw: vend.offer.raw,
-                pack: number("pack").and_then(|n| n.try_into().ok()).unwrap_or(0),
-                price: number("price")
-                    .and_then(|n| n.try_into().ok())
-                    .unwrap_or(u64::MAX),
-            }),
+            "save" => {
+                let price = number("price").and_then(|n| n.try_into().ok());
+                let on = |name| values.toggle(name).unwrap_or(false);
+                let before = vend.offer.per_item();
+                // Clients do not untick one box for the other, so the newly ticked one counts.
+                let per_item = match (on("per_item"), on("per_lock")) {
+                    (true, true) => !before,
+                    (false, false) => before,
+                    (per_item, _) => per_item,
+                };
+                let typed = Offer::typed(vend.offer.raw, price.unwrap_or(u64::MAX), per_item);
+                Act::Price(typed)
+            }
+            "collect" => Act::Collect,
             "empty" => Act::Empty,
             "upgrade" => Act::Upgrade,
             _ => return Ok(()),
@@ -460,11 +492,7 @@ impl Connections {
             all.push((*owner, deed(missions::Deed::Sold(raw, count))));
         }
         if let Some((owner, text)) = done.owner {
-            self.sync(state, owner).await?;
-            if let Some(i) = self.slot_of(owner) {
-                all.push((owner, tools::Change::Purse(self.shops[i].credits)));
-                all.push((owner, tools::Change::Answer(text)));
-            }
+            all.push((owner, tools::Change::Answer(text)));
         }
         let ticket = done.ticket;
         let all = all.into_iter().map(|(account, change)| tools::Unconfirmed {
@@ -494,50 +522,63 @@ pub(super) mod tests {
         assert!(!vend.sells() && vend.shown() == (2, 0));
         assert!(vend.stocked(10, 1).is_err() && vend.stocked(2, STOCK).is_err());
         assert!(vend.priced(offer(10, 1, 1)).is_err());
-        for bad in [offer(2, 0, 1), offer(2, 201, 1), offer(2, 1, DEAREST + 1)] {
+        for bad in [
+            offer(2, 0, 1),
+            offer(2, 201, 1),
+            offer(2, 4, 6),
+            offer(2, 11, 1),
+            offer(2, 1, DEAREST + 1),
+        ] {
             assert!(vend.priced(bad).is_err());
         }
-        let shown = offer(2, 4, 6);
+        let shown = offer(2, 4, 1);
         let vend = vend.priced(shown).unwrap();
         let buy = |vend: &Vend, shown, packs| vend.after_sale((shown, packs), "B".into(), 5);
         for (bad, packs) in [
-            (offer(2, 4, 5), 1),
+            (offer(2, 1, 4), 1),
             (shown, 0),
             (shown, 3),
             (shown, u32::MAX),
         ] {
             assert!(buy(&vend, bad, packs).is_err());
         }
-        let (left, count, gems) = buy(&vend, shown, 2).unwrap();
-        assert_eq!((left.stock, count, gems), (2, 8, 12));
-        assert_eq!((left.sold, left.earned, left.sales.len()), (8, 12, 1));
+        let (left, count, locks) = buy(&vend, shown, 2).unwrap();
+        assert_eq!((left.stock, count, locks), (2, 8, 2));
+        assert_eq!((left.sold, left.earned, left.sales.len()), (8, 2, 1));
         // Not enough for a pack. It still knows what it sold.
         assert!(!left.sells() && left.shown() == (0, 0) && left.offer == shown);
         let again = left.stocked(2, 2).unwrap();
         assert!(again.sells());
-        assert!(again.priced(offer(2, 4, 0)).unwrap().shown() == (2, 0));
+        assert!(again.priced(offer(2, 1, 0)).unwrap().shown() == (2, 0));
+    }
+
+    #[test]
+    fn machines_of_before_are_not_for_sale_until_they_get_a_new_price() {
+        let old = r#"{"offer":{"raw":2,"pack":4,"price":60},"stock":9,
+            "sales":[{"name":"B","count":4,"gems":60,"at":1}],"sold":4,"earned":60}"#;
+        let vend: Vend = serde_json::from_str(old).unwrap();
+        assert_eq!((vend.stock, vend.offer.raw, vend.offer.price), (9, 2, 0));
+        assert!(!vend.sells() && vend.sales.is_empty() && vend.earned == 0);
+        let vend = vend.priced(Offer::typed(2, 3, true)).unwrap();
+        let again = serde_json::from_str(&serde_json::to_string(&vend).unwrap());
+        assert_eq!(again.ok(), Some(vend));
+        assert_eq!(Offer::typed(2, 3, false), offer(2, 3, 1));
+        assert_eq!(Offer::typed(2, 0, false), offer(2, 1, 0));
     }
 
     #[test]
     fn clients_get_a_price_or_a_rate_that_is_true() {
-        let shows = |pack, price| {
-            let vend = Vend {
-                offer: offer(2, pack, price),
-                stock: 200,
-                ..Vend::default()
-            };
-            vend.shown()
-        };
-        assert_eq!(shows(1, 5), (2, 5));
-        assert_eq!(shows(4, 8), (2, 2));
-        assert_eq!(shows(10, 1), (2, -10));
-        assert_eq!(shows(10, 5), (2, -2));
-        assert_eq!(shows(3, 5), (2, 0));
         let vend = Vend {
-            offer: offer(2, 10, 1),
+            offer: offer(2, 1, 5),
             stock: 200,
             ..Vend::default()
         };
+        assert_eq!(vend.shown(), (2, 5));
+        let vend = Vend {
+            offer: offer(2, 10, 1),
+            ..vend
+        };
+        assert_eq!(vend.shown(), (2, -10));
         let words = Words::Vend(vend.clone());
         let (flag, bytes) = signs::attachment(VENDING, &words);
         assert_eq!(flag, 0x0041_0000);
@@ -556,33 +597,35 @@ pub(super) mod tests {
 
     #[test]
     fn pages_show_the_price_and_keep_names_for_the_owner() {
-        let mut vend = Vend {
-            offer: offer(2, 5, 10),
+        let vend = Vend {
+            offer: offer(2, 5, 1),
             stock: 12,
+            kept: 1,
             ..Vend::default()
         };
-        vend = vend
+        let vend = vend
             .after_sale((vend.offer, 1), "Bravo".into(), 1)
             .unwrap()
             .0;
         let draw = |d: ComfortResult<Dialog>| NativeRenderer.render(&d.unwrap(), "t").unwrap();
         let own = draw(manage(VENDING, &vend, 3, 60_001));
-        assert!(own.contains("7 Dirt in stock") && own.contains("Bravo: 5 for 10 gems"));
+        assert!(own.contains("a total of 7 Dirt") && own.contains("Bravo: 5 for 1 World Lock,"));
         assert!(own.contains("upgrade") && own.contains("Add some of your 3"));
+        assert!(own.contains("Collect 1 World Lock"), "{own}");
+        assert!(own.contains("5 x Dirt"), "{own}");
         assert!(!draw(manage(DIGIVEND, &vend, 0, 1)).contains("upgrade"));
-        let other = draw(counter(VENDING, &vend, 100));
-        // The store sells 10 for 10, so 5 for 10 are twice as much.
-        assert!(other.contains("5 Dirt for 10 gems") && other.contains("100% more here"));
+        let other = draw(counter(VENDING, &vend, 3));
+        assert!(other.contains("1 x World Lock") && other.contains("5 x Dirt"));
         assert!(
-            other.contains("packs") && !other.contains("Bravo"),
+            other.contains("packs") && !other.contains("Bravo") && !other.contains("Collect"),
             "{other}"
         );
-        assert!(!draw(counter(VENDING, &vend, 9)).contains("packs"));
+        assert!(!draw(counter(VENDING, &vend, 0)).contains("packs"));
         assert!(draw(counter(VENDING, &Vend::default(), 9)).contains("out of order"));
         let sure = draw(confirm(vend.offer, 1));
         assert!(
             sure.contains("Purchase Confirmation")
-                && sure.contains("|10 Gems|")
+                && sure.contains("1 World Lock")
                 && sure.contains("5 Dirt")
         );
     }

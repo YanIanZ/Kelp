@@ -52,7 +52,8 @@ const fn w(
 }
 
 /// Shown at home as well.
-const FEATURED: [&str; 8] = [
+const FEATURED: [&str; 9] = [
+    "world_lock",
     "small_lock",
     "door_pack",
     "grow_spray",
@@ -64,7 +65,7 @@ const FEATURED: [&str; 8] = [
 ];
 
 #[rustfmt::skip]
-const WARES: [Ware; 77] = [
+const WARES: [Ware; 79] = [
     w(Locks, "builders_lock", "Builder's Lock", (17, 0, 2), 50000, &[(4994, 1)]),
     w(Locks, "mars_blast", "Mars Blast", (6, 0, 7), 15000, &[(1136, 1)]),
     w(Locks, "undersea_blast", "Undersea Blast", (9, 0, 7), 15000, &[(1532, 1)]),
@@ -72,6 +73,8 @@ const WARES: [Ware; 77] = [
     w(Locks, "treasure_blast", "Treasure Blast", (26, 0, 6), 10000, &[(7588, 1)]),
     w(Locks, "surg_blast", "SurgWorld Blast", (27, 0, 2), 10000, &[(8556, 1), (8554, 1)]),
     w(Weather, "crack_in_reality", "Weather Machine - Crack in Reality", (39, 4, 5), 150000, &[(13004, 1)]),
+    w(Locks, "world_lock", "World Lock", (1, 0, 7), 2000, &[(242, 1)]),
+    w(Locks, "world_lock_10_pack", "World Lock Pack", (18, 0, 3), 20000, &[(242, 10)]),
     w(Locks, "small_lock", "Small Lock", (1, 1, 3), 50, &[(202, 1)]),
     w(Locks, "big_lock", "Big Lock", (1, 1, 1), 200, &[(204, 1)]),
     w(Locks, "huge_lock", "Huge Lock", (1, 0, 4), 500, &[(206, 1)]),

@@ -289,6 +289,8 @@ pub(super) fn events(_: &Args) -> ComfortResult<()> {
 fn block_on<T: Send>(
     future: impl std::future::Future<Output = ComfortResult<T>> + Send,
 ) -> ComfortResult<T> {
+    #[cfg(unix)]
+    crate::listener::know_items()?;
     let work = || {
         tokio::runtime::Builder::new_current_thread()
             .build()

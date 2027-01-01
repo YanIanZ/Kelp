@@ -6,6 +6,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- World Locks and Diamond Locks, which players own, trade and drop. The store sells World Locks for
+  2,000 gems, and `/find world lock` as well. A tap on oneself changes a hundred of them into a Diamond Lock, or back.
+- Vending machines sell for World Locks, per item or per lock, and keep them until the owner collects
+  them. Machines that sold for gems need a new price.
 - The menu of worlds has the parts of the original: Top Worlds, My Worlds and Recently Visited
   Worlds, and a page of random ones. The console asks where to go and tells how many are online.
 - The store is that of the original game: its tabs, pictures, packs and gem prices. Clothes that
@@ -140,6 +144,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- `dev backup`, `dev restore` and `dev ledger-inspect` read `KELP_QA_ITEMS`. Before, they refused every
+  database in which somebody owns something from the item file.
 - Clients that fetch a new item file and then say nothing no longer stay at "Logging on". They get
   the menu after five seconds.
 - The tile above the white door can be built on. Everybody comes out of the door, also when others

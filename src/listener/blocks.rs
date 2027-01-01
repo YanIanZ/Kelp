@@ -21,6 +21,7 @@ use super::sky;
 use super::steam;
 use super::synth;
 use super::wares;
+use super::wealth;
 use super::worms;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
@@ -932,6 +933,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         let item = all.get(&id.into());
         let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
         let known = blocks.contains_key(&id) || clothes.iter().any(|c| c.id == id);
+        let known = known || wealth::is_lock(id.into());
         let Some(item) = item.filter(|i| !known && !i.is_ordinary()) else {
             continue;
         };
@@ -988,6 +990,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         .chain(colors::goods())
         .chain(fishing::goods())
         .chain(pets::goods())
+        .chain(wealth::goods())
         .chain(held);
     for id in shelves.chain(grown.iter().copied()) {
         let item = all.get(&id.into()).filter(|i| !i.name.is_empty());
