@@ -68,7 +68,7 @@ Status: **SELESAI** (commit `d04ba04`, `619cb30`, `bb5a9af`, `bfd7a17`, `defff02
 
 ## R10.03 gelar dan lencana
 
-Status: **SEBAGIAN** (commit `6d8553f` dan commit dokumen berikutnya).
+Status: **SEBAGIAN** (commit `6d8553f`, `76a9c12`, `a2b604b`).
 
 - File utama: `src/players/persona.rs`, `src/listener/persona.rs`, `src/listener/achievements.rs`,
   `tools/world_qa.py`, `docs/rewrite/PERSONA.md`.
@@ -80,8 +80,14 @@ Status: **SEBAGIAN** (commit `6d8553f` dan commit dokumen berikutnya).
   Bravo tidak bisa memakai gelar, halaman `/title` menyebut syaratnya, Alpha memanen pohon
   sampai Green Fingers, memasangnya, Bravo melihat nama sekali, Charlie yang datang terlambat
   melihat nama yang sama tanpa suara lama, dan sesudah server dibunuh gelar masih terpakai.
+- Catatan regresi: percobaan pertama `R10.03` gagal di `world_qa goods` (klien Alpha belum
+  menerima pakaian kedua); `goods` lolos saat dijalankan sendiri, percobaan ulang regresi juga
+  `world.log` lolos. Percobaan kedua gagal di `fmt` karena `grant` di `achievements.rs`
+  belum terformat (sejak `6d8553f`), diperbaiki di `a2b604b`; percobaan ketiga 518 tes hijau.
 - T01–T05, T07–T09: dicakup (katalog 7 gelar, hak milik, sumber, satu akhiran, konflik,
   replikasi). T06 masa berlaku dan T10 Juara Arus: **menunggu R09.02** (musim).
+- Regresi: `/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-03/R10.03/`, semua `exit 0`,
+  518 tes.
 - Belum dibuktikan: client asli belum melihat halaman `/title` (baris F55 di
   `docs/qa/MANUAL_CLIENT_CHECKLIST.md`).
 - Keputusan sendiri: hak gelar pencapaian dibaca ulang dari `Feats::has` tiap kali nama digambar,
