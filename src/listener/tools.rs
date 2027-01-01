@@ -409,6 +409,16 @@ impl Connections {
                         }
                         Err(e) if e.kind() == ErrorKind::Forbidden => {
                             self.hub.counts.denied_edits += 1;
+                            let world = self
+                                .here(state, i)
+                                .map(|(_, world)| world.to_string())
+                                .unwrap_or_default();
+                            let _ = self.hub.guard.flag(
+                                account,
+                                crate::security::Rule::TileRights,
+                                world,
+                                ledger::now_ms(),
+                            );
                             // An area says whose it is.
                             let area = e.message().starts_with("That area");
                             let world = "You may not do this in this world.";
