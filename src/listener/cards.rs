@@ -653,6 +653,7 @@ impl Connections {
             .respond(session, &response, now, |_| false);
         if let Err(ref rejected) = answer {
             let _ = self.hub.guard.check_dialog(account, rejected, now);
+            self.hub.guard.watch(account, now);
         }
         let sent = match answer {
             Ok(Outcome::Submitted(sent)) => sent,
