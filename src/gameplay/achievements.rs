@@ -148,6 +148,14 @@ impl Collection {
     pub fn reward_key(&self, account: AccountId, achievement: &str) -> String {
         format!("achievement:{}:{}", account.get(), achievement)
     }
+    /// Marks an achievement's reward as paid. A record that was stored before the
+    /// payment is found by this mark, so a backfill pays nothing a second time.
+    pub fn paid(&self, achievement: &str) -> bool {
+        self.paid.contains(&format!("achievement:{achievement}"))
+    }
+    pub fn mark_paid(&mut self, achievement: &str) {
+        self.paid.insert(format!("achievement:{achievement}"));
+    }
 }
 
 /// One achievement: what it takes, and what it pays.
@@ -174,6 +182,10 @@ impl Achievement {
             return false;
         }
         self.of_count == 0 || collection.count() >= self.of_count as usize
+    }
+    /// Gems the achievement pays, if any.
+    pub fn gems(&self) -> u64 {
+        self.reward.money.values().copied().sum()
     }
 }
 
@@ -207,13 +219,18 @@ pub fn achievements() -> Vec<Achievement> {
         of_count: 0,
         reward: Bundle::default(),
     };
-    let of = |id: &str, name: &str, about: &str, of_count: u32| Achievement {
+    let of = |id: &str, name: &str, about: &str, of_count: u32, gems: u64| Achievement {
         id: DefId::parse(id).expect("achievement id"),
         name: name.into(),
         about: about.into(),
         items: Vec::new(),
         of_count,
-        reward: Bundle::default(),
+        reward: if gems == 0 {
+            Bundle::default()
+        } else {
+            let credit = crate::base::CurrencyId::parse("credit").expect("credit");
+            Bundle::default().money(&credit, gems)
+        },
     };
     let item = |raw: u64| ItemId::new(raw).expect("nonzero item");
     vec![
@@ -240,8 +257,24 @@ pub fn achievements() -> Vec<Achievement> {
             "Young Collector",
             "Come by 5 different things.",
             5,
+            5,
         ),
     ]
+}
+
+/// Earns every achievement the collection now meets, in the fixed order. An
+/// achievement is written once; the reward is guarded by its fixed ledger key.
+pub fn earned_now(collection: &mut Collection) -> Vec<Achievement> {
+    let mut earned = Vec::new();
+    for a in achievements() {
+        if collection.earned(a.id.as_str()) || !a.met(collection) {
+            continue;
+        }
+        if let Ok(true) = collection.earn(a.id.as_str()) {
+            earned.push(a);
+        }
+    }
+    earned
 }
 
 #[cfg(test)]
@@ -316,6 +349,37 @@ mod tests {
         }
         assert_eq!(c.count(), 5);
         assert!(young.met(&c));
+        Ok(())
+    }
+
+    #[test]
+    fn a_backfill_of_a_stored_record_earns_each_achievement_once() -> ComfortResult<()> {
+        let mut c = Collection::default();
+        let held = [(item(3), 1), (item(2), 4), (item(10), 2)];
+        c.backfill(&held, 50)?;
+        let first = earned_now(&mut c);
+        let ids: Vec<&str> = first.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["first-seed", "first-stone", "first-tree"]);
+        // A second run over the same stored bag earns and pays nothing.
+        c.backfill(&held, 60)?;
+        assert!(earned_now(&mut c).is_empty());
+        // A restart reads the same record back and still earns nothing.
+        let json = serde_json::to_string(&c).unwrap();
+        let mut again: Collection = serde_json::from_str(&json).unwrap();
+        assert!(earned_now(&mut again).is_empty());
+        assert!(again.earned("first-seed"));
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_without_the_new_fields_still_reads() -> ComfortResult<()> {
+        let old =
+            r#"{"entries":{"3":{"item":3,"source":"gathered","at":10}},"earned":[],"paid":[]}"#;
+        let mut c: Collection = serde_json::from_str(old).expect("old record reads");
+        assert!(c.has(item(3)));
+        assert!(earned_now(&mut c)
+            .iter()
+            .any(|a| a.id.as_str() == "first-seed"));
         Ok(())
     }
 }

@@ -9,6 +9,7 @@ use crate::base::DefId;
 use crate::dialogs::Tone;
 use crate::economy::Bundle;
 use crate::events::DomainEvent;
+use crate::gameplay::{achievements, Collection, Source};
 use crate::gameplay::{Goal, Quest, QuestBuilder, QuestLog, QuestStatus};
 use crate::players::Title;
 use crate::text::{RichText, TextColor};
@@ -57,6 +58,20 @@ impl Deed {
                 item: of(raw)?,
                 count,
             },
+        })
+    }
+
+    /// What this deed is to a collection: the item and how it came by it. Selling a thing is
+    /// not coming by it, and moving it from place to place gives no deed at all.
+    fn discovery(self) -> Option<(ItemId, Source)> {
+        let of = |raw: u32| ItemId::new(u64::from(raw));
+        Some(match self {
+            Self::Broke(raw) => (of(raw)?, Source::Gathered),
+            Self::Planted(raw) => (of(raw)?, Source::Gathered),
+            Self::Harvested(raw) => (of(raw)?, Source::Gathered),
+            Self::Bought(raw, _) => (of(raw)?, Source::Bought),
+            Self::Sold(..) => return None,
+            Self::Caught(raw) => (of(raw)?, Source::Gathered),
         })
     }
 }
@@ -262,9 +277,60 @@ fn page(log: &QuestLog, now: u64) -> ComfortResult<Sheet> {
     Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
 }
 
+fn collection_page(collection: &Collection) -> ComfortResult<Sheet> {
+    let s = Sheet::new("achievements", "Achievements", cards::FIST)?
+        .text("Everything you have come by, and what you have earned. Moving a thing you already have is not coming by it again.");
+
+    // Achievements section
+    let s = achievements().iter().fold(s, |s, a| {
+        let color = if collection.earned(a.id.as_str()) {
+            TextColor::Green
+        } else if a.met(collection) {
+            TextColor::Yellow
+        } else {
+            TextColor::Gray
+        };
+        let status = if collection.earned(a.id.as_str()) {
+            "earned"
+        } else if a.met(collection) {
+            "ready"
+        } else {
+            "not yet"
+        };
+        s.space()
+            .text(RichText::default().colored(format!("{}  ({})", a.name, status), color))
+            .text(format!("  {}", a.about))
+    });
+
+    // Collections summary
+    let count = collection.count();
+    let s = s.space().text(format!(
+        "`wCollection:`` {count} different item{}.",
+        if count == 1 { "" } else { "s" }
+    ));
+
+    // Recent discoveries
+    let discoveries = collection.discoveries();
+    let recent = discoveries.iter().rev().take(10);
+    let s = recent.fold(s, |s, d| {
+        let source = match d.source {
+            Source::Gathered => "found",
+            Source::Bought => "bought",
+            Source::Given => "given",
+            Source::Crafted => "crafted",
+        };
+        s.text(format!("  · item {} ({source})", d.item.get()))
+    });
+
+    Ok(s.space().types("back", "Back", Tone::Plain, "/profile"))
+}
+
 impl Connections {
     pub(super) fn missions_page(&self, account: AccountId, now: u64) -> ComfortResult<Sheet> {
         page(self.hub.quests.of(account), now)
+    }
+    pub(super) fn achievements_page(&self, account: AccountId) -> ComfortResult<Sheet> {
+        collection_page(self.hub.collections.of(account))
     }
     /// Stores the logs soon, or at once after something that matters.
     fn keep_quests(&mut self, wait: Duration) {
@@ -302,7 +368,105 @@ impl Connections {
                 self.tell(account, &text);
             }
         }
+        if self.found(account, deed, now) {
+            self.earning.insert(account);
+        }
         self.record_guild_deed(account, deed, now);
+    }
+
+    /// Records what a player came by, once per item. Returns whether it was new, and
+    /// so whether the achievements have to be looked at again.
+    fn found(&mut self, account: AccountId, deed: Deed, now: u64) -> bool {
+        let Some((item, source)) = deed.discovery() else {
+            return false;
+        };
+        // A thing already in the collection is only moved, never come by again.
+        let new = self
+            .hub
+            .collections
+            .collection(account)
+            .found(item, source, now);
+        if matches!(new, Ok(true)) {
+            self.keep_collections(KEEP);
+            return true;
+        }
+        false
+    }
+
+    /// Earns what the collection now meets and pays its reward once. A record from
+    /// before the collection existed is filled in here as well, so a restart or a
+    /// second login never pays the same entry twice.
+    pub(super) async fn collect_achievements(&mut self, account: AccountId) {
+        let mut free = Vec::new();
+        for a in achievements() {
+            let met = !self.hub.collections.of(account).earned(a.id.as_str())
+                && a.met(self.hub.collections.of(account));
+            if !met {
+                continue;
+            }
+            let gems = a.gems();
+            if gems > 0 {
+                let key = self
+                    .hub
+                    .collections
+                    .of(account)
+                    .reward_key(account, a.id.as_str());
+                match self.ledger.reward_later(account, &key, gems).await {
+                    // Paid before the server stopped, and only the note was lost.
+                    Ok(Reward::Known) => {}
+                    Ok(Reward::Paid(ticket, purse)) => {
+                        let changes = [
+                            Change::Achievements(vec![a.name.clone()]),
+                            Change::Purse(purse),
+                        ];
+                        self.unconfirmed.extend(changes.map(|change| Unconfirmed {
+                            ticket,
+                            account,
+                            change,
+                        }));
+                    }
+                    // Not paid means not earned yet. It is tried again next time.
+                    Err(_) => continue,
+                }
+            }
+            let collection = self.hub.collections.collection(account);
+            if !matches!(collection.earn(a.id.as_str()), Ok(true)) {
+                continue;
+            }
+            collection.mark_paid(a.id.as_str());
+            if gems == 0 {
+                free.push(a.name.clone());
+            }
+        }
+        self.keep_collections(Duration::ZERO);
+        // Nothing paid for these, so nothing waits on the store.
+        for name in free {
+            let text = format!("`2Achievement earned:`` {name}. Type `w/achievements``.");
+            self.tell(account, &text);
+        }
+    }
+
+    /// Fills the collection of an account from whatever it holds, once, for records
+    /// made before collections existed. Nothing is paid for it, and it never runs twice.
+    pub(super) fn fill_collection(&mut self, account: AccountId, held: &[(ItemId, u32)], now: u64) {
+        let collection = self.hub.collections.collection(account);
+        let Ok(added) = collection.backfill(held, now) else {
+            return;
+        };
+        // What a stored bag completes is written down as earned by itself, and its
+        // reward is left to the first thing the player comes by from now on.
+        let _ = crate::gameplay::earned_now(collection);
+        if added.is_empty() {
+            return;
+        }
+        self.keep_collections(Duration::ZERO);
+    }
+
+    /// Stores the collections soon, or at once after something that matters.
+    pub(super) fn keep_collections(&mut self, wait: Duration) {
+        let due = Instant::now() + wait;
+        let old = self.hub.collections_due.get_or_insert(due);
+        *old = due.min(*old);
     }
 
     pub(super) async fn act_on_mission(
@@ -497,6 +661,109 @@ mod tests {
             QuestStatus::Claimed
         );
         assert_eq!(slots.ledger.bag(id).await?.1, gems);
+        Ok(())
+    }
+
+    /// Coming by a thing counts once, also when it is bought or moved, and the
+    /// achievement it completes pays once, also after a restart.
+    #[tokio::test]
+    async fn an_achievement_is_earned_and_paid_once_across_a_restart() -> Result<()> {
+        let dir = Dir::new();
+        let (id, world) = {
+            let mut slots = super::super::tests::connections().await?;
+            slots.ledger = dir.open().await;
+            slots.hub.load(&slots.ledger).await?;
+            let (_, [id]) = Store::with(&slots.ledger, ["Player"]).await?;
+            (slots.accounts[0], slots.writers[0]) = (Some(id), Some(id));
+            let world = WorldId::parse("FIELD")?;
+            let gems = slots.ledger.bag(id).await?.1;
+
+            // Coming by seed, then stone, once each.
+            slots.did(id, &world, Deed::Planted(3), 10);
+            slots.did(id, &world, Deed::Broke(2), 20);
+            slots.save_records(true).await;
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            slots.save_records(true).await;
+            assert!(slots.hub.collections.of(id).has(ItemId::new(3).unwrap()));
+            assert!(slots.hub.collections.of(id).earned("first-seed"));
+            assert!(slots.hub.collections.of(id).earned("first-stone"));
+            assert_eq!(slots.hub.collections.of(id).count(), 2);
+            assert_eq!(slots.ledger.bag(id).await?.1, gems, "these pay nothing");
+
+            // Moving the same stone again, and buying it, is not coming by it again.
+            slots.did(id, &world, Deed::Broke(2), 30);
+            slots.did(id, &world, Deed::Bought(2, 5), 40);
+            slots.save_records(true).await;
+            assert_eq!(slots.hub.collections.of(id).count(), 2);
+            let stone = slots
+                .hub
+                .collections
+                .of(id)
+                .discoveries()
+                .into_iter()
+                .find(|d| d.item == ItemId::new(2).unwrap())
+                .unwrap();
+            assert_eq!(stone.at, 20);
+
+            // Five different things earn the one that pays.
+            for deed in [Deed::Broke(10), Deed::Broke(4), Deed::Broke(7)] {
+                slots.did(id, &world, deed, 50);
+            }
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            slots.save_records(true).await;
+            assert_eq!(slots.hub.collections.of(id).count(), 5);
+            assert!(slots.hub.collections.of(id).earned("young-collector"));
+            assert_eq!(slots.ledger.bag(id).await?.1, gems + 5, "paid once");
+
+            // A second report of the same deeds pays nothing again.
+            slots.did(id, &world, Deed::Broke(7), 60);
+            slots.ledger.store_edits().await;
+            slots
+                .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+                .await;
+            assert_eq!(slots.ledger.bag(id).await?.1, gems + 5);
+            slots.ledger.shut().await?;
+            (id, world)
+        };
+        // A restart reads the collection again. Nothing is paid twice.
+        let mut slots = super::super::tests::connections().await?;
+        slots.ledger = dir.open().await;
+        slots.hub.load(&slots.ledger).await?;
+        let gems = slots.ledger.bag(id).await?.1;
+        assert_eq!(slots.hub.collections.of(id).count(), 5);
+        assert!(slots.hub.collections.of(id).earned("young-collector"));
+        slots.did(id, &world, Deed::Broke(10), 70);
+        slots.ledger.store_edits().await;
+        slots
+            .confirm_edits(ComfortEngine::new(ComfortConfig::default())?.state_mut())
+            .await;
+        assert_eq!(slots.ledger.bag(id).await?.1, gems);
+        Ok(())
+    }
+
+    /// A record made before collections existed is filled in from what the account
+    /// holds. It is written once, and nothing is paid for it.
+    #[tokio::test]
+    async fn a_backfill_of_a_stored_bag_is_written_once_and_pays_nothing() -> Result<()> {
+        let mut slots = super::super::tests::connections().await?;
+        let (_, [id]) = Store::with(&slots.ledger, ["Player"]).await?;
+        let gems = slots.ledger.bag(id).await?.1;
+        let held = [(ItemId::new(2).unwrap(), 30), (ItemId::new(3).unwrap(), 2)];
+        slots.fill_collection(id, &held, 100);
+        assert_eq!(slots.hub.collections.of(id).count(), 2);
+        assert!(slots.hub.collections.of(id).earned("first-stone"));
+        // A second login over the same bag changes nothing and pays nothing.
+        slots.fill_collection(id, &held, 200);
+        assert_eq!(slots.hub.collections.of(id).count(), 2);
+        assert_eq!(slots.ledger.bag(id).await?.1, gems);
+        slots.save_records(true).await;
+        assert_eq!(slots.hub.collections.of(id).discoveries()[0].at, 100);
         Ok(())
     }
 

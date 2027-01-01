@@ -91,6 +91,7 @@ pub(super) enum Ask {
     Mail(super::mail::Errand),
     Guild(super::guilds::Act),
     Mission(super::missions::Act, String),
+    Achievements,
     Event(super::events::Act),
     Global(String),
     Whisper(String, String),
@@ -152,6 +153,9 @@ pub(super) struct Hub {
     pub(super) quests: QuestLogs,
     quest_logs: Document<QuestLogs>,
     pub(super) quests_due: Option<Instant>,
+    pub(super) collections: crate::gameplay::Collections,
+    collections_log: Document<crate::gameplay::Collections>,
+    pub(super) collections_due: Option<Instant>,
     pub(super) diaries: super::diary::Diaries,
     diary_logs: Document<super::diary::Diaries>,
     pub(super) diaries_due: Option<Instant>,
@@ -422,6 +426,12 @@ fn essential_commands() -> Vec<Definitions> {
             Ask::Show(Place::Missions),
         )
         .alias("quests"),
+        plain(
+            "achievements",
+            "What you have earned and come by",
+            Ask::Achievements,
+        )
+        .alias("collection"),
         command(
             "mission",
             "Start a mission, take its reward or give it up",
@@ -1006,6 +1016,9 @@ impl Hub {
             quests: QuestLogs::default(),
             quest_logs: Document::default(),
             quests_due: None,
+            collections: crate::gameplay::Collections::default(),
+            collections_log: Document::default(),
+            collections_due: None,
             diaries: Default::default(),
             diary_logs: Document::default(),
             diaries_due: None,
@@ -1126,6 +1139,9 @@ impl Hub {
         let (quests, version) = ledger.quests().await?;
         self.quests = quests.clone();
         self.quest_logs = Document::new(quests, version);
+        let (collections, version) = ledger.collections().await?;
+        self.collections = collections.clone();
+        self.collections_log = Document::new(collections, version);
         let (calendar, version) = ledger.calendar().await?;
         calendar.check()?;
         self.calendar_log = Document::new(calendar.clone(), version);
@@ -1650,6 +1666,10 @@ impl Connections {
             Persona(wish) => self.wish(state, slot, account, wish),
             Redeem(code) => self.redeem(account, &code, now).await,
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
+            Achievements => {
+                let sheet = self.achievements_page(account);
+                Ok(Reply::Page(Box::new(sheet?)))
+            }
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)
                     .await
@@ -2010,6 +2030,15 @@ impl Connections {
                 let _ = hub.quest_logs.change(hub.quests.clone(), Follow::default());
             }
             let due = hub
+                .collections_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.collections_log.idle() {
+                hub.collections_due = None;
+                let _ = hub
+                    .collections_log
+                    .change(hub.collections.clone(), Follow::default());
+            }
+            let due = hub
                 .diaries_due
                 .is_some_and(|at| wait || at <= Instant::now());
             if due && hub.diary_logs.idle() {
@@ -2073,6 +2102,7 @@ impl Connections {
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
             done.extend(hub.quest_logs.step(ledger, wait).await);
+            done.extend(hub.collections_log.step(ledger, wait).await);
             done.extend(hub.diary_logs.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
@@ -2082,6 +2112,7 @@ impl Connections {
             let due = [
                 hub.progress_due,
                 hub.quests_due,
+                hub.collections_due,
                 hub.diaries_due,
                 hub.league_due,
                 hub.calendar_due,
@@ -2097,6 +2128,7 @@ impl Connections {
                     && hub.kennels.idle()
                     && hub.progress.idle()
                     && hub.quest_logs.idle()
+                    && hub.collections_log.idle()
                     && hub.diary_logs.idle()
             {
                 return;

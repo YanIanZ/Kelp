@@ -685,6 +685,7 @@ impl Connections {
                 "status" => Some(Place::Status),
                 "titles" => Some(Place::Titles),
                 "missions" => Some(Place::Missions),
+                "achievements" => Some(Place::Achievements),
                 "diary" if self.ledger.sells_blocks() => Some(Place::Diary(String::new(), 0)),
                 "notebook" => Some(Place::Notebook(0)),
                 "pets" if self.ledger.sells_blocks() => Some(Place::Pets(pets::Page::Team)),

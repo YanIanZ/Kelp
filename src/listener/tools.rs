@@ -91,6 +91,8 @@ pub(super) enum Change {
     },
     /// The reward of a mission was paid.
     Mission(crate::base::DefId),
+    /// Achievements earned, with their reward stored, so they can be shown.
+    Achievements(Vec<String>),
     /// The reward for an event was paid.
     Event {
         id: u64,
@@ -292,6 +294,15 @@ impl Connections {
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
                     };
+                    // A record written before collections existed is filled in here.
+                    let held: Vec<(ItemId, u32)> = found
+                        .0
+                        .iter()
+                        .filter_map(|(raw, count)| {
+                            Some((ItemId::new(u64::from(*raw))?, u32::from(*count)))
+                        })
+                        .collect();
+                    self.fill_collection(account, &held, now);
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
                     self.attachments = attachments;
@@ -594,7 +605,7 @@ impl Connections {
     /// world, the rest to whoever is concerned. Changes that could not be stored are
     /// taken back. The others wait for the next call.
     pub(super) async fn confirm_edits(&mut self, state: &mut EngineState) {
-        if self.unconfirmed.is_empty() {
+        if self.unconfirmed.is_empty() && self.earning.is_empty() {
             return;
         }
         let ledger = &self.ledger;
@@ -713,6 +724,12 @@ impl Connections {
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
+                Change::Achievements(names) => {
+                    if kept {
+                        stored.insert(account);
+                        answers.push((account, Change::Achievements(names)));
+                    }
+                }
                 Change::Event { id, gems } => event_prizes.push((account, id, gems, kept)),
                 Change::Frame { world, frame } => {
                     if kept {
@@ -781,6 +798,9 @@ impl Connections {
         for (account, seed, parents) in splices {
             self.spliced(account, seed, parents);
         }
+        for account in std::mem::take(&mut self.earning) {
+            self.collect_achievements(account).await;
+        }
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
             // together with the last of them.
@@ -811,6 +831,13 @@ impl Connections {
                 | Change::GuildContribution(_)
                 | Change::GuildClaim { .. }
                 | Change::Bag(_) => {}
+                Change::Achievements(names) => {
+                    for name in names {
+                        let text =
+                            format!("`2Achievement earned:`` {name}. Type `w/achievements``.");
+                        self.tell(account, &text);
+                    }
+                }
                 Change::Purchase {
                     credits,
                     message,

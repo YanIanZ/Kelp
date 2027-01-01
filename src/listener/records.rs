@@ -4,7 +4,7 @@
 use super::ledger::{outcome, Ledger, Task};
 use crate::base::{AccountId, ComfortError, ComfortResult};
 use crate::events::Calendar;
-use crate::gameplay::{Progress, QuestLogs};
+use crate::gameplay::{Collections, Progress, QuestLogs};
 use crate::inventory::{Kennels, Looks};
 use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::storage::{Repository, Version};
@@ -56,6 +56,14 @@ impl Record for QuestLogs {
     }
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_quests(self, version).await
+    }
+}
+impl Record for Collections {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_collections().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_collections(self, version).await
     }
 }
 impl Record for Calendar {

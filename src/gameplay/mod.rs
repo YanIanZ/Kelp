@@ -18,7 +18,7 @@ mod trade;
 mod usage;
 
 pub use achievements::{
-    achievements, Achievement, Collection, Collections, Discovery, Source,
+    achievements, earned_now, Achievement, Collection, Collections, Discovery, Source,
 };
 pub use content::ContentPack;
 pub use crafting::{Recipe, RecipeBuilder};
