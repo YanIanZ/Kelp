@@ -73,7 +73,8 @@ limited to a catalog of at most 8 MiB and to two active QA sessions that have
 requested it. The independent C client supports `logon` and `catalog` modes.
 Native QA sends a world-selection menu with the generated KELP world. The menu
 is sent after logon and again on `enter_game` when the client completes item
-initialization. `join_request` for KELP sends the Comfort map
+initialization. A client that says nothing for five seconds after it asked for the item file gets the
+menu anyway. `join_request` for KELP sends the Comfort map
 and local spawn in order. The independent client can assert this flow with
 `world` mode. Observer rosters follow active Comfort worlds.
 An item file of a private server asks for pictures that stock clients do not have. Make one without

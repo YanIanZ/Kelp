@@ -138,6 +138,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Fixed
 
+- Clients that fetch a new item file and then say nothing no longer stay at "Logging on". They get
+  the menu after five seconds.
 - The tile above the white door can be built on. Everybody comes out of the door, also when others
   stand in it or a block is above it, and a checkpoint can be shared.
 - The seed diary of the client is filled before it is opened and only when something is new, so it

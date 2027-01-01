@@ -278,7 +278,8 @@ int main(int argc, char **argv) {
             CHECK(fclose(expected) == 0);
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
-                send_frame(peer, enter, sizeof enter);
+                // Some clients say nothing more after the item file. The menu still has to come.
+                if (!getenv("KELP_QA_SILENT")) send_frame(peer, enter, sizeof enter);
                 step = WORLD_MENU;
             } else {
                 enet_peer_disconnect(peer, 0);

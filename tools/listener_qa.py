@@ -273,7 +273,8 @@ def run(transport):
             # The browser is still logged in, although the server was killed.
             token, _ = control_v1(root, 4, browser)
             subprocess.run([client, port, "world"], input=token, check=True, timeout=22,
-                           env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1"))
+                           env=dict(env, KELP_QA_CREATE_WORLD="1", KELP_QA_RESTORE="1",
+                                    KELP_QA_SILENT="1"))
         database = root / "database/kelp.redb"
         require("reconciled" in audit(newest, database), "final ledger")
         if older and not moves:

@@ -200,9 +200,11 @@ impl Connections {
                     if text.lines().any(|l| l == "action|enter_game") {
                         return self.arrive(state, i).await;
                     }
-                    // It comes back with enter_game once it has read the item file.
+                    // Most come back with enter_game once they have read the item file. Some
+                    // never do, and would wait for the menu for ever.
                     if text.lines().any(|l| l == "action|refresh_item_data") {
-                        self.menu_due[i] = 0;
+                        let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
+                        self.menu_due[i] = tick.saturating_add(hz * 5).max(1);
                     }
                 }
                 if self.native_spawned[i] && self.writers[i] == Some(account) {
