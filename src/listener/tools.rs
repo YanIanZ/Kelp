@@ -228,6 +228,15 @@ impl Connections {
                             None => reply,
                         };
                     }
+                    if let Some(reply) = self.answer_diary(account, text) {
+                        return Ok(reply);
+                    }
+                    if dialogs::field(text, "action") == Some("friends") {
+                        let ask = hub::Ask::Show(menus::Place::Portal);
+                        let now = ledger::now_ms();
+                        let page = self.carry_out(store, state, i, account, ask, now).await;
+                        return Ok(self.reply(i, page));
+                    }
                     if let Some(reply) = self.window(state, i, account, text).await {
                         return Ok(reply);
                     }

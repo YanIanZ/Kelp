@@ -6,6 +6,13 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- The store is that of the original game: its tabs, pictures, packs and gem prices. Clothes that
+  only the store has can be bought there. Receipts and refusals read as players know them.
+- Seed Diary opens the book that clients have themselves, filled with what the player had,
+  planted and mixed.
+- The button for friends of the client opens the Social Portal, with friends who are online,
+  all friends, guild and mail. The profile has no button for friends any more.
+- Dialogs have the panel of the client instead of green ones.
 - New worlds are a cove where the item file knows its blocks: a level island with the entrance,
   a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck.
   Pools of lava and loose lava wait for those who dig deeper. What stands there leaves nothing when it is broken, and the chest is always empty. Worlds that

@@ -20,6 +20,7 @@ use super::sewing;
 use super::sky;
 use super::steam;
 use super::synth;
+use super::wares;
 use super::worms;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
@@ -902,6 +903,28 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
                 slot: item.slot,
                 price,
             });
+        }
+    }
+    // The item file calls these too rare to be found, because only the store has them. Without a
+    // price no other page sells them.
+    for id in wares::ids() {
+        let item = all.get(&id.into());
+        let item = item.filter(|i| i.is_named() && i.property & Record::HIDDEN == 0);
+        let known = blocks.contains_key(&id) || clothes.iter().any(|c| c.id == id);
+        let Some(item) = item.filter(|i| !known && !i.is_ordinary()) else {
+            continue;
+        };
+        let name = forever(&item.name);
+        if item.action == Record::CLOTHES && usize::from(item.slot) < SLOTS.len() {
+            clothes.push(Cloth {
+                id,
+                name,
+                slot: item.slot,
+                price: 0,
+            });
+        } else if let (Some(kind), Some(tough)) = (item.kind(id.into()), item.toughness()) {
+            facts.tough.insert(id.into(), tough);
+            blocks.insert(id, b(id, forever(&format!("block{id}")), name, kind, 0));
         }
     }
     if let Some(mirror) = blocks.get_mut(&colors::MIRROR) {

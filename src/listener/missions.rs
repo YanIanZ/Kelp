@@ -336,6 +336,9 @@ impl Connections {
     pub(super) fn did(&mut self, account: AccountId, world: &WorldId, deed: Deed, now: u64) {
         self.did_for_events(account, deed, now);
         self.count_deed(account, deed);
+        if let Deed::Planted(seed) = deed {
+            self.planted(account, seed);
+        }
         if matches!(deed, Deed::Bought(..) | Deed::Sold(..)) {
             self.sound(account, sounds::Cue::Sale);
         }

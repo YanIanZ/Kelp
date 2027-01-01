@@ -126,6 +126,8 @@ pub(super) struct Options {
     pub features: bool,
     /// Sells and edits [`super::blocks`]. What players have is kept without it.
     pub blocks: bool,
+    /// Sells them as the original game does, see [`super::wares`].
+    pub original: bool,
 }
 
 struct Live {
@@ -256,12 +258,14 @@ pub(super) struct Order<'a> {
     /// Identifies the page the offer was on. One page sells one pack.
     pub page: u64,
     /// Items and how many of them. None of an item is allowed.
-    pub goods: [(u16, u32); 2],
+    pub goods: Vec<(u16, u32)>,
     pub cost: u64,
     /// Day of a daily deal, which each account can claim once.
     pub day: Option<u32>,
 }
 
+// Looked at once and gone.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 pub(super) enum Purchase {
     Done {
@@ -480,7 +484,7 @@ fn history(economy: &Economy, account: AccountId) -> History {
         if bought && cost > 0 {
             let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
             let mut row = super::shop::Row {
-                cost: u16::try_from(cost).unwrap_or(u16::MAX),
+                cost: u32::try_from(cost).unwrap_or(u32::MAX),
                 ..Default::default()
             };
             for (place, (item, n)) in row.goods.iter_mut().zip(goods) {
@@ -566,6 +570,9 @@ impl Ledger {
     }
     pub fn sells_blocks(&self) -> bool {
         self.options.blocks
+    }
+    pub fn sells_original(&self) -> bool {
+        self.options.blocks && self.options.original
     }
     fn kv(&self) -> &dyn KeyValueStore {
         self.backend.kv()
@@ -2177,7 +2184,7 @@ pub(super) mod tests {
         Order {
             key: "pack",
             page,
-            goods: [(2, dirt), (10, rock)],
+            goods: vec![(2, dirt), (10, rock)],
             cost,
             day: None,
         }
@@ -2204,7 +2211,7 @@ pub(super) mod tests {
         };
         let row = history.rows[0];
         assert_eq!((*credits, row.cost), (85, 15));
-        assert_eq!(row.goods, [(10, 5), (0, 0)]);
+        assert_eq!(row.goods[..2], [(10, 5), (0, 0)]);
         assert_eq!(*bag, [(10, 5), (18, 1), (32, 1)]);
         // The same page again, as after a lost reply.
         assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
@@ -2231,7 +2238,7 @@ pub(super) mod tests {
         }
         ledger.purchase(a, order(1, 5, 5, 1)).await?;
         let goods = |page, id| Order {
-            goods: [(id, 2), (0, 0)],
+            goods: vec![(id, 2), (0, 0)],
             ..order(page, 0, 0, 1)
         };
         for (page, id) in [(2, 100), (3, 52)] {
@@ -2262,7 +2269,7 @@ pub(super) mod tests {
         assert_eq!(ledger.bag(a).await?.0, bag(1, 1));
         ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
         ledger.edit(a, &id, at, TileCell::AIR, &bag(2, 2)).await?;
-        assert_eq!(ledger.bag(a).await?.2.rows[0].goods, [(52, 2), (0, 0)]);
+        assert_eq!(ledger.bag(a).await?.2.rows[0].goods[..2], [(52, 2), (0, 0)]);
         Ok(())
     }
 

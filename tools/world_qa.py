@@ -19,7 +19,8 @@ import time
 
 from listener_qa import listener, request, require
 
-ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit"}
+# The small store sells dirt, which most scenarios build with. `original` tests the other one.
+ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit", "KELP_QA_STORE": "supply"}
 GEMS = 112
 FIST, DIRT, ROCK = 18, 2, 10
 
@@ -97,7 +98,8 @@ class Player:
                 size = {1: 4, 3: 8, 4: 12, 5: 4, 9: 4, 10: 8}
                 if kind == 2:
                     n = struct.unpack_from("<I", b, at)[0]
-                    values.append(b[at + 4:at + 4 + n].decode())
+                    # The seed diary is sent like a text, but is none.
+                    values.append(b[at + 4:at + 4 + n].decode(errors="replace"))
                     at += 4 + n
                 else:
                     values.append(b[at:at + size[kind]])
@@ -965,8 +967,11 @@ def menus(a, b, c):
     a.press("back")
     opens(a, "Current world")
     # A friend, through names that are looked up beside the simulation.
+    require("Friends" not in a.panels[-1], "friends in the profile")
+    a.text("action|friends")
+    opens(a, "Social Portal", "Show Friends")
     a.press("friends")
-    opens(a, "Friends", "Bravo")
+    opens(a, "1 of 1 Friends Online", "Bravo")
     a.press("row.0")
     opens(a, "Your friend, in a world now")
     a.press("message")
@@ -3865,7 +3870,7 @@ def played(transport, binary, *names, things={}, **more):
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
         catalog.write_bytes(item_file(more=things))
-        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_WORM_DAY=str(WORM_DAY), **more)
+        env = {**os.environ, **ON, "KELP_QA_BLOCKS": "toolkit", "KELP_QA_ITEMS": str(catalog), "KELP_QA_WORM_DAY": str(WORM_DAY), **more}
         with listener(binary, root, host, env) as port:
             players = []
             for name in names:
@@ -3877,6 +3882,79 @@ def played(transport, binary, *names, things={}, **more):
             yield players
             for p in players:
                 p.quit()
+
+
+def raw_packets(player):
+    """All packets of a player from now on, as they come."""
+    found, original = [], player.packet
+
+    def watch(b):
+        found.append(b)
+        original(b)
+    player.packet = watch
+    return found
+
+
+def original(transport, binary):
+    """The store as in the original game: its tabs, pictures and prices, a pack of two things,
+    a refusal, and no cheaper way around it. Then the button for friends and the seed diary."""
+    with played(transport, binary, "Alpha", "Bravo", KELP_QA_STORE="", KELP_QA_ALLOWANCE="300") as (a, b):
+        pages = raw_packets(a)
+
+        def page(body, *parts):
+            pages.clear()
+            time.sleep(0.6)
+            a.text(body)
+            a.wait(lambda: any(b"OnStoreRequest" in p for p in pages), "a store page")
+            found = next(p for p in pages if b"OnStoreRequest" in p).decode("latin1")
+            for part in parts:
+                require(part in found, f"{part}: {found}")
+            return found
+
+        def offer(found, key):
+            return re.search(rf"kelp_{key}_[0-9a-f]{{16}}", found)[0]
+        home = page("action|store\nlocation|world", "enable_tabs|1|", "main_menu|Home|interface/large/btn_shop2.rttex||1|0|",
+                    "locks_menu|Locks And Stuff|", "itempack_menu|Item Packs|", "bigitems_menu|Awesome Items|", "weather_menu|Weather Machines|")
+        require("gtps" not in home and "Dirt" not in home, home)
+        locks = page("action|buy\nitem|locks_menu", "store_buttons/store_buttons.rttex|`2You Get:`` 1 Small Lock.", "|1|3|50|", "|8000|")
+        # Too expensive, and nothing is taken.
+        pages.clear()
+        a.text("action|buy\nitem|" + offer(locks, "vending_machine"))
+        a.wait(lambda: any(b"You can't afford `0Vending Machine``!  You're `$7700`` Gems short." in p for p in pages), "a refusal")
+        locks = page("action|buy\nitem|locks")
+        pages.clear()
+        a.text("action|buy\nitem|" + offer(locks, "door_pack"))
+        a.wait(lambda: a.bag.get(12) == 1 and a.bag.get(20) == 1, "a door and a sign")
+        a.wait(lambda: any(b"You've purchased `0Door And Sign Hello Pack`` for `$15`` Gems." in p for p in pages), "a receipt")
+        require(a.credits == 285, a.credits)
+        # A page sells one pack.
+        pages.clear()
+        a.text("action|buy\nitem|" + offer(locks, "door_pack"))
+        a.wait(lambda: any(b"Reopen the store" in p for p in pages), "a page used twice")
+        require(a.credits == 285 and a.bag.get(12) == 1, "one page sold two packs")
+        a.ask("/find vending machine", "Buy 1 for 8000 gems", panel=True)
+        page("action|buy\nitem|weather_menu", "Weather Machine - Sunny", "|1000|")
+
+        a.ask("/friend Bravo", "was asked")
+        b.sees_new(lambda: b.text("action|friends"))
+        b.sees("Social Portal", r"Show Friends \(1 new\)", "Create Guild")
+        b.sees_new(lambda: b.press("friends"))
+        b.sees("0 of 0 Friends Online", "Alpha wants to be your friend", "no friends yet")
+        b.ask("/friend Alpha", "your friend now")
+        b.sees_new(lambda: b.text("action|friends"))
+        b.sees_new(lambda: b.press("friends"))
+        b.sees("1 of 1 Friends Online", "Alpha")
+        b.sees_new(lambda: b.press("everyone"))
+        b.sees("All Friends", r"Alpha \(online\)")
+        # The panel looks as clients draw it by themselves.
+        require("set_bg_color" not in b.panels[-1] and "set_default_color|`o" in b.panels[-1], b.panels[-1])
+
+        pages.clear()
+        a.text("action|get_seed_diary_data")
+        a.wait(lambda: any(b"OnSendSeedDiaryData" in p for p in pages), "the seed diary")
+        data = next(p for p in pages if b"OnSendSeedDiaryData" in p)
+        require(data.endswith(struct.pack("<HHH", 2, 12, 20)) or struct.pack("<HH", 12, 20) in data, data)
+    print("Original store: tabs, prices, a pack, refusals, friends behind their button and the seed diary passed.")
 
 
 def cove(transport, binary):
@@ -4442,7 +4520,13 @@ def diary(transport, binary):
 
             # Profile Seed Diary tile and multi-word search ("Cave Background").
             a.sees_new(lambda: a.type("/profile"))
-            a.sees_new(lambda: a.press("diary"))
+            book = raw_packets(a)
+            a.press("diary")
+            a.wait(lambda: any(b"show_seed_diary_ui" in p for p in book), "the diary of the client")
+            filled = next(p for p in book if b"OnSendSeedDiaryData" in p)
+            # Cave Background was mixed, so it has the highest bit.
+            require(struct.pack("<H", 14 | 0x8000) in filled, filled)
+            a.sees_new(lambda: a.type("/diary"))
             a.sees("Discovered 1 of 2 splice recipes", "Cave Background", "Dirt Seed \\+ Rock Seed")
             a.sees_new(lambda: a.press("search", find="Cave Background"))
             a.sees("1 entries with \"Cave Background\"", "Cave Background")
@@ -5028,7 +5112,7 @@ def run(transport, binary):
             b.edits(DIRT, *spot, True)
             c.edits(FIST, *spot, False)
             c.ask("/auction list", rf"{auction}: 5 Dirt.*you lead", panel=True)
-            c.ask("/friends", "Nobody yet", panel=True)
+            c.ask("/friends", "You have no friends yet", panel=True)
             a.ask("/friends", "Bravo", panel=True)
             at = len(c.lines)
             b.type("after the restart")
@@ -5596,6 +5680,7 @@ if __name__ == "__main__":
         lettergems,
         announce,
         diary,
+        original,
         steams,
         guilds,
         fairs,

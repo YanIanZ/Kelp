@@ -2043,7 +2043,7 @@ mod tests {
         let pack = ledger::Order {
             key: "pack",
             page: 1,
-            goods: [(2, 10), (0, 0)],
+            goods: vec![(2, 10), (0, 0)],
             cost: 1,
             day: None,
         };
@@ -2055,7 +2055,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 2,
-                    goods: [(2, 5), (0, 0)],
+                    goods: vec![(2, 5), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2325,7 +2325,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(2, 10), (0, 0)],
+                    goods: vec![(2, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2392,7 +2392,7 @@ mod tests {
                     ledger::Order {
                         key: "pack",
                         page,
-                        goods: [(2, 20), (0, 0)],
+                        goods: vec![(2, 20), (0, 0)],
                         cost: 1,
                         day: None,
                     },
@@ -2553,7 +2553,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(2, 10), (0, 0)],
+                    goods: vec![(2, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2598,7 +2598,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(2, 10), (0, 0)],
+                    goods: vec![(2, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2640,7 +2640,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(14, 10), (0, 0)],
+                    goods: vec![(14, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2671,7 +2671,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(2, 10), (0, 0)],
+                    goods: vec![(2, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2718,7 +2718,7 @@ mod tests {
                 ledger::Order {
                     key: "pack",
                     page: 1,
-                    goods: [(14, 10), (0, 0)],
+                    goods: vec![(14, 10), (0, 0)],
                     cost: 1,
                     day: None,
                 },
@@ -2826,7 +2826,7 @@ mod tests {
                     ledger::Order {
                         key: "pack",
                         page,
-                        goods: [(2, 120), (0, 0)],
+                        goods: vec![(2, 120), (0, 0)],
                         cost: 1,
                         day: None,
                     },
@@ -3039,7 +3039,7 @@ mod tests {
             let order = ledger::Order {
                 key: "pack",
                 page: i as u64 + 1,
-                goods: [(2, 50), (0, 0)],
+                goods: vec![(2, 50), (0, 0)],
                 cost: 1,
                 day: None,
             };

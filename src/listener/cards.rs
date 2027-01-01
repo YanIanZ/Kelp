@@ -123,7 +123,6 @@ pub(super) struct Person {
 /// Only for the player's own profile.
 pub(super) struct Own {
     pub credits: i32,
-    pub friends: usize,
     /// Slots of the bag that are in use.
     pub kinds: usize,
     pub home: Option<String>,
@@ -226,7 +225,7 @@ pub(super) fn card(id: &str, title: &str, icon: u32) -> ComfortResult<DialogBuil
     Ok(Dialog::new(id)
         .title(RichText::default().colored(title, TextColor::White))
         .icon(item(icon)?)
-        .theme(DialogTheme::KELP))
+        .theme(DialogTheme::CLIENT))
 }
 
 pub(super) fn act(action: &str, label: &str, tone: Tone) -> Button {
@@ -315,10 +314,6 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
             gray(" hours."),
         ]))
         .spacer()
-        .when(p.friend.is_some(), |d| {
-            let label = format!("Friends ({})", own.friends);
-            d.push_button(act("friends", &label, Tone::Plain))
-        })
         .close_button("Continue")
         .build()
 }
@@ -472,7 +467,6 @@ impl Connections {
         let account = self.writers[slot]?;
         Some(Own {
             credits: self.shops[slot].credits,
-            friends: self.hub.friends(account),
             kinds: bag.slots().iter().flatten().count(),
             standing: {
                 let mut standing = self.hub.standings.of(account);
@@ -679,17 +673,19 @@ impl Connections {
                     .await,
             );
         }
+        if matches!(view, View::Profile(_)) && sent.action == "diary" && self.ledger.sells_blocks()
+        {
+            return Some(Ok(self.open_diary(account)));
+        }
         if let (View::Profile(name), action) = (&view, sent.action.as_str()) {
             let place = match action {
                 "message" => Some(Place::Message(name.clone())),
                 "report" => Some(Place::Report(name.clone())),
-                "friends" => Some(Place::Friends(0)),
                 "worlds" => Some(Place::Worlds(0)),
                 "status" => Some(Place::Status),
                 "titles" => Some(Place::Titles),
                 "missions" => Some(Place::Missions),
                 "achievements" => Some(Place::Achievements),
-                "diary" if self.ledger.sells_blocks() => Some(Place::Diary(String::new(), 0)),
                 "notebook" => Some(Place::Notebook(0)),
                 "pets" if self.ledger.sells_blocks() => Some(Place::Pets(pets::Page::Team)),
                 "petbattle" => Some(Place::Pets(pets::Page::Duel(name.clone()))),
@@ -932,7 +928,6 @@ mod tests {
             people: 1,
             own: own.then_some(Own {
                 credits: 85,
-                friends: 1,
                 kinds: 4,
                 home: None,
                 at: (3, 4),
@@ -950,15 +945,12 @@ mod tests {
     #[test]
     fn profiles_of_others_hide_bag_and_balance() {
         let own = drawn(profile(&person(true, Some(false))));
-        for shown in [
-            "add_player_info|`wBravo``|1|0|150|",
-            "85 gems",
-            "Friends",
-            "0.00",
-        ] {
+        for shown in ["add_player_info|`wBravo``|1|0|150|", "85 gems", "0.00"] {
             assert!(own.contains(shown), "{shown}: {own}");
         }
         assert!(!own.contains("|trade|") && !own.contains("|friend|"));
+        // They are behind a button that clients have themselves.
+        assert!(!own.contains("Friends"));
         let other = drawn(profile(&person(false, Some(false))));
         // Every tile is a picture in one row and has a page behind it.
         for (action, label, image) in TILES {

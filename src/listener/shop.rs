@@ -1,6 +1,7 @@
 //! Native Kelp Supply. Prices and grants are resolved from the current page.
 use super::blocks::Kind;
 use super::cases::Form;
+use super::wares::{self, Shelf, Ware};
 use super::*;
 use crate::logon;
 use std::fmt::Write;
@@ -10,16 +11,27 @@ struct Offer {
     key: &'static str,
     label: &'static str,
     goods: Goods,
-    cost: u16,
+    cost: u32,
 }
+/// Most kinds of things in one pack.
+pub(super) const KINDS: usize = 16;
 /// Items and how many of them. Unused places are zero.
-type Goods = [(u16, u8); 2];
+type Goods = [(u16, u8); KINDS];
 
-const fn pack(key: &'static str, label: &'static str, dirt: u8, rock: u8, cost: u16) -> Offer {
+const fn goods(some: &[(u16, u8)]) -> Goods {
+    let (mut all, mut n) = ([(0, 0); KINDS], 0);
+    while n < some.len() {
+        all[n] = some[n];
+        n += 1;
+    }
+    all
+}
+
+const fn pack(key: &'static str, label: &'static str, dirt: u8, rock: u8, cost: u32) -> Offer {
     Offer {
         key,
         label,
-        goods: [(2, dirt), (10, rock)],
+        goods: goods(&[(2, dirt), (10, rock)]),
         cost,
     }
 }
@@ -52,7 +64,7 @@ pub(super) struct History {
 #[derive(Default, Debug, PartialEq, Clone, Copy)]
 pub(super) struct Row {
     pub(super) goods: Goods,
-    pub(super) cost: u16,
+    pub(super) cost: u32,
 }
 
 impl History {
@@ -97,56 +109,107 @@ const TABS: [(Tab, &str, &str); 5] = [
     (Tab::Decor, "bigitems", "Decor"),
 ];
 
+fn use_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Solid => "A solid block to build with.",
+        Kind::Decor => "Decoration. Players walk past it.",
+        Kind::Platform => "Stand on it, or jump through it from below.",
+        Kind::Sign => "Place it, then use the wrench on it to write something.",
+        Kind::Door => "Leads to a world or another door. Set it up with the wrench.",
+        Kind::Marker => "Doors can lead to it. Give it an ID with the wrench.",
+        Kind::Board => "Players post on it with the wrench. You decide what stays.",
+        Kind::Mailbox | Kind::SolidMailbox => {
+            "Players leave letters with the wrench. Only you can read them."
+        }
+        Kind::Dice => "Punch it to throw. The wrench shows the last throws.",
+        Kind::Case(Form::Gifts) => {
+            "Players use items on it to give them to you. Only you can take them out."
+        }
+        Kind::Case(Form::Mannequin) => {
+            "Dress it with clothes from your backpack, or swap outfits with it."
+        }
+        Kind::Case(_) => "Use an item on it to show it to everyone. You can take it back.",
+        Kind::Vending => "Sells your goods for gems, also while you are away.",
+        Kind::Locker => "Keeps your goods safe. Use items on it, or open it with the wrench.",
+        Kind::Provides => "Gives something every few hours. Punch it to collect.",
+        Kind::Oven => "Cook in it. The wrench opens the cookbook.",
+        Kind::Hurts => "Sends players back who touch it.",
+        Kind::Checkpoint => "Players who touch it come back to it.",
+        Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",
+        Kind::Gate => "Stops players. Punch it to open or close it.",
+        Kind::Weather(_) => "Punch it to give your world this weather. One at a time.",
+        Kind::Lock => "Protects the tiles around it. The wrench says who may build there.",
+        Kind::Sewing => "Makes clothes of cloth. The wrench opens the pattern book.",
+        Kind::Mixer => "Mixes what you drop into it. The wrench shows its recipes.",
+        Kind::Forge => "Heat it with Nuclear Fuel. An anvil belongs to its left.",
+        Kind::Anvil => "Makes blades and jewelry beside a hot forge. The wrench shows how.",
+        Kind::Worm => "Makes silk every day if you feed it. The wrench shows how it is.",
+        Kind::Cage => "Makes battle pets. The wrench opens it.",
+        Kind::Trainer => "Fights your battle pets.",
+        Kind::Steam(role) => role.purpose(),
+        Kind::Synth => "Makes synthetic chemicals, with ten tanks to its right.",
+        Kind::Tank => "Ten of them belong to the right of a Chemsynth Processor.",
+        Kind::Sky(_) => "Set its weather up with the wrench, then punch it.",
+        Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
+    }
+}
 /// Second half of the text a client shows before a purchase.
 fn purpose(o: &Offer) -> &'static str {
     if let Some(block) = blocks::find(o.goods[0].0.into()) {
-        return match block.kind {
-            Kind::Solid => "A solid block to build with.",
-            Kind::Decor => "Decoration. Players walk past it.",
-            Kind::Platform => "Stand on it, or jump through it from below.",
-            Kind::Sign => "Place it, then use the wrench on it to write something.",
-            Kind::Door => "Leads to a world or another door. Set it up with the wrench.",
-            Kind::Marker => "Doors can lead to it. Give it an ID with the wrench.",
-            Kind::Board => "Players post on it with the wrench. You decide what stays.",
-            Kind::Mailbox | Kind::SolidMailbox => {
-                "Players leave letters with the wrench. Only you can read them."
-            }
-            Kind::Dice => "Punch it to throw. The wrench shows the last throws.",
-            Kind::Case(Form::Gifts) => {
-                "Players use items on it to give them to you. Only you can take them out."
-            }
-            Kind::Case(Form::Mannequin) => {
-                "Dress it with clothes from your backpack, or swap outfits with it."
-            }
-            Kind::Case(_) => "Use an item on it to show it to everyone. You can take it back.",
-            Kind::Vending => "Sells your goods for gems, also while you are away.",
-            Kind::Locker => "Keeps your goods safe. Use items on it, or open it with the wrench.",
-            Kind::Provides => "Gives something every few hours. Punch it to collect.",
-            Kind::Oven => "Cook in it. The wrench opens the cookbook.",
-            Kind::Hurts => "Sends players back who touch it.",
-            Kind::Checkpoint => "Players who touch it come back to it.",
-            Kind::Switch | Kind::SolidSwitch => "Punch it to turn it on or off.",
-            Kind::Gate => "Stops players. Punch it to open or close it.",
-            Kind::Weather(_) => "Punch it to give your world this weather. One at a time.",
-            Kind::Lock => "Protects the tiles around it. The wrench says who may build there.",
-            Kind::Sewing => "Makes clothes of cloth. The wrench opens the pattern book.",
-            Kind::Mixer => "Mixes what you drop into it. The wrench shows its recipes.",
-            Kind::Forge => "Heat it with Nuclear Fuel. An anvil belongs to its left.",
-            Kind::Anvil => "Makes blades and jewelry beside a hot forge. The wrench shows how.",
-            Kind::Worm => "Makes silk every day if you feed it. The wrench shows how it is.",
-            Kind::Cage => "Makes battle pets. The wrench opens it.",
-            Kind::Trainer => "Fights your battle pets.",
-            Kind::Steam(role) => role.purpose(),
-            Kind::Synth => "Makes synthetic chemicals, with ten tanks to its right.",
-            Kind::Tank => "Ten of them belong to the right of a Chemsynth Processor.",
-            Kind::Sky(_) => "Set its weather up with the wrench, then punch it.",
-            Kind::Wall => "Goes behind other blocks. Break the wall that is there first.",
-        };
+        return use_of(block.kind);
     }
     match (o.goods[0].1, o.goods[1].1) {
         (_, 0) => "Soil for floors, hills and farms.",
         (0, _) => "Hard to miss and good for walls.",
         _ => "Both materials for one small building. All of it has to fit into your bag.",
+    }
+}
+
+/// A page of the store with the tabs and the layout that clients know.
+fn original(shelf: Shelf, nonce: u64) -> String {
+    let mut page = String::from("set_description_text|");
+    page += match shelf {
+        Shelf::Home => "Welcome to the `2Kelp Store``! Select the item you'd like more info on.",
+        Shelf::Locks => {
+            "`2Locks And Stuff!``  Select the item you'd like more info on, or BACK to go back."
+        }
+        Shelf::Packs => {
+            "`2Item Packs!``  Select the item you'd like more info on, or BACK to go back."
+        }
+        Shelf::Awesome => {
+            "`2Awesome Items!``  Select the item you'd like more info on, or BACK to go back."
+        }
+        Shelf::Weather => {
+            "`2Weather Machines!``  Select the item you'd like more info on, or BACK to go back."
+        }
+    };
+    page += "\nenable_tabs|1|";
+    for (tab, name, label, picture) in wares::TABS {
+        let on = u8::from(tab == shelf);
+        write!(page, "\nadd_tab_button|{name}_menu|{label}|interface/large/btn_shop2.rttex||{on}|{picture}|0|0||||-1|-1|||0|0|CustomParams:|").unwrap();
+    }
+    for w in wares::on(shelf) {
+        let (_, x, y) = w.picture;
+        let all = goods(w.goods);
+        let (get, file) = (contents(&all).replace(" + ", ", "), w.file());
+        write!(page, "\nadd_button|kelp_{}_{nonce:016x}|`o{}``|{file}|`2You Get:`` {get}.<CR><CR>`5Description:`` {}|{x}|{y}|{}|0|||-1|-1||-1|-1||1||||||0|0|CustomParams:|", w.key, w.label, about(w), w.cost).unwrap();
+    }
+    page
+}
+/// What a pack is good for, in the words that Kelp has for it everywhere.
+fn about(w: &Ware) -> String {
+    let [(id, _)] = w.goods else {
+        return "Everything for one theme. All of it has to fit into your backpack.".into();
+    };
+    let raw = u32::from(*id);
+    if let Some(block) = blocks::find(raw) {
+        return use_of(block.kind).into();
+    }
+    let told = super::abilities::told(*id).to_string();
+    match (told.is_empty(), blocks::cloth(raw).is_some()) {
+        (false, _) => told,
+        (true, true) => "Something to wear. Tap it in your backpack to put it on.".into(),
+        (true, false) => "Pick it in your backpack, then use it on a tile or a player.".into(),
     }
 }
 
@@ -170,6 +233,9 @@ pub(super) struct Shop {
     day: u32,
     /// Whether [`blocks`] are sold.
     more: bool,
+    /// Whether it is the store of the original game.
+    original: bool,
+    shelf: Shelf,
 }
 
 pub(super) fn handles(text: &str) -> bool {
@@ -195,6 +261,15 @@ fn key(text: &str) -> Option<&str> {
 
 impl Shop {
     fn offers(&self) -> Vec<Offer> {
+        if self.original {
+            let offer = |w: &'static Ware| Offer {
+                key: w.key,
+                label: w.label,
+                goods: goods(w.goods),
+                cost: w.cost,
+            };
+            return wares::on(self.shelf).map(offer).collect();
+        }
         match self.tab {
             Tab::Featured => {
                 let mut offers = Vec::new();
@@ -224,8 +299,8 @@ impl Shop {
         let offer = |b: &blocks::Block| Offer {
             key: b.key,
             label: b.name,
-            goods: [(b.id, b.pack()), (0, 0)],
-            cost: b.price,
+            goods: goods(&[(b.id, b.pack())]),
+            cost: b.price.into(),
         };
         all.map(offer).collect()
     }
@@ -239,6 +314,11 @@ impl Shop {
         self.day = today()?;
         self.tab = tab;
         self.page = Some((nonce, tick.saturating_add(60 * hz)));
+        if self.original {
+            let page = original(self.shelf, nonce);
+            let credits = logon::credits(self.credits);
+            return Ok(logon::ordered_packets(&[&credits, &logon::store_page(&page)]).into());
+        }
         let info = match tab {
             Tab::Featured if self.history.last_daily >= self.day => {
                 "You already have today's deal. The next one starts at 00:00 WIB.".into()
@@ -265,11 +345,11 @@ impl Shop {
             let tag = if daily { "Today: " } else { "" };
             // What dirt and rock cost in the smallest packs.
             let single = |&(id, n): &(u16, u8)| match id {
-                2 => u16::from(n),
-                10 => 3 * u16::from(n),
+                2 => u32::from(n),
+                10 => 3 * u32::from(n),
                 _ => 0,
             };
-            let single: u16 = o.goods.iter().map(single).sum();
+            let single: u32 = o.goods.iter().map(single).sum();
             let save = single.saturating_sub(o.cost);
             let desc = contents(&o.goods);
             let note = if save > 0 {
@@ -277,7 +357,7 @@ impl Shop {
             } else {
                 String::new()
             };
-            let title = if o.goods.iter().any(|(_, n)| *n == 0) {
+            let title = if o.goods[..2].iter().any(|(_, n)| *n == 0) {
                 desc.clone()
             } else {
                 o.label.into()
@@ -314,13 +394,20 @@ impl Shop {
         tick: u64,
     ) -> ComfortResult<Arc<[u8]>> {
         self.more = ledger.sells_blocks();
+        self.original = ledger.sells_original();
         let hz = u64::from(state.config.engine.tick_rate_hz.max(1));
         let mut actions = text.lines().filter_map(|l| l.strip_prefix("action|"));
         if actions.next() == Some("store") && actions.next().is_none() {
+            self.shelf = Shelf::Home;
             return self.open(Tab::Featured, tick, hz);
         }
         if let Some(item) = key(text) {
             let navigation = item.strip_suffix("_menu").unwrap_or(item);
+            let shelf = wares::TABS.iter().find(|t| t.1 == navigation);
+            if let Some(shelf) = shelf.filter(|_| self.original) {
+                self.shelf = shelf.0;
+                return self.open(Tab::Featured, tick, hz);
+            }
             if let Some((tab, _, _)) = TABS.iter().find(|(_, k, _)| *k == navigation) {
                 return self.open(*tab, tick, hz);
             }
@@ -351,12 +438,12 @@ impl Shop {
         changes: &mut Vec<tools::Unconfirmed>,
         state: &mut EngineState,
         who: (AccountId, PlayerId),
-        (label, goods, cost): (&'static str, (u16, u8), u16),
+        (label, one, cost): (&'static str, (u16, u8), u32),
     ) -> ComfortResult<String> {
         let o = Offer {
             key: "item",
             label,
-            goods: [goods, (0, 0)],
+            goods: goods(&[one]),
             cost,
         };
         let page = accounts::random_id()?.get();
@@ -381,8 +468,16 @@ impl Shop {
         o: Offer,
         (page, daily, quiet): (u64, Option<u32>, bool),
     ) -> ComfortResult<Arc<[u8]>> {
-        let cost = i32::from(o.cost);
+        let cost = i32::try_from(o.cost).unwrap_or(i32::MAX);
         if self.credits < cost {
+            if self.original {
+                let short = i64::from(o.cost) - i64::from(self.credits);
+                let text = format!(
+                    "You can't afford `0{}``!  You're `${short}`` Gems short.",
+                    o.label
+                );
+                return Ok(result(&text));
+            }
             return Ok(result("Not enough gems."));
         }
         let player = state
@@ -404,7 +499,16 @@ impl Shop {
         let inventory = logon::inventory_frame(&next)?;
         let unconfirmed = || ComfortError::storage("purchase not confirmed");
         let expected = tools::snapshot(&next)?;
+        let original = self.original && !quiet;
         let message = |credits: i32| {
+            if original {
+                return format!(
+                    "You've purchased `0{}`` for `${}`` Gems.\nYou have `${credits}`` Gems left.\n\n`5Received: ``{}",
+                    o.label,
+                    o.cost,
+                    contents(&o.goods).replace(" + ", ", ")
+                );
+            }
             format!(
                 "Received {}. Balance: {credits} gems. Reopen the store or use /receipts.",
                 contents(&o.goods)
@@ -414,7 +518,7 @@ impl Shop {
             let order = ledger::Order {
                 key: o.key,
                 page,
-                goods: o.goods.map(|(id, n)| (id, n.into())),
+                goods: o.goods.map(|(id, n)| (id, n.into())).to_vec(),
                 cost: o.cost.into(),
                 day: daily,
             };
@@ -567,7 +671,7 @@ mod tests {
         assert!(reply.is_empty() && later.len() == 1, "told once stored");
         assert!(ledger.store_edits().await.is_empty());
         let saved = ledger.bag(account).await?;
-        assert_eq!(saved.1, 100 - i32::from(daily.cost));
+        assert_eq!(saved.1, 100 - daily.cost as i32);
         assert_eq!(saved.2.last_daily, day);
         let mut restored = Shop {
             credits: saved.1,

@@ -61,6 +61,7 @@ mod tools;
 mod trading;
 mod vending;
 mod wardrobe;
+mod wares;
 use player::Checkpoint;
 mod store;
 mod studio;
@@ -1486,6 +1487,8 @@ pub async fn run(engine: &mut ComfortEngine, root: &Path, host: &Path) -> Result
         blocks,
         market: features.market,
         features: more_terrain,
+        // Scenarios that only need something to build with buy it from the small store.
+        original: std::env::var("KELP_QA_STORE").as_deref() != Ok("supply"),
     };
     let backups = ledger::backups::Backups::from_env(root)?;
     let ledger = ledger::Ledger::open(root, options).await?;

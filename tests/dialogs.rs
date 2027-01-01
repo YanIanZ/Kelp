@@ -315,7 +315,7 @@ fn native_round_trip_cannot_be_injected() {
             .collect::<Vec<_>>(),
         ["end_dialog|kd_1|Leave||"]
     );
-    assert!(out.contains("add_text_input|name|Name|a/b'|20|\nadd_button|ok|OK|0|0|"));
+    assert!(out.contains("add_text_input|name|Name|a/b'|20|\nadd_button|ok|OK|noflags|0|0|"));
     let r =
         parse_response("action|dialog_return\ndialog_name|kd_1|\nbuttonClicked|ok\n").unwrap_err();
     assert!(r.message().contains("ambiguous"));

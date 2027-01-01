@@ -25,12 +25,14 @@ impl Renderer for NativeRenderer {
             TextColor::Default => TextColor::White,
             color => color,
         };
-        let mut out = format!(
-            "set_default_color|`{}\nset_bg_color|{}|\nset_border_color|{}|\n",
-            text.native_code(),
-            rgba(d.theme.background),
-            rgba(d.theme.border),
-        );
+        let mut out = format!("set_default_color|`{}\n", text.native_code());
+        if d.theme != DialogTheme::CLIENT {
+            let (background, border) = (rgba(d.theme.background), rgba(d.theme.border));
+            let _ = write!(
+                out,
+                "set_bg_color|{background}|\nset_border_color|{border}|\n"
+            );
+        }
         if !matches!(d.body().first(), Some(Component::Standing { .. })) {
             let (title, icon) = (d.title().native(), d.icon.map_or(0, |i| i.get()));
             let _ = write!(
@@ -193,10 +195,15 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
             };
             if !color.is_empty() {
                 let label = esc(&b.label.plain());
-                let _ = writeln!(out, "add_button|{}|{color}{label}``|0|0|", b.action);
+                let _ = writeln!(out, "add_button|{}|{color}{label}``|noflags|0|0|", b.action);
                 return Ok(());
             }
-            let _ = writeln!(out, "add_button|{}|{}|0|0|", b.action, b.label.native());
+            let _ = writeln!(
+                out,
+                "add_button|{}|{}|noflags|0|0|",
+                b.action,
+                b.label.native()
+            );
         }
         Component::Input(i) => input(i, out)?,
         Component::Section { title, body } => {
@@ -222,7 +229,7 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
                 let mark = if t.key == *active { "> " } else { "" };
                 let _ = writeln!(
                     out,
-                    "add_button|tab.{}|{mark}{}|0|0|",
+                    "add_button|tab.{}|{mark}{}|noflags|0|0|",
                     t.key,
                     t.title.native()
                 );

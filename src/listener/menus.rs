@@ -10,10 +10,13 @@ use super::*;
 use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, Input, NoticeKind, Tone, Values};
 use crate::permissions::{Access, AccessChange, AccessList, WorldAction};
 use crate::players::Presence;
+use crate::social::GroupKind;
 use crate::text::{RichText, TextColor, TextRules};
 use crate::worlds::Policy;
 use std::collections::BTreeMap;
 
+/// The picture of everything about friends.
+const PORTAL: u32 = 1366;
 /// Rows on one page of a list.
 const ROWS: usize = 8;
 
@@ -21,7 +24,12 @@ const ROWS: usize = 8;
 pub(super) enum Place {
     Commands(Vec<String>),
     People(usize),
+    /// Behind the button for friends that clients have.
+    Portal,
+    /// Friends who are here.
     Friends(usize),
+    /// All of them.
+    Everyone(usize),
     Ignored(usize),
     Contact(AccountId),
     /// Text for a player with this name.
@@ -893,7 +901,11 @@ impl Connections {
         let relations = self.hub.relations.newest();
         // The same answers as for the commands of a feature that is switched off.
         let off = match place {
-            Place::Friends(_) | Place::Ignored(_) | Place::Contact(_) => !sight.social,
+            Place::Portal
+            | Place::Friends(_)
+            | Place::Everyone(_)
+            | Place::Ignored(_)
+            | Place::Contact(_) => !sight.social,
             Place::Message(_) | Place::Report(_) => !sight.social,
             Place::Restrictions | Place::Appeal(_) => !sight.social,
             _ => false,
@@ -955,37 +967,87 @@ impl Connections {
                 });
                 Ok(s.back_to_profile())
             }
+            Place::Portal => {
+                let asking = relations.requests_to(account).count();
+                let friends = match asking {
+                    0 => "Show Friends".into(),
+                    n => format!("Show Friends ({n} new)"),
+                };
+                let guild = match self
+                    .hub
+                    .groups
+                    .newest()
+                    .of(account, GroupKind::Guild)
+                    .is_some()
+                {
+                    true => "Show Guild",
+                    false => "Create Guild",
+                };
+                Ok(Sheet::new("portal", "Social Portal", PORTAL)?
+                    .space()
+                    .go("friends", &friends, Place::Friends(0))
+                    .go("guild", guild, Place::Guild)
+                    .go("mail", "Mail", Place::Mail(0)))
+            }
             Place::Friends(page) => {
-                let asking = relations.requests_to(account).map(|id| (id, true));
-                let friends = relations.friends(account).map(|id| (id, false));
-                let all: Vec<_> = asking.chain(friends).collect();
-                let s = Sheet::new("friends", "Friends", FIST)?
-                    .when(all.is_empty(), |s| {
-                        s.text("Nobody yet. Type a name, or use the wrench on a player.")
-                    })
-                    .rows(&all, *page, Place::Friends, |(id, asks)| {
-                        let there = match (asks, self.slot_of(*id)) {
-                            (true, _) => " asks to be your friend",
-                            (_, Some(i)) => match self.personas[i].presence {
-                                Presence::Online => " (in a world)",
-                                Presence::Busy => " (busy)",
-                                Presence::Away => " (away)",
-                            },
-                            _ => "",
+                let all: Vec<_> = relations.friends(account).collect();
+                let here = all.iter().filter_map(|id| Some((*id, self.slot_of(*id)?)));
+                let here: Vec<_> = here.collect();
+                let title = format!("{} of {} Friends Online", here.len(), all.len());
+                let asking: Vec<_> = relations.requests_to(account).collect();
+                let s = Sheet::new("friends", &title, PORTAL)?.space();
+                let s = asking.iter().take(ROWS).fold(s, |s, id| {
+                    let label = format!("{} wants to be your friend", names.show(*id));
+                    let to = Place::Contact(*id);
+                    s.button(
+                        &format!("ask.{}", id.get()),
+                        &label,
+                        Tone::Primary,
+                        Step::Go(to),
+                    )
+                });
+                let s = match (all.is_empty(), here.is_empty()) {
+                    (true, _) => s.text(
+                        "You have no friends yet. To make some, use your wrench on a person, then \
+                         choose Add as friend.",
+                    ),
+                    (_, true) => s.text("None of your friends are online now."),
+                    _ => s.rows(&here, *page, Place::Friends, |(id, i)| {
+                        let there = match self.personas[*i].presence {
+                            Presence::Online => "",
+                            Presence::Busy => " (busy)",
+                            Presence::Away => " (away)",
                         };
                         let step = Step::Go(Place::Contact(*id));
                         (format!("{}{there}", names.show(*id)), Some(step))
+                    }),
+                };
+                Ok(s.space()
+                    .go(
+                        "everyone",
+                        "Show offline and ignored too",
+                        Place::Everyone(0),
+                    )
+                    .write("player", "Name of a player", 3, 20)
+                    .submit("add", "Add as friend", Tone::Primary, "/friend {player}")
+                    .back(Place::Portal))
+            }
+            Place::Everyone(page) => {
+                let all: Vec<_> = relations.friends(account).collect();
+                let s = Sheet::new("everyone", "All Friends", PORTAL)?
+                    .space()
+                    .when(all.is_empty(), |s| s.text("Nobody yet."))
+                    .rows(&all, *page, Place::Everyone, |id| {
+                        let there = match self.slot_of(*id) {
+                            Some(_) => "online",
+                            None => "offline",
+                        };
+                        let step = Step::Go(Place::Contact(*id));
+                        (format!("{} ({there})", names.show(*id)), Some(step))
                     })
                     .space()
-                    .write("player", "Name of a player", 3, 20)
-                    .submit(
-                        "add",
-                        "Ask to be friends",
-                        Tone::Primary,
-                        "/friend {player}",
-                    )
                     .go("ignored", "Ignored players", Place::Ignored(0));
-                Ok(s.back_to_profile())
+                Ok(s.back(Place::Friends(0)))
             }
             Place::Ignored(page) => {
                 let all: Vec<_> = relations.ignored(account).collect();

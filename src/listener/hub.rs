@@ -959,9 +959,6 @@ impl Hub {
     pub fn are_friends(&self, a: AccountId, b: AccountId) -> bool {
         self.relations.newest().are_friends(a, b)
     }
-    pub fn friends(&self, of: AccountId) -> usize {
-        self.relations.newest().friends(of).count()
-    }
     pub fn new(features: Features) -> ComfortResult<Self> {
         let mut commands = Commands::new(256);
         commands.register(command(

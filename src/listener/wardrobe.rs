@@ -49,9 +49,19 @@ struct Good {
     name: &'static str,
     what: &'static str,
     count: u8,
-    price: u16,
+    price: u32,
 }
 
+/// The same as [`goods`]. What the original store has costs what it costs there.
+fn offered(find: &str, original: bool) -> Vec<Good> {
+    let mut all = goods(find);
+    for good in all.iter_mut().filter(|_| original) {
+        if let Some(price) = wares::price(good.id) {
+            (good.count, good.price) = (1, price);
+        }
+    }
+    all
+}
 /// Everything for sale whose name has all the words, in the order of the item file.
 fn goods(find: &str) -> Vec<Good> {
     let words: Vec<_> = find.split_whitespace().map(str::to_lowercase).collect();
@@ -60,7 +70,7 @@ fn goods(find: &str) -> Vec<Good> {
         name,
         what: "Block",
         count: blocks::PACK,
-        price,
+        price: price.into(),
     });
     let blocks = blocks::all().iter().map(|b| Good {
         id: b.id,
@@ -97,14 +107,14 @@ fn goods(find: &str) -> Vec<Good> {
             blocks::Kind::Weather(_) | blocks::Kind::Sky(_) => "Weather",
         },
         count: b.pack(),
-        price: b.price,
+        price: b.price.into(),
     });
     let clothes = blocks::clothes().iter().map(|c| Good {
         id: c.id,
         name: c.name,
         what: blocks::SLOTS[usize::from(c.slot)],
         count: 1,
-        price: c.price,
+        price: c.price.into(),
     });
     let several = |p: &(u16, u16), what| (p.0, p.1, kitchen::PORTION, what);
     let food = kitchen::PANTRY.iter().map(|p| several(p, "Ingredient"));
@@ -130,7 +140,7 @@ fn goods(find: &str) -> Vec<Good> {
             name,
             what,
             count,
-            price,
+            price: u32::from(price),
         })
     });
     soil.into_iter()
@@ -149,8 +159,13 @@ fn item(raw: u16) -> ComfortResult<ItemId> {
 }
 
 /// A page of the list. `told` is what became of the purchase before it.
-fn items(find: &str, page: usize, credits: i32, told: Option<String>) -> ComfortResult<Sheet> {
-    let all = goods(find);
+fn items(
+    (find, original): (&str, bool),
+    page: usize,
+    credits: i32,
+    told: Option<String>,
+) -> ComfortResult<Sheet> {
+    let all = offered(find, original);
     let pages = all.len().div_ceil(ROWS).max(1);
     let page = page.min(pages - 1);
     let to = |page| Place::Items(find.into(), page, None);
@@ -387,9 +402,10 @@ impl Connections {
         let Place::Items(find, page, bought) = place else {
             return Ok(None);
         };
+        let original = self.ledger.sells_original();
         let mut told = None;
         if let Some(raw) = bought {
-            let good = goods("").into_iter().find(|g| g.id == *raw);
+            let good = offered("", original).into_iter().find(|g| g.id == *raw);
             let good = good.ok_or_else(|| ComfortError::not_found("this is not for sale"))?;
             let (player, _) = self
                 .here(state, slot)
@@ -407,7 +423,7 @@ impl Connections {
                 .await?,
             );
         }
-        items(find, *page, self.shops[slot].credits, told).map(Some)
+        items((find, original), *page, self.shops[slot].credits, told).map(Some)
     }
 }
 
@@ -430,7 +446,7 @@ mod tests {
     #[test]
     fn pages_fit_and_do_not_run_past_the_end() {
         for page in [0, 3, 999] {
-            let sheet = items("", page, 85, Some("Bought".into())).unwrap();
+            let sheet = items(("", false), page, 85, Some("Bought".into())).unwrap();
             let (dialog, _) = sheet.finish().unwrap();
             let bought = dialog
                 .buttons()
@@ -438,7 +454,7 @@ mod tests {
                 .count();
             assert!((1..=ROWS).contains(&bought), "{bought}");
         }
-        let (dialog, _) = items("zzz", 0, 0, None).unwrap().finish().unwrap();
+        let (dialog, _) = items(("zzz", false), 0, 0, None).unwrap().finish().unwrap();
         assert!(dialog.buttons().any(|b| b.action == "all"));
         assert!(wardrobe(Outfit::default(), &[], 5)
             .unwrap()

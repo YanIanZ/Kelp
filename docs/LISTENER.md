@@ -199,7 +199,19 @@ With an item file most broken blocks are lost and leave a seed or gems. What a b
 drop and to trash, see [the ground](rewrite/GROUND.md).
 Use disposable test worlds. In a world with an owner, visitors need a role to build.
 
-## Kelp Supply
+## Store
+
+With `KELP_QA_BLOCKS` the store is that of the original game: Home, Locks And Stuff, Item Packs,
+Awesome Items and Weather Machines, with the tab pictures, pack pictures and gem prices that
+players know. The packs are in `src/listener/wares.rs`. A pack is shown only if Kelp has
+everything in it, so it appears by itself once its last item is there. Left out are packs of
+chance, Growtokens, vouchers, and jammers and other things that would do nothing.
+`/find` asks the price of the store for what the store sells.
+
+### Kelp Supply
+
+The small store of earlier builds, without `KELP_QA_BLOCKS` or with `KELP_QA_STORE=supply`.
+Scenarios use it to get something to build with.
 
 Open Store while inside a world. Every account starts with 100 gems.
 Ripe trees have more. Gems have no cash value and cannot be bought.

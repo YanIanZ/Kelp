@@ -65,6 +65,13 @@ fn white() -> TextColor {
     TextColor::White
 }
 impl DialogTheme {
+    /// The look that clients give a dialog by themselves, as in the original game. Nothing is
+    /// sent for the panel, and this color is the one of its texts.
+    pub const CLIENT: Self = Self {
+        background: Rgba([0; 4]),
+        border: Rgba([0; 4]),
+        text: TextColor::Cream,
+    };
     /// Colors of Kelp UI, see docs/ui/DESIGN_SYSTEM.md.
     pub const KELP: Self = Self {
         background: Rgba([0x12, 0x3a, 0x2a, 0xf0]),

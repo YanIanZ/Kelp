@@ -149,6 +149,10 @@ impl Feats {
     pub fn wait(&self) -> bool {
         !self.waiting.is_empty()
     }
+    /// All kinds of things a player ever had.
+    pub fn kinds(&self, account: AccountId) -> &[u32] {
+        &self.of(account).kinds
+    }
     fn of(&self, account: AccountId) -> &Record {
         static NONE: Record = Record {
             counts: BTreeMap::new(),

@@ -76,6 +76,8 @@ pub(crate) fn acceptance(protocol: u32, catalog: u32, cdn: Option<&str>) -> Vec<
 
 enum Argument<'a> {
     Text(&'a str),
+    /// The same on the wire, without being a text.
+    Bytes(&'a [u8]),
     Unsigned(u32),
     Signed(i32),
     Balance(i64),
@@ -120,6 +122,11 @@ fn variant(arguments: &[Argument<'_>]) -> Vec<u8> {
             Argument::Signed(value) => {
                 packet.push(9);
                 packet.extend_from_slice(&value.to_le_bytes());
+            }
+            Argument::Bytes(value) => {
+                packet.push(2);
+                packet.extend_from_slice(&(value.len() as u32).to_le_bytes());
+                packet.extend_from_slice(value);
             }
             Argument::Text(value) => {
                 packet.push(2);
@@ -204,6 +211,17 @@ pub(crate) fn release(player: u32) -> [Vec<u8>; 2] {
 
 pub(crate) fn dialog(text: &str) -> Vec<u8> {
     variant(&[Argument::Text("OnDialogRequest"), Argument::Text(text)])
+}
+
+/// Opens a window that clients have themselves.
+pub(crate) fn window(name: &str) -> Vec<u8> {
+    variant(&[Argument::Text("OnDialogRequestRML"), Argument::Text(name)])
+}
+/// Blocks in the seed diary of the client. The second part is whether their seed was planted.
+pub(crate) fn seed_diary(blocks: impl Iterator<Item = (u16, bool)>) -> Vec<u8> {
+    let entry = |(id, planted): (u16, bool)| (id | u16::from(planted) << 15).to_le_bytes();
+    let all: Vec<u8> = blocks.flat_map(entry).collect();
+    variant(&[Argument::Text("OnSendSeedDiaryData"), Argument::Bytes(&all)])
 }
 
 pub(crate) fn store_page(text: &str) -> Vec<u8> {

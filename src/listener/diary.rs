@@ -12,7 +12,7 @@ use crate::storage::{Repository, Version};
 use crate::text::{RichText, TextColor, TextRules};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Most discoveries one account can hold, more than any item file has seeds to mix.
 pub(super) const MAX_ENTRIES: usize = 4096;
@@ -35,6 +35,9 @@ pub(super) struct Discovery {
 pub(super) struct Diary {
     #[serde(default)]
     entries: Vec<Discovery>,
+    /// Seeds that the player has put into the ground.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    planted: BTreeSet<u32>,
 }
 
 impl Diary {
@@ -60,8 +63,13 @@ impl Diaries {
     pub fn of(&self, account: AccountId) -> &Diary {
         static EMPTY: Diary = Diary {
             entries: Vec::new(),
+            planted: BTreeSet::new(),
         };
         self.0.get(&account).unwrap_or(&EMPTY)
+    }
+    fn planted(&mut self, account: AccountId, seed: u32) -> bool {
+        let diary = self.0.entry(account).or_default();
+        diary.planted.len() < MAX_ENTRIES && diary.planted.insert(seed)
     }
     pub fn note(&mut self, account: AccountId, seed: u32, parents: (u32, u32)) -> bool {
         self.0.entry(account).or_default().note(seed, parents)
@@ -76,6 +84,24 @@ impl super::records::Record for Diaries {
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_document(&DIARIES, "all", self, version).await
     }
+}
+
+/// What the diary of the client shows: each block that the player had, or whose seed they had,
+/// planted or mixed, and whether it is one of the last two. In the order of their numbers.
+fn known(diary: &Diary, had: &[u32]) -> BTreeMap<u16, bool> {
+    let block = |raw: u32| {
+        let id = u16::try_from(raw - raw % 2).ok()?;
+        // Only what grows has a page there, and the highest bit says that it was planted.
+        (id < 1 << 15 && raw > 1 && blocks::exists(u32::from(id) + 1)).then_some(id)
+    };
+    let mixed = diary.entries.iter().map(|d| d.seed);
+    let grown = mixed.chain(diary.planted.iter().copied());
+    let mut all: BTreeMap<_, _> = had
+        .iter()
+        .filter_map(|r| Some((block(*r)?, false)))
+        .collect();
+    all.extend(grown.filter_map(|seed| Some((block(seed)?, true))));
+    all
 }
 
 fn block_label(seed: u32) -> Cow<'static, str> {
@@ -165,6 +191,27 @@ fn page(diary: &Diary, farm: &farm::Farm, find: &str, page: usize) -> ComfortRes
 }
 
 impl Connections {
+    fn diary_data(&self, account: AccountId) -> Vec<u8> {
+        let had = self.hub.feats.kinds(account);
+        let all = known(self.hub.diaries.of(account), had);
+        crate::logon::seed_diary(all.into_iter())
+    }
+    /// The book that clients have themselves. It is filled first, so that it opens up to date.
+    pub(super) fn open_diary(&self, account: AccountId) -> Arc<[u8]> {
+        let open = crate::logon::window("show_seed_diary_ui");
+        crate::logon::ordered_packets(&[&self.diary_data(account), &open]).into()
+    }
+    /// What clients ask for, or none if the packet is about something else.
+    pub(super) fn answer_diary(&self, account: AccountId, text: &str) -> Option<Arc<[u8]>> {
+        let asked = dialogs::field(text, "action") == Some("get_seed_diary_data");
+        asked.then(|| self.diary_data(account).into())
+    }
+    /// A seed is in the ground, and that is stored.
+    pub(super) fn planted(&mut self, account: AccountId, seed: u32) {
+        if self.hub.diaries.planted(account, seed) {
+            self.hub.diaries_due = Some(Instant::now());
+        }
+    }
     pub(super) fn diary_page(
         &self,
         account: AccountId,
@@ -306,7 +353,7 @@ mod tests {
                 ledger::Order {
                     key: "alpha",
                     page: 1,
-                    goods: [(3, 4), (11, 4)],
+                    goods: vec![(3, 4), (11, 4)],
                     cost: 1,
                     day: None,
                 },
@@ -319,7 +366,7 @@ mod tests {
                 ledger::Order {
                     key: "bravo",
                     page: 1,
-                    goods: [(3, 2), (11, 2)],
+                    goods: vec![(3, 2), (11, 2)],
                     cost: 1,
                     day: None,
                 },
@@ -462,7 +509,7 @@ mod tests {
                     ledger::Order {
                         key: "seeds",
                         page: 1,
-                        goods: [(3, 1), (11, 1)],
+                        goods: vec![(3, 1), (11, 1)],
                         cost: 1,
                         day: None,
                     },
@@ -535,5 +582,23 @@ mod tests {
             ledger.shut().await?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn the_book_of_the_client_knows_what_was_had_and_what_was_grown() {
+        let mut all = Diaries::default();
+        let who = AccountId::new(1).unwrap();
+        assert!(all.planted(who, 3) && !all.planted(who, 3));
+        assert!(all.note(who, 17, (3, 3)));
+        // Dirt and its seed are one page. Air, a fist and what does not grow have none.
+        let book = known(all.of(who), &[2, 3, 10, 0, 1, 18, 32]);
+        assert_eq!(
+            book.into_iter().collect::<Vec<_>>(),
+            [(2, true), (10, false), (16, true)]
+        );
+        let packet = crate::logon::seed_diary([(2, true), (10, false)].into_iter());
+        assert!(packet.ends_with(&[1, 2, 4, 0, 0, 0, 2, 0x80, 10, 0]));
+        let old: Diary = serde_json::from_str("{\"entries\":[]}").unwrap();
+        assert_eq!(old, Diary::default());
     }
 }

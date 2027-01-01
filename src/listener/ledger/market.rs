@@ -643,6 +643,7 @@ mod tests {
         blocks: false,
         market: true,
         features: false,
+        original: false,
     };
     const LONG: u64 = 3_600_000;
 
