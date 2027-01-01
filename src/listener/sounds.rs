@@ -18,6 +18,8 @@ pub(super) enum Cue {
     Title,
     /// Two seeds became one tree.
     Splice,
+    /// Goods left a vending machine, for the buyer and the seller.
+    Sale,
 }
 impl Cue {
     fn file(self) -> &'static str {
@@ -25,6 +27,7 @@ impl Cue {
             Self::Reward => "audio/achievement.wav",
             Self::Title => "audio/change_clothes.wav",
             Self::Splice => "audio/success.wav",
+            Self::Sale => "audio/cash_register.wav",
         }
     }
 }

@@ -46,6 +46,7 @@ class Player:
         self.sparks, self.lines_out, self.pets = [], {}, {}
         # Sounds the server asked for, and every name that changed, in order.
         self.sounds, self.door_sounds, self.renames = [], [], []
+        self.tills = 0
         self.acts = []
         # Switches that are on and gates that are open, and the checkpoint that counts.
         self.on, self.home = set(), None
@@ -107,7 +108,10 @@ class Player:
                 self.worn[struct.unpack_from("<I", b, 8)[0]] = worn
                 self.skins[struct.unpack_from("<I", b, 8)[0]] = struct.unpack("<I", values[4])[0]
             elif name == "OnPlayPositioned":
-                (self.door_sounds if "/door_" in values[1] else self.sounds).append(values[1])
+                if values[1] == "audio/cash_register.wav":
+                    self.tills += 1
+                else:
+                    (self.door_sounds if "/door_" in values[1] else self.sounds).append(values[1])
             elif name == "OnNameChanged":
                 self.renames.append((struct.unpack_from("<I", b, 8)[0], values[1]))
             elif name == "OnParticleEffect":
@@ -3977,6 +3981,7 @@ def garden(transport, binary):
             a.hears("You may wear the title")
             a.wait(lambda: a.credits == gems + 60, "the reward")
             a.drain(), b.drain()
+            require(a.tills == b.tills == 1, f"{a.tills} and {b.tills} sounds of sales")
             require(a.credits == gems + 60 and a.sounds == [reward] * 2 and not b.sounds, f"{a.credits - gems} gems, {a.sounds}, {b.sounds}")
             # Others see the title once, and only after it is put on.
             a.ask("/title", "Wear: Garden Keeper", panel=True)

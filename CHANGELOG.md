@@ -15,6 +15,7 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Trees of farmable blocks, such as Dirt, Laser Grid and Chandelier, carry 4 to 11 blocks.
   Others still carry 1 to 5.
 - A splice shows above the player what will grow, with a sound, and so does a refusal.
+- Buyer and seller hear a sale in a vending machine.
 - Missions count along in the middle of the screen while you play.
 - After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
   Start. Missions can count placed blocks.

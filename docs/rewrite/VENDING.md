@@ -14,6 +14,7 @@ client. Needs the switches for blocks and for the market.
 - **Buying**: the wrench shows price, stock and how the price compares with the store. Buyers choose
   how many packs and are asked once more. An offer that changed meanwhile is refused.
 - **Gems** go to the owner of the world at once, also while away. Nothing has to be fetched.
+  Buyer and owner read what was sold and hear a till, once the sale is stored.
 - **Sold out** machines remember item and price, so they only need to be filled again.
 - **The last ten sales** with names are for the owner and co-owners.
 - **Breaking** one needs it to be empty. It always comes back, because the item file says so.
