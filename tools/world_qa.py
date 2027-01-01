@@ -1332,7 +1332,7 @@ def farming(a, b, c):
     c.join("HARBOR")
     require(c.trees[x, y] == (4, fruit), f"a visitor sees {c.trees[x, y]}")
     a.use(dirt_seed, x, y)
-    a.hears("too big", at)
+    a.wait(lambda: any("too big" in s for s in a.bubbles), "a tree that is too big")
     # Ripe trees need one punch.
     step(FIST, 0)
     a.gather(x, y)
@@ -1344,9 +1344,13 @@ def farming(a, b, c):
     step(dirt_seed, dirt_seed)
     step(dirt_seed, grass_seed)
     a.wait(lambda: a.bag.get(dirt_seed, 0) == before - 2, "two seeds that were spent")
+    # Only who mixed them reads and hears it, once it is stored.
+    a.wait(lambda: any("grow into a `2Grass Tree" in s for s in a.bubbles), f"a splice above the head, not {a.bubbles[-3:]}")
+    a.wait(lambda: "audio/success.wav" in a.sounds, "the sound of a splice")
+    require(not any("grow into" in s for s in b.bubbles) and "audio/success.wav" not in b.sounds, "others hear of a splice")
     if a.bag.get(dirt_seed):
         a.use(dirt_seed, x, y)
-        a.hears("Three seeds", at)
+        a.wait(lambda: any("Three seeds" in s for s in a.bubbles), "a third seed refused")
     time.sleep(4.2)
     step(FIST, 0)
     a.wait(lambda: a.at(x, y), "a harvest")
@@ -4347,7 +4351,7 @@ def diary(transport, binary):
             a.drain()
             a_rock, at = a.bag[rock_seed], len(a.lines)
             a.use(rock_seed, x, y)
-            a.hears("do not mix", at)
+            a.wait(lambda: any("do not mix" in s for s in a.bubbles), "a refusal above the head")
             a.drain()
             require(a.bag[rock_seed] == a_rock, "invalid splice spent a seed")
             a.ask("/diary", "Discovered 0 of 2 splice recipes", panel=True)

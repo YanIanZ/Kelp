@@ -19,7 +19,9 @@ Seeds, trees and the seed diary need `KELP_QA_BLOCKS` and `KELP_QA_ITEMS`.
   unconfirmed write changes neither.
 - **Splicing:** both parent seeds must exist, the player must hold the second seed and have build
   rights on the tile, and the tree on the tile must neither be ripe nor already mixed. An invalid
-  pair says `These two seeds do not mix.` without spending the seed.
+  pair says above the player that the two do not mix, by name, without spending the seed.
+- **Answers:** a stored splice shows the two seeds and the new tree above the player, with a sound. Only
+  who mixed them sees and hears it.
 - **Seed diary:** records each mixed recipe that a player discovers, once per resulting seed, with
   the two parent seeds in numeric order (`Dirt Seed + Rock Seed` and `Rock Seed + Dirt Seed` are the
   same entry). Up to 4,096 discoveries are kept per account, newest first, eight rows per page.

@@ -1476,18 +1476,21 @@ pub(super) async fn use_tool(
         extra = hand
             .farm
             .planted(tool, hand.clock, fed(kitchen::Boost::Growth));
+        let says = |text: &str| Used::Answered(logon::bubble(id.get() as i32, text).into());
         let grows = match tree.filter(|_| !provides) {
             None if front == 0 => tool,
             None => return Ok(notice("Something is already here.").into()),
             Some(t) if t.spliced => {
-                return Ok(notice("Three seeds do not mix. This tree has two already.").into())
+                return Ok(says("Three seeds do not mix. This tree has two already."))
             }
             Some(_) if ripens == Some(0) => {
-                return Ok(notice("This tree is too big to add another seed.").into())
+                return Ok(says("This tree is too big to add another seed."))
             }
             Some(_) => {
                 let Some(grows) = hand.farm.spliced(front, tool) else {
-                    return Ok(notice("These two seeds do not mix.").into());
+                    let name = diary::seed_label;
+                    let text = format!("`w{}`` and `w{}`` do not mix.", name(front), name(tool));
+                    return Ok(says(&text));
                 };
                 if let Some(plant) = &mut extra.plant {
                     plant.fruit = hand.farm.drawn(grows);

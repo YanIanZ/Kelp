@@ -85,7 +85,7 @@ fn block_label(seed: u32) -> Cow<'static, str> {
         .unwrap_or_else(|| format!("Seed {seed}").into())
 }
 
-fn seed_label(seed: u32) -> Cow<'static, str> {
+pub(super) fn seed_label(seed: u32) -> Cow<'static, str> {
     blocks::name(seed).unwrap_or_else(|| format!("Seed {seed}").into())
 }
 
@@ -177,8 +177,15 @@ impl Connections {
         page(self.hub.diaries.of(account), &self.farm, find, at)
     }
 
-    /// Notes a stored splice once and tells the player if it is new to them.
+    /// Answers a stored splice, and notes it once if it is new to the player.
     pub(super) fn spliced(&mut self, account: AccountId, seed: u32, parents: (u32, u32)) {
+        let (there, added) = (seed_label(parents.0), seed_label(parents.1));
+        let text = format!(
+            "`w{there}`` and `w{added}`` grow into a `2{} Tree`` now!",
+            block_label(seed)
+        );
+        self.bubble(account, &text);
+        self.sound(account, sounds::Cue::Splice);
         if !self.hub.diaries.note(account, seed, parents) {
             return;
         }

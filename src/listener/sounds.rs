@@ -16,12 +16,15 @@ pub(super) enum Cue {
     Reward,
     /// S139 and S140: a title was put on or taken off.
     Title,
+    /// Two seeds became one tree.
+    Splice,
 }
 impl Cue {
     fn file(self) -> &'static str {
         match self {
             Self::Reward => "audio/achievement.wav",
             Self::Title => "audio/change_clothes.wav",
+            Self::Splice => "audio/success.wav",
         }
     }
 }
@@ -32,13 +35,20 @@ impl Connections {
     pub(super) fn sound(&mut self, account: AccountId, cue: Cue) {
         #[cfg(test)]
         self.hub.cues.push((account, cue));
-        let there = self.slot_of(account).and_then(|i| {
-            let player = self.gate.player_id(self.peers[i]?)?;
-            Some((i, player))
-        });
-        if let Some((i, player)) = there {
+        if let Some((i, player)) = self.body_of(account) {
             let packet = crate::logon::sound(player.get() as i32, cue.file());
             self.hub.push(1 << i, packet);
         }
+    }
+    /// Shows a text above the head of one player, who alone sees it.
+    pub(super) fn bubble(&mut self, account: AccountId, text: &str) {
+        if let Some((i, player)) = self.body_of(account) {
+            let packet = crate::logon::bubble(player.get() as i32, text);
+            self.hub.push(1 << i, packet);
+        }
+    }
+    fn body_of(&self, account: AccountId) -> Option<(usize, PlayerId)> {
+        let i = self.slot_of(account)?;
+        Some((i, self.gate.player_id(self.peers[i]?)?))
     }
 }
