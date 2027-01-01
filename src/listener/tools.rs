@@ -123,6 +123,8 @@ pub(super) enum Change {
     },
     /// The reward of a mission was paid.
     Mission(crate::base::DefId),
+    /// The reward of an achievement, by its place in the table.
+    Achievement(usize),
     /// The reward for an event was paid.
     Event {
         id: u64,
@@ -326,6 +328,7 @@ impl Connections {
                     let Ok(found) = self.ledger.bag(account).await else {
                         return Ok(logon::failed_entry().into());
                     };
+                    self.possesses(account, found.0.iter().map(|(raw, _)| u32::from(*raw)));
                     (self.entering, self.shops[i].credits, self.shops[i].history) = found;
                     self.dialogs[i].style = self.styles[i].clone();
                     self.attachments = attachments;
@@ -628,7 +631,7 @@ impl Connections {
     /// world, the rest to whoever is concerned. Changes that could not be stored are
     /// taken back. The others wait for the next call.
     pub(super) async fn confirm_edits(&mut self, state: &mut EngineState) {
-        if self.unconfirmed.is_empty() {
+        if self.unconfirmed.is_empty() && !self.hub.feats.wait() {
             return;
         }
         let ledger = &self.ledger;
@@ -644,6 +647,7 @@ impl Connections {
         let mut splices = Vec::new();
         let (mut paid, mut posts) = (Vec::new(), Vec::new());
         let mut event_prizes = Vec::new();
+        let mut feats = Vec::new();
         let mut guild_vaults = Vec::new();
         let mut guild_contribs = Vec::new();
         let mut guild_claims = Vec::new();
@@ -748,6 +752,7 @@ impl Connections {
                 Change::Mission(id) => {
                     paid.push((account, id, kept));
                 }
+                Change::Achievement(n) => feats.push((account, n, kept)),
                 Change::Event { id, gems } => event_prizes.push((account, id, gems, kept)),
                 Change::Frame { world, frame } => {
                     if kept {
@@ -816,6 +821,10 @@ impl Connections {
         for (account, seed, parents) in splices {
             self.spliced(account, seed, parents);
         }
+        for (account, n, kept) in feats {
+            self.rewarded_feat(account, n, kept);
+        }
+        self.pay_achievements().await;
         for account in stored.difference(&failed) {
             // The bag already includes edits that are not stored yet. It is shown
             // together with the last of them.
@@ -826,7 +835,12 @@ impl Connections {
             let bag = slot
                 .and_then(|i| self.here(state, i))
                 .and_then(|(player, _)| state.players.get(&player))
-                .and_then(|p| logon::inventory_frame(&p.inventory).ok());
+                .map(|p| &p.inventory);
+            if let Some(bag) = bag {
+                let held = bag.slots().iter().flatten();
+                self.possesses(*account, held.map(|s| s.item_id.get() as u32));
+            }
+            let bag = bag.and_then(|bag| logon::inventory_frame(bag).ok());
             if let (Some(i), Some(frame)) = (slot, bag) {
                 self.hub.push(1 << i, frame);
             }
@@ -840,6 +854,7 @@ impl Connections {
                 | Change::Deed(..)
                 | Change::Splice { .. }
                 | Change::Mission(_)
+                | Change::Achievement(_)
                 | Change::Event { .. }
                 | Change::Post(_)
                 | Change::Paid

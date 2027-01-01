@@ -16,6 +16,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   Others still carry 1 to 5.
 - A splice shows above the player what will grow, with a sound, and so does a refusal.
 - Buyer and seller hear a sale in a vending machine.
+- `/achievements`, also in `/profile`: 19 steps in breaking, placing, harvesting, mixing, fishing,
+  selling and collecting, each with gems once. `/collection` shows every kind of thing you ever had.
 - Missions count along in the middle of the screen while you play.
 - After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
   Start. Missions can count placed blocks.

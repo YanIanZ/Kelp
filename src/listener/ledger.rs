@@ -1577,6 +1577,9 @@ impl Ledger {
     pub async fn quests(&self) -> ComfortResult<(crate::gameplay::QuestLogs, Version)> {
         self.repo().load_quests().await
     }
+    pub async fn feats(&self) -> ComfortResult<(super::achievements::Feats, Version)> {
+        <super::achievements::Feats as records::Record>::load(&self.repo()).await
+    }
     pub async fn diaries(&self) -> ComfortResult<(super::diary::Diaries, Version)> {
         <super::diary::Diaries as records::Record>::load(&self.repo()).await
     }

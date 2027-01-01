@@ -36,6 +36,9 @@ pub(super) enum Place {
     Status,
     Titles,
     Missions,
+    Achievements,
+    /// A page of all kinds of things a player ever had.
+    Collection(usize),
     /// The calendar, and one event of it.
     Events(usize),
     Event(u64),
@@ -903,6 +906,8 @@ impl Connections {
         }
         match place {
             Place::Missions => self.missions_page(account, now),
+            Place::Achievements => self.achievements_page(account),
+            Place::Collection(page) => self.collection_page(account, *page),
             Place::Events(page) => self.events_page(*page, now),
             Place::Event(id) => self.event_page(names, account, *id, now),
             Place::Diary(find, page) => self.diary_page(account, find, *page),

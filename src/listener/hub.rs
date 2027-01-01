@@ -158,6 +158,11 @@ pub(super) struct Hub {
     pub(super) quests: QuestLogs,
     quest_logs: Document<QuestLogs>,
     pub(super) quests_due: Option<Instant>,
+    pub(super) feats: super::achievements::Feats,
+    feat_logs: Document<super::achievements::Feats>,
+    pub(super) feats_due: Option<Instant>,
+    /// Rewards of achievements that are on their way to the store.
+    pub(super) earning: BTreeSet<(AccountId, usize)>,
     pub(super) diaries: super::diary::Diaries,
     diary_logs: Document<super::diary::Diaries>,
     pub(super) diaries_due: Option<Instant>,
@@ -428,6 +433,16 @@ fn essential_commands() -> Vec<Definitions> {
             Ask::Show(Place::Missions),
         )
         .alias("quests"),
+        plain(
+            "achievements",
+            "What you have done so far, and what comes next",
+            Ask::Show(Place::Achievements),
+        ),
+        plain(
+            "collection",
+            "All kinds of things you have ever had",
+            Ask::Show(Place::Collection(0)),
+        ),
         command(
             "mission",
             "Start a mission, take its reward or give it up",
@@ -1049,6 +1064,10 @@ impl Hub {
             quests: QuestLogs::default(),
             quest_logs: Document::default(),
             quests_due: None,
+            feats: Default::default(),
+            feat_logs: Document::default(),
+            feats_due: None,
+            earning: BTreeSet::new(),
             diaries: Default::default(),
             diary_logs: Document::default(),
             diaries_due: None,
@@ -1165,6 +1184,9 @@ impl Hub {
         let (quests, version) = ledger.quests().await?;
         self.quests = quests.clone();
         self.quest_logs = Document::new(quests, version);
+        let (feats, version) = ledger.feats().await?;
+        self.feats = feats.clone();
+        self.feat_logs = Document::new(feats, version);
         let (calendar, version) = ledger.calendar().await?;
         calendar.check()?;
         self.calendar_log = Document::new(calendar.clone(), version);
@@ -2053,6 +2075,11 @@ impl Connections {
                 hub.quests_due = None;
                 let _ = hub.quest_logs.change(hub.quests.clone(), Follow::default());
             }
+            let due = hub.feats_due.is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.feat_logs.idle() {
+                hub.feats_due = None;
+                let _ = hub.feat_logs.change(hub.feats.clone(), Follow::default());
+            }
             let due = hub
                 .diaries_due
                 .is_some_and(|at| wait || at <= Instant::now());
@@ -2117,6 +2144,7 @@ impl Connections {
             done.extend(hub.kennels.step(ledger, wait).await);
             done.extend(hub.progress.step(ledger, wait).await);
             done.extend(hub.quest_logs.step(ledger, wait).await);
+            done.extend(hub.feat_logs.step(ledger, wait).await);
             done.extend(hub.diary_logs.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
@@ -2126,6 +2154,7 @@ impl Connections {
             let due = [
                 hub.progress_due,
                 hub.quests_due,
+                hub.feats_due,
                 hub.diaries_due,
                 hub.league_due,
                 hub.calendar_due,
@@ -2141,6 +2170,7 @@ impl Connections {
                     && hub.kennels.idle()
                     && hub.progress.idle()
                     && hub.quest_logs.idle()
+                    && hub.feat_logs.idle()
                     && hub.diary_logs.idle()
             {
                 return;

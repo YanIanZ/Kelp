@@ -186,6 +186,7 @@ impl Connections {
         );
         self.bubble(account, &text);
         self.sound(account, sounds::Cue::Splice);
+        self.count(account, achievements::Track::Spliced);
         if !self.hub.diaries.note(account, seed, parents) {
             return;
         }
@@ -424,6 +425,9 @@ mod tests {
             }]
         );
         assert_eq!(seeds_of(&slots, alpha).await?, [(3, 3), (11, 3)]);
+        // The first splice is an achievement as well.
+        slots.ledger.store_edits().await;
+        slots.confirm_edits(engine.state_mut()).await;
 
         // Third seed on an already spliced tree is refused without spending.
         step(&mut slots, &mut engine, alpha, pa, 3, 2_500).await?;

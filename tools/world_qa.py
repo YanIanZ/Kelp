@@ -3953,7 +3953,7 @@ def garden(transport, binary):
             a.drain()
             gems = a.credits
             a.press("claim.first-furrow")
-            a.wait(lambda: a.credits == gems + 10, "the first reward")
+            a.wait(lambda: a.credits >= gems + 10, f"the first reward, have {a.credits} after {gems}")
             a.ask("/title gardener", "have not earned")
             a.ask("/mission start garden-keeper", "Mission started")
             grow(), grow()
@@ -5419,6 +5419,78 @@ def fairs(transport, binary):
     print("Events: zone, plan, weather before a machine, versions, counts, a killed server, an end while it was off, one reward and a late visitor passed.")
 
 
+def achievements(transport, binary):
+    """Counts that grow, rewards that come once, a collection that forgets nothing, somebody
+    who has done nothing, and a server that is killed."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password, seed = secrets.token_urlsafe(24).encode(), 3
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="1000")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=300))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+            a.ask("/achievements", r"Bricklayer: 0 of 50 \(5 gems\)", panel=True)
+            b.ask("/collection", "0 different things", panel=True)
+            while not any("Achievement:`` Bricklayer" in s for s in a.lines):
+                if a.bag.get(DIRT, 0) < 8:
+                    a.buy("dirt")
+                require(a.credits > 50, "no Bricklayer for all the gems")
+                a.edits(DIRT, x, y, True)
+                a.edits(FIST, x, y, True)
+                a.loot(x, y)
+            a.hears("Achievement:`` Rubble Maker. You got 5 gems")
+            require(any("Bricklayer" in s for s in a.over), "nothing on the screen")
+            require("audio/achievement.wav" in a.sounds and not b.sounds, f"{a.sounds}, {b.sounds}")
+            a.ask("/achievements", r"Town Planner: 5\d of 1000(.|\n)*Earned: (.|\n)*Bricklayer", panel=True)
+            a.sees_new(lambda: a.press("collection"))
+            a.sees("Your collection", "Dirt Seed", "Dirt")
+            # The first splice of a life.
+            require(a.bag.get(seed, 0) >= 2, f"two seeds in {a.bag}")
+            a.drain()
+            had = a.credits
+            a.use(seed, x, y)
+            a.wait(lambda: a.layers[x, y][0] == seed, "a tree")
+            a.use(seed, x, y)
+            a.hears("Achievement:`` First Graft")
+            a.wait(lambda: a.credits == had + 5, f"5 gems on top of {had}, not {a.credits}")
+            # A thing that was bought and is used up stays in the collection.
+            b.buy("dirt")
+            b.ask("/collection", "1 different things(.|\\n)*Dirt", panel=True)
+            a.drain()
+            money = a.credits
+            time.sleep(6)
+            for p in (a, b):
+                p.process.kill()
+                p.process.wait()
+        with listener(binary, root, host, env) as port:
+            a, c = enter(port, "Alpha", "Charlie")
+            a.wait(lambda: a.credits == money, f"{money} gems after a restart, not {a.credits}")
+            a.ask("/achievements", r"Town Planner: 5\d of 1000(.|\n)*Seed Scholar: 1 of 50", panel=True)
+            c.ask("/achievements", "You have 0 of 19", panel=True)
+            a.drain()
+            require(a.credits == money and not any("Achievement:" in s for s in a.lines), "paid again")
+            for p in (a, c):
+                p.quit()
+    print("Achievements: counts, rewards, the screen, a sound, a collection, a beginner and a killed server passed.")
+
+
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
@@ -5463,6 +5535,7 @@ if __name__ == "__main__":
         steams,
         guilds,
         fairs,
+        achievements,
     ]
     parts = [part for part in parts if part.__name__ in sys.argv[2:] or not sys.argv[2:]]
     require(parts, "unknown part")

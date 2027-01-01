@@ -154,6 +154,7 @@ looks like.
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
 | F57 | Type `/sb hello there` and press Send while a second player is online, then once more and `/announce-cancel` at once | The page names the price and the readers. After ten seconds both read the line, with your world. The one taken back is never shown, and its 25 gems are back | |
+| F58 | Place and break 50 blocks, then open Achievements in `/profile` and Your collection | Bricklayer and Rubble Maker appear in the middle of the screen with a sound, and 5 gems each. The page shows the next steps, the collection the names of all you had | |
 
 ## Checks without a stock client
 
