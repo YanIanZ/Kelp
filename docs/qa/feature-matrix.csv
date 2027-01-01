@@ -4,7 +4,7 @@ R01.01,runtime,tools/world_qa.py,Kelp fab1285,player_cmds.rs,world_qa run,client
 R01.02,domain,src/social/relations.rs,Kelp fab1285,social.rs,src/social/relations.rs,,KELP_QA_SOCIAL,relations_groups_and_mail,SELESAI,fab1285,tools/run_tests.sh,
 R01.02,runtime,tools/world_qa.py,Kelp fab1285,social.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R01.03,domain,src/social/chat.rs,Kelp fab1285,commands.rs,src/social/chat.rs,,KELP_QA_SOCIAL,tests/people.rs chat_*,SELESAI,fab1285,tools/run_tests.sh,Pengumuman berbayar belum ada
-R01.03,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. Pengumuman berbayar belum ada
+R01.03,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SEBAGIAN,fab1285,world_qa run,Client asli belum melihatnya. Pengumuman berbayar belum ada
 R01.04,domain,src/listener/codes.rs,Kelp fab1285,commands.rs,src/listener/codes.rs,,,a_code_pays_one_account_once; a_file_with_a_mistake_is_refused_without_showing_the_code,SELESAI,9078fb1,tools/run_tests.sh,
 R01.04,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa garden,client uji lokal,,world_qa garden,SELESAI,9078fb1,world_qa garden,Client asli belum melihatnya. 
 R02.01,domain,src/listener/ledger/land.rs,Kelp fab1285,locks.rs,src/listener/ledger/land.rs,,,a_world_is_made_once_whatever_the_store_answers,SELESAI,fab1285,tools/run_tests.sh,
@@ -15,12 +15,12 @@ R02.03,domain,src/listener/door.rs,Kelp fab1285,block_doors_ports_door.rs,src/li
 R02.03,runtime,tools/world_qa.py,Kelp fab1285,block_doors_ports_door.rs,"world_qa ways, gates",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa ways, gates",SELESAI,fab1285,"world_qa ways, gates",Client asli belum melihatnya. 
 R02.04,domain,src/listener/hub.rs,Kelp fab1285,locks.rs,src/listener/hub.rs,,,rights_cannot_be_gained_through_others,SELESAI,fab1285,tools/run_tests.sh,
 R02.04,runtime,tools/world_qa.py,Kelp fab1285,locks.rs,world_qa run,client uji lokal,,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
-R03.01,domain,src/listener/blocks.rs,Kelp fab1285,blocks/*,src/listener/blocks.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,834 blok dan 784 pakaian pada berkas item asli,SELESAI,fab1285,tools/run_tests.sh,"19 dari 78 jenis blok penuh, 18 sebagian"
-R03.01,runtime,tools/world_qa.py,Kelp fab1285,blocks/*,pemeriksaan berkas item asli di mesin pengembang,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,pemeriksaan berkas item asli di mesin pengembang,SELESAI,fab1285,pemeriksaan berkas item asli di mesin pengembang,"Client asli belum melihatnya. 19 dari 78 jenis blok penuh, 18 sebagian"
+R03.01,domain,src/listener/blocks.rs,Kelp fab1285,blocks/*,src/listener/blocks.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,834 blok dan 784 pakaian pada berkas item asli,SEBAGIAN,fab1285,tools/run_tests.sh,"19 dari 78 jenis blok penuh, 18 sebagian"
+R03.01,runtime,tools/world_qa.py,Kelp fab1285,blocks/*,pemeriksaan berkas item asli di mesin pengembang,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,pemeriksaan berkas item asli di mesin pengembang,SEBAGIAN,fab1285,pemeriksaan berkas item asli di mesin pengembang,"Client asli belum melihatnya. 19 dari 78 jenis blok penuh, 18 sebagian"
 R03.02,domain,src/listener/providers.rs,Kelp fab1285,provider,src/listener/providers.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,providers_keep_three_harvests_and_clients_see_them_ready_in_time,SELESAI,fab1285,tools/run_tests.sh,
 R03.02,runtime,tools/world_qa.py,Kelp fab1285,provider,world_qa barns,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa barns,SELESAI,fab1285,world_qa barns,Client asli belum melihatnya. 
 R03.03,domain,src/listener/steam.rs; src/listener/ledger/steam.rs,Kelp fab1285,gadgets,src/listener/steam.rs; src/listener/ledger/steam.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,steam::tests; a_burst_is_one_edit_stays_in_its_area_and_leaves_nothing_behind,SELESAI,93c681a,tools/run_tests.sh,Mesin uap dan organ menunggu bukti susunan byte
-R03.03,runtime,tools/world_qa.py,Kelp fab1285,gadgets,world_qa steams,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa steams,SELESAI,93c681a,world_qa steams,Client asli belum melihatnya (F71)
+R03.03,runtime,tools/world_qa.py,Kelp fab1285,gadgets,world_qa steams,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa steams,SEBAGIAN,93c681a,world_qa steams,Client asli belum melihatnya (F71)
 R03.04,domain,src/listener/ledger/lockers.rs,Kelp fab1285,storage box,src/listener/ledger/lockers.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,goods_survive_a_crash_an_upgrade_and_strangers,SELESAI,fab1285,tools/run_tests.sh,
 R03.04,runtime,tools/world_qa.py,Kelp fab1285,storage box,"world_qa boxes, stands, cases",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa boxes, stands, cases",SELESAI,fab1285,"world_qa boxes, stands, cases",Client asli belum melihatnya. 
 R04.01,domain,src/gameplay/growth.rs; src/listener/ledger.rs,Kelp fab1285,tree,src/gameplay/growth.rs; src/listener/ledger.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,a_seed_a_plant_and_its_harvest_are_never_lost_or_doubled,SELESAI,1754ed5,tools/run_tests.sh,
@@ -28,7 +28,7 @@ R04.01,runtime,tools/world_qa.py,Kelp fab1285,tree,"world_qa garden, goods",clie
 R04.02,domain,src/gameplay/growth.rs; src/listener/farm.rs,Kelp fab1285,tree,src/gameplay/growth.rs; src/listener/farm.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,a_seed_a_plant_and_its_harvest_are_never_lost_or_doubled,SELESAI,1754ed5,tools/run_tests.sh,
 R04.02,runtime,tools/world_qa.py,Kelp fab1285,tree,"world_qa garden, goods",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa garden, goods",SELESAI,1754ed5,"world_qa garden, goods",Client asli belum melihatnya. 
 R04.03,domain,src/listener/diary.rs; src/listener/farm.rs,Kelp fab1285,splice,src/listener/diary.rs; src/listener/farm.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,splices_are_noted_once_in_any_order_and_bounded; invalid_denied_or_repeated_splices_keep_stock_and_log_once; a_crash_between_the_world_and_the_diary_still_keeps_the_discovery,SELESAI,6f731bb,tools/run_tests.sh,
-R04.03,runtime,tools/world_qa.py,Kelp fab1285,splice,world_qa diary,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa diary,SELESAI,6f731bb,world_qa diary,Client asli belum melihatnya (F70)
+R04.03,runtime,tools/world_qa.py,Kelp fab1285,splice,world_qa diary,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa diary,SEBAGIAN,6f731bb,world_qa diary,Client asli belum melihatnya (F70)
 R04.04,domain,src/listener/worms.rs; providers.rs,Kelp fab1285,silkworm,src/listener/worms.rs; providers.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,"worms, providers",SELESAI,fab1285,tools/run_tests.sh,
 R04.04,runtime,tools/world_qa.py,Kelp fab1285,silkworm,"world_qa silks, barns",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa silks, barns",SELESAI,fab1285,"world_qa silks, barns",Client asli belum melihatnya. 
 R05.01,domain,src/listener/trading.rs,Kelp fab1285,trade.rs,src/listener/trading.rs,,KELP_QA_MARKET,trades_need_agreement_on_the_same_offer,SELESAI,fab1285,tools/run_tests.sh,
@@ -37,15 +37,15 @@ R05.02,domain,src/listener/vending.rs,Kelp fab1285,vending,src/listener/vending.
 R05.02,runtime,tools/world_qa.py,Kelp fab1285,vending,"world_qa garden, shops",client uji lokal,KELP_QA_MARKET,"world_qa garden, shops",SELESAI,1754ed5,"world_qa garden, shops",Client asli belum melihatnya. Riwayat harga publik belum ada
 R05.03,domain,src/gameplay/market.rs,Kelp fab1285,auction,src/gameplay/market.rs,,KELP_QA_MARKET,auctions_survive_a_failure_at_every_write,SELESAI,fab1285,tools/run_tests.sh,
 R05.03,runtime,tools/world_qa.py,Kelp fab1285,auction,world_qa run,client uji lokal,KELP_QA_MARKET,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
-R05.04,domain,src/listener/mail.rs; src/listener/ledger/parcels.rs,Kelp fab1285,mailbox.rs,src/listener/mail.rs; src/listener/ledger/parcels.rs,,KELP_QA_SOCIAL+KELP_QA_MARKET,parcels_survive_a_crash_and_are_taken_once_by_their_owner; letters_that_arrive_together_are_all_there,SELESAI,871c801,tools/run_tests.sh,Bank menunggu keputusan pemilik. Permata belum bisa dikirim
+R05.04,domain,src/listener/mail.rs; src/listener/ledger/parcels.rs,Kelp fab1285,mailbox.rs,src/listener/mail.rs; src/listener/ledger/parcels.rs,,KELP_QA_SOCIAL+KELP_QA_MARKET,parcels_survive_a_crash_and_are_taken_once_by_their_owner; letters_that_arrive_together_are_all_there,SEBAGIAN,871c801,tools/run_tests.sh,Bank menunggu keputusan pemilik. Permata belum bisa dikirim
 R05.04,runtime,tools/world_qa.py,Kelp fab1285,mailbox.rs,world_qa letters,client uji lokal,KELP_QA_SOCIAL+KELP_QA_MARKET,world_qa letters,SELESAI,871c801,world_qa letters,Client asli belum melihatnya. Bank menunggu keputusan pemilik. Permata belum bisa dikirim
-R06.01,domain,src/listener/missions.rs,Kelp fab1285,tutorial,src/listener/missions.rs,,,a_mission_is_counted_paid_and_told_once,SELESAI,1754ed5,tools/run_tests.sh,First Furrow belum bercabang
+R06.01,domain,src/listener/missions.rs,Kelp fab1285,tutorial,src/listener/missions.rs,,,a_mission_is_counted_paid_and_told_once,SEBAGIAN,1754ed5,tools/run_tests.sh,First Furrow belum bercabang
 R06.01,runtime,tools/world_qa.py,Kelp fab1285,tutorial,world_qa garden,client uji lokal,,world_qa garden,SELESAI,1754ed5,world_qa garden,Client asli belum melihatnya. First Furrow belum bercabang
-R06.02,domain,src/listener/missions.rs,Kelp fab1285,role quest,src/listener/missions.rs,,,a_payment_without_its_note_is_not_repeated,SELESAI,1754ed5,tools/run_tests.sh,"Misi harian ada, uji ganti hari di server belum, profesi belum"
+R06.02,domain,src/listener/missions.rs,Kelp fab1285,role quest,src/listener/missions.rs,,,a_payment_without_its_note_is_not_repeated,SEBAGIAN,1754ed5,tools/run_tests.sh,"Misi harian ada, uji ganti hari di server belum, profesi belum"
 R06.02,runtime,tools/world_qa.py,Kelp fab1285,role quest,world_qa garden,client uji lokal,,world_qa garden,SELESAI,1754ed5,world_qa garden,"Client asli belum melihatnya. Misi harian ada, uji ganti hari di server belum, profesi belum"
-R06.03,domain,src/gameplay/quest.rs,Kelp fab1285,achievements.rs,src/gameplay/quest.rs,,,quests_progress_from_events_and_pay_once,SELESAI,fab1285,tools/run_tests.sh,Daftar koleksi belum ada
+R06.03,domain,src/gameplay/quest.rs,Kelp fab1285,achievements.rs,src/gameplay/quest.rs,,,quests_progress_from_events_and_pay_once,SEBAGIAN,fab1285,tools/run_tests.sh,Daftar koleksi belum ada
 R06.03,runtime,tools/world_qa.py,Kelp fab1285,achievements.rs,,,,,BELUM,,,Daftar koleksi belum ada
-R06.04,domain,src/gameplay/dialogue.rs,Kelp fab1285,npc,src/gameplay/dialogue.rs,,,dialogue_and_npcs,SELESAI,fab1285,tools/run_tests.sh,NPC belum terhubung ke server
+R06.04,domain,src/gameplay/dialogue.rs,Kelp fab1285,npc,src/gameplay/dialogue.rs,,,dialogue_and_npcs,SEBAGIAN,fab1285,tools/run_tests.sh,NPC belum terhubung ke server
 R06.04,runtime,tools/world_qa.py,Kelp fab1285,npc,,,,,BELUM,,,NPC belum terhubung ke server
 R07.01,domain,src/social/groups.rs; src/listener/guilds.rs,Kelp fab1285,guilds,src/social/groups.rs; src/listener/guilds.rs,,KELP_QA_SOCIAL,relations_groups_and_mail; expired_invites_are_refused_and_pruned; leader_transfer_and_sequential_leaves_keep_exactly_one_leader; duplicate_names_and_guild_cap_are_refused; guild_lifecycle_revoked_rights_expired_invites_and_restart; stale_dialog_page_is_refused_after_changing_guilds; guild_join_and_leave_notify_all_members_not_only_leader,SELESAI,65665e0,tools/run_tests.sh,
 R07.01,runtime,tools/world_qa.py,Kelp fab1285,guilds,world_qa guilds,client uji lokal,KELP_QA_SOCIAL,world_qa guilds,SELESAI,65665e0,world_qa guilds,Client asli belum melihatnya.
@@ -63,19 +63,19 @@ R08.03,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events
 R08.03,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,bbde5d3,world_qa fairs,Client asli belum melihatnya.
 R08.04,domain,src/events/calendar.rs; src/listener/events.rs,Kelp fab1285,events,src/events/calendar.rs; src/listener/events.rs,/events,,an_event_that_ended_while_the_server_was_off_is_closed_once; an_event_is_closed_and_paid_once_although_the_server_was_off; the_last_counts_are_stored_when_the_server_stops,SELESAI,bbde5d3,tools/run_tests.sh,
 R08.04,runtime,tools/world_qa.py,Kelp fab1285,events,world_qa fairs,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa fairs,SELESAI,bbde5d3,world_qa fairs,Client asli belum melihatnya.
-R09.01,domain,src/gameplay/rounds.rs,Kelp fab1285,carnival,src/gameplay/rounds.rs,,,rounds_and_leaderboards,SELESAI,fab1285,tools/run_tests.sh,
+R09.01,domain,src/gameplay/rounds.rs,Kelp fab1285,carnival,src/gameplay/rounds.rs,,,rounds_and_leaderboards,SEBAGIAN,fab1285,tools/run_tests.sh,
 R09.01,runtime,tools/world_qa.py,Kelp fab1285,carnival,,,,,BELUM,,,
 R09.02,domain,,Kelp fab1285,dungeon,,,,,BELUM,,,
 R09.02,runtime,tools/world_qa.py,Kelp fab1285,dungeon,,,,,BELUM,,,
-R09.03,domain,src/listener/fishing.rs; kitchen.rs; synth.rs; pets.rs,Kelp fab1285,surgery dll.,src/listener/fishing.rs; kitchen.rs; synth.rs; pets.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,"A01, A03, A04, A05",SELESAI,fab1285,tools/run_tests.sh,"A02, A06 sampai A12 belum"
-R09.03,runtime,tools/world_qa.py,Kelp fab1285,surgery dll.,"world_qa lakes, kennels, kitchens, synths",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa lakes, kennels, kitchens, synths",SELESAI,fab1285,"world_qa lakes, kennels, kitchens, synths","Client asli belum melihatnya. A02, A06 sampai A12 belum"
+R09.03,domain,src/listener/fishing.rs; kitchen.rs; synth.rs; pets.rs,Kelp fab1285,surgery dll.,src/listener/fishing.rs; kitchen.rs; synth.rs; pets.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,"A01, A03, A04, A05",SEBAGIAN,fab1285,tools/run_tests.sh,"A02, A06 sampai A12 belum"
+R09.03,runtime,tools/world_qa.py,Kelp fab1285,surgery dll.,"world_qa lakes, kennels, kitchens, synths",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa lakes, kennels, kitchens, synths",SEBAGIAN,fab1285,"world_qa lakes, kennels, kitchens, synths","Client asli belum melihatnya. A02, A06 sampai A12 belum"
 R09.04,domain,src/listener/pets.rs,Kelp fab1285,pet battle,src/listener/pets.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,pets tests,SELESAI,fab1285,tools/run_tests.sh,
 R09.04,runtime,tools/world_qa.py,Kelp fab1285,pet battle,world_qa kennels,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa kennels,SELESAI,fab1285,world_qa kennels,Client asli belum melihatnya. 
 R10.01,domain,src/listener/cards.rs,Kelp fab1285,profile,src/listener/cards.rs,,,profiles_of_others_hide_bag_and_balance,SELESAI,fab1285,tools/run_tests.sh,
 R10.01,runtime,tools/world_qa.py,Kelp fab1285,profile,"world_qa run, pages",client uji lokal,,"world_qa run, pages",SELESAI,fab1285,"world_qa run, pages",Client asli belum melihatnya. 
 R10.02,domain,src/players/persona.rs,Kelp fab1285,clothing.rs,src/players/persona.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,favorites_and_outfits_are_bounded_and_repeating_changes_nothing,SELESAI,001f602,tools/run_tests.sh,
 R10.02,runtime,tools/world_qa.py,Kelp fab1285,clothing.rs,world_qa goods,client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,world_qa goods,SELESAI,001f602,world_qa goods,Client asli belum melihatnya. 
-R10.03,domain,src/players/persona.rs; src/listener/persona.rs,Kelp fab1285,titles,src/players/persona.rs; src/listener/persona.rs,,,titles_need_their_level_and_are_worn_by_choice,SELESAI,1754ed5,tools/run_tests.sh,"3 gelar. Gelar musim, komunitas dan kedaluwarsa belum"
+R10.03,domain,src/players/persona.rs; src/listener/persona.rs,Kelp fab1285,titles,src/players/persona.rs; src/listener/persona.rs,,,titles_need_their_level_and_are_worn_by_choice,SEBAGIAN,1754ed5,tools/run_tests.sh,"3 gelar. Gelar musim, komunitas dan kedaluwarsa belum"
 R10.03,runtime,tools/world_qa.py,Kelp fab1285,titles,world_qa garden,client uji lokal,,world_qa garden,SELESAI,1754ed5,world_qa garden,"Client asli belum melihatnya. 3 gelar. Gelar musim, komunitas dan kedaluwarsa belum"
 R10.04,domain,src/listener/studio.rs,Kelp fab1285,wrench style,src/listener/studio.rs,,KELP_QA_DIALOGS,studio tests,SELESAI,fab1285,tools/run_tests.sh,
 R10.04,runtime,tools/world_qa.py,Kelp fab1285,wrench style,listener_qa,client uji lokal,KELP_QA_DIALOGS,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
@@ -85,22 +85,22 @@ R11.02,domain,src/social/chat.rs,Kelp fab1285,mute,src/social/chat.rs,,KELP_QA_S
 R11.02,runtime,tools/world_qa.py,Kelp fab1285,mute,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R11.03,domain,src/social/moderation.rs,Kelp fab1285,punish,src/social/moderation.rs,,KELP_QA_SOCIAL,actors_cannot_escalate; tests/gameplay.rs,SELESAI,84e49d4,tools/run_tests.sh,"Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
 R11.03,runtime,tools/world_qa.py,Kelp fab1285,punish,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,84e49d4,world_qa run,"Client asli belum melihatnya. Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
-R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderation.rs,,KELP_QA_SOCIAL,records_count_once_stored_and_unknown_results_are_looked_up,SELESAI,fab1285,tools/run_tests.sh,
-R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,,,KELP_QA_SOCIAL,,BELUM,,,
+R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderation.rs,,KELP_QA_SOCIAL,records_count_once_stored_and_unknown_results_are_looked_up,SEBAGIAN,fab1285,tools/run_tests.sh,Uji beban antrean laporan belum
+R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,,,KELP_QA_SOCIAL,,BELUM,,,Uji beban antrean laporan belum
 R12.01,domain,src/worlds/generation,Kelp fab1285,worldgen,src/worlds/generation,,KELP_QA_TERRAIN,tests/terrain_features.rs,SELESAI,fab1285,tools/run_tests.sh,
 R12.01,runtime,tools/world_qa.py,Kelp fab1285,worldgen,listener_qa,client uji lokal,KELP_QA_TERRAIN,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
-R12.02,domain,src/listener/sky.rs,Kelp fab1285,weather,src/listener/sky.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,sky tests,SELESAI,fab1285,tools/run_tests.sh,Mesin cuaca guild belum ada
-R12.02,runtime,tools/world_qa.py,Kelp fab1285,weather,"world_qa skies, rains, fairs",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa skies, rains, fairs",SELESAI,fab1285,"world_qa skies, rains, fairs",Client asli belum melihatnya. Mesin cuaca guild belum ada
+R12.02,domain,src/listener/sky.rs,Kelp fab1285,weather,src/listener/sky.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,sky tests,SEBAGIAN,fab1285,tools/run_tests.sh,Mesin cuaca guild belum ada
+R12.02,runtime,tools/world_qa.py,Kelp fab1285,weather,"world_qa skies, rains, fairs",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa skies, rains, fairs",SEBAGIAN,fab1285,"world_qa skies, rains, fairs",Client asli belum melihatnya. Mesin cuaca guild belum ada
 R12.03,domain,src/listener/essentials.rs,Kelp fab1285,hazards,src/listener/essentials.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,blocks tests,SELESAI,fab1285,tools/run_tests.sh,Api yang merambat belum
 R12.03,runtime,tools/world_qa.py,Kelp fab1285,hazards,"world_qa posts, graves",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa posts, graves",SELESAI,fab1285,"world_qa posts, graves",Client asli belum melihatnya. Api yang merambat belum
 R12.04,domain,src/formats/world.rs,Kelp fab1285,,src/formats/world.rs,,,all_world_state_is_restored_exactly,SELESAI,fab1285,tools/run_tests.sh,
 R12.04,runtime,tools/world_qa.py,Kelp fab1285,,world_qa skies,client uji lokal,,world_qa skies,SELESAI,fab1285,world_qa skies,Client asli belum melihatnya. 
-R13.01,domain,src/effects/active.rs; src/listener/effects.rs,Kelp fab1285,playmods,src/effects/active.rs; src/listener/effects.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,effects tests; two_sources_of_one_effect_end_separately,SELESAI,1754ed5,tools/run_tests.sh,Lihat E01-E24
+R13.01,domain,src/effects/active.rs; src/listener/effects.rs,Kelp fab1285,playmods,src/effects/active.rs; src/listener/effects.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,effects tests; two_sources_of_one_effect_end_separately,SEBAGIAN,1754ed5,tools/run_tests.sh,Lihat E01-E24
 R13.01,runtime,tools/world_qa.py,Kelp fab1285,playmods,"world_qa potions, goods",client uji lokal,KELP_QA_BLOCKS+KELP_QA_ITEMS,"world_qa potions, goods",SELESAI,1754ed5,"world_qa potions, goods",Client asli belum melihatnya. Lihat E01-E24
-R13.02,domain,src/listener/sounds.rs,Kelp fab1285,sfx,src/listener/sounds.rs,,,a_mission_is_counted_paid_and_told_once,SELESAI,1754ed5,tools/run_tests.sh,Lihat audio-map.csv
-R13.02,runtime,tools/world_qa.py,Kelp fab1285,sfx,world_qa garden,client uji lokal,,world_qa garden,SELESAI,1754ed5,world_qa garden,Client asli belum melihatnya. Lihat audio-map.csv
-R13.03,domain,src/listener/observers.rs,Kelp fab1285,particles,src/listener/observers.rs,,,,SELESAI,fab1285,,Batas partikel per pengamat belum
-R13.03,runtime,tools/world_qa.py,Kelp fab1285,particles,world_qa potions,client uji lokal,,world_qa potions,SELESAI,fab1285,world_qa potions,Client asli belum melihatnya. Batas partikel per pengamat belum
+R13.02,domain,src/listener/sounds.rs,Kelp fab1285,sfx,src/listener/sounds.rs,,,a_mission_is_counted_paid_and_told_once,SEBAGIAN,1754ed5,tools/run_tests.sh,Lihat audio-map.csv
+R13.02,runtime,tools/world_qa.py,Kelp fab1285,sfx,world_qa garden,client uji lokal,,world_qa garden,SEBAGIAN,1754ed5,world_qa garden,Client asli belum melihatnya. Lihat audio-map.csv
+R13.03,domain,src/listener/observers.rs,Kelp fab1285,particles,src/listener/observers.rs,,,,SEBAGIAN,fab1285,,Batas partikel per pengamat belum
+R13.03,runtime,tools/world_qa.py,Kelp fab1285,particles,world_qa potions,client uji lokal,,world_qa potions,SEBAGIAN,fab1285,world_qa potions,Client asli belum melihatnya. Batas partikel per pengamat belum
 R13.04,domain,,Kelp fab1285,,,,,,BELUM,,,Pilihan tanpa efek belum ada. Semua hasil sudah punya teks
 R13.04,runtime,tools/world_qa.py,Kelp fab1285,,,,,,BELUM,,,Pilihan tanpa efek belum ada. Semua hasil sudah punya teks
 R14.01,domain,src/listener/ledger.rs,Kelp fab1285,,src/listener/ledger.rs,,,tests/faults.rs; a_torn_commit_gives_a_state_that_existed,SELESAI,fab1285,tools/run_tests.sh,
@@ -116,7 +116,7 @@ R15.01,runtime,tools/world_qa.py,Kelp fab1285,login,listener_qa,client uji lokal
 R15.02,domain,src/listener/observers.rs,Kelp fab1285,join,src/listener/observers.rs,,,tests/loopback.rs,SELESAI,fab1285,tools/run_tests.sh,
 R15.02,runtime,tools/world_qa.py,Kelp fab1285,join,"listener_qa, world_qa run",client uji lokal,,"listener_qa, world_qa run",SELESAI,fab1285,"listener_qa, world_qa run",Client asli belum melihatnya. 
 R15.03,domain,src/listener/lines.rs,Kelp fab1285,queue,src/listener/lines.rs,,,both_lines_move_and_neither_grows_without_end; a_flood_of_passwords_does_not_hold_up_a_token,SELESAI,84e49d4,tools/run_tests.sh,"Beban sintetis baru lewat tes di dalam proses, belum lewat server yang dijalankan"
-R15.03,runtime,tools/world_qa.py,Kelp fab1285,queue,listener_qa,client uji lokal,,listener_qa,SELESAI,84e49d4,listener_qa,"Client asli belum melihatnya. Beban sintetis baru lewat tes di dalam proses, belum lewat server yang dijalankan"
+R15.03,runtime,tools/world_qa.py,Kelp fab1285,queue,listener_qa,client uji lokal,,listener_qa,SEBAGIAN,84e49d4,listener_qa,"Client asli belum melihatnya. Beban sintetis baru lewat tes di dalam proses, belum lewat server yang dijalankan"
 R15.04,domain,tools,Kelp fab1285,,,,,,BELUM,,,100 sampai 5000 pemain aktif belum diukur
 R15.04,runtime,tools/world_qa.py,Kelp fab1285,,,,,,BELUM,,,100 sampai 5000 pemain aktif belum diukur
 D001,dialog,src/listener/menus.rs,Kelp fab1285,,,"home page, /menu",,menus::tests::a_page_offers_only_what_can_work; world_qa menus,SELESAI,fab1285,baris pemetaan dialog KELP-04,
@@ -124,54 +124,54 @@ D002,dialog,src/listener/menus.rs,Kelp fab1285,,,"friends page, /friends",,world
 D003,dialog,src/listener/menus.rs; src/social/relations.rs,Kelp fab1285,,,rows of friends and contact,,world_qa menus; relations_groups_and_mail. D003 memakai halaman D002,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D004,dialog,src/listener/menus.rs,Kelp fab1285,,,"ignored/contact page, /ignore, /unignore",,relations_groups_and_mail,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D005,dialog,src/players/persona.rs,Kelp fab1285,,,"favorites page, /favorites",,favorites_and_outfits_are_bounded_and_repeating_changes_nothing,SELESAI,001f602,baris pemetaan dialog KELP-04,
-D006,dialog,src/social/chat.rs,Kelp fab1285,,,"commands /all, /msg, /reply, /me",,chat_limits_repeats_floods_and_mutes,SELESAI,fab1285,baris pemetaan dialog KELP-04,Tidak ada halaman pemilih kanal; hanya perintah
+D006,dialog,src/social/chat.rs,Kelp fab1285,,,"commands /all, /msg, /reply, /me",,chat_limits_repeats_floods_and_mutes,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Tidak ada halaman pemilih kanal; hanya perintah
 D007,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Pengumuman berbayar masuk R01.03 milik KELP-03
 D008,dialog,src/listener/menus.rs; src/listener/codes.rs,Kelp fab1285,,,"redeem page, /redeem",,a_code_pays_one_account_once; world_qa garden,SELESAI,9078fb1,baris pemetaan dialog KELP-04,
-D009,dialog,src/listener/hub.rs,Kelp fab1285,,,"/warp (Ask::Warp), worlds page",,a_world_is_made_once_whatever_the_store_answers; world_qa run,SELESAI,fab1285,baris pemetaan dialog KELP-04,Tanpa halaman konfirmasi klaim
+D009,dialog,src/listener/hub.rs,Kelp fab1285,,,"/warp (Ask::Warp), worlds page",,a_world_is_made_once_whatever_the_store_answers; world_qa run,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Tanpa halaman konfirmasi klaim
 D010,dialog,src/listener/locks.rs,Kelp fab1285,,,card.lock,,world_qa fences; areas_do_not_overlap_and_their_rules_replace_those_of_the_world,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D011,dialog,src/listener/menus.rs,Kelp fab1285,,,"members/member page, /world role",,world_qa menus; rights_cannot_be_gained_through_others,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D012,dialog,src/listener/menus.rs,Kelp fab1285,,,"member page, /world remove, /world ban",,world_qa menus,SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D013,dialog,src/listener/locks.rs,Kelp fab1285,,,pesan penolakan saja,,areas_do_not_overlap_and_their_rules_replace_those_of_the_world,SELESAI,fab1285,baris pemetaan dialog KELP-04,Tidak ada dialog sendiri; keputusan bertabrakan hanya ditolak
+D013,dialog,src/listener/locks.rs,Kelp fab1285,,,pesan penolakan saja,,areas_do_not_overlap_and_their_rules_replace_those_of_the_world,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Tidak ada dialog sendiri; keputusan bertabrakan hanya ditolak
 D014,dialog,src/listener/door.rs; src/listener/locks.rs,Kelp fab1285,,,card.lock inspect,,"world_qa ways, gates",SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D015,dialog,src/listener/passage.rs,Kelp fab1285,,,card.gateway,,world_qa gates,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D016,dialog,src/listener/menus.rs,Kelp fab1285,,,"give/offered page, /world transfer, /world accept",,world_qa menus,SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D017,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,"items page, /find",,"world_qa goods, shops",SELESAI,fab1285,baris pemetaan dialog KELP-04,Satu baris per item dengan beli; tidak ada halaman detail tersendiri
-D018,dialog,src/items/abilities.rs; src/listener/wardrobe.rs,Kelp fab1285,,,baris kemampuan pada entry item,,item_behaviours_pick_the_most_specific_and_enforce_rules,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Kemampuan tampil di daftar, bukan halaman penggunaan"
+D017,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,"items page, /find",,"world_qa goods, shops",SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Satu baris per item dengan beli; tidak ada halaman detail tersendiri
+D018,dialog,src/items/abilities.rs; src/listener/wardrobe.rs,Kelp fab1285,,,baris kemampuan pada entry item,,item_behaviours_pick_the_most_specific_and_enforce_rules,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Kemampuan tampil di daftar, bukan halaman penggunaan"
 D019,dialog,src/listener/kitchen.rs; synth.rs; sewing.rs; mixing.rs; forging.rs,Kelp fab1285,,,"card.oven, card.recipe, card.heat, card.synth, card.sewing, card.mixer, card.forge",,"world_qa kitchens, synths, silks, forges, labs",SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D020,dialog,src/listener/providers.rs,Kelp fab1285,,,kartu provider,,"world_qa barns, silks",SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D021,dialog,src/listener/steam.rs,Kelp fab1285,,,steam.rs,,world_qa steams; steam::tests,SELESAI,93c681a,baris pemetaan dialog KELP-04,Rute sinyal belum punya halaman sendiri
+D021,dialog,src/listener/steam.rs,Kelp fab1285,,,steam.rs,,world_qa steams; steam::tests,SEBAGIAN,93c681a,baris pemetaan dialog KELP-04,Rute sinyal belum punya halaman sendiri
 D022,dialog,src/listener/lockers.rs,Kelp fab1285,,,card.store,,"world_qa boxes, stands, cases; goods_survive_a_crash_an_upgrade_and_strangers",SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D023,dialog,src/listener/boards.rs; src/listener/signs.rs,Kelp fab1285,,,"card.board, card.sign",,"world_qa posts, stands, boards",SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D024,dialog,src/listener/steam.rs; src/listener/providers.rs,Kelp fab1285,,,"steam.rs, providers.rs",,world_qa steams,SELESAI,93c681a,baris pemetaan dialog KELP-04,"Bongkar mesin lewat aksi, tanpa halaman"
-D025,dialog,src/listener/wardrobe.rs; src/listener/diary.rs,Kelp fab1285,,,"items page, diary page",,"world_qa garden, goods, diary",SELESAI,fab1285,baris pemetaan dialog KELP-04,Detail benih tampil sebagai baris item dan baris jurnal
+D024,dialog,src/listener/steam.rs; src/listener/providers.rs,Kelp fab1285,,,"steam.rs, providers.rs",,world_qa steams,SEBAGIAN,93c681a,baris pemetaan dialog KELP-04,"Bongkar mesin lewat aksi, tanpa halaman"
+D025,dialog,src/listener/wardrobe.rs; src/listener/diary.rs,Kelp fab1285,,,"items page, diary page",,"world_qa garden, goods, diary",SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Detail benih tampil sebagai baris item dan baris jurnal
 D026,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Belum ada pratinjau tanam
-D027,dialog,src/listener/providers.rs,Kelp fab1285,,,teks siap-dalam-waktu,,world_qa barns; providers_keep_three_harvests_and_clients_see_them_ready_in_time,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Tahap pertumbuhan hanya lewat client, bukan halaman"
-D028,dialog,src/listener/farm.rs; src/listener/diary.rs,Kelp fab1285,,,"farm.rs, diary.rs",,splices_are_noted_once_in_any_order_and_bounded; world_qa diary,SELESAI,6f731bb,baris pemetaan dialog KELP-04,Pratinjau persilangan belum ada
+D027,dialog,src/listener/providers.rs,Kelp fab1285,,,teks siap-dalam-waktu,,world_qa barns; providers_keep_three_harvests_and_clients_see_them_ready_in_time,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Tahap pertumbuhan hanya lewat client, bukan halaman"
+D028,dialog,src/listener/farm.rs; src/listener/diary.rs,Kelp fab1285,,,"farm.rs, diary.rs",,splices_are_noted_once_in_any_order_and_bounded; world_qa diary,SEBAGIAN,6f731bb,baris pemetaan dialog KELP-04,Pratinjau persilangan belum ada
 D029,dialog,src/listener/diary.rs,Kelp fab1285,,,"diary page, /diary",,world_qa diary,SELESAI,6f731bb,baris pemetaan dialog KELP-04,
-D030,dialog,src/listener/farm.rs,Kelp fab1285,,,aksi panen,,world_qa garden,SELESAI,1754ed5,baris pemetaan dialog KELP-04,"Panen lewat aksi, bukan halaman"
+D030,dialog,src/listener/farm.rs,Kelp fab1285,,,aksi panen,,world_qa garden,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,"Panen lewat aksi, bukan halaman"
 D031,dialog,src/listener/worms.rs,Kelp fab1285,,,card.worm,,"world_qa silks, barns",SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D032,dialog,src/listener/providers.rs,Kelp fab1285,,,kartu provider,,world_qa barns; providers_keep_three_harvests_and_clients_see_them_ready_in_time,SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D033,dialog,src/listener/trading.rs,Kelp fab1285,,,/trade with,,trades_need_agreement_on_the_same_offer,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Pemilih mitra lewat perintah, tanpa halaman"
+D033,dialog,src/listener/trading.rs,Kelp fab1285,,,/trade with,,trades_need_agreement_on_the_same_offer,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Pemilih mitra lewat perintah, tanpa halaman"
 D034,dialog,src/listener/cards.rs,Kelp fab1285,,,"card.part, card.amount",,world_qa cards,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D035,dialog,src/listener/cards.rs,Kelp fab1285,,,card.final Trade Confirmation,,world_qa cards,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D036,dialog,src/listener/vending.rs,Kelp fab1285,,,card.stock,,world_qa vending,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D037,dialog,src/listener/vending.rs,Kelp fab1285,,,card.pay,,world_qa vending,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D038,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,"Riwayat harga publik belum ada, sama seperti R05.02"
 D039,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,"items page, /find",,"world_qa goods, shops",SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D040,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,satu baris pembelian,,world_qa shops,SELESAI,fab1285,baris pemetaan dialog KELP-04,Tidak ada halaman ringkasan transaksi
+D040,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,satu baris pembelian,,world_qa shops,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Tidak ada halaman ringkasan transaksi
 D041,dialog,src/listener/menus.rs,Kelp fab1285,,,"auctions page, /auction list",,world_qa menus; auctions_survive_a_failure_at_every_write,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D042,dialog,src/listener/menus.rs,Kelp fab1285,,,"newauction/auction page, /auction sell, /auction bid",,world_qa menus,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D043,dialog,src/listener/ledger/market.rs,Kelp fab1285,,,teks halaman lelang,,auctions_hold_exactly_the_leading_bid,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D044,dialog,src/listener/mail.rs,Kelp fab1285,,,"mail page, /mail list",,world_qa letters,SELESAI,871c801,baris pemetaan dialog KELP-04,
 D045,dialog,src/listener/mail.rs,Kelp fab1285,,,"letter/pack page, /mail take",,parcels_survive_a_crash_and_are_taken_once_by_their_owner; world_qa letters,SELESAI,871c801,baris pemetaan dialog KELP-04,
 D046,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,"Bank menunggu keputusan pemilik, sama seperti R05.04"
-D047,dialog,src/listener/missions.rs,Kelp fab1285,,,"missions page, /missions",,a_mission_is_counted_paid_and_told_once; world_qa garden,SELESAI,1754ed5,baris pemetaan dialog KELP-04,First Furrow belum bercabang
+D047,dialog,src/listener/missions.rs,Kelp fab1285,,,"missions page, /missions",,a_mission_is_counted_paid_and_told_once; world_qa garden,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,First Furrow belum bercabang
 D048,dialog,src/gameplay/dialogue.rs,Kelp fab1285,,,hanya library,,dialogue_and_npcs,BELUM,fab1285,baris pemetaan dialog KELP-04,NPC belum terhubung ke server (KELP-02)
-D049,dialog,src/gameplay/dialogue.rs,Kelp fab1285,,,hanya library,,dialogue_and_npcs,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Pilihan bercabang ada di library, belum jadi halaman"
-D050,dialog,src/gameplay/quest.rs; src/listener/missions.rs,Kelp fab1285,,,missions page,,quests_progress_from_events_and_pay_once,SELESAI,fab1285,baris pemetaan dialog KELP-04,Daftar koleksi belum ada; jurnal memakai halaman misi
-D051,dialog,src/listener/missions.rs,Kelp fab1285,,,missions page,,world_qa garden,SELESAI,1754ed5,baris pemetaan dialog KELP-04,Uji ganti hari di server belum
+D049,dialog,src/gameplay/dialogue.rs,Kelp fab1285,,,hanya library,,dialogue_and_npcs,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Pilihan bercabang ada di library, belum jadi halaman"
+D050,dialog,src/gameplay/quest.rs; src/listener/missions.rs,Kelp fab1285,,,missions page,,quests_progress_from_events_and_pay_once,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Daftar koleksi belum ada; jurnal memakai halaman misi
+D051,dialog,src/listener/missions.rs,Kelp fab1285,,,missions page,,world_qa garden,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,Uji ganti hari di server belum
 D052,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Profesi belum ada
-D053,dialog,src/gameplay/quest.rs,Kelp fab1285,,,hanya library,,quests_progress_from_events_and_pay_once,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Achievement ada di library, belum dihubungkan"
+D053,dialog,src/gameplay/quest.rs,Kelp fab1285,,,hanya library,,quests_progress_from_events_and_pay_once,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Achievement ada di library, belum dihubungkan"
 D054,dialog,src/listener/missions.rs,Kelp fab1285,,,"missions page, /mission claim",,a_payment_without_its_note_is_not_repeated; world_qa garden,SELESAI,1754ed5,baris pemetaan dialog KELP-04,
 D055,dialog,src/listener/guilds.rs,Kelp fab1285,,,guilds page,,world_qa guilds,SELESAI,65665e0,baris pemetaan dialog KELP-04,
 D056,dialog,src/listener/guilds.rs,Kelp fab1285,,,"guildcreate page, /guild create",,world_qa guilds; duplicate_names_and_guild_cap_are_refused,SELESAI,65665e0,baris pemetaan dialog KELP-04,
@@ -185,73 +185,73 @@ D063,dialog,src/listener/guilds.rs,Kelp fab1285,,,"guildtransfer page, /guild tr
 D064,dialog,src/listener/guilds.rs,Kelp fab1285,,,"guildleave page, /guild leave",,guild_join_and_leave_notify_all_members_not_only_leader,SELESAI,65665e0,baris pemetaan dialog KELP-04,
 D065,dialog,src/listener/events.rs,Kelp fab1285,,,"events page, /events",,world_qa fairs,SELESAI,bbde5d3,baris pemetaan dialog KELP-04,
 D066,dialog,src/listener/events.rs,Kelp fab1285,,,"event page, /events",,world_qa fairs; an_event_begins_at_its_first_and_ends_before_its_last_moment,SELESAI,bbde5d3,baris pemetaan dialog KELP-04,
-D067,dialog,src/listener/events.rs,Kelp fab1285,,,event page,,own_packs_are_good_and_zones_are_read,SELESAI,bbde5d3,baris pemetaan dialog KELP-04,"Syarat partisipasi ada sebagai teks, tanpa halaman sendiri"
+D067,dialog,src/listener/events.rs,Kelp fab1285,,,event page,,own_packs_are_good_and_zones_are_read,SEBAGIAN,bbde5d3,baris pemetaan dialog KELP-04,"Syarat partisipasi ada sebagai teks, tanpa halaman sendiri"
 D068,dialog,src/listener/events.rs,Kelp fab1285,,,eventresult page,,world_qa fairs,SELESAI,bbde5d3,baris pemetaan dialog KELP-04,
-D069,dialog,src/listener/events.rs,Kelp fab1285,,,event page,,own_packs_are_good_and_zones_are_read; versions_change_and_cancelling_pays_nobody,SELESAI,bbde5d3,baris pemetaan dialog KELP-04,Pratinjau hadiah menyatu dengan halaman event
+D069,dialog,src/listener/events.rs,Kelp fab1285,,,event page,,own_packs_are_good_and_zones_are_read; versions_change_and_cancelling_pays_nobody,SEBAGIAN,bbde5d3,baris pemetaan dialog KELP-04,Pratinjau hadiah menyatu dengan halaman event
 D070,dialog,src/gameplay/season.rs,Kelp fab1285,,,hanya library,,,BELUM,fab1285,baris pemetaan dialog KELP-04,Musim belum dihubungkan ke server (KELP-02)
 D071,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,"Pilih aktivitas ada di library rounds, belum jadi halaman (KELP-02)"
 D072,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Lobby belum ada (KELP-02)
 D073,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Tim belum ada (KELP-02)
 D074,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Penonton belum ada (KELP-02)
-D075,dialog,src/listener/pets.rs,Kelp fab1285,,,pethelp page,,world_qa kennels,SELESAI,fab1285,baris pemetaan dialog KELP-04,Aturan hanya untuk pet battle
-D076,dialog,src/listener/pets.rs,Kelp fab1285,,,"pets/duel page, /pets, /petbattle",,world_qa kennels,SELESAI,fab1285,baris pemetaan dialog KELP-04,Pemilihan perlengkapan hanya untuk pet
-D077,dialog,src/gameplay/rounds.rs,Kelp fab1285,,,hanya library,,rounds_and_leaderboards,SELESAI,fab1285,baris pemetaan dialog KELP-04,Status aktivitas belum ada di server (KELP-02)
+D075,dialog,src/listener/pets.rs,Kelp fab1285,,,pethelp page,,world_qa kennels,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Aturan hanya untuk pet battle
+D076,dialog,src/listener/pets.rs,Kelp fab1285,,,"pets/duel page, /pets, /petbattle",,world_qa kennels,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Pemilihan perlengkapan hanya untuk pet
+D077,dialog,src/gameplay/rounds.rs,Kelp fab1285,,,hanya library,,rounds_and_leaderboards,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Status aktivitas belum ada di server (KELP-02)
 D078,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Cooldown ronde belum ada (KELP-02)
-D079,dialog,src/listener/pets.rs,Kelp fab1285,,,battled page,,world_qa kennels,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Hasil ronde ada untuk pet battle, belum untuk minigame"
-D080,dialog,src/listener/guilds.rs; src/gameplay/rounds.rs,Kelp fab1285,,,"guildboard page, /guild leaderboard",,rounds_and_leaderboards; world_qa guilds,SELESAI,9a306c9,baris pemetaan dialog KELP-04,"Papan skor guild ada, papan ronde belum"
-D081,dialog,src/listener/hub.rs,Kelp fab1285,,,/sethome,,world_qa run,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Titik kembali world, bukan checkpoint instance"
+D079,dialog,src/listener/pets.rs,Kelp fab1285,,,battled page,,world_qa kennels,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Hasil ronde ada untuk pet battle, belum untuk minigame"
+D080,dialog,src/listener/guilds.rs; src/gameplay/rounds.rs,Kelp fab1285,,,"guildboard page, /guild leaderboard",,rounds_and_leaderboards; world_qa guilds,SEBAGIAN,9a306c9,baris pemetaan dialog KELP-04,"Papan skor guild ada, papan ronde belum"
+D081,dialog,src/listener/hub.rs,Kelp fab1285,,,/sethome,,world_qa run,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Titik kembali world, bukan checkpoint instance"
 D082,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Keluar instance belum ada (KELP-02)
 D083,dialog,src/listener/cards.rs,Kelp fab1285,,,"card.profile, /profile",,world_qa pages,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D084,dialog,src/listener/cards.rs,Kelp fab1285,,,"card.profile, /profile NAME",,profiles_of_others_hide_bag_and_balance,SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D085,dialog,src/listener/persona.rs,Kelp fab1285,,,"status page, /status",,world_qa menus,SELESAI,001f602,baris pemetaan dialog KELP-04,Pengaturan privasi hanya status kehadiran
+D085,dialog,src/listener/persona.rs,Kelp fab1285,,,"status page, /status",,world_qa menus,SEBAGIAN,001f602,baris pemetaan dialog KELP-04,Pengaturan privasi hanya status kehadiran
 D086,dialog,src/listener/wardrobe.rs,Kelp fab1285,,,"wardrobe page, /wardrobe",,favorites_and_outfits_are_bounded_and_repeating_changes_nothing,SELESAI,001f602,baris pemetaan dialog KELP-04,
 D087,dialog,src/listener/persona.rs,Kelp fab1285,,,"outfits page, /outfits",,favorites_and_outfits_are_bounded_and_repeating_changes_nothing,SELESAI,001f602,baris pemetaan dialog KELP-04,
 D088,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Perbandingan stat belum ada
 D089,dialog,src/listener/persona.rs,Kelp fab1285,,,"titles page, /title",,titles_need_their_level_and_are_worn_by_choice,SELESAI,1754ed5,baris pemetaan dialog KELP-04,
-D090,dialog,src/listener/persona.rs,Kelp fab1285,,,titles page syarat,,titles_need_their_level_and_are_worn_by_choice,SELESAI,1754ed5,baris pemetaan dialog KELP-04,"Syarat tampil sebagai teks pada daftar, bukan halaman"
-D091,dialog,src/listener/persona.rs,Kelp fab1285,,,"titles page, /title NAME",,world_qa garden,SELESAI,1754ed5,baris pemetaan dialog KELP-04,"Pratinjau hanya memakai title, belum ada layar tersendiri"
+D090,dialog,src/listener/persona.rs,Kelp fab1285,,,titles page syarat,,titles_need_their_level_and_are_worn_by_choice,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,"Syarat tampil sebagai teks pada daftar, bukan halaman"
+D091,dialog,src/listener/persona.rs,Kelp fab1285,,,"titles page, /title NAME",,world_qa garden,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,"Pratinjau hanya memakai title, belum ada layar tersendiri"
 D092,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Badge belum ada
-D093,dialog,src/listener/persona.rs,Kelp fab1285,,,"status page, /status",,world_qa menus,SELESAI,001f602,baris pemetaan dialog KELP-04,Visibilitas hanya status kehadiran
+D093,dialog,src/listener/persona.rs,Kelp fab1285,,,"status page, /status",,world_qa menus,SEBAGIAN,001f602,baris pemetaan dialog KELP-04,Visibilitas hanya status kehadiran
 D094,dialog,src/listener/studio.rs,Kelp fab1285,,,"dialog studio, /dialogs, /panel",,listener::studio::tests::edits_previews_and_saves_once; listener::studio::tests::output_is_what_clients_have_been_shown; listener::studio::tests::rejected_input_stays_open_and_keeps_text; listener::studio::tests::failures_and_limits_leave_the_preview_open; listener::studio::tests::other_dialogs_pass_through_and_old_ones_expire,SELESAI,fab1285,baris pemetaan dialog KELP-04,
-D095,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report NAME",,moderation_is_authorized_and_retained,SELESAI,84e49d4,baris pemetaan dialog KELP-04,"Alasan berupa teks bebas, bukan daftar pilihan"
-D096,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report",,world_qa cases,SELESAI,84e49d4,baris pemetaan dialog KELP-04,Ringkasan menyatu dengan form laporan
+D095,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report NAME",,moderation_is_authorized_and_retained,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,"Alasan berupa teks bebas, bukan daftar pilihan"
+D096,dialog,src/listener/menus.rs,Kelp fab1285,,,"report page, /report",,world_qa cases,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,Ringkasan menyatu dengan form laporan
 D097,dialog,src/listener/menus.rs,Kelp fab1285,,,"case page, /reports",,world_qa cases,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D098,dialog,src/listener/menus.rs,Kelp fab1285,,,"restrictions page, /restrictions",,world_qa bans,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D099,dialog,src/listener/menus.rs,Kelp fab1285,,,"appeal page, /appeal",,moderation_is_authorized_and_retained,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D100,dialog,src/listener/menus.rs,Kelp fab1285,,,"plea page, /reports",,world_qa cases,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D101,dialog,src/listener/menus.rs,Kelp fab1285,,,"case page, /sanction, /tempban, /ban",,"world_qa cases, bans",SELESAI,84e49d4,baris pemetaan dialog KELP-04,
 D102,dialog,src/listener/hub.rs,Kelp fab1285,,,"/decide lift, /pardon",,world_qa bans,SELESAI,84e49d4,baris pemetaan dialog KELP-04,
-D103,dialog,src/listener/hub.rs,Kelp fab1285,,,/warp NAME,,world_qa run,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Pembuatan world lewat perintah, tanpa halaman pilihan"
-D104,dialog,src/worlds/generation,Kelp fab1285,,,hanya library,,tests/terrain_features.rs,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Pilihan lingkungan baru ada sebagai preset, belum jadi halaman"
+D103,dialog,src/listener/hub.rs,Kelp fab1285,,,/warp NAME,,world_qa run,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Pembuatan world lewat perintah, tanpa halaman pilihan"
+D104,dialog,src/worlds/generation,Kelp fab1285,,,hanya library,,tests/terrain_features.rs,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Pilihan lingkungan baru ada sebagai preset, belum jadi halaman"
 D105,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Inspeksi spawn belum ada
-D106,dialog,src/listener/sky.rs,Kelp fab1285,,,sky.rs (R12.02),,"world_qa skies, rains",SELESAI,fab1285,baris pemetaan dialog KELP-04,Pengaturan cuaca sebagian; mesin cuaca guild milik KELP-03
+D106,dialog,src/listener/sky.rs,Kelp fab1285,,,sky.rs (R12.02),,"world_qa skies, rains",SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Pengaturan cuaca sebagian; mesin cuaca guild milik KELP-03
 D107,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Pratinjau cuaca belum ada
-D108,dialog,src/listener/hub.rs,Kelp fab1285,,,/sethome,,world_qa run,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Titik kembali lewat perintah, tanpa halaman"
-D109,dialog,src/effects/active.rs; src/listener/effects.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SELESAI,1754ed5,baris pemetaan dialog KELP-04,"Halaman efek aktif belum ada (R13, KELP-03)"
-D110,dialog,src/effects/active.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SELESAI,1754ed5,baris pemetaan dialog KELP-04,Sumber dan durasi ada di library (KELP-03)
-D111,dialog,src/effects/active.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SELESAI,1754ed5,baris pemetaan dialog KELP-04,Aturan stacking ada di library (KELP-03)
-D112,dialog,src/listener/sounds.rs,Kelp fab1285,,,sounds.rs,,docs/qa/audio-map.csv,SELESAI,1754ed5,baris pemetaan dialog KELP-04,Pengaturan audio pemain belum ada (KELP-03)
-D113,dialog,src/listener/observers.rs,Kelp fab1285,,,observers.rs,,world_qa potions,SELESAI,fab1285,baris pemetaan dialog KELP-04,Batas partikel per pengamat belum (KELP-03)
+D108,dialog,src/listener/hub.rs,Kelp fab1285,,,/sethome,,world_qa run,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Titik kembali lewat perintah, tanpa halaman"
+D109,dialog,src/effects/active.rs; src/listener/effects.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,"Halaman efek aktif belum ada (R13, KELP-03)"
+D110,dialog,src/effects/active.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,Sumber dan durasi ada di library (KELP-03)
+D111,dialog,src/effects/active.rs,Kelp fab1285,,,hanya library,,two_sources_of_one_effect_end_separately,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,Aturan stacking ada di library (KELP-03)
+D112,dialog,src/listener/sounds.rs,Kelp fab1285,,,sounds.rs,,docs/qa/audio-map.csv,SEBAGIAN,1754ed5,baris pemetaan dialog KELP-04,Pengaturan audio pemain belum ada (KELP-03)
+D113,dialog,src/listener/observers.rs,Kelp fab1285,,,observers.rs,,world_qa potions,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Batas partikel per pengamat belum (KELP-03)
 D114,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Aksesibilitas belum ada (KELP-03)
 D115,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Pratinjau animasi belum ada (KELP-03)
 D116,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Kontrol musik belum ada (KELP-03)
-D117,dialog,src/devtools,Kelp fab1285,,,/dev,,dev world-export,SELESAI,fab1285,baris pemetaan dialog KELP-04,Status penyimpanan hanya alat pengembang
-D118,dialog,src/economy/exchange.rs,Kelp fab1285,,,console ledger-inspect,,archiving_keeps_receipts_that_running_auctions_need,SELESAI,fab1285,baris pemetaan dialog KELP-04,"Riwayat transaksi hanya untuk operator, bukan halaman pemain"
-D119,dialog,src/storage/mod.rs; src/listener/ledger/backups.rs,Kelp fab1285,,,jalur pemulihan,,crash_qa.py; world_qa garden,SELESAI,2235d8a,baris pemetaan dialog KELP-04,Progres pemulihan tidak ditampilkan
+D117,dialog,src/devtools,Kelp fab1285,,,/dev,,dev world-export,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Status penyimpanan hanya alat pengembang
+D118,dialog,src/economy/exchange.rs,Kelp fab1285,,,console ledger-inspect,,archiving_keeps_receipts_that_running_auctions_need,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,"Riwayat transaksi hanya untuk operator, bukan halaman pemain"
+D119,dialog,src/storage/mod.rs; src/listener/ledger/backups.rs,Kelp fab1285,,,jalur pemulihan,,crash_qa.py; world_qa garden,SEBAGIAN,2235d8a,baris pemetaan dialog KELP-04,Progres pemulihan tidak ditampilkan
 D120,dialog,src/devtools,Kelp fab1285,,,dev ledger-inspect,,world_qa run; worlds_owners_and_edits_survive_crash_autosave_and_shutdown,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D121,dialog,src/listener/menus.rs,Kelp fab1285,,,"worlds page, /worlds",,world_qa menus; worlds_are_saved_whole_and_incrementally,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D122,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Riwayat kunjungan belum ada
-D123,dialog,src/listener/lines.rs,Kelp fab1285,,,lines.rs,,both_lines_move_and_neither_grows_without_end,SELESAI,84e49d4,baris pemetaan dialog KELP-04,"Status antrean hanya di dalam server, tanpa halaman"
-D124,dialog,src/listener.rs; src/protocol.rs,Kelp fab1285,,,sesi,,players_reconnect_expire_and_save,SELESAI,fab1285,baris pemetaan dialog KELP-04,Pesan putus koneksi ditangani client
+D123,dialog,src/listener/lines.rs,Kelp fab1285,,,lines.rs,,both_lines_move_and_neither_grows_without_end,SEBAGIAN,84e49d4,baris pemetaan dialog KELP-04,"Status antrean hanya di dalam server, tanpa halaman"
+D124,dialog,src/listener.rs; src/protocol.rs,Kelp fab1285,,,sesi,,players_reconnect_expire_and_save,SEBAGIAN,fab1285,baris pemetaan dialog KELP-04,Pesan putus koneksi ditangani client
 D125,dialog,src/listener.rs,Kelp fab1285,,,sesi,,players_reconnect_expire_and_save; world_qa run,SELESAI,fab1285,baris pemetaan dialog KELP-04,
 D126,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Pemeliharaan belum ada
-D127,dialog,src/storage/mod.rs,Kelp fab1285,,,"dev ledger-migrate, upgrade",,tools/listener_qa.py jalur upgrade,SELESAI,2235d8a,baris pemetaan dialog KELP-04,"Perubahan versi ditangani di storage, tanpa halaman"
+D127,dialog,src/storage/mod.rs,Kelp fab1285,,,"dev ledger-migrate, upgrade",,tools/listener_qa.py jalur upgrade,SEBAGIAN,2235d8a,baris pemetaan dialog KELP-04,"Perubahan versi ditangani di storage, tanpa halaman"
 D128,dialog,,Kelp fab1285,,,,,,BELUM,,baris pemetaan dialog KELP-04,Bantuan koneksi belum ada
-X01,cross,tools/world_qa.py,Kelp fab1285,,,"world_qa run, pages, fairs",,"world_qa run, pages, fairs; belum satu skenario pengamat lintas fitur",SELESAI,fab1285,baris pemetaan lintas fitur KELP-04,Belum ada pengamat lintas fitur dalam satu skenario; client asli hanya pemilik
-X02,cross,tools/world_qa.py,Kelp fab1285,,,"world_qa cards, menus",,trades_need_agreement_on_the_same_offer; a_batch_of_transactions_replays_exactly,SELESAI,fab1285,baris pemetaan lintas fitur KELP-04,Putus koneksi di tengah harga berubah belum dalam satu skenario
-X03,cross,src/social/league.rs; src/listener/guilds.rs,Kelp fab1285,,,world_qa guilds,,switching_guilds_freezes_membership_and_never_double_counts,SELESAI,9a306c9,baris pemetaan lintas fitur KELP-04,Pergantian musim dan bonus saat offline belum
-X04,cross,tests/formats.rs; src/text,Kelp fab1285,,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,SELESAI,fab1285,baris pemetaan lintas fitur KELP-04,Client lama dan audio mati hanya bisa dicek pemilik
+X01,cross,tools/world_qa.py,Kelp fab1285,,,"world_qa run, pages, fairs",,"world_qa run, pages, fairs; belum satu skenario pengamat lintas fitur",SEBAGIAN,fab1285,baris pemetaan lintas fitur KELP-04,Belum ada pengamat lintas fitur dalam satu skenario; client asli hanya pemilik
+X02,cross,tools/world_qa.py,Kelp fab1285,,,"world_qa cards, menus",,trades_need_agreement_on_the_same_offer; a_batch_of_transactions_replays_exactly,SEBAGIAN,fab1285,baris pemetaan lintas fitur KELP-04,Putus koneksi di tengah harga berubah belum dalam satu skenario
+X03,cross,src/social/league.rs; src/listener/guilds.rs,Kelp fab1285,,,world_qa guilds,,switching_guilds_freezes_membership_and_never_double_counts,SEBAGIAN,9a306c9,baris pemetaan lintas fitur KELP-04,Pergantian musim dan bonus saat offline belum
+X04,cross,tests/formats.rs; src/text,Kelp fab1285,,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,,damaged_and_missing_parts_are_reported_not_loaded; damaged_and_forged_files_are_refused,SEBAGIAN,fab1285,baris pemetaan lintas fitur KELP-04,Client lama dan audio mati hanya bisa dicek pemilik
 X05,cross,tests/faults.rs,Kelp fab1285,,,every_write_may_fail_and_work_still_finishes_once; economy_survives_a_crash_at_every_log_position; auctions_survive_a_failure_at_every_write,,every_write_may_fail_and_work_still_finishes_once; economy_survives_a_crash_at_every_log_position; auctions_survive_a_failure_at_every_write,SELESAI,fab1285,baris pemetaan lintas fitur KELP-04,
-X06,cross,tools/soak.py,Kelp fab1285,,,tools/soak.py,,tools/soak.py,SELESAI,,baris pemetaan lintas fitur KELP-04,Diukur pada item 5 laporan; angka sementara
+X06,cross,tools/soak.py,Kelp fab1285,,,tools/soak.py,,tools/soak.py,SEBAGIAN,,baris pemetaan lintas fitur KELP-04,Diukur pada item 5 laporan; angka sementara
 X07,cross,,Kelp fab1285,,,,,,BLOCKED,,baris pemetaan lintas fitur KELP-04,Bukti visual butuh client asli; hanya pemilik
-X08,cross,tests/anticheat.rs; src/listener.rs; tools/world_qa.py,Kelp fab1285,,,"world_qa anticheat",,tests/anticheat.rs; listener::tests::a_player_never_edits_far_away_or_faster_than_its_leash; a_leash_forgives_delays_but_no_teleports; nobody_is_faster_than_a_tile_per_step_however_much_is_sent; world_qa anticheat,SELESAI,,baris anticheat KELP-04,"Jarak, kecepatan dan halaman lama terbukti; Guard src/security/mod.rs belum terhubung ke listener, jadi tanpa arsip bukti dan tanpa laju per pemain lintas jenis"
+X08,cross,tests/anticheat.rs; src/listener.rs; tools/world_qa.py,Kelp fab1285,,,"world_qa anticheat",,tests/anticheat.rs; listener::tests::a_player_never_edits_far_away_or_faster_than_its_leash; a_leash_forgives_delays_but_no_teleports; nobody_is_faster_than_a_tile_per_step_however_much_is_sent; world_qa anticheat,SEBAGIAN,,baris anticheat KELP-04,"Jarak, kecepatan dan halaman lama terbukti; Guard src/security/mod.rs belum terhubung ke listener, jadi tanpa arsip bukti dan tanpa laju per pemain lintas jenis"
