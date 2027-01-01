@@ -2,6 +2,182 @@
 
 Kelp follows [semantic versioning](https://semver.org). Nothing has been released yet.
 
+## Unreleased
+
+### Added
+
+- World Locks and Diamond Locks, which players own, trade and drop. The store sells World Locks for
+  2,000 gems, and `/find world lock` as well. A tap on oneself changes a hundred of them into a Diamond Lock, or back.
+- Vending machines sell for World Locks, per item or per lock, and keep them until the owner collects
+  them. Machines that sold for gems need a new price.
+- The menu of worlds has the parts of the original: Top Worlds, My Worlds and Recently Visited
+  Worlds, and a page of random ones. The console asks where to go and tells how many are online.
+- The store is that of the original game: its tabs, pictures, packs and gem prices. Clothes that
+  only the store has can be bought there. Receipts and refusals read as players know them.
+- Seed Diary opens the book that clients have themselves, filled with what the player had,
+  planted and mixed.
+- The button for friends of the client opens the Social Portal, with friends who are online,
+  all friends, guild and mail. The profile has no button for friends any more.
+- Dialogs have the panel of the client instead of green ones. Signs, doors, locks and vending
+  machines are saved with the OK button that clients draw beside Cancel, and the menu of another
+  player has the buttons and the order of the original game.
+- Info in the bag shows what the item file says about an item, its rarity and how its seed is
+  made. Dropping, trashing and trading ask how many in the words of the original game. Trash
+  begins at zero, and zero destroys nothing.
+- The Social Portal has the buttons of the original game. Trade History lists the last 20 trades.
+  Community Hub and Show Apprentices are not here yet and say so. Mail is reached with `/mail`.
+- `tools/stock_items.py` writes an item file that asks clients only for files they have, so that
+  they no longer say "A download failed".
+- Gifts in a box and clothes on a mannequin are taken back with checks, as in the original game.
+- New worlds are a cove where the item file knows its blocks: a level island with the entrance,
+  a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck.
+  Pools of lava and loose lava wait for those who dig deeper. What stands there leaves nothing when it is broken, and the chest is always empty. Worlds that
+  exist already stay as they are.
+- Four titles from achievements: `/title green` (Green Fingers), `/title planner` (Town Planner),
+  `/title salt` (Old Salt) and `/title curator` (Curator). `/title` shows the missing ones in
+  grey with what the achievement takes, and a title leaves a name as soon as it is not earned.
+- Whoever enters a world reads how many are there, which events run and what to do next. The
+  others see and hear who enters and leaves.
+- Clients animate and play what happens to tiles: placing, planting, breaking and harvesting. They
+  heard only of the new state before, which is silent. Rebuild the helper.
+- A punch at a block that never breaks says so above the player, with a sound. A punch into the
+  air is no longer answered.
+- Trees of farmable blocks, such as Dirt, Laser Grid and Chandelier, carry 4 to 11 blocks.
+  Others still carry 1 to 5.
+- A splice shows above the player what will grow, with a sound, and so does a refusal.
+- Buyer and seller hear a sale in a vending machine.
+- `/achievements`, also in `/profile`: 19 steps in breaking, placing, harvesting, mixing, fishing,
+  selling and collecting, each with gems once. `/collection` shows every kind of thing you ever had.
+- Missions count along in the middle of the screen while you play.
+- After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
+  Start. Missions can count placed blocks.
+- Gems go with a letter, or on their own with `/mail gems NAME AMOUNT TEXT`. Those that wait with
+  goods are a balance of their own, so they outlast a crash and old receipts.
+- The observe guard is connected to the listener: denied edits, unreached tile actions and
+  forged dialog answers are recorded per account. The last two count, and a score above 60 writes one
+  `qa watch` line to stderr per account per ten minutes. Nothing is refused or kicked.
+- `tools/load_qa.py` runs 10, 25, 50 and 100 players for a minute each and prints login
+  time, tick p50/p95/p99 and moves per second; `--listener` adds a real listener row per
+  tier up to 64 players, with the server's own tick percentiles. The numbers and their
+  gaps are in [docs/rewrite/LOAD.md](docs/rewrite/LOAD.md).
+- Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
+- Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
+- `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both
+  first and leaves the old files as they were.
+- Steam: stompers and revolvers let it out, tubes, valves, collectors and others lead it, and it
+  moves doors and spikes and lights lamps.
+- `/diary` (and Seed Diary in `/profile`) keeps each splice recipe a player has
+  discovered by mixing two seeds, with multi-word search and provenance in the block inspector.
+- `/announce TEXT` or `/sb TEXT` says something to everyone online for 25 gems. A page shows the
+  price and how many would read it, and it can be taken back for ten seconds.
+- `/redeem` for codes that an operator gives away, one payment for each, and an address of the
+  community, which players read when they enter a world.
+- Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on
+  with one button or `/outfit wear`.
+- `/restrictions` shows what an operator has forbidden you, and `/appeal` asks for another look,
+  once for each. Operators find appeals under Reports.
+- A flood of password checks does not hold up players who bring a token from an earlier login.
+- Access to the area of a lock can end by itself, after 1 to 720 hours.
+- Backups while the server runs, with `KELP_BACKUP_DIR`, and `dev backup` and `dev restore`. A
+  restored server has the same goods, worlds and rights, and nobody is logged in.
+- Items on the ground: drop, trash and pick up. They survive a crash.
+- Auctions and offers for everything that can change hands. The menu lists the backpack.
+- Online status, two titles for high levels and a notebook, from the player menu or with
+  `/status`, `/title` and `/notes`.
+- Signs. The wrench asks what to write, for those who may change objects.
+- Bulletin boards, on which everyone can post, and mailboxes, whose letters only the owner reads.
+- Doors and portals lead to another world, or to a door or path marker with an ID. They can be
+  locked for visitors. Dialogs of the client can have checkboxes.
+- 96 more blocks: hazards, checkpoints, switches, gates, and blocks that bounce, slide or make
+  sounds. A punch turns a switch or opens a gate, for those who may build.
+- Dice, and a block for rock, paper, scissors. Everyone can throw, the wrench shows the last ten
+  throws, and the owner of a world can hold a contest.
+- Display blocks and shelves show items of the owner. Everyone can leave gifts with a note in
+  donation boxes. Blocks with something in them cannot be broken.
+- Mannequins wear clothes and have a sign. One button swaps clothes with them.
+- Vending machines sell goods for gems while their owner is away. `/shops` finds DigiVends in all
+  worlds.
+- Storage boxes, the Safe Vault and the Dynasty Vase keep goods. Levels can be upgraded with
+  everything inside, and one button puts away all that is there already.
+- Cows, chickens, wells and five more blocks give milk, eggs and other goods every few hours.
+- Ovens and a cookbook with 16 dishes. Meals help with trees, gems and experience for half an hour.
+  Eight fruits grow on trees, and the store sells ingredients.
+- Password doors, and gateways that let players choose one of five ways.
+- 45 weather machines. A punch changes the sky for everyone in the world. Five more have
+  settings: a color, falling items, a wall as the sky, or weather that changes by itself.
+- Sewing machines with a pattern book: 105 patterns for clothes, bunting and awnings.
+- Laboratories that mix what is dropped into them, with a book of recipes, and Chemsynth: a
+  puzzle of ten tanks and five tools.
+- Rare finds in eight kinds of blocks, and a forge with an anvil that makes blades and jewelry of them.
+- Abilities of 55 clothes: double and high jumps, speed, strong and long punches, faster digging.
+- 30 things to use on players: colors, horns, luck, balloons, snowballs, valentines and an antidote.
+- Paint in seven colors, glue, a spatula that turns blocks, fire and water, and sprays that make trees
+  older. Blocks with two sides look where the player looks.
+- Eight skins to choose in the options, and dyes for hair, eyes and pupils.
+- Battle pets: cages, a leash for two, 172 powers, trainers, six gyms, a tournament and duels. `/pets` and `/petbattle`.
+- Letters to players, also while they are away, with goods for friends. `/mail`.
+- Guild membership, ranks, expiring invitations, leadership transfer, guild chat, directory
+  pages, a ledger-backed guild vault with configurable withdrawal rank, backpack/vault pickers,
+  and receipt log, plus cycle-based guild contributions (item donations and gameplay deeds),
+  milestones, and guild-switch freeze in `/guild`, `/guild vault`, and `/guild contribute`.
+- Guild cycles with a leaderboard, ended by an operator, and gems for the best guilds.
+  `/guild leaderboard`, `/guild settle` and `/guild claim`.
+- A calendar of events with goals, weather, more experience and rewards, in packs with versions.
+  `/events` and `/event`.
+- Missions with rewards in `/missions`, and the title Garden Keeper for one of them.
+- Fishing: water in tiles, four rods, eleven baits, 37 kinds of fish, and `/fish` to sell them.
+- Silkworms that live on food and water, give thread of nine colors, and can be worn on a leash.
+- Small, Big, Huge and Builder's Locks protect a part of a world, with a list of players.
+- Gems in ripe trees, up to a quarter of the rarity of the block. Touching them pays them out.
+- `.kwrld` files for worlds, with `dev world-export`, `world-import` and `world-format`.
+
+### Changed
+
+- Test credits are called gems. Balances and prices stay. `/receipts` no longer shows what was
+  left after each purchase. An older build cannot open a database with gems on the ground.
+- What blocks and trees leave lies on the ground instead of going into the bag, so a full
+  bag no longer stops the last punch.
+- With an item file, a broken block is lost. It leaves a seed, gems, or seldom itself, by the
+  chances of Wureta. Blocks cost more in the store, at least what their gems are worth.
+- Comfort 1.8 at 511cea4, which is not published yet. Databases stay as they are.
+- The server waits until its database is closed before it ends.
+
+### Fixed
+
+- `dev backup`, `dev restore` and `dev ledger-inspect` read `KELP_QA_ITEMS`. Before, they refused every
+  database in which somebody owns something from the item file.
+- Clients that fetch a new item file and then say nothing no longer stay at "Logging on". They get
+  the menu after five seconds.
+- The tile above the white door can be built on. Everybody comes out of the door, also when others
+  stand in it or a block is above it, and a checkpoint can be shared.
+- The seed diary of the client is filled before it is opened and only when something is new, so it
+  no longer blinks.
+- `tools/qa_client.py up` ends when one of its servers does, instead of looking alive.
+- The server goes on when its network helper stands still for up to 20 seconds, for example on a
+  machine that is far too busy. Before, 4 seconds ended the game for everybody.
+- Whoever pays an old price in a vending machine now sees the new offer at once.
+- In the library, planting and harvesting were two commits each. A crash between them lost the
+  seed or the fruit. The server was not affected. Both are one commit now, and a harvest draws
+  the same again when it is repeated.
+- A player is no longer reported as unknown when the account could not be read.
+- A wall that is put behind a tree no longer resets the tree on the screen.
+- Clothes come off for everyone when they leave the bag, also after a sale or a drop.
+- The reach and the rate of a tool packet are proven from the outside: a tile ten tiles away is
+  refused, a second edit on one step is dropped, and a step further than one tile is answered with
+  the true place. See [docs/rewrite/ANTICHEAT.md](docs/rewrite/ANTICHEAT.md).
+
+### Removed
+
+- The Kelp menu, `/menu`, and its buttons. Its pages have their own commands, see `/help`.
+- PostgreSQL, the feature `postgres` and `KELP_PG_SOCKET`. The start stops if it is set.
+- The file log as a store. It is only read to move it.
+
+### Upgrading
+
+- Rebuild the network helper together with the server. An older one stops at the new packets.
+- Stop the server, back up the account directory and run `dev ledger-migrate --root DIR`,
+  then again with `--apply`. Earlier builds refuse to start afterwards.
+
 ## 0.9.0-beta (2026-12-30, not published)
 
 The foundation of versions 0.1 to 0.8, which were not released separately. The
@@ -219,9 +395,8 @@ Reorganized the documentation, with an [index](docs/README.md), a security polic
 templates for issues and pull requests. Added NOTICE and the Apache text that A2NC is based
 on. The license itself is unchanged.
 
-New worlds have gentle hills with steps of one tile, soil with single rocks that never touch,
-a few whole caves and pools of lava above the bedrock. Lava no longer appears on the surface.
-Stored worlds keep their shape, also `KELP`, `REEF` and others made before.
+New worlds have the layout of Wureta: level ground at half height, single rocks in the soil,
+lava in the four rows above six rows of bedrock. Stored worlds keep their shape.
 
 Added optional telemetry for Retro with `KELP_RETRO_DIR`: sessions, menus, worlds, movement,
 bags, balances and step times, without identities. `tools/retro_qa.py` checks that all
@@ -236,3 +411,71 @@ for each pack what you get and what it is for. Packs and prices are unchanged.
 
 Added dialogs for the profile of a player and for trades, with the wrench or `/profile`. Both
 players see every change at once and confirm twice. If one of them leaves, the other is told.
+
+Fixed what the first play with two stock clients showed. The bag is sent before the map, as in
+Wureta. Avatars get skin and abilities. Others see direction, steps, jumps and stops of a
+player, because the state and the speeds are passed on. Movement is no longer sent back to
+the player who made it. A refused movement is answered with the true place instead of being
+ignored, which had left both sides apart for good. Players are as large as they are drawn, 20
+by 30 pixels, and fit into ways one tile high. The limit is a distance that grows with time,
+20 tiles a second and 8 at most, instead of one tile for each step. Rebuild the helper.
+
+Added `/menu` with pages for worlds, players, friends, the market, members, rights, settings and
+reports, in the look of Kelp UI. The panels of older commands became pages. Added `/warp`,
+`/home`, `/sethome`, `/respawn`, `/r`, `/me`, `/worlds`, `/stats`, `/time`, `/kick`, `/pull` and
+`/world ban`. The server chooses the path to the network helper by the kind of packet, because a
+small bundle in a short frame stopped the helper and with it the server.
+
+Added 47 building blocks behind `KELP_QA_BLOCKS`: solid blocks, plants, platforms and walls for
+the background, sold in Kelp Supply in packs of ten. Fist takes the front first and then the
+wall behind it. The server compares their names with the item file at start. Bags hold 36 kinds
+instead of four. The ledger has format 3: an older one is copied first, and older builds refuse
+the new one.
+
+With `KELP_QA_BLOCKS` a block takes as many punches as the item file says, for example 3 for
+dirt and 10 for rock, and heals when nobody hits it for the time given there. Everyone in the
+world sees the cracks. They are only in memory, and only the last punch is stored. Every punch
+is checked for rights. The server now drops packets of a kind that the network helper does not
+know, which had stopped both. Rebuild the helper.
+
+Added farming with `KELP_QA_BLOCKS`. Breaking a block sometimes leaves its seed. Seeds grow into
+trees by the clock, also while the server is down, two seeds mix into the one that the item file
+names, and a ripe tree gives its fruit with a single punch. A tree uses the detail that a tile
+could always have, so the format of worlds is unchanged. Older builds do not know seeds and
+cannot open a bag with them.
+
+Stock clients showed an empty bag, a gray avatar and "You must complete the tutorial first!".
+Kelp now announces the large bag, sends balance, bag, enabled functions and then the menu when
+the client asks with `enter_game`, or after 1.5 seconds, and sends country and badges with every
+avatar. Buttons in dialogs stand on lines of their own, because custom ones covered each other.
+After a failed save every kind of item is corrected in the bag, not only dirt and rock. Rebuild
+the helper.
+
+The player menu has the sixteen picture buttons of Wureta in the same order, then world, home,
+backpack and credits. My worlds and trades work. The others say that their part is not here yet.
+The menu of another player follows the order of Wureta. All dialogs share the colors of Kelp UI
+unless a player has chosen their own.
+
+Players gain experience for blocks they break and fruit they pluck, and levels with the amounts
+of Wureta. The world hears of a new level. The player menu starts with the client's own bar for
+it and has the lines of Wureta, with the time played. All dialogs are green now. Experience is
+stored every 30 seconds and at the end, in the record `kelp-progress`, so a crash can cost the
+last half minute of it, and nothing of value.
+
+Trades use the client's own window: four places for any items, an amount for stacks, an accept
+button for both that every change resets, and a last question for both. `/trade NAME` or the
+wrench opens it, and a player can offer something before the other comes. The world reads what
+was traded. The dialogs of the old trade are gone. `/trade give` with test credits still works.
+Clothes that were traded away are taken off.
+
+With `KELP_QA_BLOCKS` the items come from the item file: every plain block that has a seed, and
+all clothes that players may trade. The file of client 5.63 gives 571 blocks and 491 clothes.
+Items for staff, items nobody may trade and items made up by another server are left out. `/find`
+looks for them by name or kind and sells them, `/wardrobe` and a double click in the bag put
+clothes on. Everyone sees them, and they are still worn after a restart. The ledger got a record
+`kelp-looks`. Once somebody owns such an item, the server needs that item file to start.
+
+With `KELP_QA_REMEMBER_DAYS` browser logins last for days and survive a restart.
+
+Added control operation 7, a login that says why it was refused. Nemo uses it to tell a missing
+account from a wrong password.

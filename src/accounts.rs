@@ -1,14 +1,29 @@
-//! Fresh Unix QA accounts. Use a trusted, stable parent directory owned by
-//! the operator. Do not allow concurrent changes to directory components.
-//! Run blocking storage and Argon2id operations on the authentication worker.
+//! The private directory of a server, and what names of accounts look like. Use a trusted,
+//! stable parent directory owned by the operator. Do not allow concurrent changes to
+//! directory components.
+//!
+//! Accounts themselves are records of the database, see [`crate::storage`]. Earlier builds
+//! kept them in [`files`] of this directory.
 use comfort::prelude::*;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) mod files;
+
 const MARKER: &str = ".kelp-accounts";
-const VERSION: &[u8] = b"kelp-local-accounts-v1\n";
+/// Accounts are files, which only earlier builds use.
+const FILES: &[u8] = b"kelp-local-accounts-v1\n";
+/// Accounts are in the database. Earlier builds refuse this.
+const DATABASE: &[u8] = b"kelp-local-accounts-v2\n";
+
+/// Where the accounts of a directory are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Files,
+    Database,
+}
 
 fn failed() -> ComfortError {
     ComfortError::config("unavailable or invalid private Kelp account store")
@@ -62,7 +77,7 @@ pub fn initialize(root: &Path) -> ComfortResult<()> {
         .mode(0o700)
         .create(root)
         .map_err(io_error)?;
-    create(&root.join(MARKER), VERSION)?;
+    create(&root.join(MARKER), DATABASE)?;
     sync(root)?;
     // The marker and the parent directory entry must both survive a crash.
     let parent = root
@@ -82,8 +97,8 @@ fn private_file(path: &Path, links: u64) -> ComfortResult<fs::Metadata> {
     Ok(meta)
 }
 
-/// Check the physical directory and exact store format before binding.
-pub fn validate(root: &Path) -> ComfortResult<()> {
+/// Checks the physical directory and tells where its accounts are.
+pub fn place(root: &Path) -> ComfortResult<Place> {
     check_path(root)?;
     // A trailing slash forces lstat to follow the final symlink on Unix.
     let physical: PathBuf = root.components().collect();
@@ -92,12 +107,35 @@ pub fn validate(root: &Path) -> ComfortResult<()> {
         return Err(failed());
     }
     let marker = root.join(MARKER);
-    if private_file(&marker, 1)?.uid() != dir.uid()
-        || fs::read(marker).map_err(io_error)? != VERSION
-    {
+    if private_file(&marker, 1)?.uid() != dir.uid() {
         return Err(failed());
     }
-    Ok(())
+    match fs::read(marker).map_err(io_error)?.as_slice() {
+        FILES => Ok(Place::Files),
+        DATABASE => Ok(Place::Database),
+        _ => Err(failed()),
+    }
+}
+
+/// Refuses every directory this build cannot use, before anything is bound.
+pub fn validate(root: &Path) -> ComfortResult<()> {
+    match place(root)? {
+        Place::Database => Ok(()),
+        Place::Files => Err(ComfortError::config(
+            "accounts are from an earlier build, run 'dev ledger-migrate --root DIR'",
+        )),
+    }
+}
+
+/// From now on the accounts of this directory are those in the database.
+pub(crate) fn moved(root: &Path) -> ComfortResult<()> {
+    let next = root.join(format!("{MARKER}-{}", random_id()?.get()));
+    create(&next, DATABASE)?;
+    if let Err(e) = fs::rename(&next, root.join(MARKER)) {
+        let _ = fs::remove_file(next);
+        return Err(io_error(e));
+    }
+    sync(root)
 }
 
 pub(crate) fn key(name: &str) -> ComfortResult<String> {
@@ -117,146 +155,12 @@ pub(crate) fn random_id() -> ComfortResult<AccountId> {
     AccountId::new(u64::from_ne_bytes(bytes)).ok_or_else(failed)
 }
 
-fn by_id(root: &Path, id: AccountId) -> PathBuf {
-    root.join(format!("id-{}", id.get()))
-}
-
-/// Reserve a unique ID, then publish its fully written record by name using
-/// an exclusive hard link. Interrupted unpublished IDs are never reused.
-pub fn register(root: &Path, name: &str, password: &SecretValue) -> ComfortResult<AccountId> {
-    let index_name = key(name)?;
-    validate(root)?;
-    if !(12..=128).contains(&password.expose_bytes().len()) {
-        return Err(ComfortError::validation("expected 12-128 password bytes"));
-    }
-    let phc = PasswordVault::default().hash_password(password)?;
-    let id = random_id()?;
-    let record = by_id(root, id);
-    create(&record, format!("{}:{name}:{phc}", id.get()).as_bytes())?;
-    sync(root)?;
-    if let Err(e) = fs::hard_link(&record, root.join(format!("user-{index_name}"))) {
-        if e.kind() == io::ErrorKind::AlreadyExists {
-            fs::remove_file(record).map_err(io_error)?;
-            sync(root)?;
-            return Err(ComfortError::conflict("name unavailable"));
-        }
-        return Err(failed());
-    }
-    sync(root)?;
-    Ok(id)
-}
-
-pub(crate) fn account_name(root: &Path, id: AccountId) -> ComfortResult<String> {
-    let path = by_id(root, id);
-    private_file(&path, 2)?;
-    let raw = fs::read_to_string(path).map_err(io_error)?;
-    let mut fields = raw.split(':');
-    if fields.next().and_then(|value| value.parse::<u64>().ok()) != Some(id.get()) {
-        return Err(failed());
-    }
-    let name = fields.next().ok_or_else(failed)?;
-    let (indexed, _) = lookup(root, name)?;
-    if indexed != id {
-        return Err(failed());
-    }
-    Ok(name.to_owned())
-}
-
-/// Returns a sensitive PHC string for in-process verification only.
-pub fn lookup(root: &Path, name: &str) -> ComfortResult<(AccountId, String)> {
-    lookup_record(root, name).map(|(id, phc, _)| (id, phc))
-}
-
-pub(crate) fn lookup_record(root: &Path, name: &str) -> ComfortResult<(AccountId, String, String)> {
-    let name = key(name)?;
-    validate(root)?;
-    let path = root.join(format!("user-{name}"));
-    let meta = private_file(&path, 2)?;
-    let raw = fs::read_to_string(path).map_err(io_error)?;
-    let mut fields = raw.split(':');
-    let id = fields
-        .next()
-        .and_then(|v| v.parse().ok())
-        .and_then(AccountId::new)
-        .ok_or_else(failed)?;
-    let stored = fields.next().ok_or_else(failed)?;
-    let phc = fields.next().ok_or_else(failed)?;
-    let index = private_file(&by_id(root, id), 2)?;
-    if key(stored)? != name
-        || fields.next().is_some()
-        || !phc.starts_with("$argon2id$")
-        || (index.dev(), index.ino()) != (meta.dev(), meta.ino())
-        || meta.uid() != fs::symlink_metadata(root).map_err(io_error)?.uid()
-    {
-        return Err(failed());
-    }
-    Ok((id, phc.to_owned(), stored.to_owned()))
-}
-
-pub(crate) fn read_checkpoint(
-    root: &Path,
-    id: AccountId,
-) -> ComfortResult<Option<(String, u32, u32)>> {
-    let path = root.join(format!("checkpoint-{}", id.get()));
-    if !path.try_exists().map_err(io_error)? {
-        return Ok(None);
-    }
-    private_file(&path, 1)?;
-    let text = fs::read_to_string(path).map_err(io_error)?;
-    let mut fields = text.split(':');
-    let world = fields.next().ok_or_else(failed)?.to_owned();
-    let x = fields
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(failed)?;
-    let y = fields
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or_else(failed)?;
-    if fields.next().is_some() {
-        return Err(failed());
-    }
-    Ok(Some((world, x, y)))
-}
-
-pub(crate) fn write_checkpoint(root: &Path, id: AccountId, body: &str) -> ComfortResult<()> {
-    replace_private(root, id, "checkpoint", body.as_bytes())
-}
-
-pub(crate) fn read_private(
-    root: &Path,
-    id: AccountId,
-    key: &str,
-) -> ComfortResult<Option<Vec<u8>>> {
-    let path = root.join(format!("{key}-{}", id.get()));
-    if !path.try_exists().map_err(io_error)? {
-        return Ok(None);
-    }
-    private_file(&path, 1)?;
-    fs::read(path).map(Some).map_err(io_error)
-}
-
-pub(crate) fn replace_private(
-    root: &Path,
-    id: AccountId,
-    key: &str,
-    body: &[u8],
-) -> ComfortResult<()> {
-    let tmp = root.join(format!(".{key}-{}", random_id()?.get()));
-    create(&tmp, body)?;
-    if let Err(e) = fs::rename(&tmp, root.join(format!("{key}-{}", id.get()))) {
-        let _ = fs::remove_file(tmp);
-        return Err(io_error(e));
-    }
-    sync(root)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    fn fresh() -> PathBuf {
+    pub(super) fn fresh() -> PathBuf {
         std::env::temp_dir()
             .canonicalize()
             .unwrap()
@@ -264,29 +168,11 @@ mod tests {
     }
 
     #[test]
-    fn isolated_store() -> ComfortResult<()> {
-        let root = fresh();
-        initialize(&root)?;
-        assert!(initialize(&root).is_err());
-        assert!(register(&root, "Test01", &SecretValue::new(b"short".to_vec())).is_err());
-        let pass = SecretValue::new(b"qa-password-long".to_vec());
+    fn names_have_one_spelling() {
+        assert_eq!(key("Test01").unwrap(), "test01");
         for bad in ["..", "../abc", "a/b", "Ábc", "abc ", "ab"] {
-            assert!(register(&root, bad, &pass).is_err());
+            assert!(key(bad).is_err(), "{bad}");
         }
-        let id = register(&root, "Test01", &pass)?;
-        assert_eq!(account_name(&root, id)?, "Test01");
-        assert!(register(&root, "test01", &pass).is_err());
-        let (saved, phc) = lookup(&root, "TEST01")?;
-        assert_eq!(saved, id);
-        PasswordVault::default().verify_password(&pass, &phc)?;
-        let record = root.join("user-test01");
-        fs::set_permissions(&record, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(lookup(&root, "test01").is_err());
-        fs::remove_file(&record).unwrap();
-        symlink(by_id(&root, id), record).unwrap();
-        assert!(lookup(&root, "test01").is_err());
-        fs::remove_dir_all(root).unwrap();
-        Ok(())
     }
 
     #[test]
@@ -297,6 +183,7 @@ mod tests {
         assert!(initialize(&root).is_err());
         fs::remove_dir(&root).unwrap();
         initialize(&root).unwrap();
+        assert!(initialize(&root).is_err());
         let alias = fresh();
         symlink(&root, &alias).unwrap();
         assert!(validate(&alias).is_err());
@@ -306,23 +193,5 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(validate(&root).is_err());
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn concurrent_registration_publishes_one_record() -> ComfortResult<()> {
-        let root = fresh();
-        initialize(&root)?;
-        let password = SecretValue::new(b"qa-password-long".to_vec());
-        let results = std::thread::scope(|scope| {
-            let first = scope.spawn(|| register(&root, "Test01", &password));
-            let second = scope.spawn(|| register(&root, "test01", &password));
-            [first.join().unwrap(), second.join().unwrap()]
-        });
-        let registered: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
-        assert_eq!(registered.len(), 1);
-        assert_eq!(lookup(&root, "TEST01")?.0, registered[0]);
-        assert_eq!(fs::read_dir(&root).unwrap().count(), 3);
-        fs::remove_dir_all(root).unwrap();
-        Ok(())
     }
 }

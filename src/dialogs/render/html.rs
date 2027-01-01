@@ -70,6 +70,7 @@ fn component(c: &Component, out: &mut String) {
         Component::Item { item, count, caption } => {
             write!(out, "<p>{item} &times; {count} {}</p>", caption.html())
         }
+        Component::Standing { name, level, experience, needed } => write!(out, "<h2>{} <small>level {level}, {experience}/{needed}</small></h2>", name.html()),
         Component::Entry { item, text } => write!(out, "<p>{item} {}</p>", text.html()),
         Component::Progress { label, value, max } => write!(
             out,
@@ -137,6 +138,9 @@ fn input(i: &Input, out: &mut String) {
             "<input type=\"{}\" min=\"{min}\" max=\"{max}\" step=\"{step}\" value=\"{value}\"{off}>",
             if *slider { "range" } else { "number" }
         ),
+        InputKind::Item { value, .. } => {
+            format!("<input type=\"number\" min=\"0\" value=\"{value}\"{off}>")
+        }
         InputKind::Toggle { value } => {
             format!("<input type=\"checkbox\"{}{off}>", if *value { " checked" } else { "" })
         }

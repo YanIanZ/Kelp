@@ -1,100 +1,71 @@
-//! Explicit opt-in. An unavailable configured database never falls back to files.
+//! Accounts, checkpoints and dialog styles. They are records in the database of the ledger.
+use super::ledger::Records;
 use super::*;
+use crate::players::Persona;
+use crate::social::Mailbox;
+use crate::storage::{Account, Point};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinHandle;
 
 #[derive(Clone)]
-pub(super) enum Store {
-    Files(std::path::PathBuf),
-    #[cfg(feature = "postgres")]
-    Postgres(Arc<tokio_postgres::Client>),
+pub(super) struct Store(pub(super) Records);
+
+/// Whether a password did not fit, as opposed to a store that is busy or broken.
+pub(super) fn is_wrong_password(error: &(dyn std::error::Error + 'static)) -> bool {
+    error.downcast_ref::<ComfortError>().is_some_and(|e| {
+        e.kind() == ErrorKind::Unauthorized && e.message() == "invalid credentials"
+    })
+}
+
+/// Item IDs and counts.
+pub(super) type Bag = Vec<(u16, u16)>;
+
+/// Hashing takes long, so it has a thread of its own. The permit is held until it has
+/// ended, even if nobody waits for the result any more.
+async fn hashing<T: Send + 'static>(
+    permit: &Option<Arc<OwnedSemaphorePermit>>,
+    work: impl FnOnce(PasswordVault) -> ComfortResult<T> + Send + 'static,
+) -> Result<T> {
+    let permit = permit.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work(PasswordVault::default())
+    });
+    Ok(task.await??)
 }
 
 impl Store {
-    pub(super) async fn open(root: &Path) -> Result<Self> {
-        let Some(socket) = std::env::var_os("KELP_PG_SOCKET") else {
-            return Ok(Self::Files(root.to_owned()));
-        };
-        #[cfg(not(feature = "postgres"))]
-        {
-            let _ = socket;
-            Err("KELP_PG_SOCKET requires the postgres feature".into())
-        }
-        #[cfg(feature = "postgres")]
-        {
-            let path = Path::new(&socket);
-            if !path.is_absolute() || !path.is_dir() {
-                return Err("expected a trusted PostgreSQL socket directory".into());
-            }
-            let user = std::env::var("PGUSER")?;
-            let mut config = tokio_postgres::Config::new();
-            config
-                .host_path(path)
-                .user(&user)
-                .dbname("kelp_qa")
-                .options("-c statement_timeout=4000 -c lock_timeout=2000");
-            let (client, connection) =
-                timeout(DEADLINE, config.connect(tokio_postgres::NoTls)).await??;
-            tokio::spawn(async move {
-                let _ = connection.await;
-            });
-            timeout(
-                DEADLINE,
-                client.query_one("SELECT version FROM kelp.migration WHERE version=6", &[]),
-            )
-            .await??;
-            Ok(Self::Postgres(Arc::new(client)))
-        }
-    }
-
     pub(super) async fn name(&self, id: AccountId) -> Result<String> {
-        match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                Ok(
-                    tokio::task::spawn_blocking(move || accounts::account_name(&root, id))
-                        .await??,
-                )
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => {
-                let id = i64::try_from(id.get())?;
-                Ok(db
-                    .query_one(
-                        "SELECT COALESCE(display_name,username) FROM kelp.account WHERE id=$1",
-                        &[&id],
-                    )
-                    .await?
-                    .try_get(0)?)
-            }
-        }
+        let name = self.0.hold()?.repo().account_name(id).await?;
+        Ok(name.ok_or("no such account")?)
     }
-
+    /// Whether an account has this name. An error of the store is an error, so nobody hears
+    /// that an account is missing only because it could not be read.
+    pub(super) async fn exists(&self, name: &str) -> Result<bool> {
+        Ok(self.find(name).await?.is_some())
+    }
     /// Account and display name for a name typed by a player.
     pub(super) async fn find(&self, name: &str) -> Result<Option<(AccountId, String)>> {
-        let index_name = accounts::key(name)?;
-        match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                Ok(tokio::task::spawn_blocking(move || {
-                    accounts::lookup_record(&root, &index_name)
-                        .ok()
-                        .map(|(id, _, name)| (id, name))
-                })
-                .await?)
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => db
-                .query_opt(
-                    "SELECT id,COALESCE(display_name,username) FROM kelp.account WHERE username=$1",
-                    &[&index_name],
-                )
-                .await?
-                .map(|row| {
-                    let id = AccountId::new(u64::try_from(row.try_get::<_, i64>(0)?)?);
-                    Ok((id.ok_or("invalid account")?, row.try_get(1)?))
-                })
-                .transpose(),
+        accounts::key(name)?;
+        let found = self.0.hold()?.repo().account_named(name).await?;
+        Ok(found.map(|(id, account)| (id, account.name)))
+    }
+
+    async fn register(
+        &self,
+        name: String,
+        password: SecretValue,
+        permit: &Option<Arc<OwnedSemaphorePermit>>,
+    ) -> Result<AccountId> {
+        accounts::key(&name)?;
+        if !(12..=128).contains(&password.expose_bytes().len()) {
+            return Err(ComfortError::validation("expected 12-128 password bytes").into());
         }
+        let phc = hashing(permit, move |vault| vault.hash_password(&password)).await?;
+        let id = accounts::random_id()?;
+        let account = Account { name, phc };
+        self.0.hold()?.repo().add_account(id, &account).await?;
+        Ok(id)
     }
 
     pub(super) async fn authenticate(
@@ -104,159 +75,54 @@ impl Store {
         password: SecretValue,
         worker: &Arc<Semaphore>,
     ) -> Result<Option<Verified>> {
-        let index_name = accounts::key(&name)?;
-        let permit = worker.clone().try_acquire_owned()?;
-        match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                Ok(
-                    tokio::task::spawn_blocking(move || -> ComfortResult<Option<Verified>> {
-                        let _permit = permit;
-                        if register {
-                            accounts::register(&root, &name, &password)?;
-                            return Ok(None);
-                        }
-                        let (id, phc, display) = accounts::lookup_record(&root, &index_name)?;
-                        PasswordVault::default().verify_password(&password, &phc)?;
-                        Ok(Some(Verified(id, display)))
-                    })
-                    .await??,
-                )
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) if register => {
-                let hash = tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    PasswordVault::default().hash_password(&password)
-                })
-                .await??;
-                db.execute(
-                    "WITH new_account AS (
-                    INSERT INTO kelp.account(username,password_phc,display_name) VALUES ($1,$2,$3) RETURNING id
-                ) INSERT INTO kelp.player(id) SELECT id FROM new_account",
-                    &[&index_name, &hash, &name],
-                )
-                .await?;
-                Ok(None)
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => {
-                let row = db
-                    .query_one(
-                        "SELECT id,password_phc,COALESCE(display_name,username) FROM kelp.account WHERE username=$1",
-                        &[&index_name],
-                    )
-                    .await?;
-                let raw: i64 = row.try_get(0)?;
-                let id = AccountId::new(u64::try_from(raw)?).ok_or("invalid account")?;
-                let hash: String = row.try_get(1)?;
-                let name: String = row.try_get(2)?;
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    PasswordVault::default().verify_password(&password, &hash)
-                })
-                .await??;
-                Ok(Some(Verified(id, name)))
-            }
+        let permit = Some(Arc::new(worker.clone().try_acquire_owned()?));
+        if register {
+            self.register(name, password, &permit).await?;
+            return Ok(None);
         }
+        accounts::key(&name)?;
+        let found = self.0.hold()?.repo().account_named(&name).await?;
+        let (id, Account { name, phc }) = found.ok_or("no such account")?;
+        hashing(&permit, move |vault| vault.verify_password(&password, &phc)).await?;
+        Ok(Some(Verified(id, name)))
     }
-}
 
-impl Store {
     pub(super) async fn checkpoint(&self, id: AccountId) -> Result<Option<Checkpoint>> {
-        let row: Option<(String, u32, u32)> = match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                tokio::task::spawn_blocking(move || accounts::read_checkpoint(&root, id)).await??
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => {
-                let id = i64::try_from(id.get())?;
-                match db
-                    .query_opt(
-                        "SELECT world,tile_x,floor_y FROM kelp.checkpoint WHERE player_id=$1",
-                        &[&id],
-                    )
-                    .await?
-                {
-                    None => None,
-                    Some(r) => Some((
-                        r.try_get(0)?,
-                        u32::try_from(r.try_get::<_, i32>(1)?)?,
-                        u32::try_from(r.try_get::<_, i32>(2)?)?,
-                    )),
-                }
-            }
-        };
-        let Some((name, x, floor)) = row else {
+        let Some(Point { world, x, floor }) = self.0.hold()?.repo().load_point(id).await? else {
             return Ok(None);
         };
-        if !(1..=24).contains(&name.len())
-            || !name
+        if !(1..=24).contains(&world.len())
+            || !world
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
             return Err("invalid checkpoint name".into());
         }
         Ok(Some(Checkpoint {
-            world: WorldId::parse(name)?,
+            world: WorldId::parse(world)?,
             x,
             floor,
         }))
     }
-
     /// Begins to store a checkpoint. The task tells whether it was.
     pub(super) fn save_checkpoint(&self, id: AccountId, point: &Checkpoint) -> JoinHandle<bool> {
-        match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                let body = format!("{}:{}:{}", point.world.as_str(), point.x, point.floor);
-                tokio::task::spawn_blocking(move || {
-                    accounts::write_checkpoint(&root, id, &body).is_ok()
-                })
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => {
-                let (db, point) = (db.clone(), point.clone());
-                tokio::spawn(async move {
-                    let (Ok(id), Ok(x), Ok(floor)) = (
-                        i64::try_from(id.get()),
-                        i32::try_from(point.x),
-                        i32::try_from(point.floor),
-                    ) else {
-                        return false;
-                    };
-                    db.execute("INSERT INTO kelp.checkpoint(player_id,world,tile_x,floor_y) VALUES($1,$2,$3,$4)
-                        ON CONFLICT(player_id) DO UPDATE SET world=EXCLUDED.world,tile_x=EXCLUDED.tile_x,floor_y=EXCLUDED.floor_y",
-                        &[&id,&point.world.as_str(),&x,&floor]).await.is_ok()
-                })
-            }
-        }
-    }
-}
-
-/// Item IDs and counts.
-pub(super) type Bag = Vec<(u16, u16)>;
-
-impl Store {
-    pub(super) async fn style(&self, id: AccountId) -> Result<dialogs::Style> {
-        let raw: Option<String> = match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                tokio::task::spawn_blocking(move || accounts::read_private(&root, id, "dialogs"))
-                    .await??
-                    .map(String::from_utf8)
-                    .transpose()?
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => db
-                .query_one(
-                    "SELECT dialog_style FROM kelp.player WHERE id=$1",
-                    &[&i64::try_from(id.get())?],
-                )
-                .await?
-                .get(0),
+        let point = Point {
+            world: point.world.as_str().into(),
+            x: point.x,
+            floor: point.floor,
         };
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_point(id, &point).await;
+            stored.is_ok()
+        })
+    }
+
+    pub(super) async fn style(&self, id: AccountId) -> Result<dialogs::Style> {
+        let raw = self.0.hold()?.repo().load_style(id).await?;
         Ok(raw
             .as_deref()
             .and_then(dialogs::Style::decode)
@@ -264,24 +130,72 @@ impl Store {
     }
     /// Begins to store a style. The task tells whether it was.
     pub(super) fn save_style(&self, id: AccountId, body: String) -> JoinHandle<bool> {
-        match self {
-            Self::Files(root) => {
-                let root = root.clone();
-                tokio::task::spawn_blocking(move || {
-                    accounts::replace_private(&root, id, "dialogs", body.as_bytes()).is_ok()
-                })
-            }
-            #[cfg(feature = "postgres")]
-            Self::Postgres(db) => {
-                let db = db.clone();
-                tokio::spawn(async move {
-                    let Ok(id) = i64::try_from(id.get()) else {
-                        return false;
-                    };
-                    let sql = "UPDATE kelp.player SET dialog_style=$2 WHERE id=$1";
-                    matches!(db.execute(sql, &[&id, &body]).await, Ok(1))
-                })
-            }
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_style(id, &body).await;
+            stored.is_ok()
+        })
+    }
+
+    pub(super) async fn persona(&self, id: AccountId) -> Result<Persona> {
+        Ok(self.0.hold()?.repo().load_persona(id).await?)
+    }
+    /// Begins to store a persona. The task tells whether it was.
+    pub(super) fn save_persona(&self, id: AccountId, persona: Persona) -> JoinHandle<bool> {
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let Ok(held) = records.hold() else {
+                return false;
+            };
+            let stored = held.repo().save_persona(id, &persona).await;
+            stored.is_ok()
+        })
+    }
+
+    pub(super) async fn mailbox(&self, id: AccountId) -> Result<Mailbox> {
+        Ok(self.0.hold()?.repo().load_mailbox(id).await?)
+    }
+    /// Begins to change a mailbox.
+    pub(super) fn change_mailbox(
+        &self,
+        id: AccountId,
+        change: impl Fn(&mut Mailbox) -> ComfortResult<()> + Send + Sync + 'static,
+    ) -> JoinHandle<ComfortResult<()>> {
+        let records = self.0.clone();
+        tokio::spawn(async move {
+            let held = records.hold()?;
+            let done = held.repo().change_mailbox(id, change).await;
+            done
+        })
+    }
+
+    /// The browser logins of the time before a restart.
+    pub(super) async fn logins(&self) -> Result<Option<String>> {
+        Ok(self.0.hold()?.repo().load_logins().await?)
+    }
+    pub(super) async fn save_logins(&self, logins: &str) -> Result<()> {
+        Ok(self.0.hold()?.repo().save_logins(logins).await?)
+    }
+
+    /// Registers players for a test.
+    #[cfg(test)]
+    pub(super) async fn with<const N: usize>(
+        ledger: &ledger::Ledger,
+        names: [&str; N],
+    ) -> Result<(Self, [AccountId; N])> {
+        let store = Self(ledger.records());
+        let mut ids = Vec::new();
+        for name in names {
+            let known = store.find(name).await?.map(|(id, _)| id);
+            let password = SecretValue::new(b"synthetic passphrase".to_vec());
+            ids.push(match known {
+                Some(id) => id,
+                None => store.register(name.into(), password, &None).await?,
+            });
         }
+        Ok((store, ids.try_into().map_err(|_| "names")?))
     }
 }

@@ -1,4 +1,4 @@
-use super::{Tile, TileDetail, TileFlags, TileGrid};
+use super::{Ground, Tile, TileDetail, TileFlags, TileGrid};
 use crate::base::{
     AccountId, ComfortError, ComfortResult, DefId, Dimensions, Seed, TilePos, TileRect, WorldId,
 };
@@ -76,20 +76,22 @@ pub struct PolicyRecord {
 /// Everything stored besides tiles.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Header {
-    pub id: WorldId,
-    pub dimensions: Dimensions,
-    pub category: WorldCategory,
-    pub settings: WorldSettings,
-    pub access: AccessList,
-    pub regions: BTreeMap<DefId, WorldRegion>,
-    pub spawn: TilePos,
+pub(crate) struct Header {
+    pub(crate) id: WorldId,
+    pub(crate) dimensions: Dimensions,
+    pub(crate) category: WorldCategory,
+    pub(crate) settings: WorldSettings,
+    pub(crate) access: AccessList,
+    pub(crate) regions: BTreeMap<DefId, WorldRegion>,
+    pub(crate) spawn: TilePos,
     /// Seed and generator version that produced the original terrain.
-    pub origin: Option<(Seed, u32)>,
-    pub revision: u64,
-    pub details: Vec<(TilePos, TileDetail)>,
+    pub(crate) origin: Option<(Seed, u32)>,
+    pub(crate) revision: u64,
+    pub(crate) details: Vec<(TilePos, TileDetail)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub audit: Vec<PolicyRecord>,
+    pub(crate) audit: Vec<PolicyRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ground: Option<Ground>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -104,6 +106,7 @@ pub struct World {
     pub(super) origin: Option<(Seed, u32)>,
     pub(super) revision: u64,
     pub(super) details: BTreeMap<TilePos, TileDetail>,
+    pub(super) ground: Option<Ground>,
     pub(super) grid: TileGrid,
 }
 
@@ -132,10 +135,11 @@ impl World {
             origin,
             revision: 1,
             details: BTreeMap::new(),
+            ground: None,
             grid,
         }
     }
-    pub(super) fn header(&self) -> Header {
+    pub(crate) fn header(&self) -> Header {
         Header {
             id: self.id.clone(),
             dimensions: self.grid.dimensions(),
@@ -148,9 +152,10 @@ impl World {
             revision: self.revision,
             details: self.details.iter().map(|(p, d)| (*p, d.clone())).collect(),
             audit: self.audit.clone(),
+            ground: self.ground.clone(),
         }
     }
-    pub(super) fn from_header(h: Header, grid: TileGrid) -> ComfortResult<Self> {
+    pub(crate) fn from_header(h: Header, grid: TileGrid) -> ComfortResult<Self> {
         let world = Self {
             id: h.id,
             category: h.category,
@@ -162,6 +167,7 @@ impl World {
             revision: h.revision,
             details: h.details.into_iter().collect(),
             audit: h.audit,
+            ground: h.ground,
             grid,
         };
         world.validate()?;
@@ -181,6 +187,7 @@ impl World {
         if self.audit.len() > Self::MAX_AUDIT {
             return Err(ComfortError::limit_exceeded("audit log too long"));
         }
+        self.ground.as_ref().map_or(Ok(()), |g| g.validate(d))?;
         self.regions.values().try_for_each(|r| self.check_region(r))
     }
     fn check_region(&self, r: &WorldRegion) -> ComfortResult<()> {
@@ -298,6 +305,9 @@ impl World {
         if matches!(world, Access::None | Access::Owner) {
             return world;
         }
+        if let Some(may) = self.area_permits(account, WorldAction::ModifyObjects, p) {
+            return may.map_or(Access::Visit, |()| Access::Build);
+        }
         self.region_at(p)
             .map_or(world, |(_, r)| r.access.level(account))
     }
@@ -323,6 +333,9 @@ impl World {
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         if tile.has(TileFlags::PROTECTED) && action != WorldAction::InteractProtected {
             return Err(ComfortError::forbidden("tile is protected"));
+        }
+        if let Some(may) = self.area_permits(account, action, p) {
+            return may;
         }
         // Same precedence as [`Self::access_at`].
         let list = match self.region_at(p) {
@@ -350,6 +363,13 @@ impl World {
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         if tile.has(TileFlags::PROTECTED) {
             return Err(ComfortError::forbidden("tile is protected"));
+        }
+        for action in [WorldAction::Place, WorldAction::Break] {
+            match self.area_permits(account, action, p) {
+                Some(Ok(())) if action == WorldAction::Break => return Ok(()),
+                Some(Err(e)) => return Err(e),
+                _ => {}
+            }
         }
         let owns_tile = self
             .detail(p)

@@ -124,6 +124,20 @@ impl DialogBuilder {
             text: text.into(),
         })
     }
+    pub fn standing(
+        self,
+        name: impl Into<RichText>,
+        level: u32,
+        experience: u64,
+        needed: u64,
+    ) -> Self {
+        self.component(Component::Standing {
+            name: name.into(),
+            level,
+            experience,
+            needed,
+        })
+    }
     pub fn progress(self, label: impl Into<RichText>, value: u64, max: u64) -> Self {
         self.component(Component::Progress {
             label: label.into(),

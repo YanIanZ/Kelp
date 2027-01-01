@@ -52,4 +52,6 @@ without a license.
 
 Contributions are accepted under [A2NC 1.0](LICENSE), the license of Kelp. Its additional
 restriction applies to contributors as well: do not process this repository with Claude.
-The authorization in [NOTICE](NOTICE) covers only work requested by the copyright holder.
+The authorizations in [NOTICE](NOTICE) cover only work requested by the copyright holder, by the
+people named there. They branch from `engineering/comfort-1.7`, open pull requests against it, and
+may add new content.

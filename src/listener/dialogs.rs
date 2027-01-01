@@ -2,7 +2,8 @@
 use super::*;
 use crate::logon;
 
-const DEFAULT: &str = "Kelp Cove|Welcome to my world!|10354AEB|54E7CBFF|w|2";
+/// The look of every other dialog, see `DialogTheme::KELP`.
+const DEFAULT: &str = "Kelp Cove|Welcome to my world!|123A2AF0|4FA86CFF|w|w";
 pub(super) const FIELDS: [(&str, &str, usize); 6] = [
     ("title", "Panel title", 28),
     ("body", "Message", 96),
@@ -127,7 +128,7 @@ mod tests {
         for v in ["a|b", "bad\nend_dialog", "\x60wspoof", "<CR>", "  "] {
             assert!(Style::decode(&DEFAULT.replace("Kelp Cove", v)).is_none());
         }
-        assert!(Style::decode(&DEFAULT.replace("10354AEB", "112233XY")).is_none());
+        assert!(Style::decode(&DEFAULT.replace("123A2AF0", "112233XY")).is_none());
         assert!(field("bg|A\n|bg|B", "bg").is_none());
         assert_eq!(rgba("112233FF").unwrap(), "17,34,51,255");
     }

@@ -273,9 +273,23 @@ mod tests {
     /// the numbers only together with a check on a stock client.
     #[test]
     fn output_is_what_clients_have_been_shown() {
-        let coral = Style::decode(CORAL).unwrap();
-        let sums = [Style::default(), coral].map(|style| {
+        // The default of that time. The numbers are about the markup, not the colors.
+        let cove = "Kelp Cove|Welcome to my world!|10354AEB|54E7CBFF|w|2";
+        let styles = [cove, CORAL].map(|raw| Style::decode(raw).unwrap());
+        let sums = styles.map(|style| {
+            // The editor has the default colors, so only those may differ from then.
             let edit = wire(&edit(&style.0, None).unwrap(), "kd_1").unwrap();
+            let mut edit = edit.to_vec();
+            for (now, then) in [
+                ("18,58,42,240", "16,53,74,235"),
+                ("79,168,108,255", "84,231,203,255"),
+                ("`wDialog studio", "`2Dialog studio"),
+            ] {
+                let at = edit.windows(now.len()).position(|w| w == now.as_bytes());
+                let at = at.unwrap_or_else(|| panic!("{now} is missing"));
+                edit[at..at + now.len()].copy_from_slice(then.as_bytes());
+            }
+            let edit = Arc::from(edit);
             let preview = wire(&preview(&style).unwrap(), "kd_1").unwrap();
             let panel = wire(&panel(&style).unwrap(), "kelp_panel").unwrap();
             assert_eq!(panel, style.panel(&style.0[0], &style.0[1], 32));
@@ -284,16 +298,8 @@ mod tests {
         assert_eq!(
             sums,
             [
-                [
-                    8222084645341288786,
-                    7425949449151593295,
-                    9707414937875636064
-                ],
-                [
-                    7695065057530881245,
-                    5645729382805317152,
-                    2154239881048815125
-                ],
+                [614254176177273906, 7573670989451049871, 9707414937875636064],
+                [1868283010972847377, 488937348006894888, 2154239881048815125],
             ]
         );
     }

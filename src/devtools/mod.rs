@@ -37,6 +37,17 @@ const TOOLS: &[(&str, &str, Tool)] = &[
         worlds::preview,
     ),
     ("world-inspect", "--in FILE", worlds::inspect),
+    ("world-format", "[--rounds N]", worlds::format),
+    (
+        "world-export",
+        "--in DATABASE --world NAME --out FILE.kwrld",
+        checks::export,
+    ),
+    (
+        "world-import",
+        "--root DIR --in FILE.kwrld --as NAME: a new world without owner and goods",
+        checks::import,
+    ),
     (
         "world-validate",
         "[--in FILE | --seeds N]",
@@ -110,8 +121,23 @@ const TOOLS: &[(&str, &str, Tool)] = &[
     ("benchmark", "[--quick]", benchmark::run),
     (
         "ledger-inspect",
-        "--in FILE: audit a copy of a live ledger.wal",
+        "--in FILE: audit a copy of kelp.redb or of an old ledger.wal",
         checks::ledger,
+    ),
+    (
+        "ledger-migrate",
+        "--root DIR [--apply]: move ledger.wal and account files into the database",
+        checks::migrate,
+    ),
+    (
+        "backup",
+        "--root DIR --to DIR: copy the database of a stopped server",
+        checks::backup,
+    ),
+    (
+        "restore",
+        "--from FILE [--root DIR]: check a backup, and make a new directory from it",
+        checks::restore,
     ),
     (
         "recovery-test",

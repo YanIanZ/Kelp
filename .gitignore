@@ -7,3 +7,7 @@ control.sock
 **/user-*
 # Details of a private repository. The owner decides whether they are published.
 /docs/ui/WURETA_DIALOG_INVENTORY.*
+/docs/migration/WURETA_COMPLETE_INVENTORY.*
+/docs/migration/COMMAND_INVENTORY.md
+/docs/migration/DIALOG_INVENTORY.md
+/docs/migration/BLOCK_INTERACTION_INVENTORY.md

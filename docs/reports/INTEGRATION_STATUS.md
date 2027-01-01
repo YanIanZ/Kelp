@@ -38,6 +38,7 @@ All take the value `toolkit` unless noted.
 | `KELP_QA_TERRAIN=features` | | Adds dungeons and islands to new worlds |
 | `KELP_QA_SOCIAL` | | Chat, friends, reports |
 | `KELP_QA_MARKET` | | Auctions, offers, trades. Test credits become transferable |
+| `KELP_QA_BLOCKS` | `KELP_QA_ITEMS`, no Nemo release | Sells and edits 47 more blocks. Without it they stay in bags and worlds, but cannot be used |
 | `KELP_QA_OPERATORS` | | Comma-separated existing accounts with staff commands |
 | `KELP_QA_NEMO_COPY`, `_KEY`, `_RELEASE` | Each other | Verify a Nemo release at start |
 

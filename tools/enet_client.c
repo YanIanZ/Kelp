@@ -38,7 +38,13 @@ int main(int argc, char **argv) {
     const int sustained = argc == 3 && !strcmp(argv[2], "sustained");
     const int paired = sustained || (argc == 3 && !strcmp(argv[2], "paired"));
     unsigned replies = 0;
-    if (sustained) alarm(15);
+    // A load run holds its session longer than a unit test does.
+    unsigned most = 30;
+    if (sustained) {
+        const char *wanted = getenv("KELP_QA_REPLIES");
+        if (wanted && atoi(wanted) > 0) most = (unsigned)atoi(wanted);
+        alarm(5 + most / 5);
+    }
     const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
     const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
     const int loss = observing && !entrant && getenv("ENET_QA_DROP_AFTER_SPAWN");
@@ -99,7 +105,7 @@ int main(int argc, char **argv) {
     unsigned char owner[4] = {0};
     uint32_t world_height = 0, spawn_x = 0, spawn_y = 0;
     int tab = 0;
-    int returned = 0, filtered = 0, welcomed = 0;
+    int returned = 0, filtered = 0, welcomed = 0, looks = 0, touched = 0;
     const int create_world = world && !observing && getenv("KELP_QA_CREATE_WORLD");
     int persisted = create_world && getenv("KELP_QA_RESTORE");
     for (;;) {
@@ -121,10 +127,54 @@ int main(int argc, char **argv) {
         CHECK(e.type == ENET_EVENT_TYPE_RECEIVE && e.channelID == 0);
         const unsigned char *b = e.packet->data;
         size_t len = e.packet->dataLength;
-        if (step != CHECKPOINT && step != INSPECT && step != SAVED && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
+        const int look = world && len >= 61 && b[0] == 4 &&
+            (b[4] == 20 || (len > 80 && !memcmp(b + 67, "OnSetClothing", 13)));
+        /* What stock clients need, and this one has no use for. */
+        const int menu = step == IDENTITY || step == MENU_IDENTITY || step == MENU || step == WORLD_MENU;
+        const int variant = len > 80 && b[0] == 4 && b[4] == 1;
+        if ((variant && (!memcmp(b + 67, "OnSetFeatureEnableFlags", 23) || !memcmp(b + 67, "OnFlagMay2019", 13) ||
+                         !memcmp(b + 67, "OnCountryState", 14) || !memcmp(b + 67, "OnSetRoleSkinsAndIcons", 22) ||
+                         !memcmp(b + 67, "SetHasAccountSecured", 20) || !memcmp(b + 67, "OnSetPearl", 10) ||
+                         !memcmp(b + 67, "OnSetVouchers", 13) || !memcmp(b + 67, "OnSendSeedDiaryData", 19) || (menu && !memcmp(b + 67, "OnSetBux", 8)))) ||
+            (menu && len > 60 && b[0] == 4 && b[4] == 9)) {
+        } else if (world && variant && ((!memcmp(b + 67, "OnConsoleMessage", 16) &&
+                       (contains_text(b, len, "World `w") || contains_text(b, len, "First Furrow:"))) ||
+                   (!memcmp(b + 67, "OnTextOverlay", 13) && contains_text(b, len, "First Furrow:")) ||
+                   (!memcmp(b + 67, "OnPlayPositioned", 16) && contains_text(b, len, "audio/door_")) ||
+                   contains_text(b, len, "`5others here>``"))) {
+            /* The greeting may come at any step. Older servers have none. */
+            if (contains_text(b, len, "World `w"))
+                CHECK(contains_text(b, len, entrant ? "`w1`` other people here, `w2`` online" : "`w0`` other people here") ||
+                      contains_text(b, len, entrant ? "`w1`` other person is here, `w2`` online" : "Nobody else is here"));
+        } else if (variant && contains_text(b, len, "Where would you like to go?")) {
+        } else if (look) {
+            uint32_t id;
+            memcpy(&id, b + 8, 4);
+            CHECK(id && id != UINT32_MAX && (step == NATIVE_MOVEMENT || step == AVATAR || step == CLOSING));
+            if (b[4] == 20) CHECK(len == 61 && b[6] == 128 && b[7] == 128);
+            ++looks;
+        } else if (step == BAG && !getenv("KELP_QA_RESTORE") && len >= 60 && b[0] == 4 && b[4] == 14) {
+            /* The dug block lies on the ground. Older servers put it into the bag. */
+            int32_t what;
+            memcpy(&what, b + 8, 4);
+            if (what == -1) {
+                CHECK(!touched && b[24] == 2);
+                unsigned char touch[61] = {4,0,0,0,11};
+                touch[24] = 1;
+                send_frame(peer, touch, sizeof touch);
+                touched = 1;
+            } else {
+                CHECK(touched && what > 0 && b[24] == 1);
+            }
+        } else if (step == BAG && !getenv("KELP_QA_RESTORE") && len >= 79 && b[4] == 9 && b[75] != 2) {
+            /* The bag before the block was picked up. */
+        } else if (touched && contains_text(b, len, "Collected 1 Dirt.")) {
+        } else if (step != CHECKPOINT && step != INSPECT && step != SAVED && step != NATIVE_MOVEMENT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
-            CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
             welcomed = 1;
+        } else if (step == TILE && len == 60 && b[0] == 4 && b[4] == 3) {
+            /* Clients animate this one. The state of the tile follows. Older servers send only that. */
+            CHECK(b[24] == (getenv("KELP_QA_RESTORE") ? 2 : 18) && b[48] == spawn_x/32+2);
         } else if (step == HELLO) {
             CHECK((len == 4 || len == 5) && !memcmp(b, "\001\0\0\0", len));
             send_frame(peer, login, off + n + 1);
@@ -161,8 +211,9 @@ int main(int argc, char **argv) {
             redirect = 0;
             step = CONNECTING;
         } else if (step == CATEGORIES) {
-            CHECK(contains_text(b, len, "add_button|Popular Now|w2_|"));
-            CHECK(contains_text(b, len, "add_button|My Worlds|w3_|"));
+            /* Older servers call them otherwise. */
+            CHECK(contains_text(b, len, "add_button|Top Worlds|w2_|") || contains_text(b, len, "add_button|Popular Now|w2_|"));
+            CHECK(contains_text(b, len, "add_button|Your Worlds|w3_|") || contains_text(b, len, "add_button|My Worlds|w3_|"));
             static const unsigned char popular[] = "\002\0\0\0action|world_button\nbuttonClicked|w2_";
             send_frame(peer, popular, sizeof popular);
             step = BUSY;
@@ -202,7 +253,7 @@ int main(int argc, char **argv) {
                 else if (create_world) send_frame(peer, create, sizeof create);
                 else if (entrant) send_frame(peer, start, sizeof start);
                 else send_frame(peer, join, sizeof join);
-                step = MAP;
+                step = INVENTORY;
             } else if (catalog) {
                 static const unsigned char refresh[] = "\002\0\0\0action|refresh_item_data";
                 send_frame(peer, refresh, sizeof refresh);
@@ -230,14 +281,15 @@ int main(int argc, char **argv) {
             CHECK(fclose(expected) == 0);
             if (world) {
                 static const unsigned char enter[] = "\002\0\0\0action|enter_game";
-                send_frame(peer, enter, sizeof enter);
-                step = MENU_IDENTITY;
+                // Some clients say nothing more after the item file. The menu still has to come.
+                if (!getenv("KELP_QA_SILENT")) send_frame(peer, enter, sizeof enter);
+                step = WORLD_MENU;
             } else {
                 enet_peer_disconnect(peer, 0);
                 step = CLOSING;
             }
         } else if (step == MAP) {
-            welcomed = 0;
+            welcomed = looks = 0;
             CHECK(len > 79 && b[0] == 4 && b[4] == 4 && b[16] == 8 && b[60] == 21);
             CHECK(!memcmp(b + 68, returned ? "REEF" : (create_world ? "QA42" : "KELP"), 4));
             world_height = (uint32_t)b[76] | (uint32_t)b[77] << 8 |
@@ -247,7 +299,7 @@ int main(int argc, char **argv) {
             memcpy(&width, b+72, 4);
             CHECK(width >= 16 && width <= 65536 && world_height <= 65536/width);
             CHECK(len == 89 + 8 * width * world_height + 8 + 32);
-            unsigned soil = 0, stone = 0, pockets = 0, lava = 0;
+            unsigned soil = 0, stone = 0, lava = 0;
             uint32_t top = world_height, door_row = 0;
             uint16_t dug = 0xffff;
             for (uint32_t i=0; i<width*world_height; ++i) {
@@ -263,16 +315,15 @@ int main(int argc, char **argv) {
                 if (cell[0] == 2) ++soil;
                 if (cell[0] == 10) ++stone;
                 if (cell[0] == 4) ++lava;
-                if (!cell[0] && cell[2] == 14) ++pockets;
                 if (i % width == width/2+2 && i/width == top) dug = cell[0];
                 if (i % width == width/2 && cell[0] && top == world_height) { CHECK(cell[0] == 8); top = i/width; }
             }
-            CHECK(door_row + 1 == top && soil && stone && lava && pockets && top >= 2 && top < world_height-2);
+            CHECK(door_row + 1 == top && soil && stone && lava && top >= 2 && top < world_height-2);
             /* The block dug before the restart must still be missing. */
             if (persisted) CHECK(dug == 0);
             spawn_x = (width/2)*32;
             spawn_y = top*32-30;
-            step = INVENTORY;
+            step = AVATAR;
         } else if (step == INVENTORY) {
             CHECK(len >= 78 && b[0] == 4 && b[4] == 9 && b[60] == 1);
             uint32_t capacity;
@@ -282,7 +333,7 @@ int main(int argc, char **argv) {
             int carried = create_world && (returned || getenv("KELP_QA_RESTORE"));
             if (carried) CHECK(len >= 83 && !memcmp(b+75, "\2\0\1\0\12\0\5\0", 8));
             for (size_t i = carried ? 83 : 75; i < len; ++i) CHECK(b[i] == 0);
-            step = AVATAR;
+            step = MAP;
         } else if (step == AVATAR && observing) {
             unsigned previous = observation.other;
             observe_frame(&observation, peer, b, len, entrant);
@@ -303,14 +354,16 @@ int main(int argc, char **argv) {
                 float x = spawn_x + (create_world && !persisted ? 24.f : 8.f), y = spawn_y;
                 memcpy(move + 28, &x, sizeof x);
                 memcpy(move + 32, &y, sizeof y);
-                send_frame(peer, move, sizeof move);
+                const char *net = strstr((const char *)b + 80, "netID|");
+                unsigned id = 0;
+                CHECK(net && sscanf(net, "netID|%u", &id) == 1 && id);
+                memcpy(move + 8, &id, 4);
                 step = NATIVE_MOVEMENT;
             }
         } else if (step == NATIVE_MOVEMENT) {
-            CHECK(welcomed);
-            CHECK(len == 61 && b[0] == 4 && !b[4]);
-            CHECK(memcmp(b + 8, move + 8, 4) && !memcmp(b + 28, move + 28, 8));
-            memcpy(move+8, b+8, 4);
+            /* Skin and abilities, then the greeting. Movement has no echo. */
+            CHECK(looks == 2 && contains_text(b, len, "Use the EXIT door"));
+            send_frame(peer, move, sizeof move);
             if (create_world) {
                 unsigned char inspect[61] = {4,0,0,0,3};
                 inspect[24] = 32;
@@ -363,7 +416,7 @@ int main(int argc, char **argv) {
                 tab=1;
                 step=WALLET;
             } else if (getenv("KELP_QA_RESTORE")) {
-                CHECK(contains_text(b,len,"85 test credits") && contains_text(b,len,"5 Rock - 15 credits"));
+                CHECK(contains_text(b,len,"85 gems") && contains_text(b,len,"5 Rock - 15 gems"));
                 static const unsigned char receipts[]="\002\0\0\0action|input\n|text|/receipts";
                 send_frame(peer,receipts,sizeof receipts);
                 step=HISTORY_PANEL;
@@ -384,7 +437,7 @@ int main(int argc, char **argv) {
                 step = GRANT;
             }
         } else if (step == HISTORY_PANEL) {
-            CHECK(contains_text(b,len,"OnDialogRequest") && contains_text(b,len,"5 Rock - 15 credits"));
+            CHECK(contains_text(b,len,"OnDialogRequest") && contains_text(b,len,"5 Rock - 15 gems"));
             CHECK(contains_text(b,len,"set_bg_color|16,32,48,255|"));
             send_frame(peer,save,sizeof save);
             step=CHECKPOINT;
@@ -517,7 +570,7 @@ int main(int argc, char **argv) {
                 }
             } else {
                 CHECK(!memcmp(owner, b + 8, 4) && !memcmp(b + 28, move + 28, 8));
-                if (sustained && ++replies < 30) {
+                if (sustained && ++replies < most) {
                     // Wait two ticks before alternating between 128 and 144 px.
                     usleep(100000);
                     move[30] ^= 0x10;

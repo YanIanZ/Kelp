@@ -93,7 +93,14 @@ impl ContentPack {
                     Goal::Gain(i) | Goal::Use(i) | Goal::Break(i) | Goal::Harvest(i) => {
                         item(&q.id, i)
                     }
-                    Goal::Visit(_) | Goal::Level => {}
+                    Goal::Visit(_)
+                    | Goal::Level
+                    | Goal::AnyBroken
+                    | Goal::AnyPlaced
+                    | Goal::AnyPlanted
+                    | Goal::AnyHarvested
+                    | Goal::AnyBought
+                    | Goal::AnySold => {}
                 }
             }
         }

@@ -1,5 +1,6 @@
 use super::args::{write, Args};
 use crate::base::{ComfortError, ComfortResult, Dimensions, Seed, WorldId};
+use crate::formats;
 use crate::testing;
 use crate::worlds::generation::{
     Generated, GenerationConfig, TerrainPreset, WorldGenerator, GENERATOR_VERSION,
@@ -33,7 +34,18 @@ fn make(args: &Args) -> ComfortResult<(Generated, String)> {
 }
 fn read(args: &Args, name: &str) -> ComfortResult<World> {
     args.required(name)?;
-    World::from_snapshot(&args.file(name)?.unwrap_or_default())
+    let bytes = args.file(name)?.unwrap_or_default();
+    match bytes.starts_with(b"CCF\0") {
+        true => formats::WorldFile::open(std::io::Cursor::new(bytes))?.load(),
+        false => World::from_snapshot(&bytes),
+    }
+}
+/// As `.kwrld` if the name of the file ends so.
+fn encode(world: &World, path: &std::path::Path) -> ComfortResult<Vec<u8>> {
+    match path.extension().is_some_and(|e| e == "kwrld") {
+        true => formats::encode_world(world, None, formats::LIMITS),
+        false => world.to_snapshot(),
+    }
 }
 
 pub(super) fn generate(args: &Args) -> ComfortResult<()> {
@@ -41,10 +53,72 @@ pub(super) fn generate(args: &Args) -> ComfortResult<()> {
     let report = serde_json::to_string_pretty(&made.report)
         .map_err(|e| ComfortError::internal(e.to_string()))?;
     println!("{report}");
-    write(
-        &args.output(&format!("{name}.world"))?,
-        &made.world.to_snapshot()?,
-    )
+    let path = args.output(&format!("{name}.world"))?;
+    write(&path, &encode(&made.world, &path)?)
+}
+
+/// Size and time of `.kwrld` for each size of chunk, beside the snapshots in the database.
+pub(super) fn format(args: &Args) -> ComfortResult<()> {
+    use std::hint::black_box;
+    use std::time::Instant;
+    let rounds = args.number("rounds", 20u32)?.clamp(1, 1_000);
+    println!("| World | Format | KiB | Encode us | Load us | One chunk us |");
+    println!("|---|---|--:|--:|--:|--:|");
+    for size in [(100, 60), (200, 120), (500, 300)] {
+        let worlds = TerrainPreset::ALL.iter().map(|preset| {
+            let mut config = GenerationConfig::preset(*preset, Dimensions::new(size.0, size.1)?);
+            config.structures = testing::structures();
+            Ok(WorldGenerator::new()
+                .seed(7)
+                .config(config)
+                .generate()?
+                .world)
+        });
+        let worlds: Vec<World> = worlds.collect::<ComfortResult<_>>()?;
+        let runs = rounds * worlds.len() as u32;
+        let mean = |mut work: Box<dyn FnMut(usize) -> ComfortResult<()> + '_>| {
+            let begin = Instant::now();
+            for n in 0..runs as usize {
+                work(n % worlds.len())?;
+            }
+            ComfortResult::Ok(begin.elapsed().as_micros() / u128::from(runs))
+        };
+        for edge in [None, Some(8), Some(16), Some(32), Some(64)] {
+            let make = |w: &World| match edge {
+                None => w.to_snapshot(),
+                Some(_) => formats::encode_world(w, edge, formats::LIMITS),
+            };
+            let files: Vec<Vec<u8>> = worlds.iter().map(make).collect::<ComfortResult<_>>()?;
+            let open = |n: usize| formats::WorldFile::open(std::io::Cursor::new(&files[n]));
+            let encoded = mean(Box::new(|n| make(&worlds[n]).map(|b| drop(black_box(b)))))?;
+            let loaded = mean(Box::new(|n| {
+                let world = match edge {
+                    None => World::from_snapshot(&files[n])?,
+                    Some(_) => open(n)?.load()?,
+                };
+                black_box(world);
+                Ok(())
+            }))?;
+            let one = match edge {
+                None => "-".into(),
+                Some(_) => mean(Box::new(|n| {
+                    let mut file = open(n)?;
+                    let middle = file.chunks() / 2;
+                    file.chunk(middle).map(|c| drop(black_box(c)))
+                }))?
+                .to_string(),
+            };
+            let bytes = files.iter().map(Vec::len).sum::<usize>() as f64 / files.len() as f64;
+            println!(
+                "| {}x{} | {} | {:.1} | {encoded} | {loaded} | {one} |",
+                size.0,
+                size.1,
+                edge.map_or("Snapshot".into(), |e| format!(".kwrld, {e} x {e}")),
+                bytes / 1024.0
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn preview(args: &Args) -> ComfortResult<()> {

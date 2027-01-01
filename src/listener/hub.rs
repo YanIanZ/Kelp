@@ -4,29 +4,35 @@
 //!
 //! Replies use packets the listener already sent before: console lines, panels,
 //! the inventory and the credit balance.
+use super::menus::{Place, Sheet, Sight};
+use super::persona::Wish;
+use super::pets::Page;
 use super::questions::Names;
 use super::records::{Document, Follow};
 use super::tools::{Change, Rights, Unconfirmed};
 use super::*;
 use crate::base::{ComfortResult, PermissionId, TilePos, TileRect};
 use crate::commands::{Actor, Argument, Command as Definition, Commands, Environment, NoDirectory};
-use crate::dialogs::NoticeKind;
-use crate::gameplay::Trade;
+use crate::events::{Calendar, Packs};
+use crate::gameplay::{Progress, QuestLogs};
 use crate::logon;
 use crate::messages::Recipient;
 use crate::permissions::{Access, AccessChange, Permissions, RoleBuilder, Scope, WorldAction};
-use crate::players::Location;
+use crate::players::{Location, Presence, Title};
 use crate::social::{
-    Channel, Chat, ChatContext, Groups, Moderation, Relations, SanctionKind, WordFilter,
+    Channel, Chat, ChatContext, Groups, GuildLeague, Moderation, Relations, SanctionKind,
+    WordFilter,
 };
 use crate::text::{escape_native, format, RichText};
 use crate::worlds::{Policy, WorldSettings};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const GLOBAL_SLOW_MS: u64 = 10_000;
 const OFFER_MS: u64 = 60_000;
 /// Frames the network helper accepts with one event, see `deliver_observers`.
 const MAX_FRAMES: usize = 128;
+/// Kinds of game packets that the network helper passes on. It has the same list.
+const SHARED_KINDS: [u8; 13] = [0, 1, 3, 5, 8, 9, 12, 14, 15, 19, 20, 31, 33];
 /// Undelivered pushes beyond this are dropped, oldest first.
 const MAX_QUEUE: usize = 1024;
 
@@ -49,7 +55,7 @@ pub(super) struct Counts {
     refused: u64,
     policy: u64,
     messages: u64,
-    market: u64,
+    pub(super) market: u64,
     dropped: u64,
 }
 
@@ -57,8 +63,9 @@ pub(super) struct Counts {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Ask {
     Help(String),
+    /// A page of the menu.
+    Show(Place),
     World,
-    WorldLog,
     Role(String, Access),
     Unlist(String),
     Right(String, WorldAction, Option<bool>),
@@ -67,17 +74,38 @@ pub(super) enum Ask {
     Listed(bool),
     Transfer(String),
     Accept,
+    /// Out of this world, until taken off the list.
+    Exclude(String),
+    Kick(String),
+    Pull(String),
+    Warp(String),
+    GoHome,
+    SetHome,
+    Respawn,
+    Time,
+    Stats,
+    /// Something about oneself.
+    Persona(Wish),
+    Outfit(String),
+    Redeem(String),
+    /// What an announcement would say and cost.
+    Announcement(String),
+    /// Pays for it and sends it.
+    Announce(String),
+    Unannounce,
+    Mail(super::mail::Errand),
+    Guild(super::guilds::Act),
+    Mission(super::missions::Act, String),
+    Event(super::events::Act),
     Global(String),
     Whisper(String, String),
-    Who,
+    Answer(String),
+    Emote(String),
     Ignore(String, bool),
     Friend(String, bool),
-    Friends,
-    Auctions,
     Auction((u64, u32), u64, u64),
     Bid(String, u64),
     CancelAuction(String),
-    Offers,
     Offer((u64, u32), u64, u32),
     Buy(String, u32, u32),
     Reprice(String, u64),
@@ -89,8 +117,10 @@ pub(super) enum Ask {
     LeaveTrade,
     Profile(String),
     Report(String, String),
-    Reports,
     CloseReport(u64),
+    Appeal(u64, String),
+    /// Whether the sanction is lifted, and why.
+    Decide(u64, bool, String),
     /// Without a duration it is permanent.
     Sanction(SanctionKind, String, Option<u64>, String),
     Pardon(SanctionKind, String, String),
@@ -100,30 +130,12 @@ pub(super) enum Ask {
 
 pub(super) enum Reply {
     Line(String),
-    Panel(&'static str, Vec<String>),
+    Page(Box<Sheet>),
+    /// A packet that is ready, such as a new position.
+    Raw(Arc<[u8]>),
 }
-fn say(text: impl Into<String>) -> ComfortResult<Reply> {
+pub(super) fn say(text: impl Into<String>) -> ComfortResult<Reply> {
     Ok(Reply::Line(text.into()))
-}
-
-struct Deal {
-    with: AccountId,
-    trade: Trade,
-    /// False until the other side answers the invitation.
-    open: bool,
-    /// Who made the latest offer.
-    changed: Option<AccountId>,
-}
-
-/// A trade as one of its players sees it. Offers are dirt, rock and credits.
-pub(super) struct DealView {
-    pub name: String,
-    pub mine: (u32, u32, u64),
-    pub theirs: (u32, u32, u64),
-    pub accepted: bool,
-    pub they_accepted: bool,
-    pub they_changed: bool,
-    pub version: u32,
 }
 
 pub(super) struct Hub {
@@ -133,19 +145,80 @@ pub(super) struct Hub {
     chat: Chat,
     pub(super) relations: Document<Relations>,
     moderation: Document<Moderation>,
+    pub(super) looks: Document<crate::inventory::Looks>,
+    pub(super) kennels: Document<crate::inventory::Kennels>,
+    /// Changes with every block, so it is stored only now and then.
+    pub(super) visits: super::greeting::Visits,
+    pub(super) standings: Progress,
+    progress: Document<Progress>,
+    pub(super) mailings: Vec<super::mail::Mailing>,
+    /// When somebody wrote last.
+    pub(super) mailed: BTreeMap<AccountId, u64>,
+    /// Counted with every block as well.
+    pub(super) quests: QuestLogs,
+    quest_logs: Document<QuestLogs>,
+    pub(super) quests_due: Option<Instant>,
+    pub(super) feats: super::achievements::Feats,
+    feat_logs: Document<super::achievements::Feats>,
+    pub(super) feats_due: Option<Instant>,
+    /// Rewards of achievements that are on their way to the store.
+    pub(super) earning: BTreeSet<(AccountId, usize)>,
+    pub(super) diaries: super::diary::Diaries,
+    diary_logs: Document<super::diary::Diaries>,
+    pub(super) diaries_due: Option<Instant>,
+    /// When seed diaries are compared again.
+    pub(super) books_after: u64,
+    /// Rewards whose payment is not stored yet.
+    pub(super) claiming: BTreeSet<(AccountId, crate::base::DefId)>,
+    #[cfg(test)]
+    pub(super) cues: Vec<(AccountId, super::sounds::Cue)>,
+    /// When the standings have to be stored. None if nothing has changed.
+    pub(super) progress_due: Option<Instant>,
     next_purge: u64,
-    groups: Groups,
+    pub(super) groups: Document<Groups>,
+    /// Points of the guilds, and when they have to be stored. The next change of the record
+    /// stores all of it.
+    pub(super) league: GuildLeague,
+    pub(super) league_log: Document<GuildLeague>,
+    pub(super) league_due: Option<Instant>,
+    /// When notes about vaults have to be written again from the ledger.
+    pub(super) vaults_due: Option<Instant>,
+    pub(super) claiming_guild: BTreeSet<(AccountId, u64)>,
+    /// Events, their packs, and when the calendar has to be stored.
+    pub(super) calendar: Calendar,
+    pub(super) calendar_log: Document<Calendar>,
+    pub(super) calendar_due: Option<Instant>,
+    pub(super) packs: Packs,
+    pub(super) claiming_event: BTreeSet<(AccountId, u64)>,
+    /// The weather that events bring to all worlds at the moment.
+    pub(super) event_weather: Option<u8>,
+    pub(super) vault_seq: u64,
+    pub(super) contrib_seq: u64,
     /// Operators named in the server's environment. Not changeable by players.
     permissions: Permissions,
     /// Recipient of a world, then world, owner and end of the offer.
     transfers: BTreeMap<AccountId, (WorldId, AccountId, u64)>,
     /// By the account that started the trade.
-    deals: BTreeMap<AccountId, Deal>,
+    pub(super) deals: BTreeMap<AccountId, trading::Deal>,
     queue: VecDeque<(u64, Vec<u8>)>,
+    /// Who sent the last private line to an account.
+    pub(super) heard_from: BTreeMap<AccountId, AccountId>,
+    pub(super) meals: BTreeMap<AccountId, super::kitchen::Meals>,
+    pub(super) effects: BTreeMap<AccountId, super::effects::Effects>,
+    pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
+    pub(super) fights: super::pets::Fights,
+    pub(super) codes: super::codes::Codes,
+    pub(super) announce: super::announce::Announcer,
+    /// Where players meet outside of the game.
+    pub(super) community: Option<String>,
+    pub(super) guesses: super::passage::Guesses,
+    /// Records suspicious actions. Observe mode only: nothing is refused.
+    pub(super) guard: crate::security::Guard,
+    pub(super) since: Instant,
 }
 
-type Definitions = Definition<Vec<Ask>>;
-fn command(
+pub(super) type Definitions = Definition<Vec<Ask>>;
+pub(super) fn command(
     name: &str,
     about: &str,
     arguments: impl IntoIterator<Item = Argument>,
@@ -160,23 +233,23 @@ fn command(
             Ok(RichText::default())
         })
 }
-fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
+pub(super) fn group(name: &str, about: &str, parts: Vec<Definitions>) -> Definitions {
     parts
         .into_iter()
         .fold(Definition::new(name, about), Definition::subcommand)
 }
 fn goods() -> [Argument; 2] {
-    [
-        Argument::one_of("item", &["dirt", "rock"]),
-        Argument::integer("count", 1, 200),
-    ]
+    [Argument::word("item"), Argument::integer("count", 1, 200)]
 }
-fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
+pub(super) fn small<T: TryFrom<i64>>(call: &crate::commands::Call, name: &str) -> ComfortResult<T> {
     T::try_from(call.integer(name)?).map_err(|_| ComfortError::validation("number out of range"))
 }
 fn picked(call: &crate::commands::Call) -> ComfortResult<(u64, u32)> {
-    let id = if call.text("item")? == "dirt" { 2 } else { 10 };
-    Ok((id, small(call, "count")?))
+    let item = blocks::named(call.text("item")?);
+    let item = item.ok_or_else(|| {
+        ComfortError::not_found("no such item. Write its number, or its name like wood_block")
+    })?;
+    Ok((item.into(), small(call, "count")?))
 }
 
 fn world_commands() -> Definitions {
@@ -206,7 +279,9 @@ fn world_commands() -> Definitions {
             command("info", "Owner, your role and members", [], |_| {
                 Ok(Ask::World)
             }),
-            command("log", "Latest changes of rights", [], |_| Ok(Ask::WorldLog)),
+            command("log", "Latest changes of rights", [], |_| {
+                Ok(Ask::Show(Place::Log(0)))
+            }),
             command(
                 "role",
                 "Give a player a role",
@@ -224,6 +299,9 @@ fn world_commands() -> Definitions {
             ),
             command("remove", "Take a player off the list", [player()], |c| {
                 Ok(Ask::Unlist(c.text("player")?.into()))
+            }),
+            command("ban", "Keep a player out of this world", [player()], |c| {
+                Ok(Ask::Exclude(c.text("player")?.into()))
             }),
             right("allow", "Add one right to a role", Some(true)),
             right("deny", "Take one right from a role", Some(false)),
@@ -257,6 +335,144 @@ fn world_commands() -> Definitions {
     )
 }
 
+fn essential_commands() -> Vec<Definitions> {
+    let [events, event] = super::events::commands();
+    let plain =
+        |name: &str, about: &str, ask: Ask| command(name, about, [], move |_| Ok(ask.clone()));
+    let player = |name: &str, about: &str, make: fn(String) -> Ask| {
+        command(name, about, [Argument::word("player")], move |c| {
+            Ok(make(c.text("player")?.into()))
+        })
+    };
+    vec![
+        plain(
+            "worlds",
+            "Worlds and who is there",
+            Ask::Show(Place::Worlds(0)),
+        )
+        .alias("online"),
+        command(
+            "warp",
+            "Go to another world",
+            [Argument::word("world")],
+            |c| Ok(Ask::Warp(c.text("world")?.into())),
+        ),
+        plain("home", "Go to your home", Ask::GoHome),
+        plain("sethome", "Make this spot your home", Ask::SetHome).alias("checkpoint"),
+        plain("respawn", "Back to safe ground", Ask::Respawn),
+        plain("time", "Time of the server", Ask::Time),
+        command(
+            "status",
+            "Tell friends whether you have time",
+            [Argument::one_of(
+                "status",
+                &Presence::ALL.map(Presence::name),
+            )],
+            |c| {
+                let status = Presence::parse(c.text("status")?);
+                let status = status.ok_or_else(|| ComfortError::validation("unknown status"))?;
+                Ok(Ask::Persona(Wish::Presence(status)))
+            },
+        ),
+        command(
+            "title",
+            "Titles beside your name",
+            [Argument::one_of("title", &Title::ALL.map(Title::name)).optional()],
+            |c| match c.text("title") {
+                Ok(name) => {
+                    let title = Title::parse(name);
+                    let title = title.ok_or_else(|| ComfortError::validation("unknown title"))?;
+                    Ok(Ask::Persona(Wish::Title(title)))
+                }
+                Err(_) => Ok(Ask::Show(Place::Titles)),
+            },
+        ),
+        plain(
+            "favorites",
+            "Worlds you want to find again",
+            Ask::Show(Place::Favorites),
+        ),
+        command(
+            "favorite",
+            "Add a world to your favorites, or remove it",
+            [
+                Argument::one_of("what", &["add", "remove"]),
+                Argument::word("world").optional(),
+            ],
+            |c| {
+                let name = c.try_text("world").map(str::to_owned);
+                let add = c.text("what")? == "add";
+                Ok(Ask::Persona(Wish::Favorite(name, add)))
+            },
+        ),
+        command(
+            "redeem",
+            "Use a code that an operator gave you",
+            [Argument::word("code")],
+            |c| Ok(Ask::Redeem(c.text("code")?.into())),
+        ),
+        plain(
+            "outfits",
+            "Clothes you have put together",
+            Ask::Show(Place::Outfits),
+        ),
+        command(
+            "outfit",
+            "Keep what you wear under a name, wear it or remove it",
+            [
+                Argument::one_of("what", &["save", "wear", "remove"]),
+                Argument::word("name"),
+            ],
+            |c| {
+                let name = c.text("name")?.to_owned();
+                Ok(match c.text("what")? {
+                    "wear" => Ask::Outfit(name),
+                    what => Ask::Persona(Wish::Outfit(name, what == "save")),
+                })
+            },
+        ),
+        plain(
+            "missions",
+            "What to do, and rewards",
+            Ask::Show(Place::Missions),
+        )
+        .alias("quests"),
+        plain(
+            "achievements",
+            "What you have done so far, and what comes next",
+            Ask::Show(Place::Achievements),
+        ),
+        plain(
+            "collection",
+            "All kinds of things you have ever had",
+            Ask::Show(Place::Collection(0)),
+        ),
+        command(
+            "mission",
+            "Start a mission, take its reward or give it up",
+            [
+                Argument::one_of("what", &["start", "claim", "drop"]),
+                Argument::one_of("mission", &super::missions::ids()),
+            ],
+            |c| {
+                use super::missions::Act;
+                let act = match c.text("what")? {
+                    "start" => Act::Start,
+                    "claim" => Act::Claim,
+                    _ => Act::Drop,
+                };
+                Ok(Ask::Mission(act, c.text("mission")?.into()))
+            },
+        ),
+        plain("notes", "Your notebook", Ask::Show(Place::Notebook(0))),
+        plain("stats", "Players, worlds and uptime", Ask::Stats),
+        player("kick", "Send a player to the entrance", Ask::Kick),
+        player("pull", "Bring a player to you", Ask::Pull),
+        events,
+        event,
+    ]
+}
+
 fn social_commands() -> Vec<Definitions> {
     let player = || Argument::word("player");
     let toggle = |name: &str, about: &str, make: fn(String) -> Ask| {
@@ -282,7 +498,22 @@ fn social_commands() -> Vec<Definitions> {
                 ))
             },
         ),
-        command("who", "Players in this world", [], |_| Ok(Ask::Who)),
+        command(
+            "reply",
+            "Answer the last private line",
+            [Argument::text("text")],
+            |c| Ok(Ask::Answer(c.text("text")?.into())),
+        )
+        .alias("r"),
+        command(
+            "me",
+            "Say what you are doing",
+            [Argument::text("text")],
+            |c| Ok(Ask::Emote(c.text("text")?.into())),
+        ),
+        command("who", "Players in this world", [], |_| {
+            Ok(Ask::Show(Place::People(0)))
+        }),
         toggle("ignore", "Stop reading a player", |n| Ask::Ignore(n, true)),
         toggle("unignore", "Read a player again", |n| Ask::Ignore(n, false)),
         toggle("friend", "Ask for or accept friendship", |n| {
@@ -292,20 +523,124 @@ fn social_commands() -> Vec<Definitions> {
             Ask::Friend(n, false)
         }),
         command("friends", "Friends and open requests", [], |_| {
-            Ok(Ask::Friends)
+            Ok(Ask::Show(Place::Friends(0)))
         }),
+        command(
+            "announce",
+            "Say something to every world, for gems. Shows the price first",
+            [Argument::text("text")],
+            |c| Ok(Ask::Announcement(c.text("text")?.into())),
+        )
+        .alias("sb"),
+        command(
+            "announce-send",
+            "Pay for an announcement without looking at it first",
+            [Argument::text("text")],
+            |c| Ok(Ask::Announce(c.text("text")?.into())),
+        ),
+        command(
+            "announce-cancel",
+            "Take your announcement back before it goes out",
+            [],
+            |_| Ok(Ask::Unannounce),
+        ),
+        mail_commands(),
+        super::guilds::commands(),
     ]
+}
+
+fn mail_commands() -> Definitions {
+    use super::mail::Errand;
+    let player = || Argument::word("player");
+    let words = || Argument::text("text");
+    let number = |name: &str| Argument::integer(name, 0, i64::MAX);
+    let [item, count] = goods();
+    let id = |c: &crate::commands::Call, name: &str| small::<u64>(c, name);
+    group(
+        "mail",
+        "Letters, also to players who are away",
+        vec![
+            command("list", "Your letters", [], |_| {
+                Ok(Ask::Show(Place::Mail(0)))
+            }),
+            command("to", "Write a letter on a page", [player()], |c| {
+                Ok(Ask::Show(Place::WritingTo(c.text("player")?.into())))
+            }),
+            command("pack", "Choose goods for a friend", [player()], |c| {
+                Ok(Ask::Show(Place::Picking(c.text("player")?.into(), 0)))
+            }),
+            command("write", "Send a letter", [player(), words()], |c| {
+                let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                Ok(Ask::Mail(Errand::Write(to, text)))
+            }),
+            command(
+                "send",
+                "Send goods to a friend",
+                [
+                    player(),
+                    item,
+                    count,
+                    Argument::integer("gems", 0, 1_000_000),
+                    words(),
+                ],
+                |c| {
+                    let (raw, count) = picked(c)?;
+                    let raw =
+                        u32::try_from(raw).map_err(|_| ComfortError::validation("no such item"))?;
+                    let gems = small::<u64>(c, "gems")?;
+                    let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                    Ok(Ask::Mail(Errand::Send(to, raw, count, gems, text)))
+                },
+            ),
+            command(
+                "gems",
+                "Send only gems to a friend",
+                [player(), Argument::integer("gems", 1, 1_000_000), words()],
+                |c| {
+                    let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                    let gems = small::<u64>(c, "gems")?;
+                    Ok(Ask::Mail(Errand::Send(to, 0, 0, gems, text)))
+                },
+            ),
+            command(
+                "delete",
+                "Throw a letter away",
+                [number("letter")],
+                move |c| Ok(Ask::Mail(Errand::Delete(id(c, "letter")?))),
+            ),
+            command(
+                "take",
+                "Take goods out of a letter",
+                [number("parcel"), number("revision"), number("letter")],
+                move |c| {
+                    let (parcel, revision) = (id(c, "parcel")?, id(c, "revision")?);
+                    Ok(Ask::Mail(Errand::Take(parcel, revision, id(c, "letter")?)))
+                },
+            ),
+        ],
+    )
 }
 
 fn market_commands() -> Vec<Definitions> {
     let id = || Argument::word("id");
     let price = |name: &str| Argument::integer(name, 1, 1_000_000);
     let [kind, count] = goods();
+    let shops = command(
+        "shops",
+        "Find goods in DigiVends of all worlds",
+        [Argument::text("name").optional()],
+        |c| {
+            let name = c.try_text("name").unwrap_or("").to_owned();
+            Ok(Ask::Show(Place::Shops(name, 0)))
+        },
+    );
     let auction = group(
         "auction",
         "Sell to the highest bidder",
         vec![
-            command("list", "Running auctions", [], |_| Ok(Ask::Auctions)),
+            command("list", "Running auctions", [], |_| {
+                Ok(Ask::Show(Place::Auctions(0)))
+            }),
             command(
                 "sell",
                 "Start an auction",
@@ -323,8 +658,8 @@ fn market_commands() -> Vec<Definitions> {
                     Ok(Ask::Auction(picked(c)?, small(c, "minimum")?, ms))
                 },
             ),
-            command("bid", "Bid credits", [id(), price("credits")], |c| {
-                Ok(Ask::Bid(c.text("id")?.into(), small(c, "credits")?))
+            command("bid", "Bid gems", [id(), price("gems")], |c| {
+                Ok(Ask::Bid(c.text("id")?.into(), small(c, "gems")?))
             }),
             command("cancel", "End an auction without bids", [id()], |c| {
                 Ok(Ask::CancelAuction(c.text("id")?.into()))
@@ -336,7 +671,9 @@ fn market_commands() -> Vec<Definitions> {
         "offer",
         "Sell at a fixed price",
         vec![
-            command("list", "Everything on offer", [], |_| Ok(Ask::Offers)),
+            command("list", "Everything on offer", [], |_| {
+                Ok(Ask::Show(Place::Offers(0)))
+            }),
             command(
                 "sell",
                 "Offer packs of items",
@@ -394,13 +731,13 @@ fn market_commands() -> Vec<Definitions> {
                 [
                     Argument::integer("dirt", 0, 200),
                     Argument::integer("rock", 0, 200),
-                    Argument::integer("credits", 0, 1_000_000),
+                    Argument::integer("gems", 0, 1_000_000),
                 ],
                 |c| {
                     Ok(Ask::Give(
                         small(c, "dirt")?,
                         small(c, "rock")?,
-                        small(c, "credits")?,
+                        small(c, "gems")?,
                     ))
                 },
             ),
@@ -416,13 +753,17 @@ fn market_commands() -> Vec<Definitions> {
     let claim = command("claim", "Fetch goods that waited for room", [], |_| {
         Ok(Ask::Claim)
     });
-    vec![auction, offer, trade, claim]
+    let market = command("market", "Buy and sell", [], |_| {
+        Ok(Ask::Show(Place::Market))
+    });
+    vec![market, auction, offer, shops, trade, claim]
 }
 
 const OPERATOR: &str = "operator";
 const VOID: &str = "market.void";
 const FILL: &str = "world.fill";
 const BAN: &str = "moderation.ban";
+pub(super) const GUILD_SETTLE: &str = "guild.settle";
 const DAY_MS: u64 = 24 * 60 * 60_000;
 /// How long closed reports and ended sanctions are kept, as the owner decided.
 const KEEP_REPORTS_MS: u64 = 90 * DAY_MS;
@@ -501,7 +842,9 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
                 ))
             },
         ));
-        let list = command("reports", "Open reports", [], |_| Ok(Ask::Reports));
+        let list = command("reports", "Open reports", [], |_| {
+            Ok(Ask::Show(Place::Reports(0)))
+        });
         out.push(needs(list, "moderation.view"));
         let close = command(
             "close-report",
@@ -510,6 +853,34 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
             |c| Ok(Ask::CloseReport(small(c, "number")?)),
         );
         out.push(needs(close, "moderation.view"));
+        out.push(command(
+            "restrictions",
+            "What you may not do, why and for how long",
+            [],
+            |_| Ok(Ask::Show(Place::Restrictions)),
+        ));
+        let number = || Argument::integer("number", 1, i64::MAX);
+        out.push(command(
+            "appeal",
+            "Ask the operators to look at a restriction again",
+            [number(), Argument::text("text")],
+            |c| Ok(Ask::Appeal(small(c, "number")?, c.text("text")?.into())),
+        ));
+        let decide = command(
+            "decide",
+            "Lift or keep a restriction after an appeal",
+            [
+                number(),
+                Argument::one_of("what", &["lift", "keep"]),
+                Argument::text("reason"),
+            ],
+            |c| {
+                let lift = c.text("what")? == "lift";
+                let reason = c.text("reason")?.into();
+                Ok(Ask::Decide(small(c, "number")?, lift, reason))
+            },
+        );
+        out.push(needs(decide, "moderation.view"));
         let sanction = command(
             "sanction",
             "Stop a player from speaking or trading",
@@ -573,12 +944,22 @@ fn staff_commands(features: Features) -> Vec<Definitions> {
     out
 }
 
+/// Writes down what the ledger knows about vaults and the record of guilds does not.
+async fn note_vaults(groups: &mut Groups, ledger: &ledger::Ledger) -> bool {
+    let guilds = groups.list(crate::social::GroupKind::Guild);
+    let serials: Vec<u64> = guilds.into_iter().map(|(_, g)| g.serial()).collect();
+    let mut new = false;
+    for serial in serials {
+        for (container, entry) in ledger.vault_receipts_of(serial).await {
+            new |= groups.record_vault_by_serial(serial, container, entry);
+        }
+    }
+    new
+}
+
 impl Hub {
     pub fn are_friends(&self, a: AccountId, b: AccountId) -> bool {
         self.relations.newest().are_friends(a, b)
-    }
-    pub fn friends(&self, of: AccountId) -> usize {
-        self.relations.newest().friends(of).count()
     }
     pub fn new(features: Features) -> ComfortResult<Self> {
         let mut commands = Commands::new(256);
@@ -594,6 +975,54 @@ impl Hub {
             [Argument::word("player").optional()],
             |c| Ok(Ask::Profile(c.try_text("player").unwrap_or("").into())),
         ))?;
+        commands.register(command(
+            "find",
+            "Look for items and buy them",
+            [Argument::text("name").optional()],
+            |c| {
+                let name = c.try_text("name").unwrap_or("").to_owned();
+                Ok(Ask::Show(Place::Items(name, 0, None)))
+            },
+        ))?;
+        commands.register(command("fish", "Sell the fish that you caught", [], |_| {
+            Ok(Ask::Show(Place::Fish(false)))
+        }))?;
+        commands.register(command("pets", "Your battle pets", [], |_| {
+            Ok(Ask::Show(Place::Pets(Page::Team)))
+        }))?;
+        commands.register(
+            command(
+                "petbattle",
+                "Fight a player in this world with your pets",
+                [Argument::word("player")],
+                |c| {
+                    let name = c.text("player")?.into();
+                    Ok(Ask::Show(Place::Pets(Page::Duel(name))))
+                },
+            )
+            .alias("pb"),
+        )?;
+        commands.register(
+            command(
+                "diary",
+                "Splice recipes you have discovered",
+                [Argument::text("name").optional()],
+                |c| {
+                    let name = c.try_text("name").unwrap_or("").to_owned();
+                    Ok(Ask::Show(Place::Diary(name, 0)))
+                },
+            )
+            .alias("splices"),
+        )?;
+        commands.register(
+            command("wardrobe", "Clothes to wear", [], |_| {
+                Ok(Ask::Show(Place::Wardrobe(0, None)))
+            })
+            .alias("clothes"),
+        )?;
+        essential_commands()
+            .into_iter()
+            .try_for_each(|c| commands.register(c))?;
         commands.register(world_commands())?;
         if features.social {
             social_commands()
@@ -613,6 +1042,8 @@ impl Hub {
             .allow("moderation.*")
             .allow(VOID)
             .allow(FILL)
+            .allow(GUILD_SETTLE)
+            .allow(super::events::PLAN)
             .define(&mut permissions)?;
         let mut chat = Chat::new(WordFilter::default())?;
         chat.slow_mode(&Channel::Global, GLOBAL_SLOW_MS);
@@ -623,24 +1054,175 @@ impl Hub {
             chat,
             relations: Document::default(),
             moderation: Document::default(),
+            looks: Document::default(),
+            kennels: Document::default(),
+            visits: Default::default(),
+            standings: Progress::default(),
+            progress: Document::default(),
+            progress_due: None,
+            mailings: Vec::new(),
+            mailed: BTreeMap::new(),
+            quests: QuestLogs::default(),
+            quest_logs: Document::default(),
+            quests_due: None,
+            feats: Default::default(),
+            feat_logs: Document::default(),
+            feats_due: None,
+            earning: BTreeSet::new(),
+            diaries: Default::default(),
+            diary_logs: Document::default(),
+            diaries_due: None,
+            books_after: 0,
+            claiming: BTreeSet::new(),
+            #[cfg(test)]
+            cues: Vec::new(),
             next_purge: 0,
-            groups: Groups::default(),
+            groups: Document::default(),
+            league: GuildLeague::default(),
+            league_log: Document::default(),
+            league_due: None,
+            vaults_due: None,
+            claiming_guild: BTreeSet::new(),
+            calendar: Calendar::default(),
+            calendar_log: Document::default(),
+            calendar_due: None,
+            packs: Packs::default(),
+            claiming_event: BTreeSet::new(),
+            event_weather: None,
+            vault_seq: 0,
+            contrib_seq: 0,
             permissions,
             transfers: BTreeMap::new(),
             deals: BTreeMap::new(),
             queue: VecDeque::new(),
+            heard_from: BTreeMap::new(),
+            meals: BTreeMap::new(),
+            effects: BTreeMap::new(),
+            lines: BTreeMap::new(),
+            fights: Default::default(),
+            codes: super::codes::Codes::none()?,
+            announce: Default::default(),
+            community: None,
+            guesses: Default::default(),
+            guard: crate::security::Guard::new(crate::security::Mode::Observe, 6.0, 40, 100)?,
+            since: Instant::now(),
         })
+    }
+    pub(super) fn sight(&self) -> Sight {
+        Sight {
+            items: false,
+            social: self.features.social,
+            market: self.features.market,
+        }
+    }
+    /// Open reports, for those who may read them.
+    pub(super) fn reports(
+        &self,
+        account: AccountId,
+        now: u64,
+    ) -> ComfortResult<Vec<&crate::social::Report>> {
+        let all = &self.moderation;
+        let open = all.open_reports(&self.permissions, account, now)?;
+        Ok(open.into_iter().collect())
+    }
+    pub(super) fn restrictions(
+        &self,
+        account: AccountId,
+        now: u64,
+    ) -> Vec<&crate::social::Sanction> {
+        self.moderation.restrictions(account, now)
+    }
+    /// Appeals without a decision, for those who may read them.
+    pub(super) fn appeals(
+        &self,
+        account: AccountId,
+        now: u64,
+    ) -> ComfortResult<Vec<(&crate::social::Sanction, &crate::social::Appeal)>> {
+        let all = &self.moderation;
+        all.open_appeals(&self.permissions, account, now)
+    }
+    pub(super) fn may_trade(&self, account: AccountId, now: u64) -> ComfortResult<()> {
+        let kind = SanctionKind::TradeRestriction;
+        match self.moderation.active(account, kind, now) {
+            Some(_) => Err(ComfortError::forbidden("you may not trade at the moment")),
+            None => Ok(()),
+        }
+    }
+    /// Whoever may not speak may not write on signs either.
+    pub(super) fn may_write(&self, account: AccountId, now: u64) -> ComfortResult<()> {
+        match self.moderation.active(account, SanctionKind::Mute, now) {
+            Some(_) => Err(ComfortError::forbidden("You may not write at the moment.")),
+            None => Ok(()),
+        }
     }
     pub async fn load(&mut self, ledger: &ledger::Ledger) -> ComfortResult<()> {
         let (relations, version) = ledger.relations().await?;
         self.relations = Document::new(relations, version);
+        let (mut groups, version) = ledger.groups().await?;
+        let noted = note_vaults(&mut groups, ledger).await;
+        self.groups = Document::new(groups.clone(), version);
+        if noted {
+            let _ = self.groups.change(groups, Follow::default());
+        }
+        let (mut league, version) = ledger.guild_league().await?;
+        self.league_log = Document::new(league.clone(), version);
+        for r in ledger.contribution_receipts(league.active.floor).await {
+            let (gid, name) = match self.groups.newest().find_by_serial(r.guild_serial) {
+                Some((id, g)) => (Some(id.clone()), g.name.clone()),
+                None => (None, format!("Guild #{}", r.guild_serial)),
+            };
+            let (serial, by) = (r.guild_serial, r.account);
+            let new = league.reconcile_receipt(serial, gid, name, by, r.points, r.at, r.receipt);
+            if new.is_some() {
+                self.league_due = Some(Instant::now());
+            }
+        }
+        self.league = league;
         let (moderation, version) = ledger.moderation().await?;
         self.moderation = Document::new(moderation, version);
+        let (looks, version) = ledger.looks().await?;
+        self.looks = Document::new(looks, version);
+        let (kennels, version) = ledger.kennels().await?;
+        self.kennels = Document::new(kennels, version);
+        let (quests, version) = ledger.quests().await?;
+        self.quests = quests.clone();
+        self.quest_logs = Document::new(quests, version);
+        let (feats, version) = ledger.feats().await?;
+        self.feats = feats.clone();
+        self.feat_logs = Document::new(feats, version);
+        let (calendar, version) = ledger.calendar().await?;
+        calendar.check()?;
+        self.calendar_log = Document::new(calendar.clone(), version);
+        self.calendar = calendar;
+        let (mut diaries, version) = ledger.diaries().await?;
+        let stored_diaries = diaries.clone();
+        let mut recovered = false;
+        for (by, seed, parents) in ledger.splices().await {
+            recovered |= diaries.note(by, seed, parents);
+        }
+        self.diaries = diaries;
+        self.diary_logs = Document::new(stored_diaries, version);
+        if recovered {
+            self.diaries_due = Some(Instant::now());
+        }
+        let (progress, version) = ledger.progress_of_all().await?;
+        self.standings = progress.clone();
+        self.progress = Document::new(progress, version);
+        // Whoever paid for an announcement that never went out.
+        ledger.return_aside().await?;
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
         let role = crate::base::DefId::parse(OPERATOR)?;
         self.permissions.assign_role(None, account, &role, None, 0)
+    }
+    pub(super) fn may_settle_guild(&self, account: AccountId, now: u64) -> bool {
+        let Ok(perm) = PermissionId::parse(GUILD_SETTLE) else {
+            return false;
+        };
+        self.permissions
+            .inspect(account, &perm, &Scope::Global, now)
+            .allowed()
     }
     /// Uses the time of day, because bans outlive the process.
     pub fn banned(&self, account: AccountId, now: u64) -> bool {
@@ -649,7 +1231,13 @@ impl Hub {
     }
     pub fn push(&mut self, slots: u64, packet: Vec<u8>) {
         // Longer packets would stop the helper. All of ours are far shorter.
-        if slots == 0 || !(60..=512).contains(&packet.len()) {
+        if slots == 0 || packet.len() < 60 || Self::is_long(&packet) {
+            return;
+        }
+        // The helper takes any other kind for damage and stops, and the server with it.
+        if !SHARED_KINDS.contains(&packet[4]) {
+            debug_assert!(false, "packet kind {}", packet[4]);
+            self.counts.dropped += 1;
             return;
         }
         if self.queue.len() >= MAX_QUEUE {
@@ -658,9 +1246,14 @@ impl Hub {
         }
         self.queue.push_back((slots, packet));
     }
+    /// Whether the helper takes a packet only for a single client. It stops at a bundle of
+    /// packets in a short frame, however small the bundle is.
+    fn is_long(packet: &[u8]) -> bool {
+        packet.len() > 512 || packet.first() != Some(&4)
+    }
     /// An answer that comes later than the reply to the request. May have any size.
     pub fn answer(&mut self, slot: usize, packet: Arc<[u8]>) {
-        if packet.len() <= 512 {
+        if !Self::is_long(&packet) {
             return self.push(1 << slot, packet.to_vec());
         }
         self.queue.push_back((1 << slot, packet.to_vec()));
@@ -671,7 +1264,7 @@ impl Hub {
             let Some((slots, packet)) = self.queue.pop_front() else {
                 return;
             };
-            match packet.len() > 512 {
+            match Self::is_long(&packet) {
                 true => frames.push_large(slots.trailing_zeros() as usize, &packet),
                 false => frames.push(slots, &packet),
             }
@@ -684,9 +1277,20 @@ impl Hub {
         }
         self.queue.retain(|(slots, _)| *slots != 0);
         if let Some(account) = account {
+            self.fights.forget(account);
             self.deals
                 .retain(|by, d| *by != account && d.with != account);
         }
+    }
+    #[cfg(test)]
+    pub(super) fn take_for(&mut self, slot: usize) -> String {
+        let mine = |(to, p): &(u64, Vec<u8>)| (to & (1 << slot) != 0).then(|| p.clone());
+        let bytes: Vec<u8> = self.queue.iter().filter_map(mine).flatten().collect();
+        for (to, _) in &mut self.queue {
+            *to &= !(1 << slot);
+        }
+        self.queue.retain(|(to, _)| *to != 0);
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -696,7 +1300,7 @@ fn speaker(account: AccountId) -> PlayerId {
     PlayerId::new(account.get()).expect("accounts are nonzero")
 }
 
-fn person(name: &str) -> String {
+pub(super) fn person(name: &str) -> String {
     escape_native(name)
 }
 
@@ -773,7 +1377,7 @@ impl Connections {
             .fold(0u64, |mask, (i, _)| mask | 1 << i);
         self.hub.push(mask, packet.to_vec());
     }
-    fn name_of(&self, slot: usize) -> String {
+    pub(super) fn name_of(&self, slot: usize) -> String {
         person(self.native_names[slot].as_deref().unwrap_or("Someone"))
     }
 
@@ -792,7 +1396,7 @@ impl Connections {
     }
     /// Makes only the engine's copy agree. Returns the slot and the packet with the
     /// bag, which the client may get once everything in it is stored.
-    async fn sync(
+    pub(super) async fn sync(
         &mut self,
         state: &mut EngineState,
         account: AccountId,
@@ -805,7 +1409,11 @@ impl Connections {
             return Ok(None);
         };
         let actor = state.players.get_mut(&player).expect("found above");
-        for raw in [2u16, 10] {
+        // Everything that either side has, except for the tools that nobody can lose.
+        let held = actor.inventory.slots().iter().flatten();
+        let mut kinds: BTreeSet<u16> = held.map(|s| s.item_id.get() as u16).collect();
+        kinds.extend(bag.iter().map(|(raw, _)| *raw));
+        for raw in kinds.into_iter().filter(|raw| !matches!(raw, 18 | 32)) {
             let item = ItemId::new(raw.into()).expect("nonzero");
             let want = bag.iter().find(|(id, _)| *id == raw).map_or(0, |(_, n)| *n);
             let have = u16::try_from(actor.inventory.count_of(item)).unwrap_or(u16::MAX);
@@ -818,6 +1426,7 @@ impl Connections {
         let frame = logon::inventory_frame(&actor.inventory)?;
         self.shops[i].credits = credits;
         self.shops[i].history = history;
+        self.undress(state, i);
         Ok(Some((i, frame)))
     }
 
@@ -849,6 +1458,22 @@ impl Connections {
         if self.here(state, slot).is_none() {
             return Ok(Arc::from([]));
         }
+        // As in the original game, the name can follow at once.
+        let direct = line
+            .strip_prefix("/trade ")
+            .map(str::trim_start)
+            .filter(|rest| {
+                let word = rest.split(' ').next().unwrap_or_default();
+                !rest.is_empty() && !["with", "give", "accept", "cancel"].contains(&word)
+            });
+        let direct = direct.map(|name| format!("/trade with {name}"));
+        let line = direct.as_deref().unwrap_or(line);
+        let line = match line.trim_end() {
+            "/mail" => "/mail list",
+            "/guild" => "/guild info",
+            "/guild vault" => "/guild vault view",
+            _ => line,
+        };
         let result = if line.starts_with('/') {
             self.hub.counts.commands += 1;
             let actor = Actor::Player {
@@ -869,45 +1494,64 @@ impl Connections {
             match self.hub.commands.execute(&mut intents, &env, actor, line) {
                 Err(error) => Err(error),
                 Ok(_) => match intents.pop() {
-                    Some(Ask::Help(path)) => self
-                        .hub
-                        .commands
-                        .help(&env, actor, &path)
-                        .map(|lines| Reply::Panel("Commands", lines)),
+                    Some(Ask::Help(path)) => {
+                        self.hub
+                            .commands
+                            .help(&env, actor, &path)
+                            .and_then(|lines| {
+                                let place = Place::Commands(lines);
+                                // Needs no names, so it is never asked for again.
+                                Ok(Reply::Page(Box::new(menus::plain(&place)?)))
+                            })
+                    }
                     Some(intent) => {
-                        // Without names first. If one is missing, nothing has changed.
-                        let (names, ask) = (Names::default(), intent.clone());
-                        let result = self
-                            .perform(&names, state, slot, account, intent, now)
-                            .await;
-                        match names.missing() {
-                            None => result,
-                            Some(wanted) => self
-                                .ask_later(store, state, slot, account, ask, wanted)
-                                .and_then(|()| say("")),
-                        }
+                        self.carry_out(store, state, slot, account, intent, now)
+                            .await
                     }
                     None => say(""),
                 },
             }
         } else if self.hub.features.social {
-            self.speak(state, slot, account, &Channel::World, line, now)
+            self.speak(state, slot, account, (&Channel::World, false), line, now)
         } else {
             return Ok(Arc::from([]));
         };
         Ok(self.reply(slot, result))
     }
 
+    /// Handles a command without names first. If one is missing, nothing has changed, and
+    /// the command is handled again once it is known.
+    pub(super) async fn carry_out(
+        &mut self,
+        store: &Store,
+        state: &mut EngineState,
+        slot: usize,
+        account: AccountId,
+        intent: Ask,
+        now: u64,
+    ) -> ComfortResult<Reply> {
+        let (names, ask) = (Names::default(), intent.clone());
+        let result = self
+            .perform(&names, state, slot, account, intent, now)
+            .await;
+        match names.missing() {
+            None => result,
+            Some(wanted) => self
+                .ask_later(store, state, slot, account, ask, wanted)
+                .and_then(|()| say("")),
+        }
+    }
+
     pub(super) fn reply(&mut self, slot: usize, result: ComfortResult<Reply>) -> Arc<[u8]> {
+        let result = match result {
+            Ok(Reply::Page(sheet)) => self.turn_to(slot, *sheet).map(Reply::Raw),
+            other => other,
+        };
         match result {
+            Ok(Reply::Raw(packet)) => packet,
+            Ok(Reply::Page(_)) => Arc::from([]),
             Ok(Reply::Line(text)) if text.is_empty() => Arc::from([]),
             Ok(Reply::Line(text)) => console(&text).into(),
-            Ok(Reply::Panel(title, lines)) => {
-                let body: Vec<_> = lines.iter().map(|l| escape_native(l)).collect();
-                self.dialogs[slot]
-                    .style
-                    .panel(title, &body.join("<CR>"), 32)
-            }
             Err(error) => {
                 self.hub.counts.refused += 1;
                 let text = match error.kind() {
@@ -921,12 +1565,12 @@ impl Connections {
         }
     }
 
-    fn speak(
+    pub(super) fn speak(
         &mut self,
         state: &EngineState,
         slot: usize,
         account: AccountId,
-        channel: &Channel,
+        (channel, emote): (&Channel, bool),
         text: &str,
         now: u64,
     ) -> ComfortResult<Reply> {
@@ -950,14 +1594,40 @@ impl Connections {
         let tag = match channel {
             Channel::Global => "[all] ",
             Channel::Private(_) => "[private] ",
+            Channel::Group(_) => "[guild] ",
             _ => "",
         };
         let crate::messages::Content::Text(words) = &spoken.message.content else {
             return Err(ComfortError::internal("chat without text"));
         };
-        let line = format!("{tag}{}: {}", self.name_of(slot), words.native());
+        let name = self.name_of(slot);
+        let line = match emote {
+            true => format!("* {name} {}", words.native()),
+            false => format!("{tag}{name}: {}", words.native()),
+        };
         self.hub.push(mask, console(&line));
         say("")
+    }
+
+    fn whisper(
+        &mut self,
+        state: &EngineState,
+        slot: usize,
+        (from, to): (AccountId, AccountId),
+        text: &str,
+        now: u64,
+    ) -> ComfortResult<Reply> {
+        let offline = || ComfortError::not_found("this player is not in a world");
+        self.slot_of(to).ok_or_else(offline)?;
+        if to == from {
+            return Err(ComfortError::validation("that is you"));
+        }
+        let channel = Channel::Private(speaker(to));
+        let reply = self.speak(state, slot, from, (&channel, false), text, now)?;
+        if !self.hub.relations.newest().ignores(to, from) {
+            self.hub.heard_from.insert(to, from);
+        }
+        Ok(reply)
     }
 
     /// Changes a world for `actor`. `account` gets the answer in `then` once the
@@ -1015,9 +1685,76 @@ impl Connections {
                 self.show_profile(state, slot, &name).await?;
                 say("")
             }
-            World | WorldLog => {
-                self.describe(names, &world, account, intent == WorldLog)
+            World if self.land(&world).await?.access.owner().is_none() => {
+                say("Nobody owns this world. Everyone may build here.")
+            }
+            World => {
+                let place = Place::World;
+                let sheet = self.sheet(names, state, slot, account, &place, now);
+                Ok(Reply::Page(Box::new(sheet.await?)))
+            }
+            Show(place) => {
+                let bag = self.for_sale(state, slot);
+                let mail = self
+                    .mail_page(names, bag.clone(), account, &place, now)
+                    .await;
+                if let Some(sheet) = mail {
+                    return Ok(Reply::Page(Box::new(sheet?)));
+                }
+                if let Some(sheet) = self.guild_page(names, bag, account, &place, now).await {
+                    return Ok(Reply::Page(Box::new(sheet?)));
+                }
+                if let Some(sheet) = self.wares(state, slot, account, &place).await? {
+                    return Ok(Reply::Page(Box::new(sheet)));
+                }
+                let sheet = self.sheet(names, state, slot, account, &place, now);
+                Ok(Reply::Page(Box::new(sheet.await?)))
+            }
+            Warp(_) | GoHome | SetHome | Respawn | Time | Stats | Kick(_) | Pull(_) => {
+                self.essential(state, slot, account, intent, now).await
+            }
+            Persona(wish) => self.wish(state, slot, account, wish),
+            Redeem(code) => self.redeem(account, &code, now).await,
+            Announcement(text) => self.announcement(account, &text, now),
+            Announce(text) => self.announce(state, slot, account, &text, now).await,
+            Unannounce => self.unannounce(account).await,
+            Outfit(name) => self.wear_outfit(state, slot, account, &name),
+            Mail(errand) => {
+                self.run_errand(names, state, slot, account, errand, now)
                     .await
+            }
+            Guild(act) => {
+                self.act_on_guild(names, state, slot, account, act, now)
+                    .await
+            }
+            Event(act) => self.act_on_event(account, act, ledger::now_ms()).await,
+            Mission(act, id) => {
+                let done = self
+                    .act_on_mission(account, act, &id, ledger::now_ms())
+                    .await?;
+                match act {
+                    super::missions::Act::Claim => Ok(done),
+                    _ => {
+                        if let Reply::Line(text) = done {
+                            self.tell(account, &text);
+                        }
+                        let page = self.missions_page(account, ledger::now_ms())?;
+                        Ok(Reply::Page(Box::new(page)))
+                    }
+                }
+            }
+            Exclude(name) => {
+                let (target, name) = names.account(&name)?;
+                let change = AccessChange::SetLevel {
+                    target,
+                    level: Access::None,
+                };
+                let then = then(None, format!("{name} can no longer enter {world}."));
+                let reply = self
+                    .policy(account, account, Policy::Access(change), then)
+                    .await?;
+                self.turn_out(state, target, &world)?;
+                Ok(reply)
             }
             Role(name, level) => {
                 let (target, name) = names.account(&name)?;
@@ -1105,6 +1842,9 @@ impl Connections {
                     to,
                     &format!("{from} offers you {world}. Type /world accept within a minute."),
                 );
+                if let Some(i) = self.slot_of(to) {
+                    self.show_offer(i, menus::plain(&Place::Offered(world, from)));
+                }
                 say(format!(
                     "{name} has a minute to accept. You will lose all rights here."
                 ))
@@ -1134,44 +1874,22 @@ impl Connections {
                 self.policy(account, from, Policy::Access(change), then)
                     .await
             }
-            Global(text) => self.speak(state, slot, account, &Channel::Global, &text, now),
+            Global(text) => self.speak(state, slot, account, (&Channel::Global, false), &text, now),
             Whisper(name, text) => {
                 let (to, _) = names.account(&name)?;
-                let offline = || ComfortError::not_found("this player is not in a world");
-                self.slot_of(to).ok_or_else(offline)?;
-                if to == account {
-                    return Err(ComfortError::validation("that is you"));
-                }
-                let channel = Channel::Private(speaker(to));
-                self.speak(state, slot, account, &channel, &text, now)
+                self.whisper(state, slot, (account, to), &text, now)
             }
-            Who => {
-                let names: Vec<_> = self
-                    .online(state)
-                    .iter()
-                    .filter(|(_, r)| r.location.as_ref().is_some_and(|l| l.world == world))
-                    .map(|(i, _)| self.name_of(*i))
-                    .collect();
-                Ok(Reply::Panel("Players here", names))
+            Answer(text) => {
+                let to = self.hub.heard_from.get(&account).copied();
+                let nobody = || ComfortError::not_found("nobody has written to you");
+                self.whisper(state, slot, (account, to.ok_or_else(nobody)?), &text, now)
+            }
+            Emote(text) => {
+                let channel = (&Channel::World, true);
+                self.speak(state, slot, account, channel, &text, now)
             }
             Ignore(..) | Friend(..) => self.relate(names, slot, account, intent).await,
-            Friends => {
-                let mut lines = Vec::new();
-                for id in self.hub.relations.friends(account) {
-                    let name = names.show(id);
-                    let there = self.slot_of(id).map_or("", |_| " (in a world)");
-                    lines.push(format!("{}{there}", person(&name)));
-                }
-                for id in self.hub.relations.requests_to(account) {
-                    let name = names.show(id);
-                    lines.push(format!("{} asks to be your friend", person(&name)));
-                }
-                if lines.is_empty() {
-                    lines.push("Nobody yet. Type /friend and a name.".into());
-                }
-                Ok(Reply::Panel("Friends", lines))
-            }
-            Report(..) | Reports | CloseReport(_) | Sanction(..) | Pardon(..) => {
+            Report(..) | CloseReport(_) | Appeal(..) | Decide(..) | Sanction(..) | Pardon(..) => {
                 self.moderate(names, account, intent, now).await
             }
             Void(id) => {
@@ -1185,15 +1903,7 @@ impl Connections {
             }
             Fill(block, a, b) => self.fill(state, account, &world, block, (a, b)).await,
             _ => {
-                let restriction = SanctionKind::TradeRestriction;
-                if self
-                    .hub
-                    .moderation
-                    .active(account, restriction, now)
-                    .is_some()
-                {
-                    return Err(ComfortError::forbidden("you may not trade at the moment"));
-                }
+                self.hub.may_trade(account, now)?;
                 self.deal(names, state, slot, account, intent).await
             }
         }
@@ -1240,7 +1950,9 @@ impl Connections {
             later(Change::Tile {
                 world: world.clone(),
                 place: (x, y),
-                frame: tools::tile_frame(x, y, cell),
+                frame: tools::tile_frame(x, y, cell, None),
+                experience: 0,
+                seen: Vec::new(),
             });
             let live = state.worlds.get_mut(world);
             live.ok_or_else(|| ComfortError::not_found("live world"))?
@@ -1263,23 +1975,6 @@ impl Connections {
         let mut target_of_ban = None;
         let mut notice = None;
         let reply = match intent {
-            Ask::Reports => {
-                let open = self
-                    .hub
-                    .moderation
-                    .open_reports(&self.hub.permissions, account, now)?;
-                let mut lines = Vec::new();
-                for r in open.into_iter().take(10) {
-                    let from = names.show(r.from);
-                    let about = names.show(r.about);
-                    let text: String = r.text.chars().take(80).collect();
-                    lines.push(format!("{}. {from} about {about}: {text}", r.id));
-                }
-                if lines.is_empty() {
-                    lines.push("No open reports.".into());
-                }
-                return Ok(Reply::Panel("Reports", lines));
-            }
             Ask::Report(name, text) => {
                 let (about, _) = names.account(&name)?;
                 let id = next.report(account, about, &text, now)?;
@@ -1288,6 +1983,24 @@ impl Connections {
             Ask::CloseReport(id) => {
                 next.close_report(&self.hub.permissions, account, id, now)?;
                 format!("Report {id} closed.")
+            }
+            Ask::Appeal(id, text) => {
+                next.appeal(account, id, &text, now)?;
+                "The operators will read it. There is one appeal for each restriction.".into()
+            }
+            Ask::Decide(id, lift, reason) => {
+                let by = &self.hub.permissions;
+                let target = next.decide(by, account, (id, lift), &reason, now)?;
+                eprintln!(
+                    "qa appeal target={} lift={lift} by={}",
+                    target.get(),
+                    account.get()
+                );
+                let done = if lift { "lifted" } else { "kept" };
+                let reason = escape_native(&reason);
+                let text = format!("Your appeal was read, the restriction is {done}: {reason}");
+                notice = Some((target, text));
+                format!("Restriction {id} {done}.")
             }
             Ask::Sanction(kind, name, ms, reason) => {
                 let (target, name) = names.account(&name)?;
@@ -1334,6 +2047,7 @@ impl Connections {
             notice,
             ban: target_of_ban,
             now,
+            ..Follow::default()
         };
         self.hub.moderation.change(next, then)?;
         say("")
@@ -1342,26 +2056,139 @@ impl Connections {
     /// Stores reports, sanctions and friendships beside the simulation, and tells
     /// players about what is stored by now. On shutdown it waits for all of it.
     pub(super) async fn save_records(&mut self, wait: bool) {
+        self.mail_step(wait).await;
+        // After an error nobody waits for what is tried again later.
+        let mut failed = false;
         loop {
             let (hub, ledger) = (&mut self.hub, &self.ledger);
+            let due = hub
+                .progress_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.progress.idle() {
+                hub.progress_due = None;
+                // The next change stores everything again if this one is lost.
+                let _ = hub
+                    .progress
+                    .change(hub.standings.clone(), Follow::default());
+            }
+            let due = hub
+                .quests_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.quest_logs.idle() {
+                hub.quests_due = None;
+                let _ = hub.quest_logs.change(hub.quests.clone(), Follow::default());
+            }
+            let due = hub.feats_due.is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.feat_logs.idle() {
+                hub.feats_due = None;
+                let _ = hub.feat_logs.change(hub.feats.clone(), Follow::default());
+            }
+            let due = hub
+                .diaries_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.diary_logs.idle() {
+                hub.diaries_due = None;
+                let _ = hub
+                    .diary_logs
+                    .change(hub.diaries.clone(), Follow::default());
+            }
+            let due = hub
+                .league_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.league_log.idle() {
+                hub.league_due = None;
+                let now = hub.league.clone();
+                if hub.league_log.change(now, Follow::default()).is_err() {
+                    hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+                    failed = true;
+                }
+            }
+            let due = hub
+                .calendar_due
+                .is_some_and(|at| wait || at <= Instant::now());
+            if due && hub.calendar_log.idle() {
+                hub.calendar_due = None;
+                let now = hub.calendar.clone();
+                if hub.calendar_log.change(now, Follow::default()).is_err() {
+                    hub.calendar_due = Some(Instant::now() + super::guilds::RETRY);
+                    failed = true;
+                }
+            }
+            let due = hub.vaults_due.is_some_and(|at| at <= Instant::now());
+            if due && hub.groups.idle() {
+                hub.vaults_due = None;
+                let mut next = hub.groups.newest().clone();
+                if note_vaults(&mut next, ledger).await
+                    && hub.groups.change(next, Follow::default()).is_err()
+                {
+                    hub.vaults_due = Some(Instant::now() + super::guilds::RETRY);
+                }
+            }
             let mut done = hub.moderation.step(ledger, wait).await;
             done.extend(hub.relations.step(ledger, wait).await);
+            let groups = hub.groups.step(ledger, wait).await;
+            if groups.iter().any(|(_, kept)| !kept) {
+                hub.vaults_due = Some(Instant::now() + super::guilds::RETRY);
+            }
+            done.extend(groups);
+            let league = hub.league_log.step(ledger, wait).await;
+            if league.iter().any(|(_, kept)| !kept) {
+                hub.league_due = Some(Instant::now() + super::guilds::RETRY);
+                failed = true;
+            }
+            done.extend(league);
+            let calendar = hub.calendar_log.step(ledger, wait).await;
+            if calendar.iter().any(|(_, kept)| !kept) {
+                hub.calendar_due = Some(Instant::now() + super::guilds::RETRY);
+                failed = true;
+            }
+            done.extend(calendar);
+            done.extend(hub.looks.step(ledger, wait).await);
+            done.extend(hub.kennels.step(ledger, wait).await);
+            done.extend(hub.progress.step(ledger, wait).await);
+            done.extend(hub.quest_logs.step(ledger, wait).await);
+            done.extend(hub.feat_logs.step(ledger, wait).await);
+            done.extend(hub.diary_logs.step(ledger, wait).await);
             for (then, kept) in done {
                 self.follow(then, kept);
             }
-            if !wait || self.hub.moderation.idle() && self.hub.relations.idle() {
+            let hub = &self.hub;
+            // A record that was being written when its counts became due is written once more.
+            let due = [
+                hub.progress_due,
+                hub.quests_due,
+                hub.feats_due,
+                hub.diaries_due,
+                hub.league_due,
+                hub.calendar_due,
+            ];
+            if !wait
+                || (failed || due.iter().all(Option::is_none))
+                    && hub.moderation.idle()
+                    && hub.relations.idle()
+                    && hub.groups.idle()
+                    && hub.league_log.idle()
+                    && hub.calendar_log.idle()
+                    && hub.looks.idle()
+                    && hub.kennels.idle()
+                    && hub.progress.idle()
+                    && hub.quest_logs.idle()
+                    && hub.feat_logs.idle()
+                    && hub.diary_logs.idle()
+            {
                 return;
             }
         }
     }
-    fn follow(&mut self, then: Follow, kept: bool) {
+    pub(super) fn follow(&mut self, then: Follow, kept: bool) {
         // What is stored counts, whatever became of this change.
         if let Some(target) = then.ban {
             self.enforce_ban(target, then.now);
         }
         let Some(account) = then.account else {
-            let how = if kept { "done" } else { "failed" };
-            eprintln!("qa moderation purge {how}");
+            if !kept {
+                eprintln!("qa upkeep of a record failed");
+            }
             return;
         };
         if !kept {
@@ -1371,99 +2198,17 @@ impl Connections {
         if let Some((other, text)) = then.notice {
             self.tell(other, &text);
         }
-        self.tell(account, &then.answer);
+        for (other, text) in then.notices {
+            self.tell(other, &text);
+        }
+        if !then.answer.is_empty() {
+            self.tell(account, &then.answer);
+        }
     }
 
-    async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {
+    pub(super) async fn land(&self, world: &WorldId) -> ComfortResult<ledger::Land> {
         let land = self.ledger.land(world).await;
         land.ok_or_else(|| ComfortError::not_found("stored world"))
-    }
-
-    async fn describe(
-        &self,
-        names: &Names,
-        world: &WorldId,
-        viewer: AccountId,
-        log: bool,
-    ) -> ComfortResult<Reply> {
-        let land = self.land(world).await?;
-        let list = &land.access;
-        let manages = list.allows(viewer, WorldAction::ManageAccess);
-        let name = |id| names.show(id);
-        if log {
-            if !manages {
-                return Err(ComfortError::forbidden("only managers can read this"));
-            }
-            let mut lines = Vec::new();
-            for r in land.audit.iter().rev().take(15) {
-                let what = match &r.change {
-                    Policy::Access(AccessChange::SetLevel { target, level }) => {
-                        format!("{} became {}", name(*target), level.role())
-                    }
-                    Policy::Access(AccessChange::Remove { target }) => {
-                        format!("{} was removed", name(*target))
-                    }
-                    Policy::Access(AccessChange::SetRight {
-                        target,
-                        action,
-                        allowed,
-                    }) => {
-                        let how = match allowed {
-                            Some(true) => "allowed",
-                            Some(false) => "denied",
-                            None => "reset",
-                        };
-                        format!("{} {how} for {}", action.name(), name(*target))
-                    }
-                    Policy::Access(AccessChange::SetPublic { level }) => match level {
-                        Access::Build => "opened for everyone".into(),
-                        _ => "locked".into(),
-                    },
-                    Policy::Access(AccessChange::Transfer { to }) => {
-                        format!("given to {}", name(*to))
-                    }
-                    Policy::Settings(_) => "settings changed".into(),
-                };
-                lines.push(format!("{}. {}: {what}", r.number, name(r.actor)));
-            }
-            if lines.is_empty() {
-                lines.push("No changes yet.".into());
-            }
-            return Ok(Reply::Panel("World log", lines));
-        }
-        let Some(owner) = list.owner() else {
-            return say("Nobody owns this world. Everyone may build here.");
-        };
-        let state = match list.public {
-            Access::Build => "open for building by everyone",
-            _ => "locked",
-        };
-        let mut lines = vec![
-            format!("{world} belongs to {}, {state}", name(owner)),
-            format!("Your role: {}", list.level(viewer).role()),
-        ];
-        if manages {
-            lines.push(format!(
-                "Up to {} players, {}",
-                land.settings.max_players,
-                match land.settings.listed {
-                    true => "listed in the menu",
-                    false => "not listed",
-                }
-            ));
-            let total = list.members().count();
-            for (id, level) in list.members().take(20) {
-                let extra: String = list
-                    .exceptions(id)
-                    .map(|(a, on)| format!(" {}{}", if on { "+" } else { "-" }, a.name()))
-                    .collect();
-                lines.push(format!("{}: {}{extra}", name(id), level.role()));
-            }
-            if total > 20 {
-                lines.push(format!("and {} more", total - 20));
-            }
-        }
-        Ok(Reply::Panel("This world", lines))
     }
 
     async fn relate(
@@ -1531,25 +2276,7 @@ impl Connections {
         intent: Ask,
     ) -> ComfortResult<Reply> {
         let ledger = &self.ledger;
-        let list = |title, lines: Vec<String>, empty: &str| {
-            Ok(Reply::Panel(
-                title,
-                if lines.is_empty() {
-                    vec![empty.into()]
-                } else {
-                    lines
-                },
-            ))
-        };
         let (reply, other) = match intent {
-            Ask::Auctions => {
-                let lines = ledger.auctions(account).await;
-                return list("Auctions", lines, "No auctions are running.");
-            }
-            Ask::Offers => {
-                let lines = ledger.offers(account).await;
-                return list("Offers", lines, "Nothing is on offer.");
-            }
             Ask::Auction(goods, minimum, ms) => {
                 let id = ledger.auction_open(account, goods, minimum, ms).await?;
                 let time = format::duration(ms);
@@ -1557,9 +2284,9 @@ impl Connections {
             }
             Ask::Bid(id, amount) => {
                 let before = ledger.auction_bid(account, &id, amount).await?;
-                let note = format!("You were outbid in auction {id}. Your credits are back.");
+                let note = format!("You were outbid in auction {id}. Your gems are back.");
                 (
-                    format!("You lead auction {id} with {amount} credits."),
+                    format!("You lead auction {id} with {amount} gems."),
                     before.map(|who| (who, note)),
                 )
             }
@@ -1581,7 +2308,7 @@ impl Connections {
             }
             Ask::Reprice(id, price) => {
                 ledger.offer_reprice(account, &id, price).await?;
-                (format!("Offer {id} now costs {price} credits."), None)
+                (format!("Offer {id} now costs {price} gems."), None)
             }
             Ask::CloseOffer(id) => {
                 ledger.offer_close(account, &id).await?;
@@ -1601,218 +2328,129 @@ impl Connections {
         }
         say(reply)
     }
-
-    /// The open trade of a player.
-    pub(super) fn deal_of(&self, account: AccountId) -> Option<DealView> {
-        let mut deals = self.hub.deals.iter();
-        let (by, deal) = deals.find(|(by, d)| d.open && (**by == account || d.with == account))?;
-        let other = if *by == account { deal.with } else { *by };
-        let offer = |a| {
-            let bundle = deal.trade.offered(a);
-            bundle.map_or((0, 0, 0), ledger::Ledger::unpack)
-        };
-        let name = self
-            .slot_of(other)
-            .and_then(|i| self.native_names[i].clone());
-        Some(DealView {
-            name: name.unwrap_or_else(|| "Someone".into()),
-            mine: offer(account),
-            theirs: offer(other),
-            accepted: deal.trade.accepted(account),
-            they_accepted: deal.trade.accepted(other),
-            they_changed: deal.changed == Some(other),
-            version: deal.trade.version(),
-        })
-    }
-
-    /// Turns down an invitation.
-    pub(super) fn decline_trade(&mut self, account: AccountId) {
-        let mut deals = self.hub.deals.iter();
-        let from = deals.find(|(_, d)| !d.open && d.with == account);
-        if let Some(by) = from.map(|(by, _)| *by) {
-            self.hub.deals.remove(&by);
-            self.tell(by, "Your trade request was declined.");
-        }
-    }
-
-    /// Ends the trade of a player who leaves the world, and tells the other one.
-    pub(super) fn leave_trade(&mut self, slot: usize) {
-        if let Some(session) = self.peers[slot].and_then(|p| p.session().ok()) {
-            self.cards.close(session);
-        }
-        let Some(account) = self.writers[slot] else {
-            return;
-        };
-        let mut deals = self.hub.deals.iter();
-        let found = deals.find(|(by, d)| **by == account || d.with == account);
-        let Some((by, with, open)) = found.map(|(by, d)| (*by, d.with, d.open)) else {
-            return;
-        };
-        self.hub.deals.remove(&by);
-        let other = if by == account { with } else { by };
-        let text = "The other player left. Nothing changed hands.";
-        if let Some(i) = self.slot_of(other).filter(|_| open || by != account) {
-            self.tell(other, text);
-            self.show_over(i, NoticeKind::Info, text);
-        }
-    }
-
-    async fn trade(
-        &mut self,
-        names: &Names,
-        state: &mut EngineState,
-        slot: usize,
-        account: AccountId,
-        intent: Ask,
-    ) -> ComfortResult<Reply> {
-        let ledger = &self.ledger;
-        let me = self.name_of(slot);
-        let party = |by: &AccountId, d: &Deal| *by == account || d.with == account;
-        if let Ask::Trade(name) = &intent {
-            let (other, name) = names.account(name)?;
-            let same_world = self
-                .slot_of(other)
-                .and_then(|i| self.here(state, i))
-                .is_some_and(|(_, w)| Some(w) == self.here(state, slot).map(|(_, w)| w));
-            if !same_world || other == account {
-                return Err(ComfortError::not_found("this player is not here"));
-            }
-            // Answering an invitation opens the trade.
-            if let Some(d) = self.hub.deals.get_mut(&other).filter(|d| d.with == account) {
-                d.open = true;
-                let theirs = self.slot_of(other);
-                self.show_trade(slot);
-                theirs.into_iter().for_each(|i| self.show_trade(i));
-                self.tell(other, &format!("{me} joined the trade. Type /trade give."));
-                return say(format!("Trading with {name}. Type /trade give."));
-            }
-            if self.hub.relations.ignores(other, account) {
-                return say(format!("{name} was invited."));
-            }
-            if self
-                .hub
-                .deals
-                .iter()
-                .any(|(by, d)| party(by, d) || (d.open && (*by == other || d.with == other)))
-            {
-                return Err(ComfortError::conflict("one of you is already trading"));
-            }
-            let sides = [
-                (account, ledger.bag_id(account).await?),
-                (other, ledger.bag_id(other).await?),
-            ];
-            let id = format!("{:016x}", accounts::random_id()?.get());
-            let deal = Deal {
-                with: other,
-                trade: Trade::new(&id, sides[0], sides[1])?,
-                open: false,
-                changed: None,
-            };
-            self.hub.deals.insert(account, deal);
-            self.tell(
-                other,
-                &format!("{me} wants to trade. Type /trade with {me}."),
-            );
-            if let Some(i) = self.slot_of(other) {
-                let from = self.native_names[slot].clone().unwrap_or_default();
-                self.show_request(i, &from);
-            }
-            return say(format!("{name} was invited."));
-        }
-        let key = self
-            .hub
-            .deals
-            .iter()
-            .find(|(by, d)| party(by, d) && (d.open || **by == account))
-            .map(|(by, _)| *by)
-            .ok_or_else(|| ComfortError::not_found("you are not trading"))?;
-        let deal = self.hub.deals.get_mut(&key).expect("found above");
-        let other = if key == account { deal.with } else { key };
-        if intent == Ask::LeaveTrade {
-            self.hub.deals.remove(&key);
-            let note = format!("{me} left the trade.");
-            self.tell(other, &note);
-            if let Some(i) = self.slot_of(other) {
-                self.show_over(i, NoticeKind::Info, &note);
-            }
-            return say("Trade ended.");
-        }
-        if !deal.open {
-            return Err(ComfortError::conflict("the other player has not answered"));
-        }
-        match intent {
-            Ask::Give(dirt, rock, credits) => {
-                let parcel = ledger::Ledger::parcel(dirt, rock, credits);
-                let version = deal.trade.offer(account, parcel)?;
-                deal.changed = Some(account);
-                let text = format!(
-                    "gives {dirt} Dirt, {rock} Rock and {credits} credits. To agree type /trade accept {version}."
-                );
-                self.tell(other, &format!("{me} {text}"));
-                self.show_trade(slot);
-                self.slot_of(other)
-                    .into_iter()
-                    .for_each(|i| self.show_trade(i));
-                say(format!("You: {text}"))
-            }
-            Ask::AcceptTrade(version) => {
-                if !deal.trade.accept(account, version)? {
-                    self.tell(other, &format!("{me} accepted version {version}."));
-                    self.show_trade(slot);
-                    self.slot_of(other)
-                        .into_iter()
-                        .for_each(|i| self.show_trade(i));
-                    return say("Waiting for the other player.");
-                }
-                let deal = self.hub.deals.remove(&key).expect("found above");
-                let result = ledger.settle_trade(&deal.trade).await;
-                self.hub.counts.market += 1;
-                self.refresh(state, account).await?;
-                self.refresh(state, other).await?;
-                let text = match &result {
-                    Ok(()) => "Trade complete.",
-                    Err(_) => "The trade failed and nothing was exchanged.",
-                };
-                self.tell(other, text);
-                let kind = match &result {
-                    Ok(()) => NoticeKind::Success,
-                    Err(_) => NoticeKind::Error,
-                };
-                for i in [Some(slot), self.slot_of(other)].into_iter().flatten() {
-                    self.show_over(i, kind, text);
-                }
-                result.and_then(|()| say(text))
-            }
-            _ => say(""),
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::ledger::tests::Dir;
+
+    #[test]
+    fn the_helper_knows_every_kind_that_is_sent_to_it() {
+        let helper = include_str!("../../native/enet_host.c");
+        let list = helper.split_once("kinds[] = {").unwrap().1;
+        let list = list.split_once('}').unwrap().0.split(", ");
+        let kinds: Vec<u8> = list.map(|k| k.parse().unwrap()).collect();
+        assert_eq!(kinds, SHARED_KINDS);
+    }
     use super::super::tests::connections;
     use super::*;
+    use crate::base::AccountId;
+    use crate::social::MAX_OPEN_REPORTS;
+    use crate::storage::Version;
+
+    fn account(n: u64) -> AccountId {
+        AccountId::new(n).unwrap()
+    }
+
+    /// Goes through the real table, so that a command added later is part of it.
+    #[test]
+    fn every_staff_command_is_missing_for_others_and_after_the_role_is_taken() {
+        let features = Features {
+            social: true,
+            market: true,
+        };
+        let mut hub = Hub::new(features).unwrap();
+        let account = AccountId::new(7).unwrap();
+        let role = crate::base::DefId::parse(OPERATOR).unwrap();
+        let staff: Vec<String> = hub
+            .commands
+            .guarded()
+            .into_iter()
+            .filter(|c| c.1)
+            .map(|c| c.0)
+            .collect();
+        let mut sorted = staff.clone();
+        sorted.sort();
+        // A command that loses its permission by mistake is missing here.
+        assert_eq!(sorted, STAFF);
+        let mut now = 0;
+        for holds in [false, true, false] {
+            if holds {
+                hub.add_operator(account).unwrap();
+            } else if now > 0 {
+                hub.permissions
+                    .revoke_role(None, account, &role, now)
+                    .unwrap();
+            }
+            let Hub {
+                commands,
+                permissions,
+                ..
+            } = &mut hub;
+            let allows = |_: Actor, p: &PermissionId| {
+                permissions.inspect(account, p, &Scope::Global, 0).allowed()
+            };
+            let env = |now| Environment {
+                directory: &NoDirectory,
+                authorize: &allows,
+                now,
+            };
+            let actor = Actor::Player {
+                player: speaker(account),
+                account,
+            };
+            for path in &staff {
+                // Without what it needs, with too much, and in capitals.
+                for line in [
+                    format!("/{path}"),
+                    format!("/{path} 1 2 3 4 5 6"),
+                    format!("/{}", path.to_uppercase()),
+                ] {
+                    now += 10_000;
+                    let mut intents = Vec::new();
+                    let result = commands.execute(&mut intents, &env(now), actor, &line);
+                    let missing = result.is_err_and(|e| e.message().contains("unknown command"));
+                    assert_eq!(missing, !holds, "{line}");
+                    assert!(holds || intents.is_empty(), "{line}");
+                }
+                assert_eq!(
+                    commands.help(&env(now), actor, path).is_ok(),
+                    holds,
+                    "help {path}"
+                );
+            }
+        }
+    }
+    const STAFF: [&str; 16] = [
+        "ban",
+        "close-report",
+        "decide",
+        "event back",
+        "event cancel",
+        "event plan",
+        "event use",
+        "event zone",
+        "fill",
+        "guild settle",
+        "pardon",
+        "reports",
+        "sanction",
+        "tempban",
+        "unban",
+        "void-auction",
+    ];
 
     const BAN: SanctionKind = SanctionKind::Ban;
     const NAMES: [&str; 3] = ["Staff", "Player", "Other"];
 
     async fn setup(dir: &Dir) -> (Connections, Store, [AccountId; 3]) {
-        let root = dir.0.canonicalize().unwrap().join("accounts");
-        if !root.exists() {
-            accounts::initialize(&root).unwrap();
-            for name in NAMES {
-                let password = SecretValue::new(b"synthetic passphrase".to_vec());
-                accounts::register(&root, name, &password).unwrap();
-            }
-        }
-        let ids = NAMES.map(|n| accounts::lookup_record(&root, &n.to_lowercase()).unwrap().0);
         let mut slots = connections().await.unwrap();
         let ledger = dir.open_with(ledger::Options::default()).await;
+        let (store, ids) = Store::with(&ledger, NAMES).await.unwrap();
         slots.hub.load(&ledger).await.unwrap();
         slots.hub.add_operator(ids[0]).unwrap();
         slots.ledger = ledger;
-        (slots, Store::Files(root), ids)
+        (slots, store, ids)
     }
     fn login(slots: &mut Connections, id: AccountId, now: u64) -> Option<SecretValue> {
         slots.admit(Verified(id, "Player".into()), Default::default(), now)
@@ -1893,6 +2531,28 @@ mod tests {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
+    #[test]
+    fn bundles_are_never_sent_in_short_frames() {
+        let mut hub = Hub::new(Features::default()).unwrap();
+        let line = logon::console("hello");
+        let bundle = logon::ordered_packets(&[&line, &line]);
+        assert!(bundle.len() < 512);
+        hub.push(1, bundle.clone());
+        assert!(hub.queue.is_empty(), "only for one client");
+        hub.answer(3, bundle.into());
+        hub.answer(3, line.clone().into());
+        let mut frames = observers::Frames::default();
+        hub.drain(&mut frames);
+        assert_eq!(frames.count, 2);
+        // The mark of a long frame, then a short one with its length.
+        assert_eq!(frames.bytes[8..10], [0xff, 0xff]);
+        let short = frames.bytes.len() - line.len() - 2;
+        assert_eq!(
+            frames.bytes[short..short + 2],
+            (line.len() as u16).to_le_bytes()
+        );
+    }
+
     #[tokio::test]
     async fn answers_and_their_effects_wait_for_the_store() -> Result<()> {
         let dir = Dir::new();
@@ -1943,8 +2603,9 @@ mod tests {
     #[tokio::test]
     async fn answers_follow_the_account_and_come_once() -> Result<()> {
         let dir = Dir::new();
-        let (mut slots, store, [owner, other, _]) = setup(&dir).await;
+        let (mut slots, _, [owner, other, _]) = setup(&dir).await;
         slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let store = Store(slots.ledger.records());
         let mut engine = ComfortEngine::new(ComfortConfig::default())?;
         let state = engine.state_mut();
         let world = WorldId::parse("MINE")?;
@@ -1981,9 +2642,9 @@ mod tests {
                 tokio::task::yield_now().await;
                 slots.confirm_edits(state).await;
             }
-            slots.confirm_personal(0, true).await;
+            slots.confirm_personal(state, 0, true).await;
             slots.confirm_edits(state).await;
-            slots.confirm_personal(0, true).await;
+            slots.confirm_personal(state, 0, true).await;
             assert!(heard(&mut slots, 0).is_empty(), "for somebody else");
             let told = heard(&mut slots, 2);
             assert_eq!(told.matches("done with that").count(), usize::from(back));
@@ -2049,7 +2710,9 @@ mod tests {
     async fn records_count_once_stored_and_unknown_results_are_looked_up() -> Result<()> {
         let dir = Dir::new();
         let (mut slots, store, [staff, player, other]) = setup(&dir).await;
-        slots.ledger = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        let unreliable = ledger::Ledger::unreliable(ledger::Options::default()).await?;
+        // Names still come from this one, because only the records are to fail.
+        let _names = std::mem::replace(&mut slots.ledger, unreliable);
         (slots.writers[0], slots.writers[1]) = (Some(staff), Some(player));
         let fault = |slots: &Connections, n| slots.ledger.fault(n);
         // Refused, and stored without an answer.
@@ -2129,6 +2792,89 @@ mod tests {
         slots.act(&store, staff, ban(Some(100)), 1).await?;
         slots.event(engine.state_mut(), 1, 0, &[], 0)?;
         assert!(slots.event(engine.state_mut(), 3, 0, &wire, 0).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_full_report_queue_refuses_a_player_and_chat_still_flows() -> Result<()> {
+        let dir = Dir::new();
+        let mut slots = connections().await?;
+        let ledger = dir.open_with(ledger::Options::default()).await;
+        let (store, [staff, player, other]) = Store::with(&ledger, NAMES).await?;
+        // The `/report` command only exists when social features are on.
+        slots.hub = Hub::new(hub::Features {
+            social: true,
+            ..hub::Features::default()
+        })?;
+        slots.hub.load(&ledger).await?;
+        slots.hub.add_operator(staff)?;
+        slots.ledger = ledger;
+        (slots.writers[0], slots.writers[1], slots.writers[2]) =
+            (Some(staff), Some(player), Some(other));
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let state = engine.state_mut();
+        let world = WorldId::parse("MINE")?;
+        slots.ledger.enter(state, &world, None).await?;
+        let mut wires = Vec::new();
+        for slot in 0..3 {
+            let id = [staff, player, other][slot];
+            let mut wire = b"\x02\0\0\0protocol|228\nltoken|".to_vec();
+            wire.extend(login(&mut slots, id, 0).unwrap().expose_bytes());
+            wires.push(wire);
+        }
+        for (slot, wire) in wires.iter().enumerate() {
+            slots.event(state, 1, slot, &[], 0)?;
+            slots.event(state, 3, slot, wire, 0)?;
+        }
+        // Fill the queue to its bound directly: many accounts reported in.
+        let mut next = slots.hub.moderation.newest().clone();
+        let mut made = 0usize;
+        let mut from = 10_000u64;
+        while made < MAX_OPEN_REPORTS {
+            let reporter = account(from);
+            for _ in 0..3 {
+                if made == MAX_OPEN_REPORTS {
+                    break;
+                }
+                next.report(reporter, player, "rude in chat", 0).unwrap();
+                made += 1;
+            }
+            from += 1;
+        }
+        slots.hub.moderation = records::Document::new(next, Version::NEW);
+        // A real player types the command: refused, and nothing was added. The name in
+        // the command is looked up first, so the question is answered before the reply.
+        let reply = slots
+            .typed(&store, state, 1, player, "/report Other rude in chat", 2)
+            .await?;
+        while !slots.questions.is_empty() {
+            tokio::task::yield_now().await;
+            slots.answer_questions(state).await;
+        }
+        let mut frames = observers::Frames::default();
+        slots.hub.drain(&mut frames);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&reply),
+            String::from_utf8_lossy(&frames.bytes)
+        );
+        assert!(
+            text.contains("report queue is full"),
+            "a full queue took a player's report: {text}"
+        );
+        // Ordinary chat is not behind that queue: it is still delivered.
+        let chat = slots
+            .typed(&store, state, 1, player, "/all still talking", 3)
+            .await?;
+        assert!(
+            String::from_utf8_lossy(&chat).is_empty(),
+            "chat answered with a refusal: {chat:?}"
+        );
+        let heard_chat = heard(&mut slots, 1);
+        assert!(
+            heard_chat.contains("still talking"),
+            "chat was held up by the report queue: {heard_chat}"
+        );
         Ok(())
     }
 

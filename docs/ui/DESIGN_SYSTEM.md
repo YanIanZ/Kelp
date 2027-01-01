@@ -27,8 +27,8 @@ surfaces, one column, short sentences, icons drawn as pixels.
 
 | Token | Value | Closest text code in the client |
 |---|---|---|
-| Background, surface, raised, hover | `#0B1728` `#132940` `#1C3B54` `#254D68` | `set_bg_color`, button colors |
-| Border | `#3A6583` | `set_border_color` |
+| Background, surface, raised, hover | `#0B1728` `#123A2A` `#1C3B54` `#254D68` | `set_bg_color`, button colors |
+| Border | `#4FA86C` | `set_border_color` |
 | Primary, dark edge | `#35D6A0` `#209B78` | Green `2` |
 | Price, balance | `#FFD166` | Yellow `9` |
 | Warning, changed | `#FFBE55` | Yellow `9` |

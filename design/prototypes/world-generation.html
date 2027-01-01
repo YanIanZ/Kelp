@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kelp: tiga konsep world baru</title>
+<style>
+:root{--bg:#0b1728;--deep:#081120;--raised:#1c3b54;--line:#3a6583;--text:#f1f7ff;--soft:#b3c8dd;--gold:#ffd166;--mint:#35d6a0;
+  --font:ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold","Trebuchet MS",sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--deep);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+h1,h2,h3,p,dl,dd,ul{margin:0}
+h1,h2,h3,button{font-family:var(--font)}
+button,input{font:inherit;color:inherit}
+button{font-family:var(--font)}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+header{padding:22px 24px 16px;display:grid;gap:4px}
+h1{font-size:28px;line-height:1.15}
+header p{color:var(--soft);max-width:68ch}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-block:2px solid var(--raised);padding:10px 24px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center}
+.seg{display:flex;flex-wrap:wrap}
+.seg button,.go{border:2px solid var(--line);background:none;padding:8px 16px;min-height:44px;cursor:pointer}
+.seg button+button{margin-left:-2px}
+.seg button[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text);font-weight:700}
+.bar label{display:flex;gap:8px;align-items:center;color:var(--soft)}
+input[type=text]{width:12ch;min-height:44px;background:var(--deep);border:2px solid var(--line);padding:6px 10px;text-transform:uppercase}
+main{padding:18px 24px 40px;display:grid;gap:18px}
+.stage{overflow:auto;border:3px solid var(--raised);background:#000}
+canvas{display:block;image-rendering:pixelated}
+#map{width:100%;min-width:900px;height:auto;cursor:crosshair}
+.pair{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:22px;align-items:start}
+#near{width:100%;height:auto;border:3px solid var(--raised)}
+h2{font-size:24px;line-height:1.2}
+h3{font-size:17px;margin-bottom:6px}
+.text{display:grid;gap:16px}
+.text p{max-width:62ch}
+.text ul{padding-left:1.1em;display:grid;gap:4px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:4px 18px}
+dt{color:var(--soft)} dd{font-variant-numeric:tabular-nums;font-weight:600}
+.hint{color:var(--soft);font-size:14px}
+@media(max-width:900px){.pair{grid-template-columns:1fr}header,.bar,main{padding-inline:14px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Tiga konsep world baru</h1>
+  <p>Setiap world digambar oleh aturan yang nanti ditulis di server, 128 kali 64 petak. Ketik nama lain untuk melihat hasil lain. Gambar petaknya buatan sendiri, hanya untuk konsep ini.</p>
+</header>
+<div class="bar">
+  <div class="seg" id="pick" role="group" aria-label="Konsep"></div>
+  <label>Nama world <input id="name" type="text" value="HARBOR" maxlength="24" autocomplete="off" spellcheck="false"></label>
+  <button class="go" id="dice">Nama acak</button>
+</div>
+<main>
+  <div class="stage"><canvas id="map" width="1536" height="768" role="img"></canvas></div>
+  <div class="pair">
+    <div>
+      <canvas id="near" width="960" height="512" role="img" aria-label="World dari dekat, sebesar di layar pemain"></canvas>
+      <p class="hint">Dari dekat, kira-kira sebesar layar pemain. Klik peta untuk berpindah tempat.</p>
+      <div class="seg" id="spots" role="group" aria-label="Lihat tempat"></div>
+    </div>
+    <div class="text" id="text" aria-live="polite"></div>
+  </div>
+</main>
+<script>
+const W=128,H=64,DOOR=64,FLOOR=58;
+const AIR=0,DIRT=1,ROCK=2,LAVA=3,BED=4,GRASS=5,SAND=6,WOOD=7,LEAF=8,KELP=9,EXIT=10,CORAL=11,FLOWER=12,SHELL=13,CAVE=14,COLUMN=15,SPIKE=16,TORCH=17,VINE=18,DECK=19,BARREL=20,CHEST=21,ANCHOR=22,CLAM=23,WEB=24,WEED=25;
+const NAME=['','Tanah','Batu','Lava','Bedrock','Rumput','Pasir','Kayu','Daun','Kelp','Pintu','Karang','Bunga','Kerang','Cave Dirt','Cave Column','Stalactite','Torch','Climbing Vine','Cave Platform','Barrel','Treasure Chest','Sunken Anchor','Giant Clam','Cobweb','Seaweed'];
+const solid=t=>[DIRT,ROCK,BED,GRASS,SAND,LAVA,CAVE,SPIKE,BARREL,CHEST,CLAM].includes(t);
+function rng(text){let h=2166136261;for(const c of text)h=Math.imul(h^c.charCodeAt(0),16777619);
+  return()=>{h=h+0x6D2B79F5|0;let t=Math.imul(h^h>>>15,1|h);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const int=(r,a,b)=>a+Math.floor(r()*(b-a+1));
+class Map2{
+  constructor(){this.f=new Uint8Array(W*H);this.b=new Uint8Array(W*H);this.w=new Uint8Array(W*H)}
+  in(x,y){return x>=0&&y>=0&&x<W&&y<H}
+  get(x,y){return this.in(x,y)?this.f[y*W+x]:BED}
+  put(x,y,t){if(this.in(x,y))this.f[y*W+x]=t}
+  wall(x,y,v=1){if(this.in(x,y))this.b[y*W+x]=v}
+  water(x,y,v){if(this.in(x,y))this.w[y*W+x]=v}
+}
+/** Ground from the surface down to a level floor of bedrock. */
+function ground(m,top,skin){
+  for(let x=0;x<W;x++)for(let y=top[x];y<H;y++){m.put(x,y,y===top[x]?skin(x):DIRT);if(y>top[x])m.wall(x,y)}}
+function bedrock(m){for(let x=0;x<W;x++)for(let y=FLOOR;y<H;y++)m.put(x,y,BED)}
+/** Single rocks, never two within two tiles. */
+function rocks(m,r,top,from,to,share){
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    const deep=y-top[x];if(deep<from||y>to||m.get(x,y)!==DIRT||r()>share)continue;
+    let near=false;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)near||=m.get(x+i,y+j)===ROCK;
+    if(!near)m.put(x,y,ROCK)}}
+function room(m,cx,cy,rx,ry,r){
+  for(let y=Math.ceil(cy-ry);y<=cy+ry;y++)for(let x=Math.ceil(cx-rx);x<=cx+rx;x++){
+    const d=((x-cx)/rx)**2+((y-cy)/ry)**2;if(d<1&&![BED,EXIT].includes(m.get(x,y))){m.put(x,y,AIR);m.wall(x,y)}}
+  return{cx,cy,rx,ry}}
+/** A way three tiles high that rises by at most one tile a step. */
+function way(m,a,b){
+  let x=Math.round(a.cx),y=Math.round(a.cy+a.ry-1);const tx=Math.round(b.cx),ty=Math.round(b.cy+b.ry-1);
+  for(let n=0;n<300&&(x!==tx||y!==ty);n++){
+    if(x!==tx)x+=Math.sign(tx-x);else x+=n%2?1:-1;if(y!==ty)y+=Math.sign(ty-y);
+    for(let j=-2;j<=0;j++)for(let i=0;i<=1;i++)if(m.get(x+i,y+j)!==BED){m.put(x+i,y+j,AIR);m.wall(x+i,y+j)}
+    if(x===tx&&y===ty)break}}
+/** Hollows with lava, only where everything around is still soil. */
+function lavaPools(m,r,count){
+  for(let tries=0;count&&tries<200;tries++){const w=int(r,3,6),x=int(r,4,W-w-4),y=int(r,53,55);let free=true;
+    for(let j=-4;j<=1;j++)for(let i=-3;i<=w+2;i++)free&&=m.get(x+i,y+j)===DIRT;
+    if(!free)continue;count--;
+    for(let i=-1;i<=w;i++)for(let j=-2;j<0;j++){m.put(x+i,y+j,AIR);m.wall(x+i,y+j)}
+    for(let i=0;i<w;i++)m.put(x+i,y,LAVA)}}
+function door(m,top){const y=top[DOOR];m.put(DOOR,y-1,EXIT);m.put(DOOR,y,BED);return y}
+function tree(m,x,y,r){const h=int(r,3,5);for(let j=1;j<=h;j++)m.put(x,y-j,WOOD);
+  for(let j=-1;j<=1;j++)for(let i=-2;i<=2;i++)if(Math.abs(i)+Math.abs(j)<3&&m.get(x+i,y-h-1+j)===AIR)m.put(x+i,y-h-1+j,LEAF)}
+
+function field(name){const r=rng('field'+name),m=new Map2(),top=Array(W).fill(32);
+  ground(m,top,()=>GRASS);bedrock(m);
+  const hollows=int(r,5,7),cell=(W-16)/hollows;
+  for(let n=0;n<hollows;n++)room(m,8+cell*(n+.2+r()*.6),int(r,40,50),int(r,3,5),2+r(),r);
+  lavaPools(m,r,int(r,6,8));rocks(m,r,top,4,56,.055);
+  for(let x=2;x<W-2;x++)if(Math.abs(x-DOOR)>6&&r()<.07)m.put(x,31,FLOWER);
+  door(m,top);return{m,top}}
+function hills(name){const r=rng('hills'+name),m=new Map2(),top=Array(W);
+  for(const side of[-1,1]){let y=31,x=DOOR;for(let i=0;i<9;i++,x+=side)if(x>=0&&x<W)top[x]=y;
+    let up=r()<.5?-1:1;while(x>=0&&x<W){y=Math.max(24,Math.min(36,y+up));if(y===24||y===36||r()<.28)up=-up;
+      for(let n=int(r,3,9);n--&&x>=0&&x<W;x+=side)top[x]=y}}
+  ground(m,top,()=>GRASS);bedrock(m);
+  const all=[];for(let n=0;n<6;n++){const x=11+n*21+int(r,-3,3);all.push(room(m,x,int(r,n%2?48:42,n%2?52:46),int(r,6,9),int(r,3,4),r))}
+  for(let n=1;n<6;n++)way(m,all[n-1],all[n]);
+  // Two ways down from the surface, far from the entrance.
+  for(const n of[0,5]){const c=all[n],s=n?1:-1,x=Math.max(5,Math.min(W-6,Math.round(c.cx)));way(m,{cx:x-s*4,cy:top[x-s*4]+0,ry:1},c)}
+  const low=all.reduce((a,b)=>b.cy+b.ry>a.cy+a.ry?b:a);
+  for(let x=Math.ceil(low.cx-low.rx*.6);x<=low.cx+low.rx*.6;x++)for(let y=Math.round(low.cy);y<57;y++)if(m.get(x,y)!==AIR&&m.get(x,y)!==BED){m.put(x,y,LAVA);break}
+  rocks(m,r,top,3,56,.05);
+  for(let x=5;x<W-5;x++)if(Math.abs(x-DOOR)>9&&r()<.09&&m.get(x,top[x])===GRASS&&[-2,-1,1,2].every(i=>Math.abs(top[x+i]-top[x])<2)){tree(m,x,top[x],r);x+=5}
+  for(let x=1;x<W-1;x++)if(m.get(x,top[x])===GRASS&&m.get(x,top[x]-1)===AIR&&r()<.12&&Math.abs(x-DOOR)>4)m.put(x,top[x]-1,FLOWER);
+  door(m,top);return{m,top}}
+/** The free tiles of one column of a room, from the ceiling to the floor. */
+function shaft(m,x,y){if(m.get(x,y)!==AIR)return null;let up=y,down=y;while(m.get(x,up-1)===AIR)up--;while(m.get(x,down+1)===AIR)down++;
+  return solid(m.get(x,up-1))&&solid(m.get(x,down+1))?{up,down,high:down-up+1}:null}
+/** What is in the caves of the cove. Comes last, and never closes a way. */
+function dress(m,r,caves){
+  const old=m.f.slice(),soft=(x,y)=>m.in(x,y)&&old[y*W+x]===AIR&&m.b[y*W+x]&&y>36;
+  // Dark soil around every hollow.
+  for(let y=36;y<58;y++)for(let x=1;x<W-1;x++){if(m.get(x,y)!==DIRT)continue;let near=9;
+    for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)if(soft(x+i,y+j))near=Math.min(near,Math.max(Math.abs(i),Math.abs(j)));
+    if(near===1||near===2&&r()<.4)m.put(x,y,CAVE)}
+  const set=(x,y,t)=>{if(m.get(x,y)!==AIR)return false;m.put(x,y,t);if(solid(t))m.water(x,y,0);return true};
+  const{dry,rests,kelp,wreck}=caves,at=(c,x)=>shaft(m,Math.round(x),Math.round(c.cy));
+  // The hall: columns, torches between them, teeth on the ceiling, webs in its corners.
+  for(const f of[-.55,0,.55]){const x=Math.round(dry.cx+f*dry.rx),s=at(dry,x);if(s)for(let y=s.up;y<=s.down;y++)set(x,y,COLUMN)}
+  for(const f of[-.28,.28])set(Math.round(dry.cx+f*dry.rx),dry.cy,TORCH);
+  for(const f of[-.8,.8]){const x=Math.round(dry.cx+f*dry.rx),s=at(dry,x);if(s)set(x,s.up,WEB)}
+  {const x=Math.round(dry.cx+(r()<.5?-.4:.4)*dry.rx),s=at(dry,x);if(s){set(x,s.down,BARREL);if(r()<.5)set(x+1,s.down,BARREL)}}
+  const teeth=(c,share)=>{for(let x=Math.ceil(c.cx-c.rx);x<=c.cx+c.rx;x++){const s=at(c,x);if(s&&s.high>=5&&r()<share&&m.get(x-1,s.up)!==SPIKE)set(x,s.up,SPIKE)}};
+  teeth(dry,.4);
+  // The small rooms on the way: vines, and a torch to find them.
+  for(const c of rests){set(c.cx,Math.round(c.cy)-1,TORCH);
+    for(let x=c.cx-c.rx+1;x<c.cx+c.rx;x++){const s=x!==c.cx&&at(c,x);if(s&&s.high>=3&&r()<.45)for(let n=int(r,1,2),y=s.up;n--;y++)set(x,y,VINE)}}
+  // One pond is a garden of seaweed around a clam.
+  const bed=(c,x)=>{x=Math.round(x);let y=48;while(m.w[(y+1)*W+x])y++;return m.w[y*W+x]&&!solid(m.get(x,y))?y:0};
+  // The nearest place on the ground of a pond, instead of the coral that grew there.
+  const lay=(c,x,t)=>{for(const n of[0,1,-1,2,-2,3,-3,4,-4]){const y=bed(c,x+n);if(y&&[AIR,CORAL,SHELL].includes(m.get(x+n,y))){m.put(x+n,y,AIR);return set(x+n,y,t)}}};
+  {lay(kelp,kelp.cx,CLAM);
+    for(let x=kelp.cx-kelp.rx;x<=kelp.cx+kelp.rx;x++){const y=m.get(x,48)===AIR&&bed(kelp,x);if(y&&r()<.6)for(let n=int(r,1,Math.max(1,y-48));n>=0&&y-n>=48;n--)set(x,y-n,WEED)}}
+  // In the other lies what is left of a ship, with a deck above the water.
+  {const side=wreck.cx<DOOR?-1:1;let x=wreck.cx+side*2;for(;m.get(x,47)===AIR;x+=side)m.put(x,47,DECK);
+    for(let end=x-side;end!==wreck.cx;end-=side)if(m.get(end,46)===AIR){m.put(end,46,CHEST);break}
+    // Its hull is a wall of planks that gets narrower to the ground, and its mast is broken.
+    for(let j=0;j<6;j++)for(let i=1+j;i<12;i++){const X=wreck.cx+side*i;if(!solid(m.get(X,47+j)))m.wall(X,47+j,2)}
+    for(let y=46,X=wreck.cx+side*4;y>43&&m.get(X,y)===AIR;y--)m.put(X,y,WOOD);
+    lay(wreck,wreck.cx-side*2,ANCHOR);
+    for(const n of[1,3,4]){const X=wreck.cx+side*n,Y=bed(wreck,X);if(Y&&Y>49)set(X,Y,BARREL)}}
+  teeth(kelp,.25);teeth(wreck,.25)}
+function cove(name){const r=rng('cove'+name),m=new Map2(),top=Array(W),sea=32;
+  // A level island in the middle, a beach on both sides, then the bay.
+  const L=int(r,30,36),R=W-1-int(r,30,36);
+  for(let x=0;x<W;x++)top[x]=30;
+  for(const[from,side]of[[L,-1],[R,1]]){let y=30,x=from,left=0;while(x>=0&&x<W){if(!left--){left=int(r,1,3);
+      const edge=side<0?x:W-1-x;y+=edge<8?-1:y<38+int(r,0,2)?1:0}top[x]=y;x+=side}}
+  ground(m,top,x=>x<L-1||x>R+1?SAND:GRASS);
+  for(let x=0;x<W;x++)if(x<L-1||x>R+1)for(let j=1;j<=2;j++)m.put(x,top[x]+j,SAND);
+  bedrock(m);
+  for(let x=0;x<W;x++)for(let y=sea;y<top[x];y++)m.water(x,y,1);
+  // A dry cave below the island, and a pond in a cave below each bay. The ways between them end
+  // just above the ponds, so no water stands beside air.
+  const rests=[],ponds=[],level=48,dry=room(m,int(r,56,72),int(r,40,42),int(r,10,13),4,r);
+  for(const c of[int(r,16,21),W-1-int(r,16,21)]){room(m,c,49,int(r,8,10),5,r);
+    const rest=room(m,Math.round((c+dry.cx)/2)+int(r,-4,4),int(r,43,46),int(r,4,6),2.4,r),foot={cx:c,cy:level-1,ry:1};
+    ponds.push({cx:c,cy:46,rx:9});rests.push(rest);way(m,foot,rest);way(m,rest,dry);
+    for(let x=c-11;x<=c+11;x++)for(let y=level;y<56;y++){if(m.get(x,y)===AIR)m.water(x,y,1);
+      else if(m.get(x,y)===DIRT&&m.w[(y-1)*W+x]){m.put(x,y,SAND);if(r()<.4)m.put(x,y-1,r()<.6?CORAL:SHELL)}}}
+  // Water runs down and to the sides until soil holds it.
+  for(let more=true;more;){more=false;for(let y=level;y<H-1;y++)for(let x=1;x<W-1;x++)if(!m.w[y*W+x]&&m.get(x,y)===AIR&&(m.w[y*W+x-1]||m.w[y*W+x+1]||m.w[(y-1)*W+x])){m.water(x,y,1);more=true}}
+  lavaPools(m,r,int(r,3,4));rocks(m,r,top,4,56,.045);
+  const turn=r()<.5,caves={dry,rests,kelp:ponds[+turn],wreck:ponds[+!turn]},bare=m.f.slice();dress(m,r,caves);
+  for(let x=1;x<W-1;x++){const y=top[x];if(m.get(x,y)!==SAND||y<=sea)continue;
+    const deep=y-sea;if(deep>=3&&r()<.34){const h=int(r,2,deep);for(let j=1;j<=h;j++)m.put(x,y-j,KELP)}
+    else if(r()<.2)m.put(x,y-1,r()<.6?CORAL:SHELL)}
+  for(const x of[L+int(r,3,5),R-int(r,3,5)])tree(m,x,30,r);
+  for(let x=L;x<=R;x++)if(m.get(x,29)===AIR&&r()<.08&&Math.abs(x-DOOR)>4)m.put(x,29,FLOWER);
+  door(m,top);return{m,top,caves,bare,spots:{Pintu:[DOOR,30],'Balai tiang':[dry.cx,44],'Kolam rumput laut':[caves.kelp.cx,50],'Kapal karam':[caves.wreck.cx,50]}}}
+
+const CONCEPTS={
+ cove:{title:'Teluk',make:cove,why:'World khas Kelp: pulau rata di tengah, pantai di kedua sisi, dan air dangkal berisi kelp. Di bawah pulau ada balai bertiang, kolam rumput laut dan sisa kapal karam, semuanya tersambung.',
+  good:['Langsung punya ciri sendiri, tidak mirip game lain','Memancing sudah ada di server, dan airnya jadi terpakai','Lahan rata di tengah cukup luas untuk kebun pertama','Goa punya tiga tempat yang berbeda, jadi menggali ada tujuannya','Isi goa memakai benda yang sudah ada di file item'],
+  cost:['Lahan rata lebih sempit daripada Ladang sampai pemain menimbun airnya','Client asli belum pernah menampilkan air bawaan world, jadi harus dicoba dulu','Peti, jangkar dan kima termasuk langka. Yang bawaan world tidak boleh memberi gems atau benih, supaya orang tidak memanennya dengan membuat world terus','Stalactite melukai yang menyentuhnya, jadi hanya ada di langit-langit yang tinggi']},
+ field:{title:'Ladang',make:field,why:'Paling dekat dengan Growtopia: permukaan rata penuh, tinggal gali dan bangun. Yang baru hanya rongga kecil dan kolam lava di kedalaman, supaya menggali terasa ada isinya.',
+  good:['Paling mudah untuk farming dan membangun','Risiko tampilan paling kecil, hampir sama dengan world sekarang'],
+  cost:['Kesan pertama paling biasa','Setiap world terlihat mirip dari permukaan']},
+ hills:{title:'Perbukitan',make:hills,why:'World untuk menjelajah: bukit berundak yang bisa dinaiki tanpa lompat jauh, dengan jaringan gua yang tersambung dari ujung ke ujung.',
+  good:['Paling seru dijelajahi dan dilihat','Gua yang sudah jadi enak dipakai untuk ruang atau parkour'],
+  cost:['Pemain harus meratakan tanah dulu sebelum berkebun','Versi berbukit sebelumnya kamu nilai berantakan, jadi ini paling berisiko']}};
+let now='cove',made,eye=[DOOR,30];
+
+/* Pictures of tiles, 16 by 16, drawn here from simple rules. */
+const C={[DIRT]:['#8a5a3c','#75492f','#9d6b49'],[ROCK]:['#8d97a6','#6b7483','#aab4c1'],[LAVA]:['#f2662b','#d9401f','#ffc04d'],[BED]:['#38364a','#28263a','#4c4a62'],
+ [CAVE]:['#5f4a4c','#4b393d','#766064'],[GRASS]:['#8a5a3c','#75492f','#9d6b49'],[SAND]:['#e5c98d','#d1b071','#f3deab'],[WOOD]:['#7b5233','#623e25','#946845'],[LEAF]:['#3da35d','#2b8449','#62c47c']};
+function grain(x,y,i){let h=Math.imul(x*374761393+y*668265263+i*1274126177,1103515245);return((h^h>>>13)>>>0)/4294967296}
+function tile(c,m,x,y,px,py,s){
+  const t=m.get(x,y),u=s/16,box=(a,b,w,h,col)=>{c.fillStyle=col;c.fillRect(px+a*u,py+b*u,w*u,h*u)};
+  const wall=m.b[y*W+x],thin=[SPIKE,BARREL,CHEST,CLAM].includes(t);
+  if(wall===2&&(!solid(t)||thin)){box(0,0,16,16,'#6b4a34');for(const j of[0,5,10])box(0,j,16,1,'#4a3022');box((x*5+y*3)%12+1,2,1,1,'#3b2a20');box((x*3+y*7)%16,5,1,5,'#4a3022')}
+  else if(wall&&(!solid(t)||thin)){box(0,0,16,16,'#4a3340');for(let i=0;i<4;i++)box(Math.floor(grain(x,y,i)*13),Math.floor(grain(x,y,i+9)*13),3,2,'#553c4a')}
+  const wet=m.w[y*W+x]||thin&&m.w[(y-1)*W+x];
+  if(t===KELP){const up=m.get(x,y-1)===KELP;box(7,up?0:4,3,up?16:12,'#1f8f63');for(let j=up?1:5;j<15;j+=5){box(j%2?3:10,j,4,2,'#35b37c')}}
+  else if(t===CORAL){box(7,7,2,9,'#e8637c');box(3,9,2,5,'#e8637c');box(4,12,4,2,'#e8637c');box(11,6,2,6,'#ff8fa3');box(8,11,4,2,'#ff8fa3')}
+  else if(t===SHELL){box(5,11,7,4,'#fff0dc');box(6,10,5,1,'#fff0dc');box(7,11,1,4,'#d9b896');box(10,11,1,4,'#d9b896')}
+  else if(t===FLOWER){const col=['#ffd166','#ff8fa3','#cdb4ff'][Math.floor(grain(x,y,3)*3)];box(7,10,2,6,'#2b8449');box(5,6,6,4,col);box(6,5,4,6,col);box(7,7,2,2,'#fff7dd')}
+  else if(t===EXIT){box(1,0,14,16,'#cfd9e6');box(3,2,10,14,'#fbfdff');box(10,8,2,2,'#7b8ba0')}
+  else if(t===WEED){const up=m.get(x,y-1)===WEED,k=Math.floor(grain(x,y,2)*3);box(4+k,up?0:3,2,up?16:13,'#2f9e6e');box(9+k%2,up?0:6,2,up?16:10,'#1f7a58');box(6+k,8,3,2,'#57c98f')}
+  else if(t===COLUMN){const a=solid(m.get(x,y-1)),z=solid(m.get(x,y+1));box(4,0,8,16,'#8c7466');box(4,0,2,16,'#a88d7c');box(10,0,2,16,'#6d584d');box(6,5,4,1,'#6d584d');box(7,11,4,1,'#6d584d');if(a)box(1,0,14,4,'#a88d7c');if(z)box(1,12,14,4,'#7b6558')}
+  else if(t===SPIKE){for(const[a,w,h]of[[0,5,8],[5,6,15],[11,5,10]])for(let i=0;i<h;i++){const n=Math.max(1,Math.round(w*(1-i/h)));box(a+(w-n)/2,i,n,1,i%4<2?'#a88d7c':'#8c7466')}}
+  else if(t===TORCH){box(7,7,2,8,'#7b5233');box(5,2,6,6,'#f2662b');box(6,1,4,6,'#ffc04d');box(7,4,2,3,'#fff4cf')}
+  else if(t===VINE){box(4,0,2,16,'#2b8449');box(10,0,2,13,'#2b8449');for(let j=1;j<15;j+=4){box(1,j,4,3,'#4fb86a');box(11,j+1,4,3,'#3da35d');box(6,j+2,3,2,'#62c47c')}}
+  else if(t===DECK){box(0,0,16,5,'#946845');box(0,0,16,1,'#b98a60');box(0,4,16,1,'#623e25');box(7,0,1,5,'#623e25')}
+  else if(t===BARREL){box(2,0,12,16,'#946845');box(1,3,14,10,'#946845');box(5,0,1,16,'#7b5233');box(10,0,1,16,'#7b5233');box(1,3,14,2,'#6b7483');box(1,11,14,2,'#6b7483')}
+  else if(t===CHEST){box(1,3,14,13,'#7b5233');box(1,3,14,4,'#946845');box(1,8,14,1,'#3b2a20');box(1,3,2,13,'#d9a441');box(13,3,2,13,'#d9a441');box(6,7,4,4,'#ffd166');box(7,8,2,2,'#3b2a20')}
+  else if(t===ANCHOR){box(7,2,2,13,'#8d97a6');box(5,0,6,3,'#8d97a6');box(7,1,2,1,'#38364a');box(4,4,8,2,'#aab4c1');box(1,10,2,4,'#8d97a6');box(13,10,2,4,'#8d97a6');box(2,13,12,2,'#6b7483')}
+  else if(t===CLAM){box(1,9,14,6,'#8f79c9');box(2,13,12,3,'#6f5aa8');box(1,4,14,3,'#a893de');box(3,2,10,3,'#8f79c9');box(2,7,12,2,'#3b2a4a');box(7,6,3,3,'#fff7ec')}
+  else if(t===WEB){for(let i=0;i<14;i+=2)box(i+1,i+1,2,1,'#d9dfe8');for(let i=0;i<14;i+=2)box(14-i,i+1,2,1,'#d9dfe8');box(3,7,10,1,'#b9c2cf');box(7,2,1,11,'#b9c2cf')}
+  else if(t){const[a,d,l]=C[t];box(0,0,16,16,a);
+    for(let i=0;i<5;i++)box(Math.floor(grain(x,y,i)*14),Math.floor(grain(x,y,i+7)*14),i%2?2:3,2,i%2?l:d);
+    if(t===ROCK){box(0,0,16,16,C[DIRT][0]);box(2,3,12,11,a);box(3,2,10,13,a);box(4,3,6,2,l);box(3,12,10,2,d)}
+    if(t===WOOD){box(0,0,2,16,d);box(14,0,2,16,d);box(6,2,1,9,d)}
+    if(t===LAVA){box(0,0,16,3,l);box(4,7,5,2,l)}
+    if(t===BED){box(0,0,16,1,l);box(0,8,16,1,d);box(7,0,1,8,d);box(2,8,1,8,d)}
+    if(solid(t)&&t!==LAVA&&t!==BED){if(!solid(m.get(x-1,y)))box(0,0,1,16,d);if(!solid(m.get(x+1,y)))box(15,0,1,16,d);if(!solid(m.get(x,y+1)))box(0,14,16,2,d)}
+    if(t===GRASS){box(0,0,16,5,'#4fb86a');box(0,0,16,2,'#7fdc8d');for(let i=0;i<4;i++)box(i*4+Math.floor(grain(x,y,i)*2),5,2,1+Math.floor(grain(x,y,i+4)*3),'#4fb86a')}}
+  if(wet){const top=!m.w[(y-1)*W+x];c.fillStyle=thin?'rgba(38,140,196,.25)':'rgba(38,140,196,.52)';c.fillRect(px,py+(top?3*u:0),s,s-(top?3*u:0));if(top){c.fillStyle='rgba(210,244,255,.85)';c.fillRect(px,py+3*u,s,u)}}
+}
+function paint(canvas,m,x0,y0,nx,ny,s){
+  const c=canvas.getContext('2d');c.imageSmoothingEnabled=false;
+  const sky=c.createLinearGradient(0,-y0*s,0,(32-y0)*s);sky.addColorStop(0,'#5fb4e6');sky.addColorStop(1,'#c9ecf7');c.fillStyle=sky;c.fillRect(0,0,canvas.width,canvas.height);
+  for(let y=0;y<ny;y++)for(let x=0;x<nx;x++)if(m.in(x+x0,y+y0))tile(c,m,x+x0,y+y0,x*s,y*s,s)}
+function person(c,px,py,s){const u=s/16,b=(x,y,w,h,k)=>{c.fillStyle=k;c.fillRect(px+x*u,py+y*u,w*u,h*u)};
+  b(4,1,9,7,'#e8b38a');b(4,0,9,3,'#3b2a20');b(6,4,1,2,'#222');b(10,4,1,2,'#222');b(4,8,9,5,'#35a7d6');b(5,13,3,3,'#2f3b57');b(9,13,3,3,'#2f3b57')}
+/** Columns next to each other at the same height, the longest run. */
+function level(top){let best=0,run=1;for(let x=1;x<W;x++){run=top[x]===top[x-1]?run+1:1;best=Math.max(best,run)}return best}
+function draw(){
+  const k=CONCEPTS[now],name=(document.getElementById('name').value.trim()||'HARBOR').toUpperCase();
+  made=k.make(name);const{m,top}=made;
+  document.getElementById('pick').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===now));
+  const spots=document.getElementById('spots');spots.textContent='';
+  for(const[title,to]of Object.entries(made.spots??{})){const b=document.createElement('button');b.textContent=title;b.onclick=()=>{eye=to;near()};spots.append(b)}
+  const map=document.getElementById('map');map.setAttribute('aria-label',`World ${name}, konsep ${k.title}`);paint(map,m,0,0,W,H,12);near();
+  const n=t=>m.f.reduce((s,v)=>s+(v===t),0),water=m.w.reduce((a,b)=>a+b,0);let step=0;for(let x=1;x<W;x++)step=Math.max(step,Math.abs(top[x]-top[x-1]));
+  let hollow=0;for(let i=0;i<W*H;i++)hollow+=m.b[i]&&!solid(m.f[i]);
+  const list=a=>'<ul>'+a.map(s=>`<li>${s}</li>`).join('')+'</ul>';
+  document.getElementById('text').innerHTML=`<h2>${k.title}</h2><p>${k.why}</p><div><h3>Kelebihan</h3>${list(k.good)}</div><div><h3>Kekurangan</h3>${list(k.cost)}</div>
+   <div><h3>World ini dalam angka</h3><dl><dt>Lahan rata terpanjang</dt><dd>${level(top)} petak</dd><dt>Beda tinggi per langkah</dt><dd>paling banyak ${step} petak</dd>
+   <dt>Batu</dt><dd>${n(ROCK)}, tidak pernah bertumpuk</dd><dt>Lava</dt><dd>${n(LAVA)}</dd><dt>Rongga di bawah tanah</dt><dd>${hollow} petak</dd><dt>Air</dt><dd>${water} petak</dd></dl></div>`}
+function near(){const c=document.getElementById('near'),s=32,nx=30,ny=16,x0=Math.max(0,Math.min(W-nx,eye[0]-15)),y0=Math.max(0,Math.min(H-ny,eye[1]-9));
+  paint(c,made.m,x0,y0,nx,ny,s);const y=made.top[DOOR]-1;person(c.getContext('2d'),(DOOR+2-x0)*s,(y-y0)*s,s)}
+for(const[k,v]of Object.entries(CONCEPTS)){const b=document.createElement('button');b.dataset.k=k;b.textContent=v.title;b.onclick=()=>{now=k;eye=[DOOR,30];draw()};document.getElementById('pick').append(b)}
+document.getElementById('name').oninput=draw;
+document.getElementById('dice').onclick=()=>{const a=['REEF','COVE','TIDE','PEARL','DRIFT','LAGOON','ANCHOR','CORAL'];document.getElementById('name').value=a[Math.floor(Math.random()*a.length)]+Math.floor(Math.random()*90+10);draw()};
+document.getElementById('map').onclick=e=>{const b=e.target.getBoundingClientRect();eye=[Math.floor((e.clientX-b.left)/b.width*W),Math.floor((e.clientY-b.top)/b.height*H)];near()};
+const q=new URLSearchParams(location.search);if(CONCEPTS[q.get('k')])now=q.get('k');if(q.get('n'))document.getElementById('name').value=q.get('n');draw();
+if(made.spots?.[q.get('at')]){eye=made.spots[q.get('at')];near()}
+window.kelp={CONCEPTS,W,H,solid,ROCK,AIR,DOOR,SPIKE,CHEST,CLAM,ANCHOR,level};
+</script>
+</body>
+</html>

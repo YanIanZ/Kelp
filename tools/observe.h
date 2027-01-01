@@ -12,10 +12,10 @@ static void observe_frame(struct Observation *o, ENetPeer *peer, const unsigned 
         uint32_t id;
         CHECK(size == 61);
         memcpy(&id, bytes + 8, sizeof id);
-        CHECK(o->other && id == (entrant ? o->local : o->other));
-        CHECK(!memcmp(bytes + 28, &o->x, sizeof o->x));
+        /* Only others hear of a movement, with the state its client sent. */
+        CHECK(!entrant && o->other && id == o->other);
+        CHECK(!memcmp(bytes + 28, &o->x, sizeof o->x) && bytes[16] == 0x20);
         o->moved = 1;
-        if (entrant) enet_peer_disconnect(peer, 0);
         return;
     }
     CHECK(bytes[4] == 1 && size > 76 && size < 512);
@@ -48,7 +48,10 @@ static void observe_frame(struct Observation *o, ENetPeer *peer, const unsigned 
             memset(movement + 8, 0x55, 4);
             memcpy(movement + 28, &o->x, 4);
             memcpy(movement + 32, &o->y, 4);
+            movement[16] = 0x20;
             send_frame(peer, movement, sizeof movement);
+            enet_peer_disconnect_later(peer, 0);
+            o->moved = 2;
         }
         return;
     }

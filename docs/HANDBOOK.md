@@ -44,7 +44,7 @@ println!("{}", TextRenderer.render(&dialog, "preview")?);
 
 Renderers: `TextRenderer`, `HtmlRenderer` and `JsonRenderer` support every
 component. `NativeRenderer` emits only client commands that Kelp already uses and
-returns an error for images, toggles, choices, passwords and multiline text. To
+returns an error for images, choices, passwords and multiline text. To
 add a component, extend `Component`, `validate.rs` and each renderer. The compiler
 lists the places.
 

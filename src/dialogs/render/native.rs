@@ -7,13 +7,13 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 /// Line-oriented dialog text for the native client. Emits only the commands
-/// that the dialog studio and store already use.
+/// that the dialog studio, the store and the door question use.
 ///
 /// Fallbacks: rows, columns and grids stack vertically. Tables, lists, items and
 /// progress become text. Tabs become buttons. Tooltips follow their component.
 /// Disabled buttons become text. Numbers use a text field.
 ///
-/// Errors: images, toggles, choices, passwords and multiline text, because no
+/// Errors: images, choices, passwords and multiline text, because no
 /// verified native command exists for them in Kelp yet.
 pub struct NativeRenderer;
 
@@ -25,19 +25,28 @@ impl Renderer for NativeRenderer {
             TextColor::Default => TextColor::White,
             color => color,
         };
-        let mut out = format!(
-            "set_default_color|`{}\nset_bg_color|{}|\nset_border_color|{}|\nadd_label_with_icon|big|{}|left|{}|\nadd_spacer|small|\n",
-            text.native_code(),
-            rgba(d.theme.background),
-            rgba(d.theme.border),
-            d.title().native(),
-            d.icon.map_or(0, |i| i.get()),
-        );
+        let mut out = format!("set_default_color|`{}\n", text.native_code());
+        if d.theme != DialogTheme::CLIENT {
+            let (background, border) = (rgba(d.theme.background), rgba(d.theme.border));
+            let _ = write!(
+                out,
+                "set_bg_color|{background}|\nset_border_color|{border}|\n"
+            );
+        }
+        if !matches!(d.body().first(), Some(Component::Standing { .. })) {
+            let (title, icon) = (d.title().native(), d.icon.map_or(0, |i| i.get()));
+            let _ = write!(
+                out,
+                "add_label_with_icon|big|{title}|left|{icon}|\nadd_spacer|small|\n"
+            );
+        }
         let mut close = "Close".to_owned();
         for c in d.body() {
             component(c, &mut out, &mut close)?;
         }
-        let _ = write!(out, "end_dialog|{}|{close}||", esc(token));
+        let default = d.buttons().find(|b| b.default && b.enabled);
+        let default = default.map_or(String::new(), |b| b.label.native());
+        let _ = write!(out, "end_dialog|{}|{close}|{default}|", esc(token));
         Ok(out)
     }
 }
@@ -64,7 +73,6 @@ pub fn native_issues(d: &Dialog) -> Vec<String> {
                 let what = match &i.kind {
                     InputKind::Text { secret: true, .. } => "a password",
                     InputKind::Text { rules, .. } if rules.multiline => "multiline text",
-                    InputKind::Toggle { .. } => "a toggle",
                     InputKind::Choice { .. } | InputKind::Multi { .. } => "a choice",
                     InputKind::Number { slider: true, .. } => {
                         out.push(format!("note: slider '{}' becomes a text field", i.name));
@@ -128,6 +136,18 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
                 item.get()
             );
         }
+        Component::Standing {
+            name,
+            level,
+            experience,
+            needed,
+        } => {
+            let _ = writeln!(
+                out,
+                "add_player_info|{}|{level}|{experience}|{needed}|\nadd_spacer|small|",
+                name.native()
+            );
+        }
         Component::Entry { item, text } => {
             let _ = writeln!(
                 out,
@@ -152,27 +172,58 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
             }
         }
         Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
+        // At the end of the dialog.
+        Component::Button(b) if b.default && b.enabled => {}
         Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
+        // The client makes the icon the button and shows the label beside it.
+        Component::Button(Button {
+            icon: Some(icon),
+            label,
+            action,
+            ..
+        }) => {
+            let _ = writeln!(
+                out,
+                "add_label_with_icon_button|small|{}|left|{}|{action}|",
+                label.native(),
+                icon.get()
+            );
+        }
         Component::Button(b) => {
-            if let Some((fill, edge)) = b.tone.colors() {
-                // The client reads a color as one signed number.
-                let number = |c: Rgba| i32::from_be_bytes(c.0);
-                let _ = writeln!(
-                    out,
-                    "add_custom_button|{}|textLabel:`w{}``;middle_colour:{};border_colour:{};|",
-                    b.action,
-                    esc(&b.label.plain()).replace(';', ","),
-                    number(fill),
-                    number(edge)
-                );
+            // Custom buttons carry colors, but the client puts them side by side until they
+            // cover each other and leave the dialog. These get a line of their own.
+            let color = match b.tone {
+                Tone::Primary => "`2",
+                Tone::Danger => "`4",
+                Tone::Plain | Tone::Unset => "",
+            };
+            if !color.is_empty() {
+                let label = esc(&b.label.plain());
+                let _ = writeln!(out, "add_button|{}|{color}{label}``|noflags|0|0|", b.action);
                 return Ok(());
             }
-            let _ = writeln!(out, "add_button|{}|{}|0|0|", b.action, b.label.native());
+            let _ = writeln!(
+                out,
+                "add_button|{}|{}|noflags|0|0|",
+                b.action,
+                b.label.native()
+            );
         }
         Component::Input(i) => input(i, out)?,
         Component::Section { title, body } => {
             text(out, title);
             body.iter().try_for_each(|c| component(c, out, close))?;
+        }
+        // Pictures have a fixed share of the width, so the client breaks the lines.
+        Component::Row(body) if pictures(body).is_some() => {
+            out.push_str("set_custom_spacing|x:5;y:10|\n");
+            for (action, path) in pictures(body).unwrap_or_default() {
+                let _ = writeln!(
+                    out,
+                    "add_custom_button|{action}|image:{path};image_size:400,260;width:0.19;|"
+                );
+            }
+            out.push_str("add_custom_break|\nadd_spacer|small|\nset_custom_spacing|x:0;y:0|\n");
         }
         Component::Row(body) | Component::Column(body) | Component::Grid { cells: body, .. } => {
             body.iter().try_for_each(|c| component(c, out, close))?
@@ -182,7 +233,7 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
                 let mark = if t.key == *active { "> " } else { "" };
                 let _ = writeln!(
                     out,
-                    "add_button|tab.{}|{mark}{}|0|0|",
+                    "add_button|tab.{}|{mark}{}|noflags|0|0|",
                     t.key,
                     t.title.native()
                 );
@@ -199,6 +250,18 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
     Ok(())
 }
 
+/// Actions and images of a row in which every button is a picture.
+fn pictures(row: &[Component]) -> Option<Vec<(&str, &'static str)>> {
+    let all: Option<Vec<_>> = row
+        .iter()
+        .map(|c| match c {
+            Component::Button(b) if b.enabled => Some((b.action.as_str(), b.picture?)),
+            _ => None,
+        })
+        .collect();
+    all.filter(|all| !all.is_empty())
+}
+
 fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
     let (value, max) = match &i.kind {
         InputKind::Text { secret: true, .. } => return Err(unsupported("password inputs")),
@@ -207,7 +270,8 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
         }
         InputKind::Text { value, rules, .. } => (value.clone(), rules.max),
         InputKind::Number { value, .. } => (value.to_string(), 20),
-        InputKind::Toggle { .. } => return Err(unsupported("toggles")),
+        InputKind::Item { value, .. } => (value.to_string(), 0),
+        InputKind::Toggle { value } => (if *value { "1" } else { "0" }.into(), 0),
         InputKind::Choice { .. } | InputKind::Multi { .. } => return Err(unsupported("choices")),
     };
     if i.read_only {
@@ -219,6 +283,26 @@ fn input(i: &Input, out: &mut String) -> ComfortResult<()> {
             out,
             &RichText::default().colored(format!("{} {e}", i.label.plain()), TextColor::Red),
         );
+    }
+    if let InputKind::Item { prompt, .. } = &i.kind {
+        let label = i.label.native();
+        let _ = writeln!(out, "add_item_picker|{}|{label}|{}|", i.name, esc(prompt));
+        return Ok(());
+    }
+    if matches!(i.kind, InputKind::Toggle { .. }) {
+        // As Wureta sends it, which has no separator at the end.
+        let _ = writeln!(out, "add_checkbox|{}|{}|{value}", i.name, i.label.native());
+        return Ok(());
+    }
+    // A long line gets a box that wraps it, as the notebook of Wureta does.
+    if max > 200 {
+        let (label, value) = (i.label.native(), esc(&value));
+        let _ = writeln!(
+            out,
+            "add_text_box_input|{}|{label}|{value}|{max}|7|",
+            i.name
+        );
+        return Ok(());
     }
     let _ = writeln!(
         out,

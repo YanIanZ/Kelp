@@ -289,6 +289,8 @@ pub(super) fn events(_: &Args) -> ComfortResult<()> {
 fn block_on<T: Send>(
     future: impl std::future::Future<Output = ComfortResult<T>> + Send,
 ) -> ComfortResult<T> {
+    #[cfg(unix)]
+    crate::listener::know_items()?;
     let work = || {
         tokio::runtime::Builder::new_current_thread()
             .build()
@@ -304,6 +306,113 @@ pub(super) fn ledger(args: &Args) -> ComfortResult<()> {
     let path = std::path::PathBuf::from(args.required("in")?);
     print!("{}", block_on(crate::listener::ledger::inspect(&path))?);
     Ok(())
+}
+/// Copies a world out of a stopped server's database or a backup of it.
+#[cfg(unix)]
+pub(super) fn export(args: &Args) -> ComfortResult<()> {
+    let id = crate::base::WorldId::parse(args.required("world")?)?;
+    let from = std::path::PathBuf::from(args.required("in")?);
+    let to = std::path::PathBuf::from(args.required("out")?);
+    let world = block_on(crate::listener::ledger::export(&from, &id))?;
+    // Checks the finished file, and never replaces one that is there.
+    crate::formats::registry()?.export(&to, &world, crate::formats::LIMITS)?;
+    println!(
+        "{id}, revision {}, is in {}",
+        world.revision(),
+        to.display()
+    );
+    Ok(())
+}
+/// Adds a world to a stopped server. Files can be copied, so nothing of value comes along.
+#[cfg(unix)]
+pub(super) fn import(args: &Args) -> ComfortResult<()> {
+    let root = std::path::PathBuf::from(args.required("root")?);
+    let id = crate::base::WorldId::parse(args.required("as")?)?;
+    let from = std::path::PathBuf::from(args.required("in")?);
+    crate::accounts::validate(&root)?;
+    let limits = crate::formats::LIMITS;
+    let world: crate::worlds::World = crate::formats::registry()?.import(&from, limits)?;
+    let added = block_on(async {
+        let result = crate::listener::ledger::import(&root, &world, &id).await;
+        result.map_err(|e| ComfortError::storage(e.to_string()))
+    });
+    added?;
+    println!("{id} was added");
+    Ok(())
+}
+#[cfg(not(unix))]
+pub(super) fn export(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
+#[cfg(not(unix))]
+pub(super) fn import(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
+
+/// Moves ledger and accounts of an earlier build into the database.
+#[cfg(unix)]
+pub(super) fn migrate(args: &Args) -> ComfortResult<()> {
+    let root = std::path::PathBuf::from(args.required("root")?);
+    let apply = args.switch("apply");
+    crate::accounts::place(&root)?;
+    let report = block_on(async {
+        let moved = crate::listener::ledger::migrate(&root, apply).await;
+        moved.map_err(|e| ComfortError::storage(e.to_string()))
+    })?;
+    print!("{report}");
+    println!(
+        "{}",
+        match apply {
+            true => "Moved. The old files are unchanged and no longer used.",
+            false => "This is what would be moved. Nothing was changed, repeat with --apply.",
+        }
+    );
+    Ok(())
+}
+#[cfg(unix)]
+pub(super) fn backup(args: &Args) -> ComfortResult<()> {
+    let root = std::path::PathBuf::from(args.required("root")?);
+    let to = std::path::PathBuf::from(args.required("to")?);
+    let made = block_on(async {
+        let made = crate::listener::ledger::backup(&root, &to).await;
+        made.map_err(|e| ComfortError::storage(e.to_string()))
+    })?;
+    println!("{}", made.display());
+    Ok(())
+}
+/// Never changes the backup, and never writes over a directory that exists.
+#[cfg(unix)]
+pub(super) fn restore(args: &Args) -> ComfortResult<()> {
+    let from = std::path::PathBuf::from(args.required("from")?);
+    let root = args.text("root")?.map(std::path::PathBuf::from);
+    let report = block_on(async {
+        let done = crate::listener::ledger::restore(&from, root.as_deref()).await;
+        done.map_err(|e| ComfortError::storage(e.to_string()))
+    })?;
+    print!("{report}");
+    println!(
+        "{}",
+        match root {
+            Some(root) => format!(
+                "Restored to {}. Everyone has to log in again.",
+                root.display()
+            ),
+            None => "The backup is good. Nothing was changed, repeat with --root DIR.".into(),
+        }
+    );
+    Ok(())
+}
+#[cfg(not(unix))]
+pub(super) fn backup(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
+#[cfg(not(unix))]
+pub(super) fn restore(args: &Args) -> ComfortResult<()> {
+    ledger(args)
+}
+#[cfg(not(unix))]
+pub(super) fn migrate(_: &Args) -> ComfortResult<()> {
+    Err(ComfortError::validation("the live ledger needs Unix"))
 }
 #[cfg(not(unix))]
 pub(super) fn ledger(_: &Args) -> ComfortResult<()> {

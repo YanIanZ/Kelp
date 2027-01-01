@@ -1,5 +1,6 @@
 //! Auctions, offers and trades on the live ledger. Selected with
 //! `KELP_QA_MARKET=toolkit`, which also makes test credits transferable.
+use super::super::blocks;
 use super::*;
 use crate::base::ContainerId;
 use crate::gameplay::{Auction, AuctionStep, AuctionTerms, Fee, Offer, Trade};
@@ -16,17 +17,69 @@ pub(in crate::listener) struct Notice {
     pub text: String,
 }
 
-fn label(item: ItemId) -> &'static str {
-    match item.get() {
-        2 => "Dirt",
-        10 => "Rock",
-        _ => "item",
+fn label(item: ItemId) -> std::borrow::Cow<'static, str> {
+    let raw = u32::try_from(item.get()).unwrap_or(0);
+    blocks::name(raw).unwrap_or("item".into())
+}
+/// A running auction as one player sees it.
+pub(in crate::listener) struct Auctioned {
+    pub id: String,
+    pub item: ItemId,
+    pub count: u32,
+    pub next_bid: u64,
+    pub left_ms: u64,
+    pub yours: bool,
+    pub leading: bool,
+    pub bids: bool,
+}
+impl Auctioned {
+    pub fn line(&self) -> String {
+        let mine = match (self.leading, self.yours) {
+            (true, _) => ", you lead",
+            (_, true) => ", yours",
+            _ => "",
+        };
+        format!(
+            "{}: {} {}, next bid {}, {} left{mine}",
+            self.id,
+            self.count,
+            label(self.item),
+            self.next_bid,
+            crate::text::format::duration(self.left_ms),
+        )
     }
 }
-fn sellable(raw: u64) -> ComfortResult<ItemId> {
-    match raw {
-        2 | 10 => Ok(item(raw)),
-        _ => Err(ComfortError::validation("this item cannot be sold")),
+/// Packs at a fixed price as one player sees them.
+pub(in crate::listener) struct Offered {
+    pub id: String,
+    /// Changes with the price. A purchase names the version it was shown.
+    pub version: u32,
+    pub item: ItemId,
+    pub count: u32,
+    pub price: u64,
+    pub packs: u64,
+    pub yours: bool,
+}
+impl Offered {
+    pub fn line(&self) -> String {
+        format!(
+            "{} v{}: {} {} for {} gems, {} in stock{}",
+            self.id,
+            self.version,
+            self.count,
+            label(self.item),
+            self.price,
+            self.packs,
+            if self.yours { ", yours" } else { "" },
+        )
+    }
+}
+/// Everything that may change hands otherwise can also be sold.
+pub(super) fn sellable(catalog: &ItemCatalog, raw: u64) -> ComfortResult<ItemId> {
+    let kind = ItemId::new(raw).and_then(|id| catalog.get(id));
+    match kind.filter(|k| k.tradable) {
+        Some(kind) => Ok(kind.id),
+        None => Err(ComfortError::validation("this item cannot be sold")),
     }
 }
 fn ready(state: &State) -> ComfortResult<()> {
@@ -37,7 +90,7 @@ fn ready(state: &State) -> ComfortResult<()> {
 }
 
 impl Ledger {
-    fn market(&self) -> ComfortResult<()> {
+    pub(super) fn market(&self) -> ComfortResult<()> {
         match self.options.market {
             true => Ok(()),
             false => Err(ComfortError::conflict("the market is off")),
@@ -223,7 +276,7 @@ impl Ledger {
         duration_ms: u64,
     ) -> ComfortResult<String> {
         self.market()?;
-        let kind = sellable(kind)?;
+        let kind = sellable(&self.catalog, kind)?;
         let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
@@ -328,7 +381,7 @@ impl Ledger {
     }
 
     /// Lines for the auction list, the next to end first.
-    pub async fn auctions(&self, viewer: AccountId) -> Vec<String> {
+    pub async fn auctions(&self, viewer: AccountId) -> Vec<Auctioned> {
         let state = self.settled().await;
         let now = now_ms();
         let mut all: Vec<_> = state
@@ -339,19 +392,16 @@ impl Ledger {
         all.sort_by_key(|a| a.ends_at());
         let line = |a: &&crate::storage::StoredAuction| {
             let t = a.terms();
-            let mine = match a.leader() {
-                Some((who, _)) if who == viewer => ", you lead",
-                _ if t.seller == viewer => ", yours",
-                _ => "",
-            };
-            format!(
-                "{}: {} {}, next bid {}, {} left{mine}",
-                a.id(),
-                t.count,
-                label(t.item),
-                a.next_bid(),
-                crate::text::format::duration(a.ends_at().saturating_sub(now)),
-            )
+            Auctioned {
+                id: a.id().to_string(),
+                item: t.item,
+                count: t.count,
+                next_bid: a.next_bid(),
+                left_ms: a.ends_at().saturating_sub(now),
+                yours: t.seller == viewer,
+                leading: a.leader().is_some_and(|(who, _)| who == viewer),
+                bids: a.leader().is_some(),
+            }
         };
         all.iter().map(line).collect()
     }
@@ -364,7 +414,7 @@ impl Ledger {
         bundles: u32,
     ) -> ComfortResult<String> {
         self.market()?;
-        let kind = sellable(kind)?;
+        let kind = sellable(&self.catalog, kind)?;
         let mut guard = self.settled().await;
         let state = &mut *guard;
         ready(state)?;
@@ -456,18 +506,16 @@ impl Ledger {
         .await?;
         self.collect(state, actor).await
     }
-    pub async fn offers(&self, viewer: AccountId) -> Vec<String> {
+    pub async fn offers(&self, viewer: AccountId) -> Vec<Offered> {
         let state = self.settled().await;
-        let line = |(id, o): (&String, &Offer)| {
-            format!(
-                "{id} v{}: {} {} for {} credits, {} in stock{}",
-                o.version(),
-                o.bundle,
-                label(o.item),
-                o.price,
-                o.available(&state.economy),
-                if o.seller == viewer { ", yours" } else { "" },
-            )
+        let line = |(id, o): (&String, &Offer)| Offered {
+            id: id.clone(),
+            version: o.version(),
+            item: o.item,
+            count: o.bundle,
+            price: o.price,
+            packs: o.available(&state.economy),
+            yours: o.seller == viewer,
         };
         state.offers.iter().map(line).collect()
     }
@@ -488,12 +536,6 @@ impl Ledger {
             0 => out,
             n => out.money(&credit(), n),
         }
-    }
-    /// Dirt, rock and credits of a bundle made by [`Self::parcel`].
-    pub fn unpack(bundle: &Bundle) -> (u32, u32, u64) {
-        let count = |raw| bundle.items.get(&item(raw)).copied().unwrap_or(0);
-        let credits = bundle.money.get(&credit()).copied().unwrap_or(0);
-        (count(2), count(10), credits)
     }
     pub async fn settle_trade(&self, trade: &Trade) -> ComfortResult<()> {
         self.market()?;
@@ -563,11 +605,11 @@ impl Ledger {
                 Some((who, price)) => out.extend([
                     Notice {
                         account: who,
-                        text: format!("You won {goods} for {price} credits."),
+                        text: format!("You won {goods} for {price} gems."),
                     },
                     Notice {
                         account: terms.seller,
-                        text: format!("{goods} sold for {price} credits."),
+                        text: format!("{goods} sold for {price} gems."),
                     },
                 ]),
                 None => out.push(Notice {
@@ -598,8 +640,10 @@ mod tests {
     use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
     const ON: Options = Options {
+        blocks: false,
         market: true,
         features: false,
+        original: false,
     };
     const LONG: u64 = 3_600_000;
 
@@ -623,7 +667,7 @@ mod tests {
         let held: u64 = running.filter_map(|a| a.leader()).map(|(_, n)| n).sum();
         let owned: i32 = credits.iter().sum();
         let issued = state.economy.wallets().issued(&credit());
-        assert_eq!(issued, owned as u64 + held, "stranded credits");
+        assert_eq!(issued, owned as u64 + held, "stranded gems");
     }
     async fn supply(ledger: &Ledger) {
         ledger.purchase(who(1), order(1, 50, 0, 10)).await.unwrap();

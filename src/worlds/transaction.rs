@@ -1,8 +1,8 @@
-use super::{Policy, PolicyRecord, Tile, TileDetail, World, WorldSettings};
+use super::{GroundEdit, Policy, PolicyRecord, Tile, TileDetail, World, WorldSettings};
 use crate::base::{AccountId, ComfortError, ComfortResult, TilePos, WorldId};
 use crate::permissions::{AccessList, WorldAction};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// On whose behalf a change is committed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,33 @@ pub struct WorldEdit {
     details: Vec<(TilePos, Option<TileDetail>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     policy: Option<Box<PolicyEdit>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ground: Option<GroundEdit>,
+}
+
+impl WorldEdit {
+    fn next_of(world: &World) -> Self {
+        Self {
+            world: world.id.clone(),
+            revision: world.revision + 1,
+            tiles: Vec::new(),
+            details: Vec::new(),
+            policy: None,
+            ground: None,
+        }
+    }
+    pub(super) fn set_ground(&mut self, edit: GroundEdit) -> ComfortResult<()> {
+        match self.ground.replace(edit) {
+            None => Ok(()),
+            Some(_) => Err(ComfortError::conflict("the ground changes only once")),
+        }
+    }
+    pub(super) fn of_ground(world: &World, edit: GroundEdit) -> Self {
+        Self {
+            ground: Some(edit),
+            ..Self::next_of(world)
+        }
+    }
 }
 
 /// Resulting access and settings together with the reason.
@@ -61,6 +88,7 @@ pub struct WorldTransaction {
     limit: usize,
     tiles: BTreeMap<TilePos, Tile>,
     details: BTreeMap<TilePos, Option<TileDetail>>,
+    emptied: BTreeSet<TilePos>,
 }
 
 impl World {
@@ -72,6 +100,7 @@ impl World {
             limit,
             tiles: BTreeMap::new(),
             details: BTreeMap::new(),
+            emptied: BTreeSet::new(),
         }
     }
 
@@ -96,6 +125,15 @@ impl World {
             if before == *after && detail.is_none() {
                 continue;
             }
+            // Goods in a container that no tile names would be lost. It may move to another tile.
+            if let Some(held) = self.detail(*pos).and_then(|d| d.container) {
+                let names =
+                    |d: &Option<TileDetail>| d.as_ref().is_some_and(|d| d.container == Some(held));
+                let dropped = detail.is_some() && !tx.details.values().any(names);
+                if dropped && !tx.emptied.contains(pos) {
+                    return Err(ComfortError::conflict("Empty it before you break it."));
+                }
+            }
             if let Authority::Player(account) = authority {
                 self.check_build(account, *pos)?;
             }
@@ -116,8 +154,6 @@ impl World {
             return Err(ComfortError::validation("nothing would change"));
         }
         Ok(WorldEdit {
-            world: self.id.clone(),
-            revision: self.revision + 1,
             tiles: changes
                 .iter()
                 .map(|c| (c.pos, c.after.to_bytes()))
@@ -126,7 +162,7 @@ impl World {
                 .into_iter()
                 .filter_map(|c| c.detail.map(|(_, after)| (c.pos, after)))
                 .collect(),
-            policy: None,
+            ..WorldEdit::next_of(self)
         })
     }
 
@@ -152,10 +188,6 @@ impl World {
             return Err(ComfortError::conflict("nothing would change"));
         }
         Ok(WorldEdit {
-            world: self.id.clone(),
-            revision: self.revision + 1,
-            tiles: Vec::new(),
-            details: Vec::new(),
             policy: Some(Box::new(PolicyEdit {
                 access,
                 settings,
@@ -166,6 +198,7 @@ impl World {
                     change,
                 },
             })),
+            ..WorldEdit::next_of(self)
         })
     }
 
@@ -182,6 +215,9 @@ impl World {
         }
         if edit.revision <= self.revision {
             return Ok(false);
+        }
+        if let Some(ground) = &edit.ground {
+            self.ground = Some(self.with_ground(ground)?);
         }
         for (p, bytes) in &edit.tiles {
             self.grid.set(*p, Tile::from_bytes(*bytes))?;
@@ -238,6 +274,10 @@ impl WorldTransaction {
     }
     pub fn is_empty(&self) -> bool {
         self.tiles.is_empty()
+    }
+    /// Allows a tile to let go of its container. Whoever calls this moves the goods.
+    pub fn empties(&mut self, p: TilePos) {
+        self.emptied.insert(p);
     }
     /// Replacing the foreground discards the tile's detail.
     pub fn set(&mut self, world: &World, p: TilePos, tile: Tile) -> ComfortResult<()> {

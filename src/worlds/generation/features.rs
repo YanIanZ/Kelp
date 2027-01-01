@@ -67,7 +67,6 @@ pub struct CaveDecorRule {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FeatureConfig {
-    pub landscape: Option<LandscapeConfig>,
     pub strata: Vec<StrataRule>,
     pub dungeon: Option<DungeonConfig>,
     pub sky_islands: Option<SkyIslandConfig>,
@@ -80,12 +79,6 @@ impl FeatureConfig {
     }
     pub(super) fn validate(&self) -> ComfortResult<()> {
         let checks = [
-            (
-                "landscape",
-                self.landscape
-                    .as_ref()
-                    .is_none_or(LandscapeConfig::is_valid),
-            ),
             (
                 "strata",
                 self.strata.len() <= 16

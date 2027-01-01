@@ -2,12 +2,18 @@
 use super::{variant, Argument};
 use comfort::prelude::*;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet},
     fmt::Write,
+    hash::{Hash, Hasher},
 };
 
 const GREEN: u32 = 1185555199;
 const PURPLE: u32 = 3529161471;
+const GREY: u32 = 3417414143;
+/// Rows of a part of the menu.
+const SHOWN: usize = 8;
+/// Name, players inside and color.
+type Row = (String, usize, u32);
 const PUBLIC: [&str; 2] = ["KELP", "REEF"];
 const MAX_CREATED: usize = 32;
 const PER_ACCOUNT: usize = 4;
@@ -25,7 +31,18 @@ pub(crate) enum Page {
     Categories,
     Busy,
     Mine,
-    All,
+    Random,
+    Favorites,
+}
+
+/// Worlds that the menu knows from the player.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Known<'a> {
+    pub favorites: &'a [String],
+    /// The last visit first.
+    pub visited: &'a [String],
+    /// Another number, another choice of random worlds.
+    pub seed: u64,
 }
 
 impl Page {
@@ -45,7 +62,8 @@ impl Page {
             "w1_" => Some(Self::Home),
             "w2_" => Some(Self::Busy),
             "w3_" => Some(Self::Mine),
-            "w4_" => Some(Self::All),
+            "w4_" => Some(Self::Random),
+            "w5_" => Some(Self::Favorites),
             _ => None,
         }
     }
@@ -106,6 +124,9 @@ impl Directory {
     pub(crate) fn release(&mut self, id: &WorldId) {
         self.owners.remove(id);
     }
+    pub(crate) fn is_unlisted(&self, id: &WorldId) -> bool {
+        self.unlisted.contains(id)
+    }
     pub(crate) fn set_listed(&mut self, id: &WorldId, listed: bool) {
         if listed {
             self.unlisted.remove(id);
@@ -120,7 +141,13 @@ impl Directory {
         }
     }
 
-    pub(crate) fn menu(&self, state: &EngineState, account: AccountId, page: Page) -> Vec<u8> {
+    /// Worlds a player may see, whether they own them, and players inside. The fullest
+    /// come first.
+    pub(crate) fn worlds(
+        &self,
+        state: &EngineState,
+        account: AccountId,
+    ) -> Vec<(&str, bool, usize)> {
         let mut counts = BTreeMap::new();
         for player in state.players.values() {
             *counts.entry(player.world_id.as_str()).or_insert(0usize) += 1;
@@ -137,50 +164,104 @@ impl Directory {
             .map(|(name, mine)| (name, mine, counts.get(name).copied().unwrap_or(0)))
             .collect();
         rows.sort_unstable_by_key(|&(name, _, n)| (std::cmp::Reverse(n), name));
+        rows
+    }
+
+    /// Whether the menu shows a world to a player.
+    pub(crate) fn shows(&self, id: &WorldId, account: AccountId) -> bool {
+        let owner = self.owners.get(id);
+        Self::public(id) || owner.is_some_and(|o| *o == account || !self.unlisted.contains(id))
+    }
+    /// Those of these worlds that are still there, and players inside. Nobody is counted in a
+    /// world that the menu does not show to this player.
+    pub(crate) fn favorites(
+        &self,
+        state: &EngineState,
+        account: AccountId,
+        names: &[String],
+    ) -> Vec<(String, usize)> {
+        let all = names.iter().filter_map(|name| {
+            let id = WorldId::parse(name).ok()?;
+            (Self::public(&id) || self.owners.contains_key(&id)).then_some(id)
+        });
+        let inside = |id: &WorldId| {
+            let players = state.players.values().filter(|p| p.world_id == *id);
+            players.filter(|_| self.shows(id, account)).count()
+        };
+        all.map(|id| (id.as_str().to_owned(), inside(&id)))
+            .collect()
+    }
+
+    pub(crate) fn menu(
+        &self,
+        state: &EngineState,
+        account: AccountId,
+        page: Page,
+        known: Known,
+    ) -> Vec<u8> {
+        let favorites = self.favorites(state, account, known.favorites);
         let mut out = String::new();
         if page == Page::Categories {
-            for (title, key, color) in [
-                ("Home", "w1_", PURPLE),
-                ("Popular Now", "w2_", PURPLE),
-                ("My Worlds", "w3_", GREEN),
-                ("All Worlds", "w4_", PURPLE),
+            for (title, key) in [
+                ("Default", "w1_"),
+                ("Top Worlds", "w2_"),
+                ("Random", "w4_"),
+                ("Your Worlds", "w3_"),
+                ("Favorites", "w5_"),
             ] {
-                writeln!(out, "add_button|{title}|{key}|0.7|{color}|").unwrap();
+                writeln!(out, "add_button|{title}|{key}|0.7|{PURPLE}|").unwrap();
             }
         } else {
             out.push_str("add_filter|\nset_max_rows|8|\n");
-            let mut section = |heading: &str, filter: fn(bool, usize) -> bool, limit: usize| {
-                let mut seen = false;
-                for &(name, mine, n) in rows.iter().filter(|&&(_, m, n)| filter(m, n)).take(limit) {
-                    if !seen {
-                        writeln!(out, "add_heading|{heading}:<CR>|").unwrap();
-                        seen = true;
-                    }
-                    let color = if mine { GREEN } else { PURPLE };
+            let mut rows = self.worlds(state, account);
+            let color = |mine| if mine { GREEN } else { PURPLE };
+            let draw = |rows: &[(&'_ str, bool, usize)], most: usize| -> Vec<_> {
+                let rows = rows.iter().take(most);
+                rows.map(|&(name, mine, n)| (name.to_owned(), n, color(mine)))
+                    .collect()
+            };
+            let list = |rows: &[(String, usize)], color: u32| -> Vec<_> {
+                let rows = rows.iter();
+                rows.map(|(name, n)| (name.clone(), *n, color)).collect()
+            };
+            let mine: Vec<_> = rows.iter().copied().filter(|r| r.1).collect();
+            let mut parts: Vec<(&str, Vec<Row>)> = match page {
+                Page::Home => {
+                    rows.retain(|r| !r.1);
+                    vec![
+                        ("Top Worlds:", draw(&rows, SHOWN)),
+                        ("My Worlds:", draw(&mine, PER_ACCOUNT)),
+                        ("Favorites:", list(&favorites, GREEN)),
+                    ]
+                }
+                Page::Busy => vec![("Top Worlds:", draw(&rows, MAX_CREATED + PUBLIC.len()))],
+                Page::Random => {
+                    rows.sort_by_cached_key(|(name, ..)| {
+                        let mut h = DefaultHasher::new();
+                        (known.seed, name).hash(&mut h);
+                        h.finish()
+                    });
+                    vec![("Random Worlds:", draw(&rows, SHOWN))]
+                }
+                Page::Mine if mine.is_empty() => vec![("You don't have any worlds.", vec![])],
+                Page::Mine => vec![("My Worlds:", draw(&mine, PER_ACCOUNT))],
+                Page::Favorites if favorites.is_empty() => {
+                    vec![("Type /favorite add in a world", vec![])]
+                }
+                Page::Favorites => vec![("Favorites:", list(&favorites, GREEN))],
+                Page::Categories => unreachable!(),
+            };
+            if matches!(page, Page::Home | Page::Busy | Page::Random) {
+                let visited = self.favorites(state, account, known.visited);
+                parts.push(("Recently Visited Worlds:", list(&visited, GREY)));
+            }
+            // A heading over nothing is left out. The others say why there is nothing.
+            parts.retain(|(heading, rows)| !rows.is_empty() || !heading.ends_with(':'));
+            for (heading, rows) in parts {
+                writeln!(out, "add_heading|{heading}<CR>|").unwrap();
+                for (name, n, color) in rows {
                     writeln!(out, "add_floater|{name}|{n}|0.45|{color}").unwrap();
                 }
-                seen
-            };
-            match page {
-                Page::Home => {
-                    section("Popular Now", |mine, n| !mine && n > 0, 8);
-                    section("My Worlds", |mine, _| mine, PER_ACCOUNT);
-                    section("Explore", |mine, n| !mine && n == 0, 8);
-                }
-                Page::Busy => {
-                    if !section("Popular Now", |_, n| n > 0, MAX_CREATED + 2) {
-                        out.push_str("add_heading|No players in worlds yet<CR>|\n");
-                    }
-                }
-                Page::Mine => {
-                    if !section("My Worlds", |mine, _| mine, PER_ACCOUNT) {
-                        out.push_str("add_heading|Enter a new world name to create one<CR>|\n");
-                    }
-                }
-                Page::All => {
-                    section("All Worlds", |_, _| true, MAX_CREATED + 2);
-                }
-                Page::Categories => unreachable!(),
             }
         }
         variant(&[
@@ -211,5 +292,48 @@ mod tests {
         assert!(directory.allowed(&WorldId::parse("QA0").unwrap(), visitor));
         assert!(directory.allowed(&WorldId::parse("REEF").unwrap(), visitor));
         assert!(!directory.allowed(&WorldId::parse("EXTRA").unwrap(), visitor));
+    }
+
+    #[test]
+    fn favorites_come_first_once_and_tell_nothing_about_hidden_worlds() {
+        let engine = ComfortEngine::new(ComfortConfig::default()).unwrap();
+        let state = engine.state();
+        let mut directory = Directory::default();
+        let (mine, visitor) = (AccountId::new(1).unwrap(), AccountId::new(2).unwrap());
+        let id = |name: &str| WorldId::parse(name).unwrap();
+        for name in ["OPEN", "SECRET"] {
+            directory.entered(id(name), mine);
+        }
+        directory.set_listed(&id("SECRET"), false);
+        assert!(directory.shows(&id("SECRET"), mine) && !directory.shows(&id("SECRET"), visitor));
+        assert!(!directory.shows(&id("GONE"), visitor) && directory.shows(&id("REEF"), visitor));
+        let names = ["REEF", "OPEN", "GONE"].map(String::from);
+        let drawn = |page, names: &[String]| {
+            let known = Known {
+                favorites: names,
+                visited: names,
+                seed: 7,
+            };
+            let menu = directory.menu(state, visitor, page, known);
+            String::from_utf8_lossy(&menu).into_owned()
+        };
+        let home = drawn(Page::Home, &names);
+        // A favorite that was visited is in all three parts, as in the original.
+        for name in ["REEF", "OPEN"] {
+            assert_eq!(home.matches(&format!("add_floater|{name}|")).count(), 3);
+        }
+        let at = |part: &str| home.find(part).unwrap();
+        assert!(at("Top Worlds:") < at("Favorites:"));
+        assert!(at("Favorites:") < at("Recently Visited Worlds:"));
+        assert!(!home.contains("GONE") && !home.contains("SECRET"));
+        let fresh = drawn(Page::Home, &[]);
+        assert!(!fresh.contains("Favorites") && !fresh.contains("Visited"));
+        assert!(drawn(Page::Random, &[]).contains("Random Worlds:"));
+        assert!(drawn(Page::Mine, &[]).contains("You don't have any worlds."));
+        assert!(drawn(Page::Favorites, &[]).contains("/favorite add"));
+        assert_eq!(
+            Page::button("action|world_button\nname|w5_").map(|p| p == Page::Favorites),
+            Some(true)
+        );
     }
 }

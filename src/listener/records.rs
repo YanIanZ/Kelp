@@ -3,7 +3,10 @@
 //! Until then it is a draft, and later changes are made on top of it.
 use super::ledger::{outcome, Ledger, Task};
 use crate::base::{AccountId, ComfortError, ComfortResult};
-use crate::social::{Moderation, Relations};
+use crate::events::Calendar;
+use crate::gameplay::{Progress, QuestLogs};
+use crate::inventory::{Kennels, Looks};
+use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::storage::{Repository, Version};
 use std::time::{Duration, Instant};
 
@@ -23,12 +26,68 @@ impl Record for Moderation {
         repo.save_moderation(self, version).await
     }
 }
+impl Record for Looks {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_looks().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_looks(self, version).await
+    }
+}
+impl Record for Kennels {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_kennels().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_kennels(self, version).await
+    }
+}
+impl Record for Progress {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_progress().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_progress(self, version).await
+    }
+}
+impl Record for QuestLogs {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_quests().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_quests(self, version).await
+    }
+}
+impl Record for Calendar {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_calendar().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_calendar(self, version).await
+    }
+}
 impl Record for Relations {
     async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
         repo.load_relations().await
     }
     async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
         repo.save_relations(self, version).await
+    }
+}
+impl Record for Groups {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_groups().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_groups(self, version).await
+    }
+}
+impl Record for GuildLeague {
+    async fn load(repo: &Repository<'_>) -> ComfortResult<(Self, Version)> {
+        repo.load_guild_league().await
+    }
+    async fn save(&self, repo: &Repository<'_>, version: Version) -> ComfortResult<Version> {
+        repo.save_guild_league(self, version).await
     }
 }
 
@@ -40,6 +99,8 @@ pub(super) struct Follow {
     pub answer: String,
     /// Another player to be told.
     pub notice: Option<(AccountId, String)>,
+    /// Additional players to be told (for example guild members).
+    pub notices: Vec<(AccountId, String)>,
     /// An account that may have been banned.
     pub ban: Option<AccountId>,
     /// Time of the change.
@@ -56,7 +117,7 @@ pub(super) struct Stored<T> {
     value: T,
     version: Version,
     /// Whether that is what was to be stored.
-    kept: bool,
+    pub(super) kept: bool,
 }
 
 /// Runs beside the simulation. After an error it finds out what is stored, because

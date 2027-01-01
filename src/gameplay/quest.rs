@@ -17,6 +17,13 @@ pub enum Goal {
     Visit(WorldId),
     /// Completed by reaching the level given as the objective's count.
     Level,
+    /// Any item, whichever it is.
+    AnyBroken,
+    AnyPlaced,
+    AnyPlanted,
+    AnyHarvested,
+    AnyBought,
+    AnySold,
 }
 
 impl Goal {
@@ -51,6 +58,26 @@ impl Goal {
             (Self::Level, E::PlayerLevelled { player: p, level }) if *p == player => {
                 Progress::Reach(*level)
             }
+            (Self::AnyBroken, E::BlockBroken { player: p, .. })
+            | (Self::AnyPlaced, E::BlockPlaced { player: p, .. })
+            | (Self::AnyPlanted, E::Planted { player: p, .. })
+            | (Self::AnyHarvested, E::Harvested { player: p, .. })
+                if *p == player =>
+            {
+                Progress::Add(1)
+            }
+            (
+                Self::AnyBought,
+                E::Bought {
+                    player: p, count, ..
+                },
+            )
+            | (
+                Self::AnySold,
+                E::Sold {
+                    player: p, count, ..
+                },
+            ) if *p == player => Progress::Add(*count),
             _ => return None,
         })
     }
@@ -115,6 +142,10 @@ impl Quest {
             )));
         }
         Ok(())
+    }
+    /// Key of the payment. The same for every attempt within one repetition.
+    pub fn claim_key(&self, account: AccountId, now: u64) -> String {
+        format!("quest:{}:{}:{}", account.get(), self.id, self.period(now))
     }
     /// Number of the current repetition. Zero for quests that do not repeat.
     fn period(&self, now: u64) -> u64 {
@@ -303,7 +334,7 @@ impl QuestLog {
         if q.reward.is_empty() {
             return Ok(None);
         }
-        let key = format!("quest:{}:{}:{}", account.get(), q.id, q.period(now));
+        let key = q.claim_key(account, now);
         Ok(Some(
             TransactionBuilder::new(&key, "quest reward")?.reward(account, bag, &q.reward),
         ))
@@ -316,6 +347,22 @@ impl QuestLog {
             e.claimed = true;
         }
         Ok(())
+    }
+}
+
+/// The logs of all accounts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct QuestLogs(BTreeMap<AccountId, QuestLog>);
+
+impl QuestLogs {
+    /// Empty for whoever has not begun anything.
+    pub fn of(&self, account: AccountId) -> &QuestLog {
+        static NONE: QuestLog = QuestLog(BTreeMap::new());
+        self.0.get(&account).unwrap_or(&NONE)
+    }
+    pub fn log(&mut self, account: AccountId) -> &mut QuestLog {
+        self.0.entry(account).or_default()
     }
 }
 

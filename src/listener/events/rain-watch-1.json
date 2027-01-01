@@ -1,0 +1,11 @@
+{
+  "id": "rain-watch",
+  "version": 1,
+  "name": "Rain Watch",
+  "about": "Rain falls on every world. Dig the ditches before the water stands.",
+  "goals": { "break": 300 },
+  "gems": 40,
+  "places": [80, 40],
+  "experience": 150,
+  "weather": 932
+}

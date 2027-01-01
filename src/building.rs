@@ -68,12 +68,36 @@ pub(crate) fn edit(
 }
 
 pub(crate) fn within_reach(body: Aabb2D, x: u32, y: u32) -> bool {
+    reaches(body, x, y, 0)
+}
+/// The same for a punch that goes some tiles further.
+pub(crate) fn reaches(body: Aabb2D, x: u32, y: u32, further: u8) -> bool {
+    let far = 4. + f32::from(further);
     let dx = body.x + body.width / 2. - x as f32 - 0.5;
     let dy = body.y + body.height / 2. - y as f32 - 0.5;
-    dx * dx + dy * dy <= 16.
+    dx * dx + dy * dy <= far * far
 }
 
 pub(crate) fn overlaps(body: Aabb2D, x: u32, y: u32) -> bool {
     let (tx, ty) = (x as f32, y as f32);
     body.x < tx + 1. && body.x + body.width > tx && body.y < ty + 1. && body.y + body.height > ty
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_punch_reaches_further_and_not_without_end() {
+        let body = Aabb2D {
+            x: 9.5,
+            y: 9.5,
+            width: 1.,
+            height: 1.,
+        };
+        // From the middle of the body to the middle of the tile.
+        let far = |further| (10..20).filter(|x| reaches(body, *x, 9, further)).count();
+        assert_eq!([far(0), far(1), far(2)], [4, 5, 6]);
+        assert_eq!(within_reach(body, 14, 9), reaches(body, 14, 9, 0));
+    }
 }

@@ -5,13 +5,38 @@
 //! Every change is one journal entry, so a purchase or a dug block is either
 //! complete or did not happen. Worlds and the economy are folded into snapshots
 //! by [`Ledger::maintain`] and [`Ledger::close`].
-mod format;
+pub(super) mod announcements;
+pub(super) mod backups;
+mod cases;
+mod chemistry;
+mod database;
+mod forging;
+mod ground;
+mod kitchen;
 mod land;
+pub(super) mod league;
 #[cfg(test)]
 mod load;
-mod market;
+mod lockers;
+pub(super) mod locks;
+pub(super) mod market;
+pub(super) mod parcels;
+pub(super) mod pets;
+pub(super) mod rewards;
+mod sewing;
+pub(super) mod steam;
+pub(super) mod vault;
+pub(super) mod vending;
+mod wealth;
+mod worms;
+pub(crate) use backups::{backup, restore};
+pub(crate) use database::{export, import, inspect, migrate};
+use ground::Moved;
 pub(super) use land::Land;
 
+use super::boards::{Act, Board};
+use super::dice::{self, Dice};
+use super::signs::Words;
 use super::{gauge, generated, records, shop::History, store::Bag};
 use crate::base::{ComfortError, ComfortResult, CurrencyId, TilePos};
 use crate::economy::{
@@ -21,31 +46,32 @@ use crate::economy::{
 use crate::gameplay::Offer;
 use crate::integrations::comfort_world;
 use crate::inventory::{Container, ContainerKind, ItemStack};
-use crate::items::{ItemBuilder, ItemCatalog};
-use crate::permissions::WorldAction;
-use crate::social::{Moderation, Relations};
+use crate::items::{ItemBuilder, ItemCatalog, ItemDefinition};
+use crate::permissions::{Access, WorldAction};
+use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::storage::{Recovered, Repository, StoredAuction, Version};
-use crate::worlds::{Authority, World};
+use crate::worlds::{Authority, Tile, TileDetail, World};
 use comfort::prelude::{
-    AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, TileCell, WalStorage, WorldId,
+    AccountId, EngineState, IdempotencyKey, ItemId, KeyValueStore, RedbStorage, TileCell,
+    WalStorage, WorldId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::{oneshot, Mutex, MutexGuard};
 use tokio::task::JoinHandle;
 
 pub(super) const CAPACITY: u32 = 200;
+/// Kinds a bag can hold, as many as Comfort gives a player.
+pub(super) const SLOTS: usize = 36;
 const ALLOWANCE: u64 = 100;
 const SAVE_INTERVAL_MS: u64 = 5_000;
 /// Commits between snapshots of the economy.
 const SNAPSHOT_EVERY: u64 = 64;
 /// Most entries deleted per step, because each deletion is synced to disk.
 const TRIM: u64 = 8;
-/// A log below this size is left alone while running.
-const LOG_BYTES: u64 = 16 * 1024 * 1024;
 /// Edits in one journal entry. A step rarely has more than one per player.
 const MAX_BATCH: usize = 256;
 /// How long changes are collected before they are written, unless a step comes first.
@@ -56,9 +82,9 @@ const MAX_BIRTHS: usize = 4;
 const DAILY: &str = "daily deal ";
 
 enum Backend {
-    Wal(Box<WalStorage>),
-    #[cfg(feature = "postgres")]
-    Postgres(comfort::adapters::postgres::PostgresStorage),
+    Redb(RedbStorage),
+    /// The file of earlier builds, only for copies that are inspected or moved.
+    Log(Box<WalStorage>),
     #[cfg(test)]
     Faulty(Box<tests::Faulty>),
 }
@@ -66,12 +92,29 @@ enum Backend {
 impl Backend {
     fn kv(&self) -> &dyn KeyValueStore {
         match self {
-            Self::Wal(store) => store.as_ref(),
-            #[cfg(feature = "postgres")]
-            Self::Postgres(store) => store,
+            Self::Redb(store) => store,
+            Self::Log(store) => store.as_ref(),
             #[cfg(test)]
             Self::Faulty(store) => store.as_ref(),
         }
+    }
+}
+
+/// Access to the small records of accounts. It does not keep the database open, so that
+/// [`Ledger::shut`] can close it while others still hold one of these.
+#[derive(Clone)]
+pub(super) struct Records(Weak<Backend>);
+/// Keeps the database open. Hold it only for one piece of work.
+pub(super) struct Held(Arc<Backend>);
+impl Records {
+    pub fn hold(&self) -> ComfortResult<Held> {
+        let open = self.0.upgrade().map(Held);
+        open.ok_or_else(|| ComfortError::storage("database is closed"))
+    }
+}
+impl Held {
+    pub fn repo(&self) -> Repository<'_> {
+        Repository::new(self.0.kv())
     }
 }
 
@@ -82,6 +125,10 @@ pub(super) struct Options {
     pub market: bool,
     /// Additional terrain in worlds generated from now on.
     pub features: bool,
+    /// Sells and edits [`super::blocks`]. What players have is kept without it.
+    pub blocks: bool,
+    /// Sells them as the original game does, see [`super::wares`].
+    pub original: bool,
 }
 
 struct Live {
@@ -130,7 +177,6 @@ enum Chore {
         task: Task<()>,
     },
     Trim(Task<u64>),
-    Shrink(Task<Option<u64>>),
 }
 impl Chore {
     fn is_finished(&self) -> bool {
@@ -138,7 +184,6 @@ impl Chore {
             Self::World { task, .. } => task.is_finished(),
             Self::Economy { task, .. } => task.is_finished(),
             Self::Trim(task) => task.is_finished(),
-            Self::Shrink(task) => task.is_finished(),
         }
     }
 }
@@ -180,13 +225,13 @@ struct State {
     round: Option<Round>,
     trim_to: u64,
     trimmed: u64,
-    /// Size of the log after it was last compacted.
-    compacted: u64,
     worlds: BTreeMap<WorldId, Live>,
     births: BTreeMap<WorldId, Task<(World, Version)>>,
     auctions: BTreeMap<String, StoredAuction>,
     offers: BTreeMap<String, Offer>,
     offers_version: Version,
+    /// DigiVends by world, as of a revision of it. Only [`Ledger::machines`] uses it.
+    machines: BTreeMap<WorldId, (Option<u64>, Vec<TilePos>)>,
     snapshot: u64,
     next_save: u64,
     next_market: u64,
@@ -213,13 +258,15 @@ pub(super) struct Order<'a> {
     pub key: &'a str,
     /// Identifies the page the offer was on. One page sells one pack.
     pub page: u64,
-    pub dirt: u32,
-    pub rock: u32,
+    /// Items and how many of them. None of an item is allowed.
+    pub goods: Vec<(u16, u32)>,
     pub cost: u64,
     /// Day of a daily deal, which each account can claim once.
     pub day: Option<u32>,
 }
 
+// Looked at once and gone.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq)]
 pub(super) enum Purchase {
     Done {
@@ -235,23 +282,145 @@ pub(super) enum Purchase {
 fn item(id: u64) -> ItemId {
     ItemId::new(id).expect("nonzero")
 }
+/// Most gems of one player.
+const MOST_GEMS: u64 = 1_000_000;
+/// Gems. The name is older than they are and stands in every database.
+pub(super) fn gem() -> CurrencyId {
+    credit()
+}
 fn credit() -> CurrencyId {
     CurrencyId::parse("credit").expect("valid slug")
+}
+/// Gems of a new account, if a test needs more.
+static GIVEN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+pub(super) fn set_allowance(gems: &str) -> ComfortResult<()> {
+    let gems = gems.parse::<u64>().ok();
+    let gems = gems.filter(|n| (ALLOWANCE..=10_000).contains(n));
+    let gems =
+        gems.ok_or_else(|| ComfortError::config("KELP_QA_ALLOWANCE has to be 100 to 10000 gems"))?;
+    let _ = GIVEN.set(gems);
+    Ok(())
 }
 fn currencies(transferable: bool) -> ComfortResult<CurrencyRegistry> {
     let mut all = CurrencyRegistry::default();
     all.register(Currency {
         id: credit(),
-        name: "Test credit".into(),
-        symbol: "C".into(),
+        name: "Gems".into(),
+        symbol: "G".into(),
         decimals: 0,
-        max_balance: 1_000_000,
+        max_balance: MOST_GEMS,
         transferable,
     })?;
     Ok(all)
 }
-/// The four items the live listener supports.
+/// A tree in a world, or a provider since its last harvest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Plant {
+    /// Milliseconds of the clock.
+    pub at: u64,
+    pub fruit: u8,
+    pub spliced: bool,
+    pub splice: Option<(u32, u32, AccountId)>,
+}
+impl Plant {
+    fn detail(self, seed: u32) -> TileDetail {
+        let mut data = BTreeMap::from([("fruit".into(), self.fruit.to_string())]);
+        if self.spliced {
+            data.insert("spliced".into(), "1".into());
+        }
+        if let Some((a, b, by)) = self.splice {
+            data.insert("splice".into(), format!("{a},{b},{}", by.get()));
+        }
+        TileDetail {
+            planted: Some((item(seed.into()), self.at)),
+            data,
+            ..TileDetail::default()
+        }
+    }
+    fn read(detail: &TileDetail) -> Option<Self> {
+        let splice = detail.data.get("splice").and_then(|s| {
+            let mut parts = s.split(',');
+            let a = parts.next()?.parse().ok()?;
+            let b = parts.next()?.parse().ok()?;
+            let by = AccountId::new(parts.next()?.parse().ok()?)?;
+            parts.next().is_none().then_some((a, b, by))
+        });
+        Some(Self {
+            at: detail.planted?.1,
+            fruit: detail
+                .data
+                .get("fruit")
+                .map_or(1, |n| n.parse().unwrap_or(1)),
+            spliced: detail.data.contains_key("spliced"),
+            splice,
+        })
+    }
+}
+
+/// Something that a broken block or a tree leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Left {
+    pub raw: u32,
+    pub count: u32,
+    /// Place in pixels.
+    pub at: (u32, u32),
+}
+
+/// How an edit differs from exchanging blocks one for one.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Extra {
+    /// Lies on the ground, instead of what was taken away going into the bag.
+    pub leaves: Option<Vec<Left>>,
+    /// Leaves the bag instead of the blocks that were placed.
+    pub spends: Option<u32>,
+    pub plant: Option<Plant>,
+    /// What a new sign or door knows.
+    pub words: Option<Words>,
+}
+
+/// What a tool changes about a tile without replacing it.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Touch {
+    Looks(crate::worlds::TileFlags),
+    /// A tree of this seed gets older.
+    Grows(u32, Plant),
+}
+
+/// Everything the live listener knows.
 pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
+    let more = super::blocks::all().iter().map(|b| b.definition());
+    let clothes = super::blocks::clothes().iter().map(|c| c.definition());
+    let goods = super::blocks::goods().iter().map(|g| g.definition());
+    let more = more.chain(clothes).chain(goods);
+    // Without an item file there is nothing that makes a pet.
+    #[cfg(test)]
+    let more = more
+        .chain(pets::tests::toys())
+        .chain(wealth::tests::locks());
+    collect(
+        basics()?
+            .into_iter()
+            .chain(more.collect::<ComfortResult<Vec<_>>>()?)
+            .chain([gems()?])
+            .chain(super::blocks::seeds().collect::<ComfortResult<Vec<_>>>()?),
+    )
+}
+fn collect(items: impl IntoIterator<Item = ItemDefinition>) -> ComfortResult<ItemCatalog> {
+    ItemCatalog::new(items)
+        .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
+}
+/// Gems on the ground. Nobody has them in a bag.
+fn gems() -> ComfortResult<ItemDefinition> {
+    ItemBuilder::new(crate::entities::GEMS.get(), "gems", "Gems")
+        .stack(CAPACITY as u16)
+        .untradable()
+        .build()
+}
+/// The four items every server has.
+pub(crate) fn basic_catalog() -> ComfortResult<ItemCatalog> {
+    collect(basics()?)
+}
+fn basics() -> ComfortResult<[ItemDefinition; 4]> {
     let block = |id, slug, name| {
         ItemBuilder::new(id, slug, name)
             .solid_block(1)
@@ -264,13 +433,12 @@ pub(crate) fn catalog() -> ComfortResult<ItemCatalog> {
             .untradable()
             .build()
     };
-    ItemCatalog::new([
+    Ok([
         block(2, "dirt", "Dirt")?,
         block(10, "rock", "Rock")?,
         tool(18, "fist", "Fist")?,
         tool(32, "wrench", "Wrench")?,
     ])
-    .map_err(|issues| ComfortError::internal(format!("live catalog: {issues:?}")))
 }
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -292,11 +460,10 @@ fn contents(container: &Container) -> ComfortResult<Bag> {
 /// Rebuilds the purchase list from receipts, so it cannot disagree with them.
 fn history(economy: &Economy, account: AccountId) -> History {
     let holder = Holder::Account(account);
-    let mut balance = economy.balance(account, &credit());
     let mut out = History::default();
     let mut rows = Vec::new();
     for receipt in economy.history(holder) {
-        let (mut cost, mut dirt, mut rock) = (0, 0, 0);
+        let (mut cost, mut goods) = (0, Vec::new());
         for entry in &receipt.entries {
             match entry {
                 Entry::Money {
@@ -304,41 +471,29 @@ fn history(economy: &Economy, account: AccountId) -> History {
                     amount,
                     ..
                 } if *h == holder => cost += amount,
-                Entry::Money {
-                    to: Some(h),
-                    amount,
-                    ..
-                } if *h == holder => balance = balance.saturating_sub(*amount),
                 Entry::Items {
                     to: Some(_),
                     item,
                     count,
                     ..
-                } if item.get() == 2 => dirt += count,
-                Entry::Items {
-                    to: Some(_),
-                    item,
-                    count,
-                    ..
-                } if item.get() == 10 => rock += count,
+                } => goods.push((item.get(), *count)),
                 _ => {}
             }
         }
         if let Some(day) = receipt.reason.strip_prefix(DAILY) {
             out.last_daily = out.last_daily.max(day.parse().unwrap_or(0));
         }
-        // Other payments, such as bids, only matter for the running balance.
-        if !receipt.reason.starts_with("supply ") && !receipt.reason.starts_with(DAILY) {
-            balance += cost;
-        } else if cost > 0 {
+        let bought = receipt.reason.starts_with("supply ") || receipt.reason.starts_with(DAILY);
+        if bought && cost > 0 {
             let small = |n: u64| u8::try_from(n).unwrap_or(u8::MAX);
-            rows.push([
-                small(dirt.into()),
-                small(rock.into()),
-                small(cost),
-                small(balance),
-            ]);
-            balance += cost;
+            let mut row = super::shop::Row {
+                cost: u32::try_from(cost).unwrap_or(u32::MAX),
+                ..Default::default()
+            };
+            for (place, (item, n)) in row.goods.iter_mut().zip(goods) {
+                *place = (u16::try_from(item).unwrap_or(0), small(n.into()));
+            }
+            rows.push(row);
         }
     }
     for (row, value) in out.rows.iter_mut().zip(rows) {
@@ -348,40 +503,9 @@ fn history(economy: &Economy, account: AccountId) -> History {
 }
 
 impl Ledger {
-    /// Opens the store beside the accounts, or in the configured database.
+    /// Opens the database beside the accounts.
     pub async fn open(root: &Path, options: Options) -> super::Result<Self> {
-        Ok(Self::start(Self::connect(root).await?, options).await?)
-    }
-    async fn connect(root: &Path) -> super::Result<Backend> {
-        Ok(match std::env::var("KELP_PG_SOCKET") {
-            Err(_) => {
-                format::prepare(root)?;
-                Backend::Wal(Box::new(WalStorage::open_wal(root.join("ledger.wal"))?))
-            }
-            #[cfg(not(feature = "postgres"))]
-            Ok(_) => return Err("KELP_PG_SOCKET requires the postgres feature".into()),
-            #[cfg(feature = "postgres")]
-            Ok(socket) => {
-                use comfort::adapters::postgres::{PostgresConfig, PostgresStorage};
-                let user = std::env::var("PGUSER")?;
-                if [&socket, &user]
-                    .iter()
-                    .any(|s| s.contains([' ', '\'', '\\']))
-                {
-                    return Err("unsupported PostgreSQL socket or user".into());
-                }
-                Backend::Postgres(
-                    PostgresStorage::connect_and_migrate(PostgresConfig {
-                        connection_url: format!(
-                            "host={socket} user={user} dbname=kelp_qa sslmode=disable"
-                        ),
-                        max_concurrency: 4,
-                        query_timeout_ms: 2_000,
-                    })
-                    .await?,
-                )
-            }
-        })
+        Ok(Self::start(database::open(root).await?, options).await?)
     }
 
     async fn start(backend: Backend, options: Options) -> ComfortResult<Self> {
@@ -404,12 +528,12 @@ impl Ledger {
                 round: None,
                 trim_to: 0,
                 trimmed: 0,
-                compacted: 0,
                 worlds: BTreeMap::new(),
                 births: BTreeMap::new(),
                 auctions: BTreeMap::new(),
                 offers: BTreeMap::new(),
                 offers_version: Version::NEW,
+                machines: BTreeMap::new(),
                 snapshot: 0,
                 next_save: 0,
                 next_market: 0,
@@ -441,10 +565,18 @@ impl Ledger {
             }
             ledger.fold(state).await?;
         }
-        ledger.compact()?;
         Ok(ledger)
     }
 
+    pub fn records(&self) -> Records {
+        Records(Arc::downgrade(&self.backend))
+    }
+    pub fn sells_blocks(&self) -> bool {
+        self.options.blocks
+    }
+    pub fn sells_original(&self) -> bool {
+        self.options.blocks && self.options.original
+    }
     fn kv(&self) -> &dyn KeyValueStore {
         self.backend.kv()
     }
@@ -454,16 +586,6 @@ impl Ledger {
     async fn recover(&self) -> ComfortResult<Recovered> {
         recover(&self.backend, self.options.market).await
     }
-    fn compact(&self) -> ComfortResult<()> {
-        match &*self.backend {
-            Backend::Wal(store) => store.compact().map(drop),
-            #[cfg(feature = "postgres")]
-            Backend::Postgres(_) => Ok(()),
-            #[cfg(test)]
-            Backend::Faulty(_) => Ok(()),
-        }
-    }
-
     /// Runs storage work on a thread that may wait for the disk.
     fn background<T: Send + 'static>(
         &self,
@@ -599,6 +721,8 @@ impl Ledger {
                 match result {
                     Ok((economy, worlds)) => {
                         state.economy = economy;
+                        // Revisions that were taken back will be used again.
+                        state.machines.retain(|id, _| !worlds.contains_key(id));
                         state.worlds.extend(worlds);
                         state.lost.extend(lost);
                         Err(ComfortError::storage("changes were taken back"))
@@ -733,23 +857,28 @@ impl Ledger {
                 .map(Container::id)
         };
         let bag = match find(&state.economy) {
-            Some(bag) => bag,
+            Some(bag) => {
+                // From a build that knew four items.
+                if state.economy.containers().get(bag)?.slots().len() < SLOTS {
+                    let mut items = state.economy.containers().begin();
+                    items.grow(state.economy.containers(), bag, SLOTS)?;
+                    let prepared = state.economy.prepare_items(items)?;
+                    self.absorb(state, prepared)?;
+                }
+                bag
+            }
             None => {
                 let (bag, prepared) = state.economy.prepare_container(|id| {
-                    Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(account))
+                    Ok(Container::new(id, ContainerKind::Backpack, SLOTS)?.owned_by(account))
                 })?;
                 self.absorb(state, prepared)?;
                 bag
             }
         };
         let key = format!("supply:allowance:{}", account.get());
-        if state
-            .economy
-            .receipt_for(&IdempotencyKey::parse(&key)?)
-            .is_none()
-        {
+        if !state.economy.is_used(&IdempotencyKey::parse(&key)?) {
             let start = Bundle::default()
-                .money(&credit(), ALLOWANCE)
+                .money(&credit(), *GIVEN.get().unwrap_or(&ALLOWANCE))
                 .item(item(18), 1)
                 .item(item(32), 1);
             let tx = TransactionBuilder::new(&key, "allowance")?.reward(account, bag, &start);
@@ -821,9 +950,9 @@ impl Ledger {
                 return Ok((Purchase::Poor, None));
             }
             let mut pack = Bundle::default();
-            for (block, n) in [(2, order.dirt), (10, order.rock)] {
+            for (block, n) in order.goods {
                 if n > 0 {
-                    pack = pack.item(item(block), n);
+                    pack = pack.item(item(block.into()), n);
                 }
             }
             let held = state.economy.containers().get(bag)?;
@@ -874,11 +1003,8 @@ impl Ledger {
         self.stored(Some(ticket)).await
     }
 
-    /// Exchanges one block between a bag and a world. `after` is the bag the
-    /// caller expects, so the engine's copy cannot drift from this one.
-    ///
-    /// Nobody may be told about the edit until [`Self::progress`] says that the
-    /// batch with the returned number was stored.
+    /// Exchanges one block between a bag and a world.
+    #[cfg(test)]
     pub async fn edit_later(
         &self,
         account: AccountId,
@@ -887,10 +1013,33 @@ impl Ledger {
         replacement: TileCell,
         after: &Bag,
     ) -> ComfortResult<u64> {
+        let extra = Extra::default();
+        let moved = self.change_later(account, id, (x, y), replacement, after, extra);
+        Ok(moved.await?.ticket)
+    }
+
+    /// Changes one tile together with a bag, block for block unless `extra` says otherwise.
+    /// `after` is the bag the caller expects, so the engine's copy cannot drift from this one.
+    ///
+    /// Nobody may be told about the edit until [`Self::progress`] says that the batch with
+    /// the returned number was stored.
+    pub async fn change_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        (x, y): (u32, u32),
+        replacement: TileCell,
+        after: &Bag,
+        extra: Extra,
+    ) -> ComfortResult<Moved> {
         let mut guard = self.state.lock().await;
         let state = &mut *guard;
         Self::room(state)?;
         let bag = self.open_bag(state, account)?;
+        let ground = match &extra.leaves {
+            Some(leaves) if !leaves.is_empty() => Some((self.ground_of(state, id)?, leaves)),
+            _ => None,
+        };
         let world = &state
             .worlds
             .get(id)
@@ -901,36 +1050,390 @@ impl Ledger {
             .tile(p)
             .ok_or_else(|| ComfortError::validation("tile outside the world"))?;
         let new = comfort_world::tile(replacement)?;
-        if !old.is_open() {
+        let new_raw = replacement.fg_raw;
+        // Foreground and background change separately. What stays costs nothing.
+        let layers = [(old.fg, new.fg), (old.bg, new.bg)];
+        let layers = layers.iter().filter(|(old, new)| old != new);
+        let taken: Vec<_> = layers.clone().filter(|l| !l.0.is_air()).collect();
+        let placed: Vec<_> = layers.filter(|l| !l.1.is_air()).collect();
+        if !taken.is_empty() {
             world.check_action(account, WorldAction::Break, Some(p))?;
         }
-        if !new.is_open() {
+        if !placed.is_empty() {
             world.check_action(account, WorldAction::Place, Some(p))?;
         }
-        if old.is_open() && new.is_open() {
+        if taken.is_empty() && placed.is_empty() {
             world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
         }
         let containers = state.economy.containers();
         let mut items = containers.begin();
-        if !old.is_open() {
-            let stack = ItemStack::new(item(old.fg.0.into()), 1);
+        for layer in taken.iter().filter(|_| extra.leaves.is_none()) {
+            let stack = ItemStack::new(item(layer.0 .0.into()), 1);
             items.add(containers, &self.catalog, bag, stack)?;
         }
-        if !new.is_open() {
-            items.remove(containers, bag, item(new.fg.0.into()), 1)?;
+        let spends = match extra.spends {
+            Some(one) => vec![one],
+            None => placed.iter().map(|l| l.1 .0.into()).collect(),
+        };
+        for block in spends {
+            items.remove(containers, bag, item(block.into()), 1)?;
         }
         if contents(items.view(containers, bag)?)? != *after {
             return Err(ComfortError::conflict("bag is out of date"));
         }
         let mut tx = world.begin(1);
         tx.set(world, p, new)?;
+        if let Some(plant) = extra.plant {
+            let detail = plant.detail(new.fg.0.into());
+            tx.set_detail(world, p, Some(detail))?;
+        }
+        let mut area = None;
+        if let Some(mut words) = extra.words {
+            if let Words::Lock(new) = &mut words {
+                Self::lockable(world, account, p)?;
+                let most = super::locks::size(new_raw);
+                new.tiles = world.reach(p, most, new.skips_air)?;
+                area = Some(new.clone());
+            }
+            tx.set_detail(world, p, Some(words.detail()))?;
+        }
         // The caller has checked reach, protection and occupancy.
-        let edit = world.stage(&tx, Authority::Server)?;
+        let mut edit = world.stage(&tx, Authority::Server)?;
+        let mut seen = Vec::new();
+        if let Some((ground, leaves)) = ground {
+            let all = (world, &state.economy, &self.catalog);
+            let laid = ground::lay_out(all, &mut items, ground, leaves)?;
+            if let Some(places) = laid.0 {
+                world.join_ground(&mut edit, places)?;
+            }
+            seen = laid.1;
+        }
         let prepared = state.economy.prepare_terrain(items, edit.clone())?;
         let ticket = self.absorb(state, prepared)?;
         let live = state.worlds.get_mut(id).expect("checked above");
         live.world.apply_edit(&edit)?;
-        Ok(ticket)
+        Ok(Moved {
+            seen,
+            count: 0,
+            purse: None,
+            area,
+            ticket,
+        })
+    }
+    /// Spends a tool on a tile. `was` is the tile that the caller saw. Whether the player may do
+    /// this is checked for looks only, because anyone may help a tree.
+    pub async fn touch_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), was): ((u32, u32), TileCell),
+        tool: Option<u16>,
+        touch: Touch,
+    ) -> ComfortResult<(u64, TileCell)> {
+        let gone = || ComfortError::conflict("It is gone.");
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let bag = self.open_bag(state, account)?;
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        let tile = world.tile(p).filter(|t| comfort_world::cell(*t) == was);
+        let mut tile = tile.ok_or_else(gone)?;
+        let mut tx = world.begin(1);
+        match touch {
+            Touch::Looks(flags) => {
+                world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
+                tile.flags = flags;
+                tx.set(world, p, tile)?;
+            }
+            Touch::Grows(seed, plant) => tx.set_detail(world, p, Some(plant.detail(seed)))?,
+        }
+        let edit = world.stage(&tx, Authority::Server)?;
+        let all = state.economy.containers();
+        let mut items = all.begin();
+        if let Some(tool) = tool {
+            items.remove(all, bag, item(tool.into()), 1)?;
+        }
+        let prepared = state.economy.prepare_terrain(items, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).ok_or_else(gone)?;
+        live.world.apply_edit(&edit)?;
+        Ok((ticket, comfort_world::cell(tile)))
+    }
+    /// Tiles that burn in a world.
+    pub async fn fires(&self, id: &WorldId) -> usize {
+        let state = self.state.lock().await;
+        let Some(world) = state.worlds.get(id).map(|live| &live.world) else {
+            return 0;
+        };
+        let tiles = world.grid().iter();
+        tiles.filter(|t| super::decor::burns(t.1.flags)).count()
+    }
+
+    /// Whether a player may do something with a tile, before anything changes.
+    pub async fn may(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        action: WorldAction,
+        (x, y): (u32, u32),
+    ) -> ComfortResult<()> {
+        let state = self.state.lock().await;
+        let live = state.worlds.get(id);
+        let world = &live
+            .ok_or_else(|| ComfortError::not_found("live world"))?
+            .world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        world.check_action(account, action, Some(p))
+    }
+
+    /// Writes on a sign or door of the given kind, or turns a switch, which can open the way. Returns its tile and the batch, or nothing if it
+    /// says that already.
+    pub async fn write_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), raw): ((u32, u32), u32),
+        words: &Words,
+    ) -> ComfortResult<Option<(TileCell, u64)>> {
+        words.check()?;
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let gone = || {
+            ComfortError::conflict(match words {
+                Words::Sign(_) => "The sign is gone.",
+                Words::Passage(_) => "The door is gone.",
+                Words::Switch(_) | Words::Steam(_) => "The switch is gone.",
+                Words::Sky(_) => "The machine is gone.",
+                Words::Board(_) => "The board is gone.",
+                Words::Dice(_) => "The dice is gone.",
+                Words::Case(_)
+                | Words::Vend(_)
+                | Words::Locker(_)
+                | Words::Oven(_)
+                | Words::Lock(_)
+                | Words::Sewing(_)
+                | Words::Tank(_)
+                | Words::Forge(_)
+                | Words::Worm(_)
+                | Words::Cage(_)
+                | Words::Trainer(_) => "It is gone.",
+            })
+        };
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        world.check_action(account, WorldAction::ModifyObjects, Some(p))?;
+        let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
+        let mut tile = tile.ok_or_else(gone)?;
+        let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
+        // Goods only move together with their list.
+        if matches!(
+            words,
+            Words::Case(_)
+                | Words::Vend(_)
+                | Words::Locker(_)
+                | Words::Oven(_)
+                | Words::Lock(_)
+                | Words::Sewing(_)
+                | Words::Tank(_)
+                | Words::Forge(_)
+                | Words::Worm(_)
+                | Words::Cage(_)
+                | Words::Trainer(_)
+        ) {
+            return Err(gone());
+        }
+        if std::mem::discriminant(&old) != std::mem::discriminant(words) {
+            return Err(gone());
+        }
+        let mut words = words.clone();
+        if let (Words::Passage(new), Words::Passage(old)) = (&mut words, &old) {
+            // Whoever changes something else does not see the password.
+            if new.password.is_empty() {
+                new.password.clone_from(&old.password);
+            }
+        }
+        let words = &words;
+        if old == *words {
+            return Ok(None);
+        }
+        if let Words::Passage(door) = words {
+            // With two of them nobody could tell where a door leads.
+            if Self::found(world, &door.id).is_some_and(|other| other != p) {
+                return Err(ComfortError::conflict("Another door here has this ID."));
+            }
+        }
+        let on = match words {
+            Words::Switch(on) => Some(on),
+            Words::Steam(steam) => Some(&steam.on),
+            _ => None,
+        };
+        if let (Some(on), Some(block)) = (on, super::blocks::find(raw)) {
+            tile.flags = super::decor::keeps(tile.flags, block.kind.flags(*on));
+        }
+        // A world has one weather, so the machine before this one stops with the same entry.
+        let makes_weather = matches!(words, Words::Sky(_)) || super::blocks::weather(raw).is_some();
+        let stops = match words.is_on() && makes_weather {
+            true => Self::weathers(world)
+                .filter(|(other, _)| *other != p)
+                .filter_map(|(other, words)| Some((other, words.turned(0)?)))
+                .collect(),
+            false => Vec::new(),
+        };
+        Ok(Some(self.keep(state, id, (p, tile), (words, &stops))?))
+    }
+    /// Does something with a board or mailbox. Returns its tile, the batch and what is on it
+    /// now, or nothing if that changes nothing.
+    pub async fn board_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        at: ((u32, u32), u32),
+        act: &Act,
+    ) -> ComfortResult<Option<(TileCell, u64, Board)>> {
+        let step = |words, may| match words {
+            Words::Board(old) => {
+                let new = old.after(account, may, act)?;
+                Ok((new != old).then(|| (Words::Board(new.clone()), new)))
+            }
+            _ => Err(ComfortError::conflict("It is gone.")),
+        };
+        self.visit_later(account, id, at, step).await
+    }
+    /// The same with a dice. Returns what it knew before and what it knows now.
+    pub async fn dice_later(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        at: ((u32, u32), u32),
+        act: &dice::Act,
+    ) -> ComfortResult<Option<(TileCell, u64, Dice, Dice)>> {
+        let step = |words, may| match words {
+            Words::Dice(old) => {
+                let new = old.after(account, may, act)?;
+                Ok((new != old).then(|| (Words::Dice(new.clone()), (old, new))))
+            }
+            _ => Err(ComfortError::conflict("It is gone.")),
+        };
+        let done = self.visit_later(account, id, at, step).await?;
+        Ok(done.map(|(cell, ticket, (old, new))| (cell, ticket, old, new)))
+    }
+    /// Changes what a tile knows for somebody who need not have rights here. `step` hears what it
+    /// knows and whether they may change objects, and decides. Without a result nothing changes.
+    async fn visit_later<T>(
+        &self,
+        account: AccountId,
+        id: &WorldId,
+        ((x, y), raw): ((u32, u32), u32),
+        step: impl FnOnce(Words, bool) -> ComfortResult<Option<(Words, T)>>,
+    ) -> ComfortResult<Option<(TileCell, u64, T)>> {
+        let mut guard = self.state.lock().await;
+        let state = &mut *guard;
+        Self::room(state)?;
+        let gone = || ComfortError::conflict("It is gone.");
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let p = TilePos::new(crate::base::num::convert(x)?, crate::base::num::convert(y)?);
+        let tile = world.tile(p).filter(|t| u32::from(t.fg.0) == raw);
+        let tile = tile.ok_or_else(gone)?;
+        let old = world.detail(p).and_then(Words::read).ok_or_else(gone)?;
+        let may = world.check_action(account, WorldAction::ModifyObjects, Some(p));
+        if may.is_err() {
+            // Banned from the world while the page was open.
+            world.access().require(account, Access::Visit)?;
+        }
+        let Some((words, result)) = step(old, may.is_ok())? else {
+            return Ok(None);
+        };
+        let (cell, ticket) = self.keep(state, id, (p, tile), (&words, &[]))?;
+        Ok(Some((cell, ticket, result)))
+    }
+    /// Changes a tile and what it knows, in the next batch. The caller has checked everything.
+    fn keep(
+        &self,
+        state: &mut State,
+        id: &WorldId,
+        (p, tile): (TilePos, Tile),
+        (words, stops): (&Words, &[(TilePos, Words)]),
+    ) -> ComfortResult<(TileCell, u64)> {
+        let gone = || ComfortError::not_found("live world");
+        let world = &state.worlds.get(id).ok_or_else(gone)?.world;
+        let mut tx = world.begin(1 + stops.len());
+        tx.set(world, p, tile)?;
+        tx.set_detail(world, p, Some(words.detail()))?;
+        for (other, off) in stops {
+            tx.set_detail(world, *other, Some(off.detail()))?;
+        }
+        let edit = world.stage(&tx, Authority::Server)?;
+        let nothing = state.economy.containers().begin();
+        let prepared = state.economy.prepare_terrain(nothing, edit.clone())?;
+        let ticket = self.absorb(state, prepared)?;
+        let live = state.worlds.get_mut(id).ok_or_else(gone)?;
+        live.world.apply_edit(&edit)?;
+        Ok((comfort_world::cell(tile), ticket))
+    }
+    /// Weather machines that are on, with what they know.
+    fn weathers(world: &World) -> impl Iterator<Item = (TilePos, Words)> + '_ {
+        let all = world.details().iter();
+        let on = all.filter(|(_, d)| {
+            d.data.get("switch").is_some_and(|s| s == "on") || d.data.contains_key("sky")
+        });
+        on.filter_map(|(p, d)| {
+            let raw = world.tile(*p)?.fg.0;
+            let words = Words::read(d).filter(Words::is_on)?;
+            let makes = super::sky::form(raw.into()).is_some()
+                || super::blocks::weather(raw.into()).is_some();
+            makes.then_some((*p, words))
+        })
+    }
+    /// The weather of a world. Zero is the ordinary one.
+    pub async fn sky(&self, id: &WorldId, now: u64) -> super::sky::Air {
+        let state = self.state.lock().await;
+        let Some(world) = state.worlds.get(id).map(|live| &live.world) else {
+            return Default::default();
+        };
+        let raw = |p: &TilePos| world.tile(*p).map_or(0, |t| u32::from(t.fg.0));
+        let Some((p, words)) = Self::weathers(world).next() else {
+            return Default::default();
+        };
+        match (words, super::sky::form(raw(&p))) {
+            (Words::Sky(sky), Some(form)) => {
+                let switches = world.details().iter();
+                let switches = switches.filter(|(_, d)| d.data.contains_key("switch"));
+                let plain = switches.filter_map(|(p, _)| super::blocks::weather(raw(p)));
+                sky.air(form, &plain.collect::<Vec<_>>(), now)
+            }
+            _ => super::sky::Air {
+                number: super::blocks::weather(raw(&p)).unwrap_or(0),
+                ..Default::default()
+            },
+        }
+    }
+    /// The door or marker with an ID. Without one there is nothing to find.
+    fn found(world: &World, id: &str) -> Option<TilePos> {
+        let is = |d: &TileDetail| {
+            d.data.contains_key("door") && d.data.get("id").is_some_and(|i| i == id)
+        };
+        let mut all = world.details().iter();
+        all.find(|(_, d)| !id.is_empty() && is(d)).map(|(p, _)| *p)
+    }
+    pub async fn landing(&self, id: &WorldId, door: &str) -> Option<(u32, u32)> {
+        let state = self.state.lock().await;
+        let p = Self::found(&state.worlds.get(id)?.world, door)?;
+        Some((p.x as u32, p.y as u32))
+    }
+    /// All signs and doors of a world and what they know.
+    pub async fn all_words(&self, id: &WorldId) -> Vec<((u32, u32), Words)> {
+        let state = self.state.lock().await;
+        let details = state.worlds.get(id).map(|live| live.world.details().iter());
+        let sign =
+            |(p, d): (&TilePos, &TileDetail)| Some(((p.x as u32, p.y as u32), Words::read(d)?));
+        details.into_iter().flatten().filter_map(sign).collect()
+    }
+    pub async fn words(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<Words> {
+        let state = self.state.lock().await;
+        let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
+        Words::read(state.worlds.get(id)?.world.detail(p)?)
     }
     /// What is in a tile, for undoing an edit elsewhere.
     pub async fn tile(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<TileCell> {
@@ -938,6 +1441,28 @@ impl Ledger {
         let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
         let tile = state.worlds.get(id)?.world.tile(p)?;
         Some(comfort_world::cell(tile))
+    }
+
+    /// All trees and providers of a world, with their seed or block.
+    pub async fn plants(&self, id: &WorldId) -> Vec<((u32, u32), u32, Plant)> {
+        let state = self.state.lock().await;
+        let Some(live) = state.worlds.get(id) else {
+            return Vec::new();
+        };
+        let details = live.world.details().iter();
+        details
+            .filter_map(|(p, d)| {
+                let seed = live.world.tile(*p)?.fg.0.into();
+                Some(((p.x as u32, p.y as u32), seed, Plant::read(d)?))
+            })
+            .collect()
+    }
+    /// A tree and its seed, or a provider.
+    pub async fn plant(&self, id: &WorldId, (x, y): (u32, u32)) -> Option<(u32, Plant)> {
+        let state = self.state.lock().await;
+        let p = TilePos::new(x.try_into().ok()?, y.try_into().ok()?);
+        let world = &state.worlds.get(id)?.world;
+        Some((world.tile(p)?.fg.0.into(), Plant::read(world.detail(p)?)?))
     }
 
     /// Whether a world can be entered without creating it first.
@@ -967,9 +1492,10 @@ impl Ledger {
         if state.births.len() >= MAX_BIRTHS {
             return Ok(false);
         }
-        let (name, features) = (id.clone(), self.options.features);
+        let name = id.clone();
+        let shape = generated::Shape::of(self.options.features, self.options.blocks, size);
         let task = self.background(move |runtime, backend| {
-            runtime.block_on(create(backend, &name, size, features, owner))
+            runtime.block_on(create(backend, &name, size, shape, owner))
         });
         state.births.insert(id.clone(), task);
         Ok(true)
@@ -1046,6 +1572,49 @@ impl Ledger {
 
     pub async fn relations(&self) -> ComfortResult<(Relations, Version)> {
         self.repo().load_relations().await
+    }
+    pub async fn groups(&self) -> ComfortResult<(Groups, Version)> {
+        self.repo().load_groups().await
+    }
+    pub async fn calendar(&self) -> ComfortResult<(crate::events::Calendar, Version)> {
+        self.repo().load_calendar().await
+    }
+    pub async fn guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
+        self.repo().load_guild_league().await
+    }
+    pub async fn progress_of_all(&self) -> ComfortResult<(crate::gameplay::Progress, Version)> {
+        self.repo().load_progress().await
+    }
+    pub async fn quests(&self) -> ComfortResult<(crate::gameplay::QuestLogs, Version)> {
+        self.repo().load_quests().await
+    }
+    pub async fn feats(&self) -> ComfortResult<(super::achievements::Feats, Version)> {
+        <super::achievements::Feats as records::Record>::load(&self.repo()).await
+    }
+    pub async fn diaries(&self) -> ComfortResult<(super::diary::Diaries, Version)> {
+        <super::diary::Diaries as records::Record>::load(&self.repo()).await
+    }
+    /// Spliced trees in all stored worlds, to recover discoveries after a crash.
+    pub async fn splices(&self) -> Vec<(AccountId, u32, (u32, u32))> {
+        let state = self.settled().await;
+        let mut found = Vec::new();
+        for live in state.worlds.values() {
+            for (p, detail) in live.world.details() {
+                let Some(plant) = Plant::read(detail) else {
+                    continue;
+                };
+                if let (Some(tile), Some((a, b, by))) = (live.world.tile(*p), plant.splice) {
+                    found.push((by, tile.fg.0.into(), (a, b)));
+                }
+            }
+        }
+        found
+    }
+    pub async fn looks(&self) -> ComfortResult<(crate::inventory::Looks, Version)> {
+        self.repo().load_looks().await
+    }
+    pub async fn kennels(&self) -> ComfortResult<(crate::inventory::Kennels, Version)> {
+        self.repo().load_kennels().await
     }
     pub async fn moderation(&self) -> ComfortResult<(Moderation, Version)> {
         self.repo().load_moderation().await
@@ -1171,16 +1740,6 @@ impl Ledger {
             }
             state.trim_to = round.from.min(state.snapshot);
             state.round = None;
-            let (compacted, gauges) = (state.compacted, self.gauges.clone());
-            state.chore = Some(Chore::Shrink(self.background(move |_, backend| {
-                let _quiet = ready()?;
-                let begun = Instant::now();
-                let result = shrink(backend, compacted, LOG_BYTES);
-                if let (Ok(Some(_)), Ok(mut gauges)) = (&result, gauges.lock()) {
-                    gauges.compaction.note(begun.elapsed());
-                }
-                result
-            })));
             return;
         }
         if now >= state.next_save {
@@ -1241,9 +1800,6 @@ impl Ledger {
                     n => state.trimmed + n,
                 };
             }),
-            Chore::Shrink(task) => outcome(task)
-                .await
-                .map(|size| state.compacted = size.unwrap_or(state.compacted)),
         };
         state.chore = None;
         if result.is_err() {
@@ -1261,6 +1817,16 @@ impl Ledger {
         self.finish_flight(&mut state).await
     }
 
+    /// Folds everything and waits until the database is closed. Without it the next start
+    /// only takes longer.
+    pub async fn shut(self) -> ComfortResult<()> {
+        let result = self.close().await;
+        if let Some(Backend::Redb(store)) = Arc::into_inner(self.backend) {
+            store.shutdown().await?;
+        }
+        result
+    }
+
     /// Folds everything on shutdown. Skipping it loses nothing but time.
     pub async fn close(&self) -> ComfortResult<()> {
         // A world whose creation failed is simply not there.
@@ -1269,8 +1835,7 @@ impl Ledger {
         if state.failed {
             return Err(ComfortError::storage("ledger was not folded"));
         }
-        self.fold(&mut state).await?;
-        self.compact()
+        self.fold(&mut state).await
     }
 }
 
@@ -1287,6 +1852,7 @@ async fn read(backend: &Backend, recovered: &Recovered, id: &WorldId) -> Comfort
         .ok_or_else(|| ComfortError::not_found("stored world"))?;
     let saved = world.revision();
     recovered.replay(&mut world)?;
+    crate::entities::check(&world, &recovered.economy)?;
     Ok(Live {
         world,
         version,
@@ -1339,10 +1905,10 @@ async fn create(
     backend: &Backend,
     id: &WorldId,
     (width, height): (u32, u32),
-    features: bool,
+    shape: generated::Shape,
     owner: Option<AccountId>,
 ) -> ComfortResult<(World, Version)> {
-    let mut world = generated::make(id, width, height, features)?;
+    let mut world = generated::make(id, width, height, shape)?;
     if let Some(owner) = owner {
         world.claim(owner)?;
     }
@@ -1384,78 +1950,61 @@ async fn store_world(
     }
 }
 
-/// Compacts a log that is larger than `least` and four times its size after the
-/// last time, and returns the new size.
-fn shrink(backend: &Backend, compacted: u64, least: u64) -> ComfortResult<Option<u64>> {
-    match backend {
-        Backend::Wal(store) if store.wal_bytes() > least.max(compacted.saturating_mul(4)) => {
-            store.compact().map(Some)
-        }
-        _ => Ok(None),
-    }
-}
-
-/// Audits a copy of a log file, so a running server is never disturbed.
-pub(crate) async fn inspect(path: &Path) -> ComfortResult<String> {
+/// Everything a ledger holds, for people and for comparing two of them.
+async fn audit(ledger: &Ledger) -> ComfortResult<String> {
     use std::fmt::Write;
-    let io = |e: std::io::Error| ComfortError::storage(e.to_string());
-    let bytes = std::fs::read(path).map_err(io)?;
-    let dir = std::env::temp_dir().join(format!(
-        "kelp-ledger-{:016x}",
-        crate::accounts::random_id()?.get()
-    ));
-    std::fs::DirBuilder::new().create(&dir).map_err(io)?;
-    let result = async {
-        std::fs::write(dir.join("copy.wal"), bytes).map_err(io)?;
-        let ledger = Ledger::start(
-            Backend::Wal(Box::new(WalStorage::open_wal(dir.join("copy.wal"))?)),
-            Options::default(),
-        )
-        .await?;
-        let state = ledger.state.lock().await;
-        let e = &state.economy;
-        // Recovery has already failed if either total did not match.
-        let mut out = format!(
-            "revision {}, credits issued {}, reconciled\n",
-            e.revision(),
-            e.wallets().issued(&credit())
+    let state = ledger.state.lock().await;
+    let e = &state.economy;
+    // Recovery has already failed if either total did not match.
+    let mut out = format!(
+        "revision {}, gems issued {}, reconciled\n",
+        e.revision(),
+        e.wallets().issued(&credit())
+    );
+    let grounds = |c: &&Container| c.kind() != ContainerKind::World;
+    for c in e.containers().iter().filter(grounds) {
+        let owner = c.owner().map_or(0, AccountId::get);
+        let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
+        let _ = writeln!(
+            out,
+            "account {owner}: {credits} gems, bag {:?}",
+            contents(c)?
         );
-        for c in e.containers().iter() {
-            let owner = c.owner().map_or(0, AccountId::get);
-            let credits = c.owner().map_or(0, |a| e.balance(a, &credit()));
-            let _ = writeln!(
-                out,
-                "account {owner}: {credits} credits, bag {:?}",
-                contents(c)?
-            );
-        }
-        for (id, l) in &state.worlds {
-            let owner = l.world.access().owner().map_or(0, AccountId::get);
-            let _ = writeln!(
-                out,
-                "world {id}: revision {}, owner {owner}, terrain {:016x}",
-                l.world.revision(),
-                l.world.terrain_hash()
-            );
-            for r in l.world.audit() {
-                let _ = writeln!(
-                    out,
-                    "  policy {} at {} by {}: {:?}",
-                    r.number,
-                    r.at,
-                    r.actor.get(),
-                    r.change
-                );
-            }
-        }
-        for (id, a) in &state.auctions {
-            let _ = writeln!(out, "auction {id}: leader {:?}", a.leader());
-        }
-        Ok(out)
     }
-    .await;
-    let _ = std::fs::remove_dir_all(dir);
-    result
+    for (id, l) in &state.worlds {
+        let owner = l.world.access().owner().map_or(0, AccountId::get);
+        let _ = writeln!(
+            out,
+            "world {id}: revision {}, owner {owner}, terrain {:016x}",
+            l.world.revision(),
+            l.world.terrain_hash()
+        );
+        for l in crate::entities::lying(&l.world, e)? {
+            let _ = writeln!(
+                out,
+                "  pile {} of {} items {} at {}, {}",
+                l.pile,
+                l.count,
+                l.item.get(),
+                l.x,
+                l.y
+            );
+        }
+        for r in l.world.audit() {
+            let _ = writeln!(
+                out,
+                "  policy {} at {} by {}: {:?}",
+                r.number,
+                r.at,
+                r.actor.get(),
+                r.change
+            );
+        }
+    }
+    for (id, a) in &state.auctions {
+        let _ = writeln!(out, "auction {id}: leader {:?}", a.leader());
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1611,14 +2160,19 @@ pub(super) mod tests {
             std::fs::create_dir(&dir).unwrap();
             Self(dir)
         }
-        async fn open(&self) -> Ledger {
+        pub async fn open(&self) -> Ledger {
             self.open_with(Options::default()).await
         }
         pub async fn open_with(&self, options: Options) -> Ledger {
-            let wal = WalStorage::open_wal(self.0.join("ledger.wal")).unwrap();
-            Ledger::start(Backend::Wal(Box::new(wal)), options)
-                .await
-                .unwrap()
+            // The thread of a ledger that was just dropped may still hold the file.
+            // Closing syncs, which takes seconds while other tests do the same.
+            for _ in 0..3_000 {
+                if let Ok(backend) = database::open(&self.0).await {
+                    return Ledger::start(backend, options).await.unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("{:?}", database::open(&self.0).await.err())
         }
     }
     impl Drop for Dir {
@@ -1633,8 +2187,7 @@ pub(super) mod tests {
         Order {
             key: "pack",
             page,
-            dirt,
-            rock,
+            goods: vec![(2, dirt), (10, rock)],
             cost,
             day: None,
         }
@@ -1659,7 +2212,9 @@ pub(super) mod tests {
         else {
             panic!("{first:?}")
         };
-        assert_eq!((*credits, history.rows[0]), (85, [0, 5, 15, 85]));
+        let row = history.rows[0];
+        assert_eq!((*credits, row.cost), (85, 15));
+        assert_eq!(row.goods[..2], [(10, 5), (0, 0)]);
         assert_eq!(*bag, [(10, 5), (18, 1), (32, 1)]);
         // The same page again, as after a lost reply.
         assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
@@ -1669,6 +2224,334 @@ pub(super) mod tests {
         assert_eq!(ledger.purchase(a, order(1, 0, 5, 15)).await.unwrap(), first);
         assert_eq!(ledger.bag(a).await.unwrap().1, 85);
         assert_eq!(ledger.bag(who(2)).await.unwrap().1, 100);
+    }
+
+    #[tokio::test]
+    async fn blocks_and_walls_move_between_an_old_bag_and_a_world() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id) = (who(1), WorldId::parse("BUILD1")?);
+        // A bag as builds with four items made it, already full.
+        {
+            let mut state = ledger.state.lock().await;
+            let (_, small) = state.economy.prepare_container(|id| {
+                Ok(Container::new(id, ContainerKind::Backpack, 4)?.owned_by(a))
+            })?;
+            ledger.absorb(&mut state, small)?;
+        }
+        ledger.purchase(a, order(1, 5, 5, 1)).await?;
+        let goods = |page, id| Order {
+            goods: vec![(id, 2), (0, 0)],
+            ..order(page, 0, 0, 1)
+        };
+        for (page, id) in [(2, 100), (3, 52)] {
+            let done = ledger.purchase(a, goods(page, id)).await?;
+            assert!(matches!(done, Purchase::Done { .. }), "{done:?}");
+        }
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        let bag = |wood: u16, wall: u16| -> Bag {
+            let all = [(2, 5), (10, 5), (18, 1), (32, 1), (52, wall), (100, wood)];
+            all.into_iter().filter(|(_, n)| *n > 0).collect()
+        };
+        let block = |raw| super::super::blocks::find(raw).unwrap();
+        let wall = block(52).placed(TileCell::AIR).unwrap();
+        let both = block(100).placed(wall).unwrap();
+        let at = (0, 0);
+        assert_eq!(ledger.tile(&id, at).await, Some(TileCell::AIR));
+        ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
+        ledger.edit(a, &id, at, both, &bag(1, 1)).await?;
+        // A wall that nobody gets back would be lost.
+        assert!(ledger
+            .edit(a, &id, at, TileCell::AIR, &bag(2, 1))
+            .await
+            .is_err());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.tile(&id, at).await, Some(both));
+        assert_eq!(ledger.bag(a).await?.0, bag(1, 1));
+        ledger.edit(a, &id, at, wall, &bag(2, 1)).await?;
+        ledger.edit(a, &id, at, TileCell::AIR, &bag(2, 2)).await?;
+        assert_eq!(ledger.bag(a).await?.2.rows[0].goods[..2], [(52, 2), (0, 0)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn trees_survive_a_restart_and_a_harvest_happens_once() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id, at) = (who(1), WorldId::parse("FARM1")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, None).await?;
+        let bag = |dirt: u16, seeds: u16| -> Bag {
+            let all = [(2, dirt), (3, seeds), (18, 1), (32, 1)];
+            all.into_iter().filter(|(_, n)| *n > 0).collect()
+        };
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        let leaves = |goods: &[(u32, u32)]| Extra {
+            leaves: Some(
+                goods
+                    .iter()
+                    .map(|(raw, count)| Left {
+                        raw: *raw,
+                        count: *count,
+                        at: (8, 8),
+                    })
+                    .collect(),
+            ),
+            ..Extra::default()
+        };
+        let plant = Plant {
+            at: 7,
+            fruit: 3,
+            spliced: true,
+            splice: None,
+        };
+        let sow = Extra {
+            spends: Some(3),
+            plant: Some(plant),
+            ..Extra::default()
+        };
+        let here = crate::base::Vec2::new(0.5, 0.5);
+        ledger.edit(a, &id, at, cell(2), &bag(4, 0)).await?;
+        // A broken block goes to the ground and not into the bag.
+        let left = leaves(&[(2, 1), (3, 1)]);
+        let broken = ledger
+            .change_later(a, &id, at, cell(0), &bag(4, 0), left)
+            .await?;
+        assert_eq!(broken.seen.len(), 2);
+        for pile in [1, 2] {
+            ledger.pick_later(a, &id, pile, here).await?;
+        }
+        ledger
+            .change_later(a, &id, at, cell(3), &bag(5, 0), sow.clone())
+            .await?;
+        // A seed that is not in the bag cannot be planted, and nothing changes.
+        let place = (1, 0);
+        assert!(ledger
+            .change_later(a, &id, place, cell(3), &bag(5, 0), sow)
+            .await
+            .is_err());
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.plants(&id).await, [(at, 3, plant)]);
+        assert_eq!(ledger.plant(&id, place).await, None);
+        // The bag has to be what the caller thinks it is.
+        let fruit = leaves(&[(2, 3)]);
+        assert!(ledger
+            .change_later(a, &id, at, cell(0), &bag(8, 0), fruit.clone())
+            .await
+            .is_err());
+        assert!(ledger.lying(&id).await?.is_empty());
+        ledger
+            .change_later(a, &id, at, cell(0), &bag(5, 0), fruit)
+            .await?;
+        ledger.store_edits().await;
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert!(ledger.plants(&id).await.is_empty());
+        assert_eq!(ledger.lying(&id).await?[0].count, 3);
+        ledger.pick_later(a, &id, 3, here).await?;
+        assert_eq!(ledger.bag(a).await?.0, bag(8, 0));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn signs_keep_their_text_until_they_are_broken() -> ComfortResult<()> {
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, id, at) = (who(1), WorldId::parse("SIGNS1")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let bag = |dirt: u16| vec![(2, dirt), (18, 1), (32, 1)];
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        let says = |text: &str| Words::Sign(text.into());
+        // What it looks like does not matter to the ledger.
+        let new = Extra {
+            words: Some(says("")),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new)
+            .await?;
+        assert_eq!(ledger.words(&id, at).await, Some(says("")));
+        let long = "x".repeat(129);
+        let ledger_ = &ledger;
+        let world = &id;
+        let write = |who, raw, text: &str| {
+            let words = says(text);
+            async move { ledger_.write_later(who, world, (at, raw), &words).await }
+        };
+        let done = write(a, 2, "Mind the lava|").await?;
+        assert!(done.is_some_and(|(there, _)| there.fg_raw == 2));
+        assert!(write(a, 2, "Mind the lava|").await?.is_none());
+        assert!(write(a, 10, "another block").await.is_err());
+        assert!(write(a, 2, "two\nlines").await.is_err());
+        assert!(write(a, 2, &long).await.is_err());
+        let stranger = write(who(2), 2, "mine now").await.unwrap_err();
+        assert_eq!(stranger.kind(), crate::base::ErrorKind::Forbidden);
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.all_words(&id).await, [(at, says("Mind the lava|"))]);
+        // A wall behind it leaves the text alone.
+        let behind = TileCell {
+            bg_raw: 2,
+            ..cell(2)
+        };
+        ledger.edit(a, &id, at, behind, &bag(3)).await?;
+        assert!(ledger.words(&id, at).await.is_some());
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
+        assert!(ledger.all_words(&id).await.is_empty());
+        // A switch keeps its state, and is no sign.
+        let new = Extra {
+            words: Some(Words::Switch(false)),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new)
+            .await?;
+        let on = Words::Switch(true);
+        let turn = |who| ledger.write_later(who, &id, (at, 2), &on);
+        assert_eq!(turn(who(2)).await.unwrap_err().kind(), stranger.kind());
+        assert!(turn(a).await?.is_some() && turn(a).await?.is_none());
+        let sign = ledger.write_later(a, &id, (at, 2), &says("no")).await;
+        assert!(sign.is_err() && ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.words(&id, at).await, Some(on));
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
+        let gone = ledger.write_later(a, &id, (at, 2), &says("too late")).await;
+        assert!(gone.is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn boards_keep_what_everyone_posts_until_they_are_broken() -> ComfortResult<()> {
+        use super::super::boards::Post;
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let (a, b, id, at) = (who(1), who(2), WorldId::parse("BOARDS")?, (0, 0));
+        ledger.purchase(a, order(1, 5, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(Default::default())?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let bag = |dirt: u16| vec![(2, dirt), (18, 1), (32, 1)];
+        let cell = |raw| TileCell {
+            fg_raw: raw,
+            ..TileCell::AIR
+        };
+        let new = || Extra {
+            words: Some(Words::Board(Board::new(true))),
+            ..Extra::default()
+        };
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new())
+            .await?;
+        let post = |by, text: &str| Post {
+            by,
+            name: "Somebody".into(),
+            text: text.into(),
+        };
+        let (one, two) = (post(b, "from a visitor"), post(a, "to myself"));
+        for (by, letter) in [(b, &one), (a, &two)] {
+            let act = Act::Add(letter.clone());
+            let done = ledger.board_later(by, &id, (at, 2), &act).await?;
+            assert!(done.is_some());
+        }
+        // Visitors cannot clean up, and nobody writes a whole board at once.
+        let clear = ledger.board_later(b, &id, (at, 2), &Act::Clear).await;
+        assert_eq!(clear.unwrap_err().kind(), crate::base::ErrorKind::Forbidden);
+        assert!(ledger
+            .board_later(a, &id, (at, 10), &Act::Clear)
+            .await
+            .is_err());
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        let all = |posts| {
+            Some(Words::Board(Board {
+                posts,
+                ..Board::new(true)
+            }))
+        };
+        assert_eq!(
+            ledger.words(&id, at).await,
+            all(vec![one.clone(), two.clone()])
+        );
+        ledger
+            .board_later(a, &id, (at, 2), &Act::Remove(one))
+            .await?;
+        assert_eq!(ledger.words(&id, at).await, all(vec![two]));
+        // A new one in the same place knows nothing of the old letters.
+        ledger.edit(a, &id, at, cell(0), &bag(5)).await?;
+        assert!(ledger
+            .board_later(a, &id, (at, 2), &Act::Clear)
+            .await
+            .is_err());
+        ledger
+            .change_later(a, &id, at, cell(2), &bag(4), new())
+            .await?;
+        assert_eq!(ledger.words(&id, at).await, all(Vec::new()));
+        let nothing = ledger.board_later(a, &id, (at, 2), &Act::Clear).await?;
+        assert!(nothing.is_none() && ledger.store_edits().await.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn doors_are_found_by_an_id_that_only_one_of_them_has(
+    ) -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use super::super::passage::Passage;
+        let dir = Dir::new();
+        let ledger = dir.open().await;
+        let a = who(1);
+        ledger.purchase(a, order(1, 6, 0, 1)).await?;
+        let mut engine = ComfortEngine::new(ComfortConfig::default())?;
+        let id = WorldId::parse("DOORS")?;
+        ledger.enter(engine.state_mut(), &id, Some(a)).await?;
+        let left = ledger.bag(a).await?.0;
+        let (one, two) = ((5, 1), (7, 1));
+        let door = |to: &str, id: &str| Words::Passage(Passage::new("", to, id, false));
+        for (n, at) in [one, two].into_iter().enumerate() {
+            let mut bag = left.clone();
+            bag.iter_mut().find(|(i, _)| *i == 2).unwrap().1 -= 1 + n as u16;
+            let cell = TileCell {
+                fg_raw: 2,
+                ..TileCell::AIR
+            };
+            let words = Some(door("", ""));
+            let extra = Extra {
+                words,
+                ..Extra::default()
+            };
+            ledger.change_later(a, &id, at, cell, &bag, extra).await?;
+        }
+        assert_eq!(ledger.landing(&id, "").await, None);
+        ledger
+            .write_later(a, &id, (one, 2), &door("cove", "a1"))
+            .await?;
+        assert_eq!(ledger.landing(&id, "A1").await, Some(one));
+        let same = ledger.write_later(a, &id, (two, 2), &door("", "A1")).await;
+        assert_eq!(same.unwrap_err().kind(), crate::base::ErrorKind::Conflict);
+        // Its own ID is no obstacle, and a door does not turn into a sign.
+        ledger
+            .write_later(a, &id, (one, 2), &door("reef", "a1"))
+            .await?;
+        let sign = Words::Sign("door?".into());
+        assert!(ledger.write_later(a, &id, (one, 2), &sign).await.is_err());
+        assert!(ledger.store_edits().await.is_empty());
+        drop(ledger);
+        let ledger = dir.open().await;
+        assert_eq!(ledger.words(&id, one).await, Some(door("REEF", "A1")));
+        Ok(())
     }
 
     #[tokio::test]
@@ -1754,7 +2637,7 @@ pub(super) mod tests {
                 _ => ledger.close().await?,
             }
         }
-        let report = inspect(&dir.0.join("ledger.wal")).await?;
+        let report = inspect(&database::file(&dir.0)).await?;
         assert!(
             report.contains("reconciled") && report.contains("COVE42: revision 11"),
             "{report}"
@@ -2068,7 +2951,7 @@ pub(super) mod tests {
             let land = ledger.land(&id).await.unwrap();
             let there = ledger.tile(&id, (6, 0)).await.unwrap().fg_raw;
             let (bag, credits, history) = ledger.bag(who(3)).await?;
-            let bought = history.rows.iter().filter(|r| r[2] > 0).count();
+            let bought = history.rows.iter().filter(|r| r.cost > 0).count();
             match kept {
                 true => {
                     assert_eq!((credits, bought, there, land.audit.len()), (80, 2, 2, 1));
@@ -2316,30 +3199,17 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// Leaves a log as after a crash, for `tools/journal_compat.py`.
+    /// The power fails while a commit is on its way to the disk, so any of its pages may
+    /// be missing. What was confirmed before is always there, and nothing is there by half.
     #[tokio::test]
-    #[ignore = "writes a file for another program"]
-    async fn journal_fixture() -> ComfortResult<()> {
-        let path = std::path::PathBuf::from(std::env::var_os("KELP_FIXTURE").expect("path"));
-        let store = WalStorage::open_wal(&path)?;
-        let ledger = Ledger::start(Backend::Wal(Box::new(store)), Options::default()).await?;
-        for page in 1..4 {
-            for n in 1..3 {
-                ledger.purchase_later(who(n), order(page, 1, 1, 7)).await?;
-            }
-        }
-        assert!(ledger.store_edits().await.is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_torn_log_gives_a_state_that_existed() -> ComfortResult<()> {
+    async fn a_torn_commit_gives_a_state_that_existed() -> ComfortResult<()> {
+        const PAGE: usize = 4096;
         let dir = Dir::new();
         let ledger = dir.open_with(Options::default()).await;
         let id = owned(&ledger).await?;
-        let path = dir.0.join("ledger.wal");
+        let path = database::file(&dir.0);
         let mut states = vec![ledger.state.lock().await.economy.clone()];
-        let safe = std::fs::metadata(&path).unwrap().len();
+        let mut files = vec![std::fs::read(&path).unwrap()];
         for (n, x) in (0..3u16).zip(5..) {
             let (_, ticket) = ledger
                 .purchase_later(who(3), order(10 + u64::from(n), 1, 0, 1))
@@ -2347,56 +3217,82 @@ pub(super) mod tests {
             place(&ledger, 1, &id, x, 4 - n).await?;
             assert!(ticket.is_some() && ledger.store_edits().await.is_empty());
             states.push(ledger.state.lock().await.economy.clone());
+            files.push(std::fs::read(&path).unwrap());
         }
         drop(ledger);
-        let whole = std::fs::read(&path).unwrap();
         let mut seen = BTreeSet::new();
-        // The power fails at 40 places within the last three entries.
-        for part in 0..=40 {
-            let cut = safe + (whole.len() as u64 - safe) * part / 40;
-            let torn = Dir::new();
-            std::fs::write(torn.0.join("ledger.wal"), &whole[..cut as usize]).unwrap();
-            let ledger = torn.open_with(Options::default()).await;
-            let economy = ledger.state.lock().await.economy.clone();
-            let n = states.iter().position(|s| *s == economy);
-            let n = n.unwrap_or_else(|| panic!("unknown state after {cut} bytes"));
-            for (k, x) in (0..3).zip(5..) {
-                let there = ledger.tile(&id, (x, 0)).await.unwrap().fg_raw;
-                assert_eq!(there, if k < n { 2 } else { 0 });
+        for n in 0..3 {
+            let (old, new) = (&files[n], &files[n + 1]);
+            let page = |file: &[u8], i: usize| {
+                let end = file.len().min((i + 1) * PAGE);
+                file.get(i * PAGE..end).unwrap_or_default().to_vec()
+            };
+            let count = new.len().div_ceil(PAGE);
+            let changed: Vec<usize> = (0..count)
+                .filter(|i| page(old, *i) != page(new, *i))
+                .collect();
+            assert!(changed.len() > 1, "a commit changes data and the header");
+            // Each page alone missing, each alone arrived, and random halves.
+            let mut seed = 0x9e37_79b9_7f4a_7c15_u64 ^ n as u64;
+            let mut cuts: Vec<Vec<bool>> = Vec::new();
+            for k in 0..changed.len() {
+                cuts.push((0..changed.len()).map(|i| i != k).collect());
+                cuts.push((0..changed.len()).map(|i| i == k).collect());
             }
-            seen.insert(n);
+            for _ in 0..12 {
+                cuts.push(
+                    changed
+                        .iter()
+                        .map(|_| {
+                            seed ^= seed << 13;
+                            seed ^= seed >> 7;
+                            seed ^= seed << 17;
+                            seed & 1 == 1
+                        })
+                        .collect(),
+                );
+            }
+            cuts.push(vec![true; changed.len()]);
+            let mut checks = tokio::task::JoinSet::new();
+            let here = tokio::task::LocalSet::new();
+            for cut in cuts {
+                let mut file = old.clone();
+                file.resize(new.len().max(old.len()), 0);
+                for (i, _) in changed.iter().zip(&cut).filter(|(_, there)| **there) {
+                    let bytes = page(new, *i);
+                    file[i * PAGE..i * PAGE + bytes.len()].copy_from_slice(&bytes);
+                }
+                let (states, id) = (states.clone(), id.clone());
+                checks.spawn_local_on(
+                    async move {
+                        let torn = Dir::new();
+                        std::fs::create_dir(torn.0.join("database")).unwrap();
+                        std::fs::write(database::file(&torn.0), file).unwrap();
+                        // What a start reads, without the writes that follow it.
+                        let backend = database::open(&torn.0).await.map_err(|e| e.to_string());
+                        let backend = backend.unwrap_or_else(|e| panic!("{e}, {n} {cut:?}"));
+                        let recovered = recover(&backend, false).await.unwrap();
+                        let world = read(&backend, &recovered, &id).await.unwrap().world;
+                        let found = states.iter().position(|s| *s == recovered.economy);
+                        let found = found.unwrap_or_else(|| panic!("unknown state, {n} {cut:?}"));
+                        assert!(found == n || found == n + 1, "{n} became {found}, {cut:?}");
+                        for (k, x) in (0..3).zip(5..) {
+                            let there = world.tile(TilePos::new(x, 0)).unwrap().fg.0;
+                            assert_eq!(there, if k < found { 2 } else { 0 });
+                        }
+                        found
+                    },
+                    &here,
+                );
+            }
+            here.run_until(async {
+                while let Some(found) = checks.join_next().await {
+                    seen.insert(found.unwrap());
+                }
+            })
+            .await;
         }
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_log_shrinks_while_running_and_loses_nothing() -> ComfortResult<()> {
-        let dir = Dir::new();
-        let ledger = dir.open().await;
-        let id = two_players(&ledger).await?;
-        for r in batch(&ledger, &id).await {
-            r?;
-        }
-        let size = || std::fs::metadata(dir.0.join("ledger.wal")).unwrap().len();
-        let mut state = ledger.settled().await;
-        // Entries that are in a snapshot are outdated, but still in the log.
-        ledger.fold(&mut state).await?;
-        let before = size();
-        assert_eq!(shrink(&ledger.backend, state.compacted, before)?, None);
-        assert_eq!(size(), before, "not larger than the limit");
-        state.compacted = shrink(&ledger.backend, state.compacted, 1)?.unwrap();
-        assert!(size() < before && state.compacted == size());
-        let after = size();
-        assert_eq!(shrink(&ledger.backend, state.compacted, 1)?, None);
-        assert_eq!(size(), after, "nothing to gain yet");
-        drop(state);
-        // Writing goes on in the new file and a crash finds everything.
-        ledger.purchase(who(1), order(9, 1, 0, 1)).await?;
-        drop(ledger);
-        let ledger = dir.open().await;
-        assert_eq!((dirt(&ledger, 1).await, dirt(&ledger, 2).await), (6, 4));
-        assert_eq!(ledger.tile(&id, (1, 0)).await.unwrap().fg_raw, 2);
         Ok(())
     }
 }

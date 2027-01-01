@@ -34,6 +34,15 @@ fn component(c: &Component, depth: usize, out: &mut Vec<String>) {
             count,
             caption,
         } => line(format!("<{item}> x{count} {}", caption.plain())),
+        Component::Standing {
+            name,
+            level,
+            experience,
+            needed,
+        } => line(format!(
+            "{} (level {level}, {experience}/{needed})",
+            name.plain()
+        )),
         Component::Entry { item, text } => line(format!("<{item}> {}", text.plain())),
         Component::Progress { label, value, max } => {
             let filled = (u128::from(*value) * 20 / u128::from(*max)) as usize;
@@ -119,6 +128,7 @@ fn input(i: &Input) -> String {
         InputKind::Number {
             value, min, max, ..
         } => format!("{label}: {value} ({min}..{max}){lock}"),
+        InputKind::Item { value, .. } => format!("{label}: item {value}{lock}"),
         InputKind::Toggle { value } => {
             format!("[{}] {label}{lock}", if *value { 'x' } else { ' ' })
         }

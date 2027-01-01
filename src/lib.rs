@@ -10,6 +10,7 @@ pub mod economy;
 pub mod effects;
 pub mod entities;
 pub mod events;
+pub mod formats;
 pub mod gameplay;
 pub mod integrations;
 pub mod inventory;

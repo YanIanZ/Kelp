@@ -40,10 +40,9 @@ all jobs. The job `complete` succeeds only if every other one did.
 
 | Job | Checks |
 | --- | --- |
-| `offline` | Formatting, Clippy with and without PostgreSQL, tests, API documentation, ENet events |
+| `offline` | Formatting, Clippy, tests, API documentation, ENet events |
 | `hygiene` | Known vulnerabilities, licenses and sources of dependencies, secrets in the whole history, workflows, scripts, links and the version in documents |
 | `minimum-rust` | Rust 1.95, the oldest supported compiler |
-| `database` | The server on PostgreSQL, backup, restore and recovery after a crash |
 | `macos` | Confinement of the helper, tests, and the server with real clients |
 | `server` | On Linux x86-64 and ARM64: sandbox, real clients, crashes, WireGuard and a short run under load |
 
@@ -52,27 +51,10 @@ dependencies are in [deny.toml](deny.toml).
 
 ## Complete suite on macOS
 
-`bash tools/qa.sh` runs all suites, including Nemo and PostgreSQL. It takes the ENet source
+`bash tools/qa.sh` runs all suites, including Nemo. It takes the ENet source
 and the Nemo checkout as optional arguments, by default `../wureta-review/main` and
-`../Nemo`. It needs Clippy, rustfmt, Python 3, a C compiler, OpenSSL and the tools of
-PostgreSQL 16. Run it as an ordinary user.
-
-## PostgreSQL
-
-`tools/postgres_qa.sh` creates a private cluster and also rehearses backup and restore. For
-a database of your own, build with `cargo build --locked --features postgres` and apply the
-migrations once, in order, to an empty `kelp_qa`:
-
-```sh
-psql -X -v ON_ERROR_STOP=1 -d kelp_qa \
-  -f migrations/001_fresh.sql -f migrations/002_growid.sql \
-  -f migrations/003_checkpoint.sql -f migrations/004_store.sql \
-  -f migrations/005_dialogs.sql -f migrations/006_supply.sql
-```
-
-An existing database needs only the migrations it does not have yet. Set `PGUSER` to a
-trusted role and `KELP_PG_SOCKET` to the absolute path of the socket directory. Do not
-switch a deployment between files and PostgreSQL.
+`../Nemo`. It needs Clippy, rustfmt, Python 3, a C compiler and OpenSSL. Run it as an
+ordinary user. `tools/run_tests.sh` runs only the Rust tests, several binaries at a time.
 
 ## Load and recovery
 
@@ -83,17 +65,20 @@ is the ENet source, for example `target/enet`.
 cargo build --locked --release --bin kelp-server --example session_load
 bash tools/build_transport.sh "$LEGACY" target/transport
 python3 -B tools/enet_scale.py target --maximum 48
-bash tools/postgres_recovery.sh
 ```
 
 - `enet_scale.py` admits one client every 60 ms, or all at once with `--burst`. Limits by
   address stay on, and one rejected client fails the batch. The time of a batch includes
   starting the clients. The default maximum is 16.
-- `postgres_recovery.sh` commits 2,000 paired updates, stops its own cluster in immediate
-  mode during an open transaction, and checks every row after recovery. It needs pgbench
-  and a short, private `TMPDIR` on a disk. It tests recovery in SQL, not Kelp's own path.
 
-`tools/journal_compat.py` checks the ledger against an older build.
+The test `a_torn_commit_gives_a_state_that_existed` leaves out single pages and random
+halves of a commit, as a power failure would. To take over the ledger of an older build and
+see that build refuse afterwards, set `KELP_QA_UPGRADE_FROM` to its server and run
+`tools/listener_qa.py`. The file log of earlier builds can be measured beside the database:
+
+```sh
+KELP_LOAD_STORE=log cargo test --release --lib -- --ignored --nocapture storage_mixed
+```
 
 ## Test switches
 

@@ -3,13 +3,19 @@
 //! Commit order is always: validate, store, publish. If the process dies after
 //! storing, recovery yields the committed state. If it dies before, nobody saw
 //! the change.
+mod accounts;
+pub use accounts::{Account, Point};
+
 use crate::base::{schema::Schema, AccountId, ComfortError, ComfortResult, WorldId};
 use crate::economy::{CurrencyRegistry, Economy, JournalEntry, Prepared, Receipt, ReceiptPins};
+use crate::events::Calendar;
 use crate::gameplay::{Auction, AuctionStep, Offer};
+use crate::gameplay::{Progress, QuestLogs};
+use crate::inventory::{Kennels, Looks};
 use crate::items::ItemCatalog;
 use crate::permissions::Permissions;
 use crate::players::PlayerSnapshot;
-use crate::social::{Moderation, Relations};
+use crate::social::{Groups, GuildLeague, Moderation, Relations};
 use crate::worlds::{World, WorldEdit};
 use comfort::prelude::{KeyValueStore, StorageActor, VersionToken};
 use serde::{Deserialize, Serialize};
@@ -56,6 +62,41 @@ const OFFERS: Schema = Schema {
 };
 const RELATIONS: Schema = Schema {
     kind: "kelp-relations",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const GROUPS: Schema = Schema {
+    kind: "kelp-groups",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const GUILD_LEAGUE: Schema = Schema {
+    kind: "kelp-guild-league",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const CALENDAR: Schema = Schema {
+    kind: "kelp-calendar",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const PROGRESS: Schema = Schema {
+    kind: "kelp-progress",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const QUESTS: Schema = Schema {
+    kind: "kelp-quests",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const LOOKS: Schema = Schema {
+    kind: "kelp-looks",
+    migrations: &[],
+    max_bytes: PART * 4,
+};
+const KENNELS: Schema = Schema {
+    kind: "kelp-kennels",
     migrations: &[],
     max_bytes: PART * 4,
 };
@@ -597,6 +638,78 @@ impl<'a> Repository<'a> {
     pub async fn load_relations(&self) -> ComfortResult<(Relations, Version)> {
         let found = self.load_document(&RELATIONS, "all").await?;
         Ok(found.unwrap_or((Relations::default(), Version::NEW)))
+    }
+    pub async fn save_groups(&self, groups: &Groups, expected: Version) -> ComfortResult<Version> {
+        self.save_document(&GROUPS, "all", groups, expected).await
+    }
+    pub async fn load_groups(&self) -> ComfortResult<(Groups, Version)> {
+        let found = self.load_document(&GROUPS, "all").await?;
+        Ok(found.unwrap_or((Groups::default(), Version::NEW)))
+    }
+    pub async fn save_guild_league(
+        &self,
+        league: &GuildLeague,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&GUILD_LEAGUE, "all", league, expected)
+            .await
+    }
+    pub async fn load_guild_league(&self) -> ComfortResult<(GuildLeague, Version)> {
+        let found = self.load_document(&GUILD_LEAGUE, "all").await?;
+        Ok(found.unwrap_or((GuildLeague::default(), Version::NEW)))
+    }
+    pub async fn save_calendar(
+        &self,
+        calendar: &Calendar,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&CALENDAR, "all", calendar, expected)
+            .await
+    }
+    pub async fn load_calendar(&self) -> ComfortResult<(Calendar, Version)> {
+        let found = self.load_document(&CALENDAR, "all").await?;
+        Ok(found.unwrap_or((Calendar::default(), Version::NEW)))
+    }
+    pub async fn save_progress(
+        &self,
+        progress: &Progress,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&PROGRESS, "all", progress, expected)
+            .await
+    }
+    pub async fn load_progress(&self) -> ComfortResult<(Progress, Version)> {
+        let found = self.load_document(&PROGRESS, "all").await?;
+        Ok(found.unwrap_or((Progress::default(), Version::NEW)))
+    }
+    pub async fn save_quests(
+        &self,
+        quests: &QuestLogs,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&QUESTS, "all", quests, expected).await
+    }
+    pub async fn load_quests(&self) -> ComfortResult<(QuestLogs, Version)> {
+        let found = self.load_document(&QUESTS, "all").await?;
+        Ok(found.unwrap_or((QuestLogs::default(), Version::NEW)))
+    }
+    pub async fn save_looks(&self, looks: &Looks, expected: Version) -> ComfortResult<Version> {
+        self.save_document(&LOOKS, "all", looks, expected).await
+    }
+    pub async fn load_looks(&self) -> ComfortResult<(Looks, Version)> {
+        let found = self.load_document(&LOOKS, "all").await?;
+        Ok(found.unwrap_or((Looks::default(), Version::NEW)))
+    }
+    pub async fn save_kennels(
+        &self,
+        kennels: &Kennels,
+        expected: Version,
+    ) -> ComfortResult<Version> {
+        self.save_document(&KENNELS, "all", kennels, expected).await
+    }
+    pub async fn load_kennels(&self) -> ComfortResult<(Kennels, Version)> {
+        let found = self.load_document(&KENNELS, "all").await?;
+        Ok(found.unwrap_or((Kennels::default(), Version::NEW)))
     }
     pub async fn save_moderation(
         &self,

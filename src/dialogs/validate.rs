@@ -129,6 +129,7 @@ fn input(i: &Input) -> ComfortResult<()> {
             ..
         } => *step > 0 && min <= max && super::response::on_step(*value, *min, *max, *step),
         InputKind::Toggle { .. } => true,
+        InputKind::Item { prompt, .. } => prompt.len() <= 128 && !prompt.contains(['|', '\n']),
         InputKind::Choice {
             options, selected, ..
         } => {

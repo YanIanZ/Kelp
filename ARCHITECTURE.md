@@ -21,7 +21,7 @@ messages through pipes and must be built from the same revision.
 | --- | --- |
 | `src/listener.rs` | Reads the helper, serves the control socket, drives the simulation |
 | `src/protocol.rs`, `src/motion.rs` | Decode packets, apply movement through Comfort |
-| `src/accounts.rs` | Accounts in files. PostgreSQL is in `listener::store` |
+| `src/accounts.rs` | Accounts in files |
 | `src/auth.rs`, `src/admission.rs` | Tickets and sessions, and the connection each belongs to |
 | `listener::door`, `listener::exposure` | Limits by address, and which networks are allowed |
 | `listener::ledger` | The only store of credits, bags and worlds |
@@ -54,12 +54,13 @@ while a player is connected. Logout, a ban or a new login ends them. See
 
 | Data | Place |
 | --- | --- |
-| Credits, bags, receipts, worlds, owners, rights | Ledger: `ledger.wal`, or Comfort's tables in PostgreSQL |
-| Accounts, checkpoints, dialog styles | One record each, in files or PostgreSQL |
+| Credits, bags, receipts, worlds, owners, rights | Ledger: `database/kelp.redb` in the account directory |
+| Accounts, checkpoints, dialog styles | One private file each |
 | Sessions, tickets, positions | Memory only. A restart ends all sessions |
 
-Accounts and value use the same backend for the lifetime of a deployment. A configured
-database that is not available stops the start, and Kelp never falls back to files.
+The database is embedded. No other server is needed. If it is missing although there was
+one, the start stops instead of creating an empty one. Worlds can leave and enter a stopped
+server as [`.kwrld` files](docs/rewrite/KWRLD.md), which are copies and never count.
 
 ## Networks
 

@@ -65,10 +65,17 @@ fn white() -> TextColor {
     TextColor::White
 }
 impl DialogTheme {
+    /// The look that clients give a dialog by themselves, as in the original game. Nothing is
+    /// sent for the panel, and this color is the one of its texts.
+    pub const CLIENT: Self = Self {
+        background: Rgba([0; 4]),
+        border: Rgba([0; 4]),
+        text: TextColor::Cream,
+    };
     /// Colors of Kelp UI, see docs/ui/DESIGN_SYSTEM.md.
     pub const KELP: Self = Self {
-        background: Rgba([0x13, 0x29, 0x40, 0xf0]),
-        border: Rgba([0x3a, 0x65, 0x83, 0xff]),
+        background: Rgba([0x12, 0x3a, 0x2a, 0xf0]),
+        border: Rgba([0x4f, 0xa8, 0x6c, 0xff]),
         text: TextColor::White,
     };
 }
@@ -123,6 +130,14 @@ pub enum Component {
         item: ItemId,
         count: u32,
         caption: RichText,
+    },
+    /// A player with a bar for the way to the next level. As the first part of a dialog it
+    /// takes the place of the title.
+    Standing {
+        name: RichText,
+        level: u32,
+        experience: u64,
+        needed: u64,
     },
     /// Line with the picture of an item, for a value that is not a count of it.
     Entry {
@@ -230,8 +245,14 @@ pub struct Button {
     pub label: RichText,
     pub kind: ButtonKind,
     pub icon: Option<ItemId>,
+    /// An image of the client that already shows what the button does. Such buttons
+    /// belong into a row. Where images are missing, the label is shown.
+    pub picture: Option<&'static str>,
     pub enabled: bool,
     pub tone: Tone,
+    /// The button that clients draw themselves beside the one that closes. They name no button
+    /// when it is pressed, and send nothing at all when the dialog is closed.
+    pub default: bool,
     /// Checked when the button is pressed, in addition to the dialog's permission.
     pub permission: Option<PermissionId>,
 }
@@ -243,13 +264,19 @@ impl Button {
             label: label.into(),
             kind,
             icon: None,
+            picture: None,
             enabled: true,
             tone: Tone::Unset,
+            default: false,
             permission: None,
         }
     }
     pub fn icon(mut self, item: ItemId) -> Self {
         self.icon = Some(item);
+        self
+    }
+    pub fn picture(mut self, path: &'static str) -> Self {
+        self.picture = Some(path);
         self
     }
     pub fn tone(mut self, tone: Tone) -> Self {
@@ -258,6 +285,11 @@ impl Button {
     }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    /// For saving what is in the form. Never for something that a player could regret.
+    pub fn by_default(mut self) -> Self {
+        self.default = true;
         self
     }
     pub fn requires(mut self, permission: PermissionId) -> Self {
@@ -313,6 +345,12 @@ pub enum InputKind {
     Toggle {
         value: bool,
     },
+    /// One item out of the bag of the player. Clients answer as soon as something is chosen,
+    /// and leave the field out if nothing was.
+    Item {
+        value: u32,
+        prompt: String,
+    },
     Choice {
         options: Vec<Choice>,
         selected: Option<String>,
@@ -355,6 +393,11 @@ impl Input {
         };
         Self::new(name, label, kind)
     }
+    /// Lets the player choose an item. `value` is the one that stays if they do not.
+    pub fn item(name: &str, label: impl Into<RichText>, value: u32, prompt: &str) -> Self {
+        let prompt = prompt.into();
+        Self::new(name, label, InputKind::Item { value, prompt })
+    }
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
@@ -373,6 +416,7 @@ impl Input {
             InputKind::Text { value, .. } => value.clone(),
             InputKind::Number { value, .. } => value.to_string(),
             InputKind::Toggle { value } => if *value { "on" } else { "off" }.into(),
+            InputKind::Item { value, .. } => value.to_string(),
             InputKind::Choice {
                 options, selected, ..
             } => labels(options, &|k| selected.as_deref() == Some(k)),

@@ -128,15 +128,48 @@ fn plants_ripen_and_pay_out_once() {
         .build()
         .unwrap();
     let seed = item(testing::KELP_SEED);
-    let sow = |w: &World, who, at, what| plant(w, &catalog, account(who), at, what, 1000);
+    let give = TransactionBuilder::new("seeds", "test").unwrap();
+    let give = give.reward(account(1), bag, &Bundle::default().item(seed, 2));
+    e.execute(&catalog, give, 0).unwrap();
+    fn field<'a>(
+        (world, economy, catalog): (&'a World, &'a Economy, &'a kelp_server::items::ItemCatalog),
+        bag: ContainerId,
+        (who, at, now): (u64, TilePos, u64),
+    ) -> Field<'a> {
+        Field {
+            world,
+            economy,
+            catalog,
+            bag,
+            at,
+            now,
+            account: account(who),
+        }
+    }
     assert!(
-        sow(&w, 2, pos, seed).is_err()
-            && sow(&w, 1, pos, item(2)).is_err()
-            && sow(&w, 1, TilePos::new(5, 3), seed).is_err()
+        field((&w, &e, &catalog), bag, (2, pos, 1000))
+            .plant(seed)
+            .is_err()
+            && field((&w, &e, &catalog), bag, (1, pos, 1000))
+                .plant(item(2))
+                .is_err()
+            && field((&w, &e, &catalog), bag, (1, TilePos::new(5, 3), 1000))
+                .plant(seed)
+                .is_err()
     );
-    let tx = sow(&w, 1, pos, seed).unwrap();
-    w.commit(tx, Authority::Player(account(1))).unwrap();
-    assert!(sow(&w, 1, pos, seed).is_err(), "occupied");
+    let held = |e: &Economy, what| e.containers().get(bag).unwrap().count(item(what));
+    let work = field((&w, &e, &catalog), bag, (1, pos, 1000))
+        .plant(seed)
+        .unwrap();
+    e.commit(work.prepared).unwrap();
+    w.apply_edit(&work.edit).unwrap();
+    assert_eq!(held(&e, testing::KELP_SEED), 1, "the seed is in the ground");
+    assert!(
+        field((&w, &e, &catalog), bag, (1, pos, 1000))
+            .plant(seed)
+            .is_err(),
+        "occupied"
+    );
     assert_eq!(
         [
             growth_percent(1000, 60_000, 31_000),
@@ -144,34 +177,17 @@ fn plants_ripen_and_pay_out_once() {
         ],
         [50, 0]
     );
-    let mut rng = Seed(1).rng();
-    let mut pick = |w: &World, who, now| {
-        harvest(
-            w,
-            &catalog,
-            |_| Ok(&loot),
-            &mut rng,
-            account(who),
-            bag,
-            pos,
-            now,
-        )
+    let pick = |w: &World, e: &Economy, who, now| {
+        field((w, e, &catalog), bag, (who, pos, now)).harvest(|_| Ok(&loot), Seed(1))
     };
-    assert!(pick(&w, 1, 60_999).is_err() && pick(&w, 2, 61_000).is_err());
-    let (first, reward, _) = pick(&w, 1, 61_000).unwrap();
-    let (second, again, _) = pick(&w, 1, 61_000).unwrap();
-    w.commit(first, Authority::Player(account(1))).unwrap();
-    assert!(w.commit(second, Authority::Player(account(1))).is_err());
-    e.execute(&catalog, reward, 0).unwrap();
-    e.execute(&catalog, again, 0).unwrap();
-    assert_eq!(
-        e.containers()
-            .get(bag)
-            .unwrap()
-            .count(item(testing::KELP_WRAP)),
-        2
-    );
-    assert!(w.detail(pos).is_none() && pick(&w, 1, 99_000).is_err());
+    assert!(pick(&w, &e, 1, 60_999).is_err() && pick(&w, &e, 2, 61_000).is_err());
+    let (first, _) = pick(&w, &e, 1, 61_000).unwrap();
+    let (second, _) = pick(&w, &e, 1, 61_000).unwrap();
+    e.commit(first.prepared).unwrap();
+    w.apply_edit(&first.edit).unwrap();
+    assert!(e.commit(second.prepared).is_err());
+    assert_eq!(held(&e, testing::KELP_WRAP), 2);
+    assert!(w.detail(pos).is_none() && pick(&w, &e, 1, 99_000).is_err());
 }
 
 #[test]
@@ -492,22 +508,37 @@ fn relations_groups_and_mail() {
     assert!(g.get(&id).is_err());
 
     let mut m = Mailbox::default();
-    let gift = m
-        .deliver(None, "Gift", "Line 1\nLine 2", ContainerId::new(5), 0, 10)
-        .unwrap();
-    m.deliver(Some(a), "Hi", "", None, 0, 10).unwrap();
-    assert!(m.deliver(None, "bad\n", "", None, 0, 10).is_err());
-    assert!(m.delete(gift).is_err());
+    let parcel = Parcel {
+        container: ContainerId::new(5).unwrap(),
+        revision: 1,
+        item: item(2),
+        count: 3,
+        gems: 0,
+    };
+    let gift = m.deliver(None, "", Some(parcel), 0).unwrap();
+    m.deliver(Some(a), "Hi", None, 0).unwrap();
+    assert!(m.deliver(None, "bad\n", None, 0).is_err() && m.deliver(None, "", None, 0).is_err());
+    let late = Mailbox::LIFE_MS;
     assert_eq!(
-        (m.expire(10), m.letters().len()),
+        (m.expire(late), m.letters().len()),
         (1, 1),
-        "attachments outlive the expiry"
+        "goods that wait outlive the expiry"
     );
-    assert_eq!(
-        (m.detach(gift).unwrap(), m.detach(gift).unwrap()),
-        (ContainerId::new(5), None)
-    );
-    m.delete(gift).unwrap();
+    m.taken(gift).unwrap();
+    assert_eq!((m.expire(late), m.letters().len()), (1, 0));
+    // Nobody floods a mailbox, and a full one gives up only what was read.
+    for n in 0..Mailbox::CAPACITY as u64 {
+        let from = AccountId::new(100 + n / Mailbox::UNREAD as u64);
+        m.deliver(from, "Hi", None, late).unwrap();
+    }
+    assert!(m.deliver(AccountId::new(100), "Hi", None, late).is_err());
+    assert!(m.deliver(Some(b), "Hi", None, late).is_err());
+    let first = m.letters()[3].id;
+    m.read(first).unwrap();
+    m.deliver(Some(b), "Hi", None, late).unwrap();
+    assert!(m.get(first).is_err());
+    assert_eq!(m.letters().len(), Mailbox::CAPACITY);
+    m.deliver(Some(b), "", Some(parcel), late).unwrap();
 }
 
 #[test]
@@ -534,6 +565,18 @@ fn moderation_is_authorized_and_retained() {
             && m.active(user, Mute, 200).is_none()
             && m.active(user, Ban, 150).is_none()
     );
+    // One appeal, by whom it is about, decided once by somebody else who has the right.
+    assert!(m.appeal(staff, mute, "not my own", 110).is_err());
+    m.appeal(user, mute, "it was my brother", 110).unwrap();
+    assert!(m.appeal(user, mute, "it was my brother", 111).is_err());
+    assert!(m.open_appeals(&p, user, 112).is_err());
+    assert_eq!(m.open_appeals(&p, staff, 112).unwrap().len(), 1);
+    assert!(m.open_appeals(&p, staff, 200).unwrap().is_empty(), "over");
+    assert!(m.decide(&p, user, (mute, true), "please", 113).is_err());
+    let kept = m.decide(&p, staff, (mute, false), "same address", 113);
+    assert_eq!(kept.unwrap(), user);
+    assert!(m.active(user, Mute, 114).is_some());
+    assert!(m.decide(&p, staff, (mute, true), "changed", 114).is_err());
     m.revoke(&p, staff, mute, "appeal accepted", 150).unwrap();
     assert!(
         m.active(user, Mute, 151).is_none() && m.revoke(&p, staff, mute, "again", 151).is_err()
@@ -560,6 +603,59 @@ fn moderation_is_authorized_and_retained() {
     let json = serde_json::to_string(&m).unwrap();
     let back: Moderation = serde_json::from_str(&json).unwrap();
     assert_eq!(back.open_reports(&p, staff, 0).unwrap().len(), 2);
+}
+
+#[test]
+fn a_full_report_queue_refuses_new_reports_and_keeps_operators_in() {
+    let [staff, user] = [1, 2].map(account);
+    let mut p = Permissions::default();
+    p.grant(None, staff, Grant::allow("moderation.view").unwrap(), 0)
+        .unwrap();
+    let mut m = Moderation::default();
+    // Many accounts report in, up to the fixed limit. One account makes three.
+    let mut made = 0u64;
+    let mut from = 10u64;
+    while made < MAX_OPEN_REPORTS as u64 {
+        let reporter = account(from);
+        for _ in 0..3 {
+            if made == MAX_OPEN_REPORTS as u64 {
+                break;
+            }
+            let id = m.report(reporter, user, "rude in chat", 0).unwrap();
+            made += 1;
+            assert_eq!(id, made);
+        }
+        from += 1;
+    }
+    assert_eq!(made as usize, MAX_OPEN_REPORTS);
+    // The queue is full: a new report is refused, and the count does not grow.
+    let extra = account(9_000);
+    let overflow = m.report(extra, user, "rude in chat", 60_000);
+    assert_eq!(
+        overflow.unwrap_err().kind(),
+        ErrorKind::LimitExceeded,
+        "a full queue took another report"
+    );
+    assert_eq!(
+        m.open_reports(&p, staff, 0).unwrap().len(),
+        MAX_OPEN_REPORTS
+    );
+    // An operator may still read the queue while it is full.
+    assert!(m.open_reports(&p, user, 0).is_err(), "no right to read");
+    // Closing one makes room for exactly one more.
+    let first = m.open_reports(&p, staff, 0).unwrap()[0].id;
+    m.close_report(&p, staff, first, 60_000).unwrap();
+    m.report(extra, user, "rude in chat", 60_000).unwrap();
+    assert!(m
+        .report(account(9_001), user, "rude in chat", 60_000)
+        .is_err());
+    // Restart keeps the bound and the open reports.
+    let json = serde_json::to_string(&m).unwrap();
+    let back: Moderation = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        back.open_reports(&p, staff, 60_000).unwrap().len(),
+        MAX_OPEN_REPORTS
+    );
 }
 
 #[test]

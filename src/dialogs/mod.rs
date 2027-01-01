@@ -32,7 +32,7 @@ pub use component::{
     NoticeKind, Tab, Tone,
 };
 pub use registry::DialogRegistry;
-pub use response::{DialogResponse, FieldErrors, Value, Values};
+pub use response::{complete_pick, DialogResponse, FieldErrors, Value, Values};
 pub use router::{DialogRouter, Next};
 pub use rules::Rule;
 pub use session::{DialogSessions, Outcome, Rejection, Submission};

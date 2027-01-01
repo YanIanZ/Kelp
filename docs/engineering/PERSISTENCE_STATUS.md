@@ -1,7 +1,8 @@
 # Persistence status
 
-State on 2026-12-30. There is one store and no switch for it. Credits, bags and worlds
-are in the ledger. Accounts, checkpoints and dialog styles are records of their own.
+State on 2026-12-30. There is one store and no switch for it. Gems, bags and worlds
+are in the ledger. Accounts, checkpoints, dialog styles, personas and kept browser logins are small
+records of their own in the same database, each replaced in one step.
 
 ## How it works
 
@@ -35,15 +36,14 @@ them afterwards. Writing begins after 10 ms or with the next step.
   is unknown, and all changes are refused until a restart.
 - At most 256 changes wait. Further ones are refused with "Storage is busy".
 
-Files: `ledger.wal` in the account directory. PostgreSQL: Comfort's own tables in
-`kelp_qa`, created on first use. Old records are never read or changed, so moving to
-this store needed no reset and no migration. Every account starts with 100 credits.
+The store is `database/kelp.redb` in the account directory, opened through Comfort. A write
+is confirmed once it is synced to the disk. Every account starts with 100 gems.
 
 ## Coverage
 
 | State | Stored | Live | Evidence |
 |---|---|---|---|
-| Credits, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py`, `tools/postgres_qa.sh` |
+| Gems, bags, receipts, daily claims | Yes | Yes | `listener::ledger` tests, `tools/listener_qa.py` |
 | Foreground, background, flags | Yes | Yes | Same, plus `bags_and_tiles_agree_after_a_crash_at_every_log_position` |
 | World ownership and list of worlds | Yes | Yes | `worlds_owners_and_edits_survive_crash_autosave_and_shutdown` |
 | Spawn, settings, weather, access, regions | Yes | Stored, not used by the listener | `all_world_state_is_restored_exactly` |
@@ -52,7 +52,8 @@ this store needed no reset and no migration. Every account starts with 100 credi
 | Roles, rights, settings, audit log | Yes | Yes | `listener::ledger::land` tests, `tools/world_qa.py` |
 | Friends, ignore lists, sanctions, reports | Yes | With `KELP_QA_SOCIAL` | `tools/world_qa.py` |
 | Entities such as dropped items | No | No | They exist only in `entities` |
-| Dialog styles, checkpoints, accounts | Own records | Yes | `tools/listener_qa.py` |
+| Dialog styles, checkpoints, accounts, kept logins | Own records | Yes | `tools/listener_qa.py` |
+| Status, titles and notes | Own record | Yes | `tools/world_qa.py` |
 
 ## Known limits
 
@@ -66,57 +67,70 @@ this store needed no reset and no migration. Every account starts with 100 credi
   took 0.1 ms with 1,000 receipts, 0.8 ms with 10,000 and 3.7 ms with 50,000.
 - One journal entry can hold several receipts. Builds before this one refuse to start
   on such an entry. A clean shutdown folds the journal and leaves none.
-- `ledger.wal` is compacted above 16 MiB while running.
-- Two servers cannot share a store. The second one's writes are rejected.
+- Comfort notes every write in an audit table that is never cut, about 0.1 KiB each. With 40
+  commits a second that is close to 1 GiB a day. Kelp allows 64 GiB. Comfort has to offer a
+  way to cut it before a long run.
+- After a storage error the thread of the database ends. Kelp then refuses changes until a
+  restart.
+- Two servers cannot share a store. The second one does not start.
 - `Repository::archive_receipts` keeps receipts that stored auctions rely on. The
   listener never archives, because purchase lists and daily deals read old receipts.
-- `ledger-inspect` reads files only, not PostgreSQL.
+- `ledger-inspect` copies the file. Stop the server first or use a backup.
 
 ## Versions and rollback
 
-Every document names its kind and version. The journal is still version 1. An entry with
-several receipts has the additional field `later`. Builds up to 874ab72 do not know it.
-Raising the version instead would have made every entry unreadable for them, also after
-a clean stop.
+`ledger.format` names the format of the store: 1 to 3 are file logs of earlier builds, 4 is
+the database. Every build stops at a number it does not know.
 
 | Case | Result |
 |---|---|
-| Older ledger, also after a crash, newer build | Opens, after making a copy |
-| Newer ledger after a clean stop, 874ab72 | Opens, the journal is folded and empty |
-| Newer ledger after a crash, 874ab72 | Refuses to start with `unknown field later`. The file is unchanged |
-| The same ledger, newer build | Recovers everything |
-| Copy of the file from after the crash | Restores the same state |
+| New directory | A database is created |
+| `ledger.wal` of an earlier build | Refuses to start and names the command |
+| Accounts in files, also beside a database | Refuses to start and names the command |
+| `dev ledger-migrate --root DIR` | Tries it on copies and shows the content. Changes nothing |
+| The same with `--apply` | Moves the ledger, if log and database agree, then the accounts, and reads them back. The old files stay unchanged |
+| Interrupted while moving | No build starts until the command is repeated |
+| Database is gone | Refuses to start. An empty one would look like a reset |
+| Earlier build after moving | Refuses with `ledger has format 4` |
 
-Checked with `tools/journal_compat.py` against a real build of 874ab72, with the file
-log. PostgreSQL uses the same entries, but this was not run there. Ledgers from before
-Comfort 1.6 and worlds with roles have older limits, see the
-[integration status](../reports/INTEGRATION_STATUS.md#migration).
+`KELP_QA_UPGRADE_FROM` with `tools/listener_qa.py` checked this on 2026-12-30 with a build of
+11b3ed0, and one of 1bfdfa4 that had a database but accounts in files. Both were killed after
+purchases and digging.
 
-To go back to an older build:
+The accounts have a mark of their own, `.kelp-accounts`. Until it says version 2 the files
+count, and repeating the command replaces what an interrupted attempt stored. The old files
+still hold password hashes. Remove `id-*`, `user-*`, `checkpoint-*`, `dialogs-*` and `logins`
+once there is a backup and nobody wants to go back.
 
-1. Stop with SIGINT and wait for the end. After a crash, start and stop the newer build
-   once.
-2. Copy `ledger.wal`, or run `pg_dump`. Do not copy the file while Kelp runs.
-3. Start the older build. If it refuses, nothing was changed. Continue with the newer.
+To go back, stop Kelp, write `kelp-local-accounts-v1` into `.kelp-accounts`, put 3 into `ledger.format` and start the earlier build. It continues
+with `ledger.wal` and the account files as they were before moving. **What happened since then is not in it.** Move
+`database/` away first, because this build refuses a directory with both.
 
-## Change to the single store
+## Backups
 
-The ledger is now the only store of value. Bags in the account directory and the tables
-`kelp.inventory` and `kelp.player.store_credits` are neither read nor changed.
+A backup is `kelp-TIME.redb` and `kelp-TIME.json`, which has size and SHA-256 of the first and
+is written last. Without it the backup is unfinished, and nothing restores it. It holds password
+hashes and private messages. Keep a copy on another disk.
 
-- **Reset.** Every account starts with 100 test credits and the two tools. This concerns
-  disposable QA accounts only. Passwords, names, checkpoints and dialog styles stay.
-  The credits are bound to the account while `KELP_QA_MARKET` is off, which is the default.
-- **Copy before an upgrade.** `ledger.format` names the format of `ledger.wal`. If it is
-  missing or older, the file is copied to `ledger-format1.wal` before it is opened, and
-  later copies get a number. Copies are never overwritten. A newer format is refused
-  before anything is read. PostgreSQL has no such copy, use `pg_dump` first.
-- **Going back.** Stop Kelp and restore the whole directory from a backup with
-  `tar -xpf`. Without `-p` the store is refused because of its permissions. If only the
-  ledger is to go back, put the copy in place of `ledger.wal` and delete
-  `ledger.format`, so that the next upgrade makes a copy again.
+| Setting | Meaning |
+|---|---|
+| `KELP_BACKUP_DIR` | Existing directory with mode 700, outside of the account directory. Without it there are no backups |
+| `KELP_BACKUP_MINUTES` | 1 to 1440, normally 60. The first backup is made at the start |
+| `KELP_BACKUP_KEEP` | 1 to 1000, normally 24. Older ones are deleted after a success, other files never |
 
-Rehearsed on 2026-12-30 with a copy of the QA data. The new build started without any
-switch and added only `ledger.format`. The previous live build started on the upgraded
-copy and on the restored backup. That ledger was still empty, so this shows nothing
-about its contents. `tools/journal_compat.py` covers those.
+- The server goes on meanwhile. The copy is one state that existed, never a mix of two.
+- `dev backup --root DIR --to DIR` makes one while the server is stopped.
+- `dev restore --from FILE` only checks it, on a copy.
+- Set `KELP_QA_ITEMS` for these commands to the item file of the server. Without it only the four basic
+  items are known, and a player with anything else makes them stop with "unknown item".
+- `dev restore --from FILE --root NEW` makes a directory from which a server can start. It
+  refuses one that exists. Balances, bags, worlds and rights are compared with the backup.
+- Nobody is logged in after that. Otherwise a browser that was logged out later would be back.
+- **What happened after the backup is lost, also bans, removed rights and changed passwords.**
+  Look at them before players come back.
+- Never run the old and the restored directory side by side. Both would have the same goods.
+
+On a full disk a backup fails, leaves nothing and is tried again after the interval. The server
+goes on as long as the database has room inside its file. When it has to grow and cannot, all
+changes are refused until a restart. `tools/disk_qa.py` and a unit test check that nothing
+confirmed is lost.

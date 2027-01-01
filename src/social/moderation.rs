@@ -38,6 +38,17 @@ pub struct Sanction {
     /// References such as report or security evidence numbers.
     pub evidence: Vec<String>,
     pub revoked: Option<(AccountId, u64, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appeal: Option<Appeal>,
+}
+
+/// What the account says against a sanction. There is one for each, so nobody can ask forever.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Appeal {
+    pub text: String,
+    pub at: u64,
+    /// Who decided, when, and why.
+    pub decided: Option<(AccountId, u64, String)>,
 }
 
 impl Sanction {
@@ -55,6 +66,10 @@ pub struct Report {
     pub at: u64,
     pub closed: Option<(AccountId, u64)>,
 }
+
+/// Open reports wait in a queue of their own, apart from chat. A full queue refuses
+/// new reports instead of letting the queue grow without end.
+pub const MAX_OPEN_REPORTS: usize = 4_096;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Moderation {
@@ -155,6 +170,7 @@ impl Moderation {
             until,
             evidence,
             revoked: None,
+            appeal: None,
         };
         self.sanctions.insert(self.next, s);
         Ok(self.next)
@@ -175,6 +191,9 @@ impl Moderation {
             .ok_or_else(|| ComfortError::not_found("active sanction"))?;
         allowed(permissions, actor, s.kind.permission(), now)?;
         s.revoked = Some((actor, now, reason.into()));
+        if let Some(appeal) = s.appeal.as_mut().filter(|a| a.decided.is_none()) {
+            appeal.decided = s.revoked.clone();
+        }
         Ok(())
     }
     /// Ends every active sanction of a kind. Sanctions can overlap, so ending one
@@ -203,6 +222,77 @@ impl Moderation {
         Ok(active.len())
     }
 
+    /// Everything that restricts an account now, for the account itself.
+    pub fn restrictions(&self, account: AccountId, now: u64) -> Vec<&Sanction> {
+        let all = self.sanctions.values();
+        all.filter(|s| s.target == account && s.is_active(now))
+            .collect()
+    }
+    /// Asks the operators to look at a sanction again.
+    pub fn appeal(
+        &mut self,
+        account: AccountId,
+        id: u64,
+        text: &str,
+        now: u64,
+    ) -> ComfortResult<()> {
+        TextRules::line(5, 500).check(text)?;
+        let own = self.sanctions.get_mut(&id);
+        // The number of somebody else's sanction looks like one that does not exist.
+        let own = own.filter(|s| s.target == account && s.is_active(now));
+        let s = own.ok_or_else(|| ComfortError::not_found("no such restriction of yours"))?;
+        if s.appeal.is_some() {
+            return Err(ComfortError::conflict(
+                "you have appealed against this once",
+            ));
+        }
+        s.appeal = Some(Appeal {
+            text: text.into(),
+            at: now,
+            decided: None,
+        });
+        Ok(())
+    }
+    /// Appeals that wait for a decision and still matter.
+    pub fn open_appeals(
+        &self,
+        permissions: &Permissions,
+        actor: AccountId,
+        now: u64,
+    ) -> ComfortResult<Vec<(&Sanction, &Appeal)>> {
+        allowed(permissions, actor, "moderation.view", now)?;
+        let active = self.sanctions.values().filter(|s| s.is_active(now));
+        let asked = active.filter_map(|s| Some((s, s.appeal.as_ref()?)));
+        Ok(asked.filter(|(_, a)| a.decided.is_none()).collect())
+    }
+    /// Lifts or keeps a sanction after an appeal, and tells whose it is. It takes the same
+    /// right as the sanction itself, and nobody decides about their own.
+    pub fn decide(
+        &mut self,
+        permissions: &Permissions,
+        actor: AccountId,
+        (id, lift): (u64, bool),
+        reason: &str,
+        now: u64,
+    ) -> ComfortResult<AccountId> {
+        TextRules::line(3, 500).check(reason)?;
+        let s = self.sanctions.get_mut(&id).filter(|s| s.is_active(now));
+        let waits = |s: &&mut Sanction| s.appeal.as_ref().is_some_and(|a| a.decided.is_none());
+        let s = s.filter(waits);
+        let s = s.ok_or_else(|| ComfortError::not_found("no open appeal with this number"))?;
+        allowed(permissions, actor, s.kind.permission(), now)?;
+        let target = s.target;
+        if target == actor {
+            return Err(ComfortError::forbidden("this is your own appeal"));
+        }
+        if lift {
+            self.revoke(permissions, actor, id, reason, now)?;
+        } else if let Some(appeal) = &mut s.appeal {
+            appeal.decided = Some((actor, now, reason.into()));
+        }
+        Ok(target)
+    }
+
     pub fn report(
         &mut self,
         from: AccountId,
@@ -216,6 +306,12 @@ impl Moderation {
         }
         if !self.reporters.allow(&from, now) {
             return Err(ComfortError::rate_limited("too many reports"));
+        }
+        // A full queue refuses new reports. Reports are closed or purged over time, so
+        // the queue alone can never grow without end; chat is not behind it.
+        let open = self.reports.values().filter(|r| r.closed.is_none()).count();
+        if open >= MAX_OPEN_REPORTS {
+            return Err(ComfortError::limit_exceeded("the report queue is full"));
         }
         self.next += 1;
         self.reports.insert(

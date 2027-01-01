@@ -18,11 +18,24 @@ pub enum Rule {
 }
 
 impl Rule {
+    /// Name for the qa watch line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Reach => "Reach",
+            Self::Frequency => "Frequency",
+            Self::WorldAccess => "WorldAccess",
+            Self::TileRights => "TileRights",
+            Self::DialogForgery => "DialogForgery",
+            Self::Position => "Position",
+        }
+    }
     /// Contribution to an account's score. Lag alone can trigger the low ones.
     fn weight(self) -> u32 {
         match self {
             Self::Frequency => 1,
-            Self::Reach | Self::WorldAccess | Self::TileRights => 3,
+            // Every client lets its player punch what belongs to others.
+            Self::TileRights => 0,
+            Self::Reach | Self::WorldAccess => 3,
             Self::Position => 5,
             Self::DialogForgery => 10,
         }
@@ -59,8 +72,15 @@ pub struct Guard {
     actions: RateLimiter<AccountId>,
     evidence: Ring<Evidence>,
     scores: BTreeMap<AccountId, (u32, u64)>,
+    /// When the last watch line was written for an account.
+    watched: BTreeMap<AccountId, u64>,
     next: u64,
 }
+
+/// Score above which a watch line is written.
+pub const WATCH_SCORE: u32 = 60;
+/// Least time between two watch lines for one account.
+pub const WATCH_EVERY_MS: u64 = 600_000;
 
 const DECAY_MS: u64 = 10_000;
 
@@ -78,6 +98,7 @@ impl Guard {
             actions: RateLimiter::new(burst, refill_ms, 100_000)?,
             evidence: Ring::new(4096),
             scores: BTreeMap::new(),
+            watched: BTreeMap::new(),
             next: 0,
         })
     }
@@ -89,6 +110,33 @@ impl Guard {
         self.scores.get(&account).map_or(0, |(s, t)| {
             s.saturating_sub((now.saturating_sub(*t) / DECAY_MS) as u32)
         })
+    }
+
+    /// Writes a watch line to stderr once per account per ten minutes while the
+    /// score is above the limit. Never contains a name or message text.
+    pub fn watch(&mut self, account: AccountId, now: u64) {
+        let score = self.score(account, now);
+        if score <= WATCH_SCORE {
+            return;
+        }
+        let due = self
+            .watched
+            .get(&account)
+            .is_none_or(|t| now.saturating_sub(*t) >= WATCH_EVERY_MS);
+        if !due {
+            return;
+        }
+        if self.watched.len() >= 100_000 {
+            self.watched.clear();
+        }
+        self.watched.insert(account, now);
+        let rule = self
+            .evidence
+            .iter()
+            .rev()
+            .find(|e| e.account == account && e.rule.weight() > 0)
+            .map_or("Reach", |e| e.rule.name());
+        eprintln!("{}", watch_line(account, score, rule));
     }
 
     /// Records a finding. Returns an error in enforce mode.
@@ -174,6 +222,17 @@ impl Guard {
             _ => Ok(()),
         }
     }
+}
+
+/// One line of stderr for a score above the limit: JSON, a number for the account,
+/// and no name or message text.
+pub fn watch_line(account: AccountId, score: u32, rule: &str) -> String {
+    format!(
+        "qa watch {{\"account\":{},\"score\":{},\"rule\":\"{}\"}}",
+        account.get(),
+        score,
+        rule
+    )
 }
 
 /// Economy invariants that must hold at all times. Run periodically and after
