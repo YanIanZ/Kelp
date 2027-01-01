@@ -201,6 +201,11 @@ impl Connections {
         account: AccountId,
         now: u64,
     ) -> ComfortResult<Reply> {
+        if self.hub.may_write(account, now).is_err() {
+            return Err(ComfortError::forbidden(
+                "You may not take a line back at the moment.",
+            ));
+        }
         let Some(notice) = self.hub.announce.open(account, now).cloned() else {
             return Err(ComfortError::not_found("nothing of yours is still live"));
         };
