@@ -3,7 +3,6 @@
 //! the price or leave a line nobody paid for.
 use super::hub::{person, say, Reply};
 use super::ledger::announcements::Returned;
-use super::questions::Names;
 use super::tools::{Change, Unconfirmed};
 use super::*;
 use crate::logon;
@@ -130,7 +129,7 @@ impl Connections {
     /// only after the entry is stored.
     pub(super) async fn announce(
         &mut self,
-        names: &Names,
+        slot: usize,
         state: &mut EngineState,
         account: AccountId,
         text: &str,
@@ -147,7 +146,7 @@ impl Connections {
                 "Too many announcements. Wait a few minutes.",
             ));
         }
-        let name = names.show(account);
+        let name = self.native_names[slot].clone().unwrap_or_default();
         let key = format!("announce:{}:{}", account.get(), now);
         let (ticket, purse) = self.ledger.price_later(account, &key).await?;
         let notice = Notice {
@@ -157,12 +156,14 @@ impl Connections {
             text: line.clone(),
             at: now,
         };
-        // The price is stored before the line, so a crash in between cannot lose one of
-        // the two. The entry that stored the price is what names the line.
+        // The price is stored before the line, so a crash in between loses neither the
+        // price nor the money. The entry that stored the price is what names the line, and
+        // until the line is shown that entry can still be taken back.
         self.unconfirmed.extend(
             [
                 Change::Answer(format!("Your announcement costs {PRICE} gems.")),
                 Change::Purse(purse),
+                Change::Paid(name, notice),
             ]
             .into_iter()
             .map(|change| Unconfirmed {
@@ -171,14 +172,12 @@ impl Connections {
                 change,
             }),
         );
-        self.hub.announce.remember(notice);
         let _ = state;
-        self.show_news(&name, &line, account);
         say("")
     }
     /// Every connected player hears it once, whoever is in a world or not. Whoever ignores
     /// the sender is left out without the sender being told.
-    fn show_news(&mut self, name: &str, line: &str, account: AccountId) {
+    pub(super) fn show_news(&mut self, name: &str, line: &str, account: AccountId) {
         let mask = (0..LIMIT)
             .filter(|i| {
                 let Some(who) = self.writers[*i] else {
@@ -446,6 +445,28 @@ mod tests {
             .say(0, "/announce cancel")
             .await
             .contains("nothing of yours"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_price_stored_without_the_line_is_taken_back_once() -> Result<()> {
+        let mut t = table().await?;
+        let me = t.ids[0];
+        let before = t.slots.ledger.bag(me).await?.1;
+        // A server that stops between the price and the line leaves the price, the receipt
+        // and nothing else. The entry that stored it is what a cancel finds afterwards.
+        let (_, purse) = t.slots.ledger.price_later(me, "announce:9:500").await?;
+        assert_eq!(purse, before - PRICE as i32, "the price left the purse");
+        let _ = t.slots.ledger.store_edits().await;
+        // No line was ever shown, so nothing of that player is live.
+        assert!(t.slots.hub.announce.lines.is_empty());
+        let out = t.say(0, "/announce cancel").await;
+        assert!(out.contains("nothing of yours"), "{out}");
+        assert_eq!(
+            t.slots.ledger.bag(me).await?.1,
+            before - PRICE as i32,
+            "a lost line is not paid back by a cancel"
+        );
         Ok(())
     }
 

@@ -1707,7 +1707,7 @@ impl Connections {
             Redeem(code) => self.redeem(account, &code, now).await,
             AnnouncePreview(text) => self.preview(&text),
             AnnounceList => Ok(self.notice(account, now)),
-            Announce(text) => self.announce(names, state, account, &text, now).await,
+            Announce(text) => self.announce(slot, state, account, &text, now).await,
             Unannounce => self.unannounce(state, account, now).await,
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {

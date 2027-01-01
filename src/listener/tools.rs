@@ -98,6 +98,8 @@ pub(super) enum Change {
     },
     /// The goods of a letter are stored, so it can be sent.
     Post(Box<super::mail::Post>),
+    /// The price of an announcement is stored, so its line can go out.
+    Paid(String, super::announce::Notice),
     /// A guild vault move is stored, so container ID and audit log can be persisted.
     GuildVault(Box<super::ledger::vault::VaultMove>),
     /// Items contributed to a guild cycle are stored, so points can be credited.
@@ -615,6 +617,7 @@ impl Connections {
         let mut guild_vaults = Vec::new();
         let mut guild_contribs = Vec::new();
         let mut guild_claims = Vec::new();
+        let mut news = Vec::new();
         let mut touched = BTreeSet::new();
         let (mut stored, mut failed) = (BTreeSet::new(), BTreeSet::new());
         for Unconfirmed {
@@ -689,6 +692,11 @@ impl Connections {
                 Change::Post(post) => {
                     if kept {
                         posts.push((account, *post));
+                    }
+                }
+                Change::Paid(name, notice) => {
+                    if kept {
+                        news.push((account, name, notice));
                     }
                 }
                 Change::GuildVault(moved) => {
@@ -766,6 +774,11 @@ impl Connections {
         for (account, post) in posts {
             self.posted(account, post, ledger::now_ms());
         }
+        for (account, name, notice) in news {
+            let line = notice.text.clone();
+            self.hub.announce.remember(notice);
+            self.show_news(&name, &line, account);
+        }
         for moved in guild_vaults {
             self.finish_guild_vault(moved);
         }
@@ -813,6 +826,7 @@ impl Connections {
                 | Change::Mission(_)
                 | Change::Event { .. }
                 | Change::Post(_)
+                | Change::Paid(..)
                 | Change::GuildVault(_)
                 | Change::GuildContribution(_)
                 | Change::GuildClaim { .. }
