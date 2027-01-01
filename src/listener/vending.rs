@@ -5,7 +5,7 @@ use super::signs::{Sign, Words};
 use super::*;
 use crate::building;
 use crate::dialogs::{Button, ButtonKind, Dialog, NoticeKind, Tone, Values};
-use crate::text::format;
+use crate::text::{format, RichText, TextColor};
 use serde::{Deserialize, Serialize};
 
 pub(super) const VENDING: u32 = 2978;
@@ -233,7 +233,7 @@ fn manage(raw: u32, vend: &Vend, held: u32, now: u64) -> ComfortResult<Dialog> {
                 0,
                 DEAREST as i64,
             )
-            .push_button(Button::new("save", "Save price", ButtonKind::Submit).tone(Tone::Primary));
+            .push_button(Button::new("save", "Update", ButtonKind::Submit).by_default());
     }
     if vend.sold > 0 {
         let row = |s: &Sale| {
@@ -295,22 +295,28 @@ fn counter(raw: u32, vend: &Vend, gems: u64) -> ComfortResult<Dialog> {
             .close_button("Close")
             .build();
     }
-    new.number("packs", "How many packs?", 1, 1, most as i64)
-        .push_button(Button::new("buy", "Buy", ButtonKind::Submit).tone(Tone::Primary))
-        .close_button("Close")
-        .build()
+    new.number(
+        "packs",
+        "How many packs would you like to buy?",
+        1,
+        1,
+        most as i64,
+    )
+    .push_button(Button::new("buy", "Buy", ButtonKind::Submit).by_default())
+    .close_button("Close")
+    .build()
 }
 
 fn confirm(offer: Offer, packs: u32) -> ComfortResult<Dialog> {
     let count = offer.pack.saturating_mul(packs);
     let gems = offer.price.saturating_mul(packs.into());
-    card("card.pay", "Buy this?", offer.raw)?
-        .text(format!("You give {gems} gems."))
-        .entry(
-            item(offer.raw)?,
-            format!("You get {}.", called(offer.raw, count)),
-        )
-        .push_button(act("pay", "Buy", Tone::Primary))
+    card("card.pay", "Purchase Confirmation", 1366)?
+        .text(RichText::default().colored("You'll give:", TextColor::Red))
+        .text(format!("{gems} Gems"))
+        .text(RichText::default().colored("You'll get:", TextColor::Green))
+        .entry(item(offer.raw)?, called(offer.raw, count))
+        .text("Are you sure you want to make this purchase?")
+        .push_button(act("pay", "OK", Tone::Primary))
         .close_button("Cancel")
         .build()
 }
@@ -574,6 +580,10 @@ pub(super) mod tests {
         assert!(!draw(counter(VENDING, &vend, 9)).contains("packs"));
         assert!(draw(counter(VENDING, &Vend::default(), 9)).contains("out of order"));
         let sure = draw(confirm(vend.offer, 1));
-        assert!(sure.contains("You give 10 gems") && sure.contains("You get 5 Dirt"));
+        assert!(
+            sure.contains("Purchase Confirmation")
+                && sure.contains("|10 Gems|")
+                && sure.contains("5 Dirt")
+        );
     }
 }

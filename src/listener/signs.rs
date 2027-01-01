@@ -18,8 +18,8 @@ use super::vending::Vend;
 use super::worms::Worm;
 use super::*;
 use crate::building;
-use crate::dialogs::{Button, ButtonKind, Dialog, Input, Tone};
-use crate::text::TextRules;
+use crate::dialogs::{Button, ButtonKind, Dialog, Input};
+use crate::text::{RichText, TextColor, TextRules};
 use crate::worlds::{Area, TileDetail};
 
 /// Bytes behind a tile that clients need to draw it, after the flag that announces them.
@@ -478,6 +478,10 @@ fn sign(text: &str) -> Attachment {
     (WRITTEN, out)
 }
 
+fn format_of_ways() -> RichText {
+    RichText::new("Enter a Destination in this format: ").colored("WORLDNAME:ID", TextColor::Green)
+}
+
 fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
     let name = blocks::name(raw).unwrap_or("Sign".into());
     let card = card("card.sign", &format!("Edit {name}"), raw)?;
@@ -489,13 +493,14 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
             Some(form) => sky.fields(form, card),
             None => return Err(ComfortError::validation("nothing to set here")),
         },
-        Words::Sign(text) => {
-            card.field(Input::text("text", "What should it say?", RULES).with_text(text.clone()))
-        }
+        Words::Sign(text) => card.field(
+            Input::text("text", "What would you like to write on this sign?", RULES)
+                .with_text(text.clone()),
+        ),
         Words::Passage(door)
             if blocks::find(raw).is_some_and(|b| b.kind == blocks::Kind::Marker) =>
         {
-            card.text("Doors can lead here by this ID.")
+            card.text("Enter an ID. You can use this as a destination for Doors.")
                 .field(id("ID", door))
         }
         Words::Passage(door) if raw == passage::GATEWAY => {
@@ -528,8 +533,8 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
                 false => "It has a password. Leave the field empty to keep it.",
             };
             card.field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))
-                .field(Input::text("to", "Leads to", passage::TARGET).with_text(door.to.clone()))
-                .text("WORLD, WORLD:ID, or :ID for a door in this world.")
+                .field(Input::text("to", "Destination", passage::TARGET).with_text(door.to.clone()))
+                .text(format_of_ways())
                 .field(Input::text("password", "New password", passage::ID))
                 .text(set)
                 .field(id("ID of this door", door))
@@ -541,10 +546,12 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         }
         Words::Passage(door) => card
             .field(Input::text("name", "Name", passage::NAME).with_text(door.name.clone()))
-            .field(Input::text("to", "Leads to", passage::TARGET).with_text(door.to.clone()))
-            .text("WORLD, WORLD:ID, or :ID for a door in this world. Empty leads to the entrance.")
-            .field(id("ID of this door", door))
-            .toggle("open", "Everyone may use it", !door.closed),
+            .field(Input::text("to", "Destination", passage::TARGET).with_text(door.to.clone()))
+            .text(format_of_ways())
+            .text("Leave WORLDNAME blank (:ID) to go to the door with ID in this world.")
+            .field(id("ID", door))
+            .text("Set a unique ID to target this door as a Destination from another!")
+            .toggle("open", "Is open to public", !door.closed),
         // A punch is enough for a switch, and the others have pages of their own.
         Words::Switch(_)
         | Words::Steam(_)
@@ -562,7 +569,7 @@ fn question(raw: u32, words: &Words) -> ComfortResult<Dialog> {
         | Words::Locker(_)
         | Words::Oven(_) => return Err(ComfortError::validation("nothing to write here")),
     };
-    card.push_button(Button::new("write", "Save", ButtonKind::Submit).tone(Tone::Primary))
+    card.push_button(Button::new("write", "OK", ButtonKind::Submit).by_default())
         .close_button("Cancel")
         .build()
 }
@@ -653,7 +660,7 @@ mod tests {
                 .render(&question(12, &words).unwrap(), "t")
                 .unwrap();
             let shown = format!(
-                "add_checkbox|open|Everyone may use it|{}\n",
+                "add_checkbox|open|Is open to public|{}\n",
                 u8::from(!closed)
             );
             assert!(markup.contains(&shown), "{markup}");

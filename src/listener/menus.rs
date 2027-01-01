@@ -16,7 +16,7 @@ use crate::worlds::Policy;
 use std::collections::BTreeMap;
 
 /// The picture of everything about friends.
-const PORTAL: u32 = 1366;
+pub(super) const PORTAL: u32 = 1366;
 /// Rows on one page of a list.
 const ROWS: usize = 8;
 

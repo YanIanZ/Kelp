@@ -6,8 +6,8 @@ use super::*;
 use crate::base::SessionId;
 use crate::dialogs::{
     render::{parse_response, NativeRenderer, Renderer},
-    Button, ButtonKind, Dialog, DialogBuilder, DialogSessions, DialogTheme, Next, NoticeKind,
-    Outcome, Rejection, Tone,
+    Button, ButtonKind, Dialog, DialogBuilder, DialogSessions, DialogTheme, Next, Outcome,
+    Rejection, Tone,
 };
 use crate::permissions::WorldAction;
 use crate::players::Presence;
@@ -21,7 +21,6 @@ pub(super) const DOOR: u32 = 6;
 pub(super) const FIST: u32 = 18;
 pub(super) const WRENCH: u32 = 32;
 /// Pictures beside facts in the player menu.
-const LOCK: u32 = 242;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum View {
@@ -33,6 +32,8 @@ pub(super) enum View {
         raw: u32,
         trash: bool,
     },
+    /// What an item is. Nothing can be answered.
+    About,
     /// What to write on a sign.
     Sign(signs::Sign),
     /// A board or mailbox, as it was shown.
@@ -105,6 +106,7 @@ impl Cards {
 
 pub(super) struct Person {
     pub name: String,
+    pub level: u32,
     pub world: String,
     pub role: &'static str,
     pub worlds: usize,
@@ -318,111 +320,124 @@ fn own_menu(p: &Person, own: &Own) -> ComfortResult<Dialog> {
         .build()
 }
 
+/// Somebody else, with the buttons and the order of the original game.
 fn other_menu(p: &Person) -> ComfortResult<Dialog> {
-    let relation = match p.friend {
-        Some(true) => "Your friend",
-        _ => "Player in your world",
-    };
     let plain = |d: DialogBuilder, action: &str, label: &str| {
         d.push_button(act(action, label, Tone::Plain))
     };
+    let title = RichText::default()
+        .colored(&p.name, TextColor::White)
+        .colored(" (", TextColor::SoftWhite)
+        .colored(p.level.to_string(), TextColor::Green)
+        .colored(")", TextColor::SoftWhite);
     card("card.profile", &p.name, FIST)?
-        .text(row(relation, p.role, TextColor::Green))
+        .title(title)
         .when(p.presence != Presence::Online, |d| {
             d.text(row("Status", p.presence.name(), TextColor::Yellow))
         })
-        .entry(item(LOCK)?, row("Worlds owned", p.worlds, TextColor::White))
-        .spacer()
-        .when(p.trades, |d| {
-            d.push_button(act("trade", "Trade", Tone::Primary))
-        })
-        .when(p.duels, |d| plain(d, "petbattle", "Pet Battle"))
+        .when(p.trades, |d| plain(d, "trade", "Trade"))
         .when(p.friend.is_some(), |d| plain(d, "message", "Send Message"))
+        .when(p.duels, |d| plain(d, "petbattle", "Pet Battle"))
         .when(p.manages, |d| {
             let d = d.push_button(act("kick", "Kick", Tone::Danger));
             plain(d, "pull", "Pull").push_button(act("worldban", "World Ban", Tone::Danger))
         })
         .when(p.friend == Some(false), |d| {
-            d.push_button(act("friend", "Add as friend", Tone::Primary))
+            plain(d, "friend", "Add as friend")
         })
         .when(p.friend == Some(true), |d| {
-            d.push_button(act("unfriend", "Remove friend", Tone::Danger))
+            plain(d, "unfriend", "Remove as friend")
         })
         .when(p.friend.is_some(), |d| {
-            plain(d, "ignore", "Ignore Player").push_button(act(
-                "report",
-                "Report Player",
-                Tone::Danger,
-            ))
+            let d = plain(d, "ignore", "Ignore Player");
+            plain(d, "report", "Report Player")
         })
         .spacer()
         .close_button("Continue")
         .build()
 }
 
-fn amount(raw: u32, most: u32) -> ComfortResult<Dialog> {
-    let name = blocks::name(raw).unwrap_or("this".into());
-    let most = i64::from(most);
-    card("card.amount", &format!("Trade {name}"), raw)?
-        .text("Trade how many?")
-        .number("count", "Amount", most, 1, most)
-        .push_button(Button::new("give", "OK", ButtonKind::Submit).tone(Tone::Primary))
+/// A question how many, as the original asks it.
+fn count(
+    (id, action): (&str, &str),
+    raw: u32,
+    title: RichText,
+    (ask, warning): (RichText, Option<RichText>),
+    (first, least, most): (u32, i64, u32),
+) -> ComfortResult<Dialog> {
+    Dialog::new(id)
+        .title(title)
+        .icon(item(raw)?)
+        .theme(DialogTheme::CLIENT)
+        .text(ask)
+        .number("count", "", first.into(), least, most.into())
+        .each(warning, |d, t| d.text(t))
+        .push_button(Button::new(action, "OK", ButtonKind::Submit).by_default())
         .close_button("Cancel")
         .build()
 }
+fn named(raw: u32) -> String {
+    blocks::name(raw).unwrap_or("this".into()).into()
+}
+fn red(text: &str) -> RichText {
+    RichText::default().colored(text, TextColor::Red)
+}
 
-/// How much of an item leaves the bag. `alone` is false where strangers could take it.
+fn amount(raw: u32, most: u32) -> ComfortResult<Dialog> {
+    let green = |text: &str| RichText::default().colored(text, TextColor::Green);
+    let title = green("Trade")
+        .text(" ")
+        .colored(named(raw), TextColor::White);
+    let ask = (green("Trade how many?"), None);
+    count(("card.amount", "give"), raw, title, ask, (most, 1, most))
+}
+
+/// How much of an item leaves the bag.
 fn part(raw: u32, most: u32, trash: bool) -> ComfortResult<Dialog> {
-    let name = blocks::name(raw).unwrap_or("this".into());
-    let (verb, tone) = match trash {
-        true => ("Trash", Tone::Danger),
-        false => ("Drop", Tone::Primary),
-    };
-    let most = i64::from(most);
-    let first = if trash { 1 } else { most };
-    card("card.part", &format!("{verb} {name}"), raw)?
-        .text(match trash {
-            true => format!("How many to destroy? You have {most}."),
-            false => "How many to drop?".into(),
-        })
-        .number("count", "Amount", first, 1, most)
-        .notice(
-            NoticeKind::Warning,
-            match trash {
-                true => "Nobody can bring them back.",
-                false => {
-                    "Anyone can take what lies on the ground. To give it to somebody, use your \
-                     wrench on them and trade."
-                }
-            },
-        )
-        .push_button(Button::new("part", verb, ButtonKind::Submit).tone(tone))
-        .close_button("Cancel")
-        .build()
+    let of = ("card.part", "part");
+    if trash {
+        let title = red("Trash").text(" ").colored(named(raw), TextColor::White);
+        let ask = RichText::new("How many to ").colored("destroy", TextColor::Red);
+        let ask = ask.text(format!("? (you have {most})"));
+        return count(of, raw, title, (ask, None), (0, 0, most));
+    }
+    let title = RichText::default().colored(named(raw), TextColor::White);
+    let warning = RichText::new(
+        "If you are trying to trade an item with another player, use your wrench on them \
+         instead to use our Trade System! ",
+    );
+    let warning = warning.colored("Dropping items is not safe!", TextColor::Red);
+    let ask = ("How many to drop?".into(), Some(warning));
+    count(of, raw, title, ask, (most, 1, most))
 }
 
 /// The last question before anything moves.
 fn last(deal: &DealView) -> ComfortResult<Dialog> {
-    let side = |d: DialogBuilder, bundle, color| -> ComfortResult<DialogBuilder> {
+    let side = |d: DialogBuilder, bundle| -> ComfortResult<DialogBuilder> {
         let all = contents(bundle);
-        let d = d.when(all.is_empty(), |d| {
-            d.text(RichText::default().colored("Nothing!", TextColor::Red))
-        });
+        let d = d.when(all.is_empty(), |d| d.text(red("Nothing!")));
         all.into_iter().try_fold(d, |d, (icon, text)| {
-            Ok(d.entry(item(icon)?, RichText::default().colored(text, color)))
+            let (n, what) = text.split_once(' ').unwrap_or(("", &text));
+            let text = RichText::new("(").colored(n, TextColor::White);
+            Ok(d.entry(item(icon)?, text.text(format!(") {what}"))))
         })
     };
-    let d = card("card.final", "Trade Confirmation", WRENCH)?
-        .text(format!("With {}.", deal.name))
-        .header("You'll give:");
-    let d = side(d, &deal.mine, TextColor::Red)?.header("You'll get:");
-    side(d, &deal.theirs, TextColor::Green)?
+    let d = card("card.final", "Trade Confirmation", menus::PORTAL)?
+        .text(red("You'll give:"))
+        .spacer();
+    let d = side(d, &deal.mine)?
+        .spacer()
+        .text(RichText::default().colored("You'll get:", TextColor::Green))
+        .spacer();
+    side(d, &deal.theirs)?
         .spacer()
         .when(deal.theirs.is_empty(), |d| {
-            d.notice(
-                NoticeKind::Error,
-                "SCAM WARNING: You get nothing in return, and you cannot take this back.",
-            )
+            d.text(red("SCAM WARNING: ").text(
+                "You are about to do a trade without receiving anything in return. Once you do \
+                 the trade you cannot get the items back.",
+            ))
+            .text(red("Do you really want to do this?"))
+            .spacer()
         })
         .push_button(act("confirm", "Do The Trade!", Tone::Primary))
         .close_button("Cancel")
@@ -520,6 +535,7 @@ impl Connections {
         };
         let person = Person {
             name: self.native_names[target].clone().unwrap_or_default(),
+            level: self.level_of(target),
             world: world.as_str().into(),
             role,
             worlds: self.directory.owned(them, myself),
@@ -707,6 +723,9 @@ impl Connections {
         if let View::Part { raw, trash } = view {
             let count = sent.values.number("count").unwrap_or(0);
             let count = u32::try_from(count).unwrap_or(0);
+            if count == 0 {
+                return nothing();
+            }
             let done = self.part(state, slot, account, (raw, count), trash).await;
             return match done {
                 Ok(()) => nothing(),
@@ -922,6 +941,7 @@ mod tests {
     fn person(own: bool, friend: Option<bool>) -> Person {
         Person {
             name: "Bravo".into(),
+            level: 7,
             world: "HARBOR".into(),
             role: "builder",
             worlds: 2,
@@ -981,13 +1001,17 @@ mod tests {
     #[test]
     fn the_last_question_names_everything_and_warns_of_gifts() {
         let mut deal = DealView {
-            name: "Bravo".into(),
             mine: ledger::Ledger::parcel(40, 0, 0),
             theirs: ledger::Ledger::parcel(0, 12, 5),
             version: 3,
         };
         let shown = drawn(last(&deal));
-        for text in ["40 Dirt", "12 Rock", "5 gems", "|confirm|"] {
+        for text in [
+            "(`w40``) Dirt",
+            "(`w12``) Rock",
+            "(`w5``) gems",
+            "|confirm|",
+        ] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
         assert!(!shown.contains("SCAM"));

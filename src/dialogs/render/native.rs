@@ -44,7 +44,9 @@ impl Renderer for NativeRenderer {
         for c in d.body() {
             component(c, &mut out, &mut close)?;
         }
-        let _ = write!(out, "end_dialog|{}|{close}||", esc(token));
+        let default = d.buttons().find(|b| b.default && b.enabled);
+        let default = default.map_or(String::new(), |b| b.label.native());
+        let _ = write!(out, "end_dialog|{}|{close}|{default}|", esc(token));
         Ok(out)
     }
 }
@@ -170,6 +172,8 @@ fn component(c: &Component, out: &mut String, close: &mut String) -> ComfortResu
             }
         }
         Component::Button(b) if b.kind == ButtonKind::Close => *close = b.label.native(),
+        // At the end of the dialog.
+        Component::Button(b) if b.default && b.enabled => {}
         Component::Button(b) if !b.enabled => text(out, &b.label.clone().text(" (unavailable)")),
         // The client makes the icon the button and shows the label beside it.
         Component::Button(Button {

@@ -20,7 +20,9 @@ import time
 from listener_qa import listener, request, require
 
 # The small store sells dirt, which most scenarios build with. `original` tests the other one.
-ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit", "KELP_QA_STORE": "supply"}
+ON = {"KELP_QA_SOCIAL": "toolkit", "KELP_QA_MARKET": "toolkit", "KELP_QA_STORE": "supply",
+      # Says why the server closed a session, if it does.
+      "KELP_QA_TRACE": "1"}
 GEMS = 112
 FIST, DIRT, ROCK = 18, 2, 10
 
@@ -65,7 +67,10 @@ class Player:
     punches = 1
 
     def send(self, data):
-        self.process.stdin.write(data.hex().encode() + b"\n")
+        try:
+            self.process.stdin.write(data.hex().encode() + b"\n")
+        except BrokenPipeError:
+            raise RuntimeError(f"{self.name} (disconnected); last lines {self.lines[-3:]}") from None
 
     def text(self, body):
         self.send(b"\x02\0\0\0" + body.encode())
@@ -412,13 +417,17 @@ class Player:
     def press(self, button, panel=None, **fields):
         """Presses a button of the newest dialog, or of an older one."""
         panel = panel or self.panels[-1]
-        require(re.search(rf"button\|(?:small\|.*\|)?{re.escape(button)}\|", panel), f"button {button} in {panel}")
+        listed = re.search(rf"button\|(?:small\|.*\|)?{re.escape(button)}\|", panel)
+        # Clients do not name the button that they draw themselves beside the one that closes.
+        drawn = button in ("write", "save", "buy", "enter", "give", "part", "remove") and re.search(r"end_dialog\|[^|]+\|[^|]*\|[^|]+\|", panel)
+        require(listed or drawn, f"button {button} in {panel}")
+        named = f"buttonClicked|{button}\n" if listed else ""
         token = re.search(r"end_dialog\|([^|]+)\|", panel)[1]
         typed = "".join(f"\n{k}|{v}" for k, v in fields.items())
         # Buttons type commands, which have a limit.
         time.sleep(0.5)
         self.turned = len(self.panels)
-        self.text(f"action|dialog_return\ndialog_name|{token}\nbuttonClicked|{button}\n{typed}")
+        self.text(f"action|dialog_return\ndialog_name|{token}\n{named}{typed}")
 
     def hears(self, pattern, at=0):
         self.wait(lambda: any(re.search(pattern, s) for s in self.lines[at:]), f"line {pattern!r}")
@@ -824,7 +833,7 @@ def cards(a, b):
     """A trade in the client's own window, as a player uses it."""
     me, you = int(a.ids["Alpha"]), int(a.ids["Bravo"])
     a.text(f"action|wrench\n|netid|{you}")
-    other = a.sees("Bravo", "Worlds owned")
+    other = a.sees("Bravo", "Trade", "Remove as friend")
     require("Dirt" not in other and "gems" not in other, "private things in a profile")
     b.type("/profile")
     b.sees("add_player_info", "gems", "gui_wrench_wardrobe")
@@ -892,8 +901,9 @@ def cards(a, b):
     accept(a)
     for player in (a, b):
         player.wait(lambda: player.trading is None, "the window to close")
-    final = a.sees("Trade Confirmation", "2 Dirt", "SCAM WARNING")
-    b.sees("Trade Confirmation", "2 Dirt")
+    two = r"\(`w2``\) Dirt"
+    final = a.sees("Trade Confirmation", two, "SCAM WARNING")
+    b.sees("Trade Confirmation", two)
     a.press("confirm")
     b.hears("waiting for you")
     a.press("confirm", final)
@@ -928,7 +938,7 @@ def cards(a, b):
         accept(a)
         for player, before_it in zip((a, b), shown):
             player.wait(lambda: len(player.panels) > before_it, "the last question")
-            player.sees("Trade Confirmation", "2 Dirt")
+            player.sees("Trade Confirmation", two)
         a.press("confirm")
         if close:
             token = re.search(r"end_dialog\|([^|]+)\|", b.panels[-1])[1]
@@ -1184,7 +1194,9 @@ def item_file(mixes={17: (3, 3)}, more={}):
         weather = {932: 4, 934: 2, 936: 88, 3832: 29, 5958: 400}.get(n, 0)
         rarity = 200 if n == 17 else 999 if weather or n in (3358, 3360, 3178, 3744, 3634, 3494, 528, 752, 1368, 384, 3742, 1488, 3672, 3674) else 1
         out += bytes(15) + struct.pack("<BBiBh", collision, 60 if n == 912 else 18, 8, slot, rarity) + bytes(1 + 2 + 4) + struct.pack("<i", weather) + bytes(8 + 16)
-        out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19 + 2)
+        out += struct.pack("<i", 4 * (seed or n in (872, 2798, 3888))) + bytes(4 + 6 + 80 + 2 + 46 + 4 + 19)
+        words = b"Yep, it's `2dirt``." if n == DIRT else b""
+        out += struct.pack("<H", len(words)) + words
         out += struct.pack("<hh", *mixes.get(n, (0, 0))) + bytes(1 + 2 + 5 + 2)
     return bytes(out)
 
@@ -1396,6 +1408,9 @@ def farming(a, b, c):
     a.loot(x, y)
     a.drain()
     require(standing(a) == known + 1, f"experience {standing(a)} after {known}")
+    # The words of the item file, and how a seed is made.
+    a.sees_new(lambda: a.text(f"action|info\n|itemID|{DIRT}"))
+    require(re.search(r"About Dirt(.|\n)*can't be spliced(.|\n)*Yep, it's `2dirt``\.", a.panels[-1]), a.panels[-1])
     print(f"Farming: seeds, trees, refusals, visitors, harvest, mixing and {gems} gems passed.")
 
 
@@ -1446,6 +1461,15 @@ def drops(a, b, c):
     part("trash", DIRT, 1)
     a.hears("1 Dirt trashed", at)
     a.wait(lambda: a.bag[DIRT] == held - 4, "a bag with less")
+    # Nothing is destroyed until somebody says how much.
+    part("trash", DIRT, 0)
+    a.sees_new(lambda: a.text(f"action|info\n|itemID|{DIRT}"))
+    at = len(a.panels)
+    a.text("action|info\n|itemID|9999")
+    a.text("action|info\n|itemID|x")
+    a.drain()
+    require("About Dirt" in a.panels[-1] and len(a.panels) == at, a.panels[-1])
+    require(a.bag[DIRT] == held - 4, "zero is not nothing")
     print("Ground: dropping, joining, taking once, later visitors, refusals and trash passed.")
 
 
@@ -1587,7 +1611,7 @@ def signs(a, b, c):
     time.sleep(0.4)
     a.sees_new(lambda: a.use(wrench, x, y))
     old = a.panels[-1]
-    require("Edit Sign" in old and "What should it say" in old, old)
+    require("Edit Sign" in old and "What would you like to write on this sign" in old, old)
     # A separator could pass for another field, so the question comes back.
     a.sees_new(lambda: a.press("write", text="one|two"))
     a.press("write", text=text)
@@ -1897,16 +1921,21 @@ def showing(a, b, c):
     at = [len(p.lines) for p in everyone]
     time.sleep(0.4)
     b.sees_new(lambda: b.use(hat, x, y))
-    b.sees("Give Jeans", "You will lose")
+    b.sees("Jeans", "You will `4LOSE``")
     b.press("give", count=1, note="wear it well")
     for p, seen in zip(everyone, at):
         p.hears("Bravo puts Jeans into the Donation Box", seen)
         p.wait(lambda: (x, y) in p.on, "a box with a gift")
     b.wait(lambda: hat not in b.bag, "a gift that left the bag")
-    require("1 gifts in the box" in look(c) and "wear it" not in c.panels[-1], c.panels[-1])
+    require("`w1`` gift in the box" in look(c) and "wear it" not in c.panels[-1], c.panels[-1])
     refused(a, FIST, "Empty the Donation Box")
     require("wear it well" in look(a), a.panels[-1])
-    a.press("take.0")
+    # Nothing is chosen, so nothing leaves the box.
+    a.press("take", item_0=0)
+    a.drain()
+    require((x, y) in a.on and a.bag.get(hat) == 1, "a gift that nobody chose")
+    look(a)
+    a.press("take", item_0=1)
     for p in everyone:
         p.wait(lambda: (x, y) not in p.on, "an empty box")
     a.wait(lambda: a.bag.get(hat) == 2, "a gift that arrived")
@@ -1979,7 +2008,7 @@ def doors(a, b):
     b.wait(lambda: b.thawed > free, "release")
     require("up" not in "".join(d[0] for d in b.doors.values() if d and d[0] != "Attic"), "an ID was shown")
     b.sees_new(lambda: b.use(wrench, *second))
-    require("Block inspector" in b.panels[-1] and "Leads to" not in b.panels[-1], b.panels[-1])
+    require("Block inspector" in b.panels[-1] and "Destination" not in b.panels[-1], b.panels[-1])
     # An ID belongs to one door, and a destination has a form.
     at = len(a.over)
     setup(*second, name="Attic", id="down", open="1")
@@ -3335,9 +3364,9 @@ def asking(a, b, c):
     # Without a new password the old one stays.
     a.press("write", name="Vault", to=":tower", id="vault", open="1", password="")
     a.drain()
-    asked(b, first, "What is the password?")
+    asked(b, first, "The door requires a password")
     refused(b, lambda: b.press("enter", password="wrong"), "Wrong password")
-    asked(b, first, "What is the password?")
+    asked(b, first, "The door requires a password")
     at = len(b.puts)
     b.press("enter", password="SESAME")
     b.wait(lambda: put(*second) in b.puts[at:], "the way through the door")
@@ -3364,9 +3393,9 @@ def asking(a, b, c):
     refused(c, lambda: c.press("way.1", old), "gateway changed")
     # Whoever guesses has to wait.
     for n in range(5):
-        asked(c, first, "What is the password?")
+        asked(c, first, "The door requires a password")
         refused(c, lambda: c.press("enter", password=f"guess{n}"), "Wrong password")
-    asked(c, first, "What is the password?")
+    asked(c, first, "The door requires a password")
     refused(c, lambda: c.press("enter", password="sesame"), "Too many wrong passwords")
     # A locked one does not even ask.
     setup(first, name="Vault", to=":tower", id="vault", open="0", password="")
@@ -3416,7 +3445,7 @@ def dressing(a, b, c):
         return p.panels[-1]
     use(a, stand)
     shows(a, b, c)
-    require("wears nothing" in look(b) and "swap" not in b.panels[-1], b.panels[-1])
+    require("None!" in look(b) and "swap" not in b.panels[-1], b.panels[-1])
     b.over.clear()
     use(b, jeans)
     b.wait(lambda: any("Only the owner can place" in s for s in b.over), "a refusal")
@@ -3427,14 +3456,15 @@ def dressing(a, b, c):
     shows(a, b, c, pants=jeans)
     a.wait(lambda: jeans not in a.bag, "jeans that left the bag")
     look(a)
-    a.press("write", text="Summer look")
+    # Clients send every check of a page, chosen or not.
+    a.press("write", text="Summer look", item_0=0)
     a.wait(lambda: a.cases[x, y][0].startswith("Summer"), "a sign")
     text = a.cases[x, y][0]
     shows(b, c, text=text, pants=jeans)
     c.leave()
     c.join("HARBOR")
     shows(c, text=text, pants=jeans)
-    require("Pants: Jeans" in look(c) and "Summer" in c.panels[-1], c.panels[-1])
+    require("`2Jeans``" in look(c) and "Summer" in c.panels[-1], c.panels[-1])
     # Alpha holds a pickaxe and leaves with the jeans.
     a.ask("/wardrobe", "Wear Pickaxe", panel=True)
     a.press(f"wear.{pickaxe}")
@@ -3515,7 +3545,7 @@ def vending(a, b, c):
         require(f"{left} left" in look(p), p.panels[-1])
         at = len(a.lines)
         p.sees_new(lambda: p.press("buy", packs=packs))
-        require(f"You give {20 * packs} gems" in p.panels[-1], p.panels[-1])
+        require(f"|{20 * packs} Gems|" in p.panels[-1], p.panels[-1])
         sure = p.panels[-1]
         p.press("pay")
         p.wait(lambda: (p.credits, p.bag.get(DIRT, 0)) == (gems - 20 * packs, dirt + 2 * packs), "bought dirt")
@@ -4096,7 +4126,7 @@ def garden(transport, binary):
             look(a), a.press("save", pack=2, price=20)
             b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 10), "an offer")
             look(b), b.sees_new(lambda: b.press("buy", packs=1))
-            b.sees("You give 20 gems")
+            b.sees("Purchase Confirmation", "20 Gems")
             look(a), a.press("save", pack=2, price=30)
             b.wait(lambda: b.cases[x, y] == ("machine", DIRT, 15), "another offer")
             had, earned = b.credits, a.credits

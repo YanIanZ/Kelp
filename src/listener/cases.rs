@@ -4,8 +4,8 @@ use super::cards::{act, card, item, View};
 use super::signs::{Sign, Words};
 use super::*;
 use crate::building;
-use crate::dialogs::{Button, ButtonKind, Dialog, Input, NoticeKind, Tone, Values};
-use crate::text::TextRules;
+use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, Input, InputKind, Tone, Values};
+use crate::text::{RichText, TextColor, TextRules};
 use serde::{Deserialize, Serialize};
 
 /// Gifts of one visitor that wait at the same time.
@@ -143,83 +143,158 @@ impl Case {
     }
 }
 
+/// One of several things that can be chosen with a check.
+fn check(i: usize) -> String {
+    format!("item_{i}")
+}
+fn white(text: impl Into<String>) -> RichText {
+    RichText::default().colored(text, TextColor::White)
+}
+/// Takes back what is checked, or everything.
+fn takes(new: DialogBuilder, chosen: &str, all: &str) -> DialogBuilder {
+    let red = |text: &str| RichText::default().colored(text, TextColor::Red);
+    new.spacer()
+        .push_button(Button::new("take", red(chosen), ButtonKind::Submit))
+        .push_button(Button::new("all", red(all), ButtonKind::Action))
+}
+
 fn page(raw: u32, case: &Case, manages: bool) -> ComfortResult<Dialog> {
     let name = blocks::name(raw).unwrap_or("Box".into());
-    let gifts = case.form == Form::Gifts;
+    match case.form {
+        Form::Gifts => gifts(card("card.case", &name, raw)?, case, manages),
+        Form::Mannequin if manages => {
+            let title = format!("Edit {name}");
+            dressed(card("card.case", &title, raw)?, case)
+        }
+        _ => shelf(card("card.case", &name, raw)?, case, manages),
+    }
+}
+
+fn gifts(new: DialogBuilder, case: &Case, manages: bool) -> ComfortResult<Dialog> {
     let n = case.things.len();
-    let mut new = card("card.case", &name, raw)?;
-    new = match (gifts, n) {
-        (true, 0) => new.text("The box is currently empty."),
-        (true, _) if manages => new.text(format!("You have {n} gifts waiting:")),
-        (true, _) => new.text(format!("You see {n} gifts in the box!")),
-        (false, 0) if case.form == Form::Mannequin => new.text("It wears nothing."),
-        (false, _) if case.form == Form::Mannequin => new.text("It wears:"),
-        (false, 0) => new.text("Nothing is on display here."),
-        (false, _) => new.text("On display here:"),
+    let count = |before: &str, after: &str| {
+        RichText::new(before)
+            .colored(n.to_string(), TextColor::White)
+            .text(after)
     };
+    let new = match (n, manages) {
+        (0, _) => new.text("The box is currently empty."),
+        (_, true) => {
+            let rows = case.things.iter().enumerate();
+            let new = new.text(count("You have ", " gift waiting:"));
+            let new = new.each(rows, |d, (i, thing)| {
+                let name = blocks::name(thing.raw).unwrap_or("item".into());
+                let line = RichText::new(format!("{name} ("))
+                    .colored(thing.count.to_string(), TextColor::White)
+                    .text(") from ")
+                    .colored(&thing.name, TextColor::White);
+                let line = match thing.note.is_empty() {
+                    true => line,
+                    false => line.colored(format!("- \"{}\"", thing.note), TextColor::Pink),
+                };
+                let kind = InputKind::Toggle { value: false };
+                d.field(Input::new(&check(i), line, kind))
+            });
+            takes(new, "Retrieve Selected Gifts", "Retrieve All Gifts")
+        }
+        // What is in a box is between the giver and the owner.
+        (_, false) => new.text(count("You see ", " gift in the box!")),
+    };
+    let full = n >= case.form.places();
+    let new = match full {
+        true => new.text(
+            RichText::new("This box already has ")
+                .append(white(n.to_string()))
+                .text(" gifts in it, can't add more until you clear them."),
+        ),
+        false => new.spacer().text(
+            "Want to leave a gift for the owner? Select an item in your backpack and use it on \
+             the box.",
+        ),
+    };
+    let row = |(who, what): &(String, String)| format!("{who}: {what}");
+    let thanks = case.thanks.iter().rev().map(row);
+    new.when(!case.thanks.is_empty(), |d| {
+        d.spacer().text(white("Thanks to")).list(thanks)
+    })
+    .close_button("Cancel")
+    .build()
+}
+
+/// A mannequin for those who may dress it.
+fn dressed(new: DialogBuilder, case: &Case) -> ComfortResult<Dialog> {
+    let new = new
+        .text(
+            "To dress, select a clothing item then use on the mannequin. To remove clothes, \
+             punch it or select which item to remove.",
+        )
+        .text("It will go into your backpack if you have room.");
+    let rows = case.things.iter().enumerate();
+    let new = new.each(rows, |d, (i, thing)| {
+        let kind = InputKind::Toggle { value: false };
+        d.field(Input::new(&check(i), thing.called(), kind))
+    });
+    let new = match case.things.is_empty() {
+        true => new,
+        false => takes(new, "Remove Selected Items", "Remove All Items"),
+    };
+    new.push_button(act("swap", "Swap with what I wear", Tone::Plain))
+        .spacer()
+        .field(
+            Input::text(
+                "text",
+                "What would you like to write on its sign?",
+                signs::RULES,
+            )
+            .with_text(case.text.clone()),
+        )
+        .push_button(Button::new("write", "OK", ButtonKind::Submit).by_default())
+        .close_button("Cancel")
+        .build()
+}
+
+fn shelf(new: DialogBuilder, case: &Case, manages: bool) -> ComfortResult<Dialog> {
+    let mut new = new.text("Items on display here:");
+    if case.things.is_empty() {
+        new = new.text("None!");
+    }
     for (i, thing) in case.things.iter().enumerate() {
-        let mut line = thing.called();
-        if let Some(slot) = thing.slot.and_then(|s| blocks::SLOTS.get(usize::from(s))) {
-            line = format!("{slot}: {line}");
-        }
-        if gifts {
-            line += &format!(" from {}", thing.name);
-            if !thing.note.is_empty() {
-                line += &format!(" - \"{}\"", thing.note);
-            }
-        }
-        let icon = item(thing.raw)?;
-        new = match (manages, gifts) {
-            (true, _) => {
+        let (icon, line) = (item(thing.raw)?, thing.called());
+        let green = RichText::default().colored(&line, TextColor::Green);
+        new = match manages {
+            true => {
                 let key = format!("take.{i}");
                 new.push_button(Button::new(&key, line, ButtonKind::Action).icon(icon))
             }
-            // What is in a box is between the giver and the owner.
-            (false, true) => new,
-            (false, false) => new.entry(icon, line),
+            false => new.entry(icon, green),
         };
     }
-    if manages && n > 0 {
+    if manages && !case.things.is_empty() {
         new = new
             .text("Press a picture to take that back.")
-            .push_button(act("all", "Take everything", Tone::Primary));
+            .push_button(act("all", "Take All Items", Tone::Plain));
     }
-    if gifts {
-        new = new
-            .spacer()
-            .text("Want to leave a gift? Select an item in your backpack and use it on the box.");
-        if !case.thanks.is_empty() {
-            let row = |(who, what): &(String, String)| format!("{who}: {what}");
-            new = new
-                .spacer()
-                .header("Thanks to")
-                .list(case.thanks.iter().rev().map(row));
-        }
-    } else if case.form == Form::Mannequin {
-        if manages {
-            let text = Input::text("text", "What should its sign say?", signs::RULES);
-            new = new
-                .text("Use clothes from your backpack on it to dress it. A punch takes one off.")
-                .push_button(act("swap", "Swap with what I wear", Tone::Plain))
-                .spacer()
-                .field(text.with_text(case.text.clone()))
-                .push_button(Button::new("write", "Save sign", ButtonKind::Submit));
-        } else if !case.text.is_empty() {
-            new = new.spacer().text(format!("Its sign says: {}", case.text));
-        }
-    } else if manages && n < case.form.places() {
+    if manages && case.things.len() < case.form.places() {
         new = new.text("Use an item from your backpack on it to display that item.");
     }
-    new.close_button("Close").build()
+    if !case.text.is_empty() {
+        new = new.spacer().text(format!("Its sign says: {}", case.text));
+    }
+    new.close_button("Okay").build()
 }
 
 fn question(raw: u32, held: u32) -> ComfortResult<Dialog> {
     let name = blocks::name(raw).unwrap_or("this".into());
-    card("card.gift", &format!("Give {name}"), raw)?
-        .number("count", "How many?", 1, 1, i64::from(held))
-        .field(Input::text("note", "Note for the owner", NOTE))
-        .notice(NoticeKind::Warning, "You will lose the items you give.")
-        .push_button(Button::new("give", "Give", ButtonKind::Submit).tone(Tone::Primary))
+    let ask = RichText::new("How many to put in the box as a gift? (Note: You will ")
+        .colored("LOSE", TextColor::Red)
+        .text(" the items you give!)");
+    let give = RichText::default().colored("Give the item(s)", TextColor::Red);
+    card("card.gift", &name, raw)?
+        .text(ask)
+        .number("count", "Count:", i64::from(held), 1, i64::from(held))
+        .field(Input::text("note", "Optional Note:", NOTE))
+        .spacer()
+        .push_button(Button::new("give", give, ButtonKind::Submit))
         .close_button("Cancel")
         .build()
 }
@@ -331,8 +406,17 @@ impl Connections {
         let wanted = match n.and_then(|n: usize| case.things.get(n)) {
             Some(thing) => vec![thing.clone()],
             None if action == "all" => case.things,
+            None if action == "take" => {
+                let chosen = |i: &usize| values.toggle(&check(*i)).unwrap_or(false);
+                let all = case.things.iter().enumerate();
+                let chosen = all.filter(|(i, _)| chosen(i)).map(|(_, t)| t.clone());
+                chosen.collect()
+            }
             None => return Ok(()),
         };
+        if wanted.is_empty() {
+            return Ok(());
+        }
         self.near(state, slot, &place)?;
         let at = (place.place, place.raw);
         let took = self.ledger.take_later(account, &place.world, at, &wanted);
@@ -529,7 +613,9 @@ pub(super) mod tests {
         assert!(shown(true).contains("swap") && shown(true).contains("add_text_input|text|"));
         let other = shown(false);
         assert!(other.contains("Its sign says: Hi") && !other.contains("swap"));
-        assert!(other.contains("Pants: "), "{other}");
+        // One line for each of the two, and no way to take them.
+        assert_eq!(other.matches("add_label_with_icon|small|").count(), 2);
+        assert!(shown(true).contains("|item_1|") && !other.contains("item_1"));
     }
 
     #[test]
@@ -561,9 +647,10 @@ pub(super) mod tests {
             NativeRenderer.render(&dialog, "t").unwrap()
         };
         let (own, other) = (shown(true), shown(false));
-        assert!(own.contains("3 Rock from P2 - \"for you/x\"") && own.contains("take.0"));
+        let line = "Rock (`w3``) from `wP2```p- \"for you/x\"``";
+        assert!(own.contains(line) && own.contains("|item_0|"), "{own}");
         assert!(
-            !other.contains("for you") && !other.contains("take.0"),
+            !other.contains("for you") && !other.contains("item_0"),
             "{other}"
         );
         assert!(other.contains("P2: 3 Rock"), "{other}");

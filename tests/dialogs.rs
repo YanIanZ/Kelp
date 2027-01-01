@@ -333,3 +333,31 @@ fn native_round_trip_cannot_be_injected() {
     assert!(parse_response("action|dialog_return\ndialog_name|a\ndialog_name|b").is_err());
     assert!(parse_response("action|input\ntext|hi").is_err());
 }
+
+#[test]
+fn only_the_button_of_the_client_works_without_a_name() {
+    let form = |button: Button| {
+        let d = Dialog::new("sign").title("Sign").push_button(button);
+        d.close_button("Cancel").build().unwrap()
+    };
+    let save = || Button::new("write", "OK", ButtonKind::Submit);
+    let unnamed = |token: &str| DialogResponse {
+        token: token.into(),
+        action: None,
+        fields: Default::default(),
+    };
+    let mut open = DialogSessions::<()>::new(1000);
+    open.open(session(1), form(save().by_default()), (), 0);
+    let shown = NativeRenderer
+        .render(open.current(session(1)).unwrap().0, "t")
+        .unwrap();
+    assert!(shown.ends_with("end_dialog|t|Cancel|OK|") && !shown.contains("add_button"));
+    let at = token(&open, 1);
+    let sent = open.respond(session(1), &unnamed(&at), 1, |_| true);
+    assert!(matches!(sent, Ok(Outcome::Submitted(s)) if s.action == "write"));
+    // Everywhere else such an answer closes the dialog, and never agrees to anything.
+    open.open(session(2), form(save()), (), 0);
+    let at = token(&open, 2);
+    let sent = open.respond(session(2), &unnamed(&at), 1, |_| true);
+    assert!(matches!(sent, Ok(Outcome::Closed)));
+}

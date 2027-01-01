@@ -159,6 +159,10 @@ looks like.
 | F60 | Open Seed Diary in the profile | The book of the client opens, not a dialog. Dirt and what you planted or mixed is marked | |
 | F61 | Press the button for friends of the client | Social Portal, then Show Friends. The profile has no Friends button | |
 | F62 | Open the profile, a sign and the trade question | The usual panel of the client, no green one. Buttons below each other | |
+| F63 | Wrench a sign, a door, a small lock and your vending machine. Change something and press OK, then again and press Cancel | OK saves, Cancel changes nothing. Buying asks once more with You'll give and You'll get | |
+| F64 | Choose dirt in the bag and press Info. Then the same with a seed, a lock and clothes | About Dirt with its description and one OK button. A seed names its tree and rarity | |
+| F65 | Drop 2 dirt, then trash 1, then trash again and leave the number at 0 | How many to drop?, with a warning about trades. Trash begins at 0, and 0 destroys nothing | |
+| F66 | Let a friend put two gifts into your donation box, check one of them and press Retrieve Selected Gifts. Dress a mannequin, write on it and press OK | Only the checked gift arrives. The mannequin has its sign, and its clothes stay on | |
 
 ## Checks without a stock client
 

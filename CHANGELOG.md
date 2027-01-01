@@ -12,7 +12,13 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   planted and mixed.
 - The button for friends of the client opens the Social Portal, with friends who are online,
   all friends, guild and mail. The profile has no button for friends any more.
-- Dialogs have the panel of the client instead of green ones.
+- Dialogs have the panel of the client instead of green ones. Signs, doors, locks and vending
+  machines are saved with the OK button that clients draw beside Cancel, and the menu of another
+  player has the buttons and the order of the original game.
+- Info in the bag shows what the item file says about an item, its rarity and how its seed is
+  made. Dropping, trashing and trading ask how many in the words of the original game. Trash
+  begins at zero, and zero destroys nothing.
+- Gifts in a box and clothes on a mannequin are taken back with checks, as in the original game.
 - New worlds are a cove where the item file knows its blocks: a level island with the entrance,
   a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck.
   Pools of lava and loose lava wait for those who dig deeper. What stands there leaves nothing when it is broken, and the chest is always empty. Worlds that

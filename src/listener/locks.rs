@@ -197,8 +197,8 @@ fn page(
             .toggle("open", "Allow anyone to Build and Break", area.open)
             .toggle("skips_air", "Ignore empty air", area.skips_air),
     };
-    new.push_button(submit("save", "Save"))
-        .push_button(submit("again", "Re-apply lock"))
+    new.push_button(submit("again", "Re-apply lock").tone(Tone::Plain))
+        .push_button(submit("save", "OK").by_default())
         .close_button("Cancel")
         .build()
 }

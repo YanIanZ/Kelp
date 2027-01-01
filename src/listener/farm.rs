@@ -88,6 +88,12 @@ impl Farm {
         kind.map(|k| k.rarity)
     }
 
+    /// Whether a broken block ever leaves its seed.
+    pub fn leaves_seeds(&self, block: u32) -> bool {
+        let kind = self.seeds.get(&(block + 1));
+        kind.is_some_and(|k| !k.returns && !k.seedless)
+    }
+
     /// A number that players cannot know, below `n`.
     pub fn below(&mut self, n: u64) -> u64 {
         self.rng.below(n)

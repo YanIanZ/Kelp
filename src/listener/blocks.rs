@@ -25,7 +25,7 @@ use super::worms;
 use crate::items::{ItemBuilder, ItemCategory, ItemDefinition};
 use comfort::prelude::*;
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,6 +235,16 @@ pub(super) struct Table {
     goods: Vec<Good>,
     /// Blocks with a left and a right side.
     flips: Vec<u16>,
+    notes: BTreeMap<u16, Note>,
+}
+/// What the item file tells players about an item.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Note {
+    /// In the words of the original, with its codes for colors. Empty if there is nothing.
+    pub about: String,
+    pub rarity: i16,
+    /// The wrench opens something in the original.
+    pub wrench: bool,
 }
 /// Set once at start, before anything asks for an item, and never changed.
 static TABLE: OnceLock<Table> = OnceLock::new();
@@ -255,6 +265,10 @@ pub(super) fn goods() -> &'static [Good] {
 pub(super) fn flips(raw: u32) -> bool {
     let all = TABLE.get().map_or(&[][..], |t| &t.flips);
     u16::try_from(raw).is_ok_and(|raw| all.binary_search(&raw).is_ok())
+}
+/// Of everything that players can hold, but not of seeds.
+pub(super) fn note(raw: u32) -> Option<&'static Note> {
+    TABLE.get()?.notes.get(&u16::try_from(raw).ok()?)
 }
 fn good(raw: u32) -> Option<&'static Good> {
     goods().iter().find(|g| u32::from(g.id) == raw)
@@ -474,6 +488,11 @@ impl<'a> Reader<'a> {
         let b = self.take(4)?;
         Some(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
+    fn text(&mut self) -> Option<String> {
+        let length = self.short()? as u16;
+        let text = self.take(length.into())?;
+        Some(String::from_utf8_lossy(text).into_owned())
+    }
     /// Skips texts with their length in front.
     fn texts(&mut self, n: usize) -> Option<()> {
         for _ in 0..n {
@@ -501,6 +520,7 @@ struct Record {
     parents: (i16, i16),
     /// What a weather machine does.
     weather: i32,
+    about: String,
 }
 /// One record of version 27.
 fn record(r: &mut Reader) -> Option<(u32, Record)> {
@@ -534,7 +554,7 @@ fn record(r: &mut Reader) -> Option<(u32, Record)> {
     r.take(13 + 4 + 4 + 25)?;
     r.texts(2)?;
     r.take(4 + 4 + 9 + 2)?;
-    r.texts(1)?;
+    let about = r.text()?;
     let parents = (r.short()?, r.short()?);
     r.take(1)?;
     r.texts(1)?;
@@ -553,6 +573,7 @@ fn record(r: &mut Reader) -> Option<(u32, Record)> {
         seconds,
         parents,
         weather,
+        about,
     };
     Some((id, record))
 }
@@ -978,17 +999,37 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
     }
     // Without all of its goods a provider is nothing.
     blocks.retain(|id, b| b.kind != Provides || facts.providers.contains_key(&(*id).into()));
+    const SIDES: u8 = 0x01;
+    const WRENCH: u8 = 0x02;
+    let two_sided = |id: &&u16| {
+        let item = all.get(&u32::from(**id));
+        item.is_some_and(|i| i.editable & SIDES != 0)
+    };
+    let mut held = BTreeSet::from([2, 10, 18, 32]);
+    held.extend(blocks.keys().copied());
+    held.extend(clothes.iter().map(|c| c.id));
+    held.extend(given.keys().copied());
+    let notes = held.into_iter().filter_map(|id| {
+        let item = all.get(&id.into())?;
+        let about = match item.about.trim() {
+            "No info." => String::new(),
+            about => about.to_owned(),
+        };
+        let note = Note {
+            about,
+            rarity: item.rarity,
+            wrench: item.editable & WRENCH != 0,
+        };
+        Some((id, note))
+    });
+    let notes = notes.collect();
     let goods = given.into_iter().map(|(id, name)| Good {
         id,
         name: forever(name),
         grows: grown.contains(&id),
     });
-    const SIDES: u8 = 0x01;
-    let two_sided = |id: &&u16| {
-        let item = all.get(&u32::from(**id));
-        item.is_some_and(|i| i.editable & SIDES != 0)
-    };
     facts.table = Table {
+        notes,
         flips: blocks.keys().filter(two_sided).copied().collect(),
         goods: goods.collect(),
         blocks: blocks.into_values().collect(),
@@ -1045,6 +1086,7 @@ mod tests {
                 seconds: 1,
                 parents: (0, 0),
                 weather: 0,
+                about: String::new(),
             };
             item.kind(raw)
         };
@@ -1097,6 +1139,7 @@ mod tests {
                 seconds: 0,
                 parents: (0, 0),
                 weather,
+                about: String::new(),
             };
             item.weather(raw)
         };
@@ -1163,6 +1206,7 @@ mod tests {
                     seconds: 1,
                     parents: (0, 0),
                     weather: 0,
+                    about: String::new(),
                 };
                 // A marker, and anything else.
                 for raw in [1684, 5000] {

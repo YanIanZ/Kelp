@@ -30,7 +30,6 @@ impl Deal {
 
 /// Both sides of an open trade as one of its players sees it.
 pub(super) struct DealView {
-    pub name: String,
     pub mine: Bundle,
     pub theirs: Bundle,
     pub version: u32,
@@ -78,9 +77,7 @@ impl Connections {
         let other = self.partner(key, account)?;
         let deal = self.hub.deals.get(&key).filter(|d| d.open)?;
         let offer = |a| deal.trade.offered(a).cloned().unwrap_or_default();
-        let slot = self.slot_of(other);
         Some(DealView {
-            name: slot.map_or("Someone".into(), |i| self.name_of(i)),
             mine: offer(account),
             theirs: offer(other),
             version: deal.trade.version(),

@@ -178,8 +178,9 @@ fn asks(name: &str) -> ComfortResult<Dialog> {
         name
     };
     card("card.password", title, PASSWORD)?
-        .field(Input::text("password", "What is the password?", ID))
-        .push_button(Button::new("enter", "Enter", ButtonKind::Submit).tone(Tone::Primary))
+        .text("The door requires a password.")
+        .field(Input::text("password", "Password", ID))
+        .push_button(Button::new("enter", "OK", ButtonKind::Submit).by_default())
         .close_button("Cancel")
         .build()
 }

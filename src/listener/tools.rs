@@ -243,6 +243,9 @@ impl Connections {
                     if let Some(reply) = self.asks_to_part(state, i, account, text) {
                         return Ok(reply);
                     }
+                    if let Some(reply) = self.asks_about(state, i, account, text) {
+                        return Ok(reply);
+                    }
                     if dialogs::field(text, "action") == Some("setSkin") {
                         if tick >= self.tool_after[i] {
                             let hz = u64::from(state.config.engine.tick_rate_hz.max(1));

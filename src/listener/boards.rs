@@ -4,7 +4,7 @@ use super::cards::{act, card, item, View};
 use super::signs::{Sign, Words};
 use super::*;
 use crate::building;
-use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, Input, Tone, Values};
+use crate::dialogs::{Button, ButtonKind, Dialog, DialogBuilder, DialogTheme, Input, Tone, Values};
 use crate::text::{RichText, TextColor, TextRules};
 use serde::{Deserialize, Serialize};
 
@@ -171,14 +171,14 @@ fn page(raw: u32, board: &Board, account: AccountId, manages: bool) -> ComfortRe
             let new = write(new.spacer(), "Add to conversation?", "Add");
             new.when(manages, |d| {
                 d.spacer()
-                    .header("Owner Options")
+                    .text(RichText::default().colored("Owner Options", TextColor::White))
                     .when(!empty, |d| {
                         d.text("To remove an individual comment, press the icon to the left of it.")
                             .push_button(act("clear", "Clear Board", Tone::Danger))
                     })
                     .toggle("open", "Public can add", board.open)
                     .toggle("nameless", "Hide names", board.nameless)
-                    .push_button(submit("save", "Save"))
+                    .push_button(submit("save", "OK").by_default())
             })
         }
     };
@@ -186,16 +186,16 @@ fn page(raw: u32, board: &Board, account: AccountId, manages: bool) -> ComfortRe
 }
 
 fn question(raw: u32, post: &Post) -> ComfortResult<Dialog> {
-    let ask = format!("Remove \"{}\" from your board?", post.text);
-    card(
-        "card.unpost",
-        &blocks::name(raw).unwrap_or("Board".into()),
-        raw,
-    )?
-    .text(ask)
-    .push_button(act("remove", "Remove", Tone::Danger))
-    .close_button("Cancel")
-    .build()
+    let title = RichText::new("Remove \"")
+        .colored(&post.text, TextColor::White)
+        .text("\" from your board?");
+    Dialog::new("card.unpost")
+        .title(title)
+        .icon(item(raw)?)
+        .theme(DialogTheme::CLIENT)
+        .push_button(Button::new("remove", "OK", ButtonKind::Action).by_default())
+        .close_button("Cancel")
+        .build()
 }
 
 impl Connections {

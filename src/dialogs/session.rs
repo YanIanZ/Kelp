@@ -155,7 +155,11 @@ impl<S> DialogSessions<S> {
             self.stacks.remove(&session);
             return Err(Rejection::Expired);
         }
-        let Some(action) = &response.action else {
+        let default = || {
+            let button = top.dialog.buttons().find(|b| b.default && b.enabled);
+            button.map(|b| b.action.clone())
+        };
+        let Some(action) = &response.action.clone().or_else(default) else {
             self.stacks.remove(&session);
             return Ok(Outcome::Closed);
         };

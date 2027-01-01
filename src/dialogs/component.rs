@@ -250,6 +250,9 @@ pub struct Button {
     pub picture: Option<&'static str>,
     pub enabled: bool,
     pub tone: Tone,
+    /// The button that clients draw themselves beside the one that closes. They name no button
+    /// when it is pressed, and send nothing at all when the dialog is closed.
+    pub default: bool,
     /// Checked when the button is pressed, in addition to the dialog's permission.
     pub permission: Option<PermissionId>,
 }
@@ -264,6 +267,7 @@ impl Button {
             picture: None,
             enabled: true,
             tone: Tone::Unset,
+            default: false,
             permission: None,
         }
     }
@@ -281,6 +285,11 @@ impl Button {
     }
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+    /// For saving what is in the form. Never for something that a player could regret.
+    pub fn by_default(mut self) -> Self {
+        self.default = true;
         self
     }
     pub fn requires(mut self, permission: PermissionId) -> Self {
