@@ -16,6 +16,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   moves doors and spikes and lights lamps.
 - `/diary` (and Seed Diary in `/profile` and `/menu`) keeps each splice recipe a player has
   discovered by mixing two seeds, with multi-word search and provenance in the block inspector.
+- `/announce` lets a player pay 25 gems to say a line to every world, with a free preview, a
+  cancel that gives the price back once within 60 seconds, a mute, and a crash-safe ledger.
 - `/redeem` for codes that an operator gives away, one payment for each, and an address of the
   community in the menu. Both are hidden until they are set up.
 - Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on

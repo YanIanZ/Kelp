@@ -542,7 +542,9 @@ mod tests {
         // A line that is still live keeps its price.
         let (_, _purse) = ledger.price_later(me, "announce:1:78").await?;
         let _ = ledger.store_edits().await;
-        let done = ledger.recover_announcements(&["announce:1:78".into()]).await?;
+        let done = ledger
+            .recover_announcements(&["announce:1:78".into()])
+            .await?;
         assert_eq!(done, 0, "a live line is not refunded");
         Ok(())
     }
