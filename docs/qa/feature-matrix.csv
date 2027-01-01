@@ -85,8 +85,8 @@ R11.02,domain,src/social/chat.rs,Kelp fab1285,mute,src/social/chat.rs,,KELP_QA_S
 R11.02,runtime,tools/world_qa.py,Kelp fab1285,mute,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
 R11.03,domain,src/social/moderation.rs,Kelp fab1285,punish,src/social/moderation.rs,,KELP_QA_SOCIAL,actors_cannot_escalate; tests/gameplay.rs,SELESAI,84e49d4,tools/run_tests.sh,"Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
 R11.03,runtime,tools/world_qa.py,Kelp fab1285,punish,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,84e49d4,world_qa run,"Client asli belum melihatnya. Akun yang diban tidak bisa masuk, jadi bandingnya lewat luar game"
-R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderation.rs,,KELP_QA_SOCIAL,records_count_once_stored_and_unknown_results_are_looked_up,SEBAGIAN,fab1285,tools/run_tests.sh,Uji beban antrean laporan belum
-R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,,,KELP_QA_SOCIAL,,BELUM,,,Uji beban antrean laporan belum
+R11.04,domain,src/social/moderation.rs,Kelp fab1285,reports,src/social/moderation.rs,,KELP_QA_SOCIAL,a_full_report_queue_refuses_new_reports_and_keeps_operators_in; a_full_report_queue_never_holds_up_chat,SELESAI,25d32bc,tools/run_tests.sh,
+R11.04,runtime,tools/world_qa.py,Kelp fab1285,reports,src/listener/hub.rs,,KELP_QA_SOCIAL,a_full_report_queue_refuses_new_reports_and_keeps_operators_in,SEBAGIAN,25d32bc,tools/run_tests.sh,"Antrean penuh hanya diuji di library; pemain lewat /report belum diuji penuh"
 R12.01,domain,src/worlds/generation,Kelp fab1285,worldgen,src/worlds/generation,,KELP_QA_TERRAIN,tests/terrain_features.rs,SELESAI,fab1285,tools/run_tests.sh,
 R12.01,runtime,tools/world_qa.py,Kelp fab1285,worldgen,listener_qa,client uji lokal,KELP_QA_TERRAIN,listener_qa,SELESAI,fab1285,listener_qa,Client asli belum melihatnya. 
 R12.02,domain,src/listener/sky.rs,Kelp fab1285,weather,src/listener/sky.rs,,KELP_QA_BLOCKS+KELP_QA_ITEMS,sky tests,SEBAGIAN,fab1285,tools/run_tests.sh,Mesin cuaca guild belum ada
