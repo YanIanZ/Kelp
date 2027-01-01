@@ -1490,6 +1490,7 @@ pub(super) async fn use_tool(
                     return Ok(notice("These two seeds do not mix.").into());
                 };
                 if let Some(plant) = &mut extra.plant {
+                    plant.fruit = hand.farm.drawn(grows);
                     plant.spliced = true;
                     plant.splice = Some((front.min(tool), front.max(tool), account));
                 }

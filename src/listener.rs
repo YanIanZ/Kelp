@@ -19,6 +19,7 @@ mod essentials;
 mod events;
 mod exposure;
 mod farm;
+mod farmables;
 mod fishing;
 mod forging;
 mod gauge;

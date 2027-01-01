@@ -21,6 +21,8 @@ pub(super) struct Kind {
     pub returns: bool,
     /// The block never leaves its seed.
     pub seedless: bool,
+    /// Trees carry many, see [`super::farmables`].
+    pub farmable: bool,
 }
 
 pub(super) struct Farm {
@@ -43,8 +45,16 @@ fn most_gems(rarity: u8) -> u64 {
     u64::from(rarity / 4).max(1)
 }
 /// Percent of the broken blocks that leave a seed.
-fn seed_chance(rarity: u8) -> u64 {
-    38u64.saturating_sub(u64::from(rarity) / 8).max(21)
+fn seed_chance(kind: Kind) -> u64 {
+    match kind {
+        // Of these a tree carries so many that fewer seeds are enough to go on.
+        Kind {
+            farmable: true,
+            rarity: ..=29,
+            ..
+        } => 31,
+        _ => 38u64.saturating_sub(u64::from(kind.rarity) / 8).max(21),
+    }
 }
 /// What the gems of ten blocks can be worth on average, rounded up. Whoever sells blocks for
 /// less would pay players for breaking them.
@@ -95,7 +105,7 @@ impl Farm {
             return vec![(block, 1)];
         };
         let gems = self.rng.below(most_gems(kind.rarity) + 1) as u32;
-        let seed = self.roll(seed_chance(kind.rarity)) && !kind.seedless;
+        let seed = self.roll(seed_chance(kind)) && !kind.seedless;
         if gems > 0 && self.roll(BACK) {
             vec![(block, 1)]
         } else if seed {
@@ -134,16 +144,26 @@ impl Farm {
     }
 
     pub fn harvested(&mut self, seed: u32, plant: Plant) -> Vec<(u32, u32)> {
-        let most = u64::from(plant.fruit.clamp(1, 4));
-        let fruit = 1 + self.rng.below(most) as u32 + u32::from(self.roll(2));
+        let kind = self.seeds.get(&seed).copied();
+        let (least, span) = match kind {
+            Some(k) if k.farmable && k.rarity == 1 => (5, 6),
+            Some(k) if k.farmable => (4, 6),
+            _ => (1, plant.fruit.clamp(1, 4).into()),
+        };
+        let fruit = least + self.rng.below(span) as u32 + u32::from(self.roll(2));
         let mut gains = vec![(seed - 1, fruit)];
         if self.roll(21) {
             gains.push((seed, 1));
         }
-        let rarity = self.seeds.get(&seed).map_or(0, |k| k.rarity);
-        let gems = self.rng.below(most_gems(rarity) + 1) as u32;
+        let gems = self.rng.below(most_gems(kind.map_or(0, |k| k.rarity)) + 1) as u32;
         gains.extend(Self::gems(gems));
         gains
+    }
+
+    /// How much fruit clients draw on a new tree.
+    pub fn drawn(&mut self, seed: u32) -> u8 {
+        let many = self.seeds.get(&seed).is_some_and(|k| k.farmable);
+        1 + self.rng.below(if many { 6 } else { 4 }) as u8
     }
 
     /// `fast` takes a tenth off the time.
@@ -155,7 +175,7 @@ impl Farm {
             spends: Some(seed),
             plant: Some(Plant {
                 at: now.saturating_sub(ahead),
-                fruit: 1 + self.rng.below(4) as u8,
+                fruit: self.drawn(seed),
                 spliced: false,
                 splice: None,
             }),
@@ -254,6 +274,7 @@ mod tests {
             parents,
             returns: false,
             seedless: false,
+            farmable: false,
         };
         Farm::new(
             [
@@ -376,6 +397,29 @@ mod tests {
                 assert!(left.iter().all(|(raw, _)| *raw != 3));
             }
         }
+        // Trees of some blocks carry many, however few are drawn on them.
+        for (seed, span) in [(3, 5..=11), (17, 4..=10)] {
+            f.seeds.get_mut(&seed).unwrap().farmable = true;
+            let (mut sum, mut drawn) = (0, [false; 7]);
+            for _ in 0..N {
+                let fruit = f.harvested(seed, PLANT)[0].1;
+                assert!(span.contains(&fruit));
+                sum += fruit;
+                drawn[usize::from(f.drawn(seed))] = true;
+            }
+            let wanted = N * (span.start() * 100 + 252) / 100;
+            assert!(sum.abs_diff(wanted) < N / 10, "{sum} instead of {wanted}");
+            assert_eq!(drawn, [false, true, true, true, true, true, true]);
+        }
+        let chance = |rarity, farmable| {
+            seed_chance(Kind {
+                rarity,
+                farmable,
+                ..f.seeds[&3]
+            })
+        };
+        assert_eq!((chance(1, false), chance(1, true)), (38, 31));
+        assert_eq!((chance(30, true), chance(200, true)), (35, 21));
         // Without an item file nothing is a seed.
         assert_eq!(Farm::new(BTreeMap::new()).broken(2), [(2, 1)]);
     }

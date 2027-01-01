@@ -30,7 +30,23 @@ Seeds, trees and the seed diary need `KELP_QA_BLOCKS` and `KELP_QA_ITEMS`.
   commit, and a restart also reconciles any spliced trees in the worlds, so stopping the server
   between the two writes loses no discovery.
 
+## Harvests
+
+| | Farmable blocks | All others |
+|---|---|---|
+| Blocks in a ripe tree | 4 to 9, or 5 to 10 if the rarity is 1 | 1 up to the fruit drawn on the tree |
+| One more | 2 percent | 2 percent |
+| Fruit drawn on the tree | 1 to 6 | 1 to 4 |
+| A seed as well | 21 percent | 21 percent |
+
+Farmable are the 207 names in `src/listener/farmables.rs`, the list of Wureta: Dirt, Rock, Grass, Lava,
+Laser Grid, Fish Tank, Chandelier and others. Meals can add one more.
+
 ## Different from Wureta
+
+Damage at a block heals after the time in the item file, mostly eight seconds, because clients
+mend the cracks they draw by the same number. Wureta waits for at least 30 seconds, so a block
+there can break sooner than it looks.
 
 Wureta sends a binary `OnSendSeedDiaryData` list for the client's RML window and modifies a copy
 of the item file so the client hides unobtainable entries. Kelp never alters the item file and draws

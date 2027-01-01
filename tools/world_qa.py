@@ -1318,7 +1318,7 @@ def farming(a, b, c):
     require(seeds >= 3, f"only {seeds} seeds")
     step(dirt_seed, dirt_seed)
     age, fruit = b.trees[x, y]
-    require(age == 0 and 1 <= fruit <= 4, f"tree {b.trees[x, y]}")
+    require(age == 0 and 1 <= fruit <= 6, f"tree {b.trees[x, y]}")
     a.wait(lambda: a.bag.get(dirt_seed, 0) == seeds - 1, "a seed that was spent")
     # A block does not fit into a tree, and nobody else may touch it.
     at = len(a.lines)
@@ -1336,7 +1336,8 @@ def farming(a, b, c):
     # Ripe trees need one punch.
     step(FIST, 0)
     a.gather(x, y)
-    a.wait(lambda: 1 <= a.bag[DIRT] - dirt <= fruit + 1, "a harvest")
+    # Dirt is one of the blocks whose trees carry many.
+    a.wait(lambda: 5 <= a.bag[DIRT] - dirt <= 11, "a full harvest")
     a.drain()
     before = a.bag[dirt_seed]
     require(before - seeds in (-1, 0), f"{before} seeds after the harvest")
@@ -1353,7 +1354,7 @@ def farming(a, b, c):
     b.drain()
     gems, had = sum(a.objects[n][1] for n in a.at(x, y) if a.objects[n][0] == GEMS), a.credits
     a.gather(x, y)
-    a.wait(lambda: a.bag.get(grass, 0) >= 1, "grass")
+    a.wait(lambda: 4 <= a.bag.get(grass, 0) <= 10, "a full harvest of grass")
     a.wait(lambda: a.credits == had + gems, f"{gems} gems on top of {had}, not {a.credits}")
     b.wait(lambda: not b.at(x, y), "an empty tile for others")
     require(GEMS not in a.bag, f"gems in the bag {a.bag}")

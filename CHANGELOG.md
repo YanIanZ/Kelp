@@ -12,6 +12,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   heard only of the new state before, which is silent. Rebuild the helper.
 - A punch at a block that never breaks says so above the player, with a sound. A punch into the
   air is no longer answered.
+- Trees of farmable blocks, such as Dirt, Laser Grid and Chandelier, carry 4 to 11 blocks.
+  Others still carry 1 to 5.
 - Missions count along in the middle of the screen while you play.
 - After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
   Start. Missions can count placed blocks.

@@ -210,6 +210,7 @@ mod tests {
             parents,
             returns: false,
             seedless: false,
+            farmable: false,
         };
         farm::Farm::new(
             [

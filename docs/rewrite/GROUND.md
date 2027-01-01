@@ -74,7 +74,7 @@ these at most:
 | | Chance |
 |---|---|
 | Itself | 8 percent of the blocks with any gems in them |
-| Otherwise its seed | 38 percent less an eighth of the rarity, at least 21. Some blocks never leave one |
+| Otherwise its seed | 38 percent less an eighth of the rarity, at least 21. 31 for [farmable blocks](FARMING.md#harvests) below rarity 30. Some blocks never leave one |
 | Otherwise gems | 0 up to a quarter of the rarity, at least up to 1 |
 
 This is true for walls, signs, doors and everything else that can be placed. Blocks that the

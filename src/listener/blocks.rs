@@ -7,6 +7,7 @@ use super::colors;
 use super::decor;
 use super::effects;
 use super::farm;
+use super::farmables;
 use super::fishing;
 use super::forging;
 use super::kitchen::{self, CROPS, OVENS};
@@ -615,6 +616,7 @@ impl Record {
             },
             returns: false,
             seedless: false,
+            farmable: false,
         })
     }
     fn rarity(&self) -> u8 {
@@ -708,6 +710,7 @@ pub(super) fn read(file: &[u8]) -> ComfortResult<Facts> {
         let growth = farm::Kind {
             returns: block.property & RETURNS != 0,
             seedless: block.editable & SEEDLESS != 0,
+            farmable: farmables::contains(name),
             ..seed.growth()?
         };
         let (tough, seedling) = (block.toughness()?, seed.toughness()?);
