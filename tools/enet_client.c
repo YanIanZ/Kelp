@@ -152,6 +152,7 @@ int main(int argc, char **argv) {
         } else if (step == BAG && !getenv("KELP_QA_RESTORE") && len >= 79 && b[4] == 9 && b[75] != 2) {
             /* The bag before the block was picked up. */
         } else if (touched && contains_text(b, len, "Collected 1 Dirt.")) {
+        } else if (touched && contains_text(b, len, "Achievement earned:")) {
         } else if (step != CHECKPOINT && step != INSPECT && step != SAVED && step != NATIVE_MOVEMENT && len >= 83 && !memcmp(b+67, "OnConsoleMessage", 16)) {
             CHECK(!welcomed && contains_text(b, len, "Use the EXIT door"));
             CHECK(contains_text(b, len, entrant ? "2 players here" : "1 player here"));
