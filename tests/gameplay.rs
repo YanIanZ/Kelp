@@ -513,6 +513,7 @@ fn relations_groups_and_mail() {
         revision: 1,
         item: item(2),
         count: 3,
+        gems: 0,
     };
     let gift = m.deliver(None, "", Some(parcel), 0).unwrap();
     m.deliver(Some(a), "Hi", None, 0).unwrap();

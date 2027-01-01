@@ -48,6 +48,8 @@ pub(super) enum Place {
     /// Something for this friend out of a page of the bag, and which item it is.
     Picking(String, usize),
     Packing(String, u32),
+    /// Only gems for this friend.
+    Gemming(String),
     /// Guilds, see `guilds`.
     Guild,
     Guilds(usize),
@@ -193,6 +195,9 @@ impl Sheet {
     }
     fn number(self, name: &str, label: &str, value: i64, most: i64) -> Self {
         self.with(|d| d.number(name, label, value.min(most), 1, most))
+    }
+    pub(super) fn count(self, name: &str, label: &str, value: i64, most: i64) -> Self {
+        self.with(|d| d.number(name, label, value, 0, most.max(value)))
     }
     /// One page of a list. Only its own rows are asked for, because names cost a lookup.
     pub(super) fn rows<T>(
@@ -907,6 +912,7 @@ impl Connections {
             | Place::WritingTo(_)
             | Place::Picking(..)
             | Place::Packing(..)
+            | Place::Gemming(_)
             | Place::Guild
             | Place::Guilds(_)
             | Place::GuildCreate

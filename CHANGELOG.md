@@ -19,6 +19,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 - Missions count along in the middle of the screen while you play.
 - After First Furrow a player chooses one of two ways to go on, A Gardener's Start or A Builder's
   Start. Missions can count placed blocks.
+- Gems go with a letter, or on their own with `/mail gems NAME AMOUNT TEXT`. Those that wait with
+  goods are a balance of their own, so they outlast a crash and old receipts.
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both

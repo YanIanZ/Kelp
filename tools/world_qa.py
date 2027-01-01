@@ -3241,8 +3241,13 @@ def painting(a, b, *others):
     require(a.layers[spot] == (0, 0), "no free tile above")
     a.buy("dirt")
     # Dirt leaves a seed now and then. Its tree takes seconds, and the spray gives an hour.
+    packs = 1
     while not a.bag.get(seed):
-        require(a.bag.get(DIRT), "no seed in all the dirt")
+        # One pack in forty has none.
+        if not a.bag.get(DIRT):
+            require(packs < 5, "no seed in all the dirt")
+            a.buy("dirt")
+            packs += 1
         use(DIRT)
         a.wait(lambda: a.layers[spot][0] == DIRT, "dirt")
         a.crack(*spot), a.crack(*spot)
@@ -4464,30 +4469,38 @@ def letters(transport, binary):
             c.ask("/mail write Alpha hello there", "Your letter to Alpha was sent")
             a.hears("Charlie`` wrote you a letter")
             time.sleep(5.2)
-            a.ask("/mail send Bravo dirt 5 a gift", "friends only")
+            a.ask("/mail send Bravo dirt 5 0 a gift", "friends only")
             a.ask("/friend Bravo", "was asked"), b.ask("/friend Alpha", "your friend now")
             dirt = a.bag[DIRT]
             a.ask("/mail pack Bravo", "Goods for Bravo", panel=True)
             a.sees_new(lambda: a.press(f"item.{DIRT}"))
             a.sees("Dirt for Bravo", "You cannot take back")
             sure = a.panels[-1]
-            a.press("send", count=7, text="For your garden")
-            a.hears("7 Dirt are on the way to Bravo")
-            a.press("send", sure, count=7, text="For your garden")
+            a.sees("Gems to send too")
+            purse = a.credits
+            a.press("send", count=7, gems=4, text="For your garden")
+            a.hears("7 Dirt and 4 gems are on the way to Bravo")
+            a.wait(lambda: a.credits == purse - 4, f"4 gems out of {purse}")
+            a.press("send", sure, count=7, gems=4, text="For your garden")
             a.wait(lambda: a.bag[DIRT] == dirt - 7, "dirt that was sent")
             a.drain()
             require(a.bag[DIRT] == dirt - 7, f"sent twice, {a.bag[DIRT]} of {dirt}")
-            b.hears("Alpha`` sent you 7 Dirt")
-            b.ask("/mail", "NEW: Alpha, with 7 Dirt", panel=True)
+            require(a.credits == purse - 4, f"paid twice, {a.credits} of {purse}")
+            b.hears("Alpha`` sent you 7 Dirt and 4 gems")
+            b.wait(lambda: b.credits is not None, "the purse of Bravo")
+            b.ask("/mail", "NEW: Alpha, with 7 Dirt and 4 gems", panel=True)
+            had = b.credits
             b.sees_new(lambda: b.press("row.0"))
-            page = b.sees("Letter from Alpha", "For your garden", "Take 7 Dirt")
+            page = b.sees("Letter from Alpha", "For your garden", "Take 7 Dirt and 4 gems")
             require("|delete|" not in page, "goods that can be thrown away")
             for _ in range(2):
                 b.press("take", page)
-            b.hears("You took 7 Dirt")
+            b.hears("You took 7 Dirt and 4 gems")
             b.wait(lambda: b.bag.get(DIRT) == 7, "dirt from a letter")
+            b.wait(lambda: b.credits == had + 4, f"4 gems on top of {had}")
             b.drain()
             require(b.bag[DIRT] == 7, f"taken twice, {b.bag}")
+            require(b.credits == had + 4, f"gems twice, {b.credits} of {had}")
             b.ask("/mail", "1 of|row.0", panel=True)
             require("NEW" not in b.panels[-1] and "with" not in b.panels[-1].split("Write to")[0].split("row.0")[1], b.panels[-1])
             # Ignored players hear the same as everyone, and nothing arrives.
@@ -4498,7 +4511,10 @@ def letters(transport, binary):
             require("Charlie" not in b.panels[-1], "a letter of somebody who is ignored")
             # The last parcel is only stored. Nobody reads it before the server dies.
             time.sleep(5.2)
-            a.ask("/mail send Bravo dirt 3 another one", "3 Dirt are on the way")
+            a.buy("dirt")
+            # It is the same as the first one, whose place is free again, and its gems wait as well.
+            a.ask("/mail send Bravo dirt 7 4 another one", "7 Dirt and 4 gems are on the way")
+            held = b.credits
             for p in (a, b, c):
                 p.quit()
         with listener(binary, root, host, env) as port:
@@ -4513,13 +4529,74 @@ def letters(transport, binary):
             d.press("delete")
             d.hears("The letter is gone")
             d.ask("/mail", "Nobody has written", panel=True)
-            b.ask("/mail", "NEW: Alpha, with 3 Dirt", panel=True)
+            b.ask("/mail", "NEW: Alpha, with 7 Dirt and 4 gems", panel=True)
             b.sees_new(lambda: b.press("row.0"))
+            require(b.credits == held, f"{b.credits} gems before they are taken, not {held}")
             b.press("take")
-            b.wait(lambda: b.bag.get(DIRT) == 10, "dirt after a restart")
+            b.wait(lambda: b.bag.get(DIRT) == 14, "dirt after a restart")
+            b.wait(lambda: b.credits == held + 4, f"4 gems on top of {held}")
             for p in (b, d):
                 p.quit()
     print("Mail: letters, goods for friends, taking once, ignoring, players who were away and a killed server passed.")
+
+
+def lettergems(transport, binary):
+    """Gems go with a letter and on their own. The server is killed between the two writings."""
+    names = ("Alpha", "Bravo")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog))
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            a.buy("dirt")
+            a.ask("/friend Bravo", "was asked"), b.ask("/friend Alpha", "your friend now")
+            a.ask("/mail pack Bravo", "Goods for Bravo", panel=True)
+            a.sees_new(lambda: a.press("gems"))
+            a.sees("Gems for Bravo", "Gems leave your purse for good")
+            sure = a.panels[-1]
+            had = a.credits
+            a.press("send", sure, gems=12, text="For your garden")
+            a.wait(lambda: a.credits == had - 12, f"12 gems out of {had}")
+            a.drain()
+            require(a.credits == had - 12, f"paid twice, {a.credits} of {had}")
+            b.hears("Alpha`` sent you 12 gems")
+            for p in (a, b):
+                p.quit()
+        with listener(binary, root, host, env) as port:
+            token = request(root, 2, password, b"Bravo")
+            b = Player(pipe, port, "Bravo", token)
+            b.hears("New letters: 1")
+            b.join("HARBOR")
+            b.ask("/mail", "NEW: Alpha, with 12 gems", panel=True)
+            b.drain()
+            # Alpha is back, so the notice of what arrived reaches them.
+            a2 = Player(pipe, port, "Alpha", request(root, 2, password, b"Alpha"))
+            a2.join("HARBOR")
+            a2.wait(lambda: a2.credits is not None, "the purse of Alpha")
+            had = a2.credits
+            require(had == 90 - 12, f"{had} gems of Alpha, not 78")
+            b.ask("/mail gems Alpha 5 more", "5 gems are on the way")
+            b.ask("/mail gems Alpha 0", "expected a number from 1 to 1000000")
+            a2.hears("Bravo`` sent you 5 gems")
+            a2.wait(lambda: a2.credits == had + 5, f"5 gems on top of {had}")
+            a2.drain()
+            require(a2.credits == had + 5, f"paid twice, {a2.credits} of {had}")
+            for p in (a2, b):
+                p.quit()
+    print("Letter gems: a gift of gems alone, paid once, and a purse that cannot pay passed.")
 
 
 def pages(transport, binary):
@@ -5299,6 +5376,7 @@ if __name__ == "__main__":
         garden,
         tutorial,
         letters,
+        lettergems,
         diary,
         steams,
         guilds,

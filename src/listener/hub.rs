@@ -532,13 +532,30 @@ fn mail_commands() -> Definitions {
             command(
                 "send",
                 "Send goods to a friend",
-                [player(), item, count, words()],
+                [
+                    player(),
+                    item,
+                    count,
+                    Argument::integer("gems", 0, 1_000_000),
+                    words(),
+                ],
                 |c| {
                     let (raw, count) = picked(c)?;
                     let raw =
                         u32::try_from(raw).map_err(|_| ComfortError::validation("no such item"))?;
+                    let gems = small::<u64>(c, "gems")?;
                     let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
-                    Ok(Ask::Mail(Errand::Send(to, raw, count, text)))
+                    Ok(Ask::Mail(Errand::Send(to, raw, count, gems, text)))
+                },
+            ),
+            command(
+                "gems",
+                "Send only gems to a friend",
+                [player(), Argument::integer("gems", 1, 1_000_000), words()],
+                |c| {
+                    let (to, text) = (c.text("player")?.into(), c.text("text")?.into());
+                    let gems = small::<u64>(c, "gems")?;
+                    Ok(Ask::Mail(Errand::Send(to, 0, 0, gems, text)))
                 },
             ),
             command(
