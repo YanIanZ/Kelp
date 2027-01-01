@@ -1,6 +1,7 @@
 //! Data definitions and small runtimes for gameplay. Contains no production
 //! content. Value is only ever created or destroyed by returning a
 //! [`TransactionBuilder`](crate::economy::TransactionBuilder) to execute.
+mod achievements;
 mod content;
 mod crafting;
 mod dialogue;
@@ -16,6 +17,9 @@ mod season;
 mod trade;
 mod usage;
 
+pub use achievements::{
+    achievements, Achievement, Collection, Collections, Discovery, Source,
+};
 pub use content::ContentPack;
 pub use crafting::{Recipe, RecipeBuilder};
 pub use dialogue::{
