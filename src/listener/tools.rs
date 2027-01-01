@@ -130,6 +130,8 @@ pub(super) enum Change {
     },
     /// The goods of a letter are stored, so it can be sent.
     Post(Box<super::mail::Post>),
+    /// The price of an announcement is set aside, so its time runs.
+    Paid,
     /// A guild vault move is stored, so container ID and audit log can be persisted.
     GuildVault(Box<super::ledger::vault::VaultMove>),
     /// Items contributed to a guild cycle are stored, so points can be credited.
@@ -721,6 +723,7 @@ impl Connections {
                         posts.push((account, *post));
                     }
                 }
+                Change::Paid => self.hub.announce.paid(account, kept, ledger::now_ms()),
                 Change::GuildVault(moved) => {
                     if kept {
                         stored.insert(account);
@@ -839,6 +842,7 @@ impl Connections {
                 | Change::Mission(_)
                 | Change::Event { .. }
                 | Change::Post(_)
+                | Change::Paid
                 | Change::GuildVault(_)
                 | Change::GuildContribution(_)
                 | Change::GuildClaim { .. }

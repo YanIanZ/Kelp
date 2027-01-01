@@ -108,6 +108,9 @@ impl Directory {
     pub(crate) fn release(&mut self, id: &WorldId) {
         self.owners.remove(id);
     }
+    pub(crate) fn is_unlisted(&self, id: &WorldId) -> bool {
+        self.unlisted.contains(id)
+    }
     pub(crate) fn set_listed(&mut self, id: &WorldId, listed: bool) {
         if listed {
             self.unlisted.remove(id);

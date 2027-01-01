@@ -33,6 +33,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
   moves doors and spikes and lights lamps.
 - `/diary` (and Seed Diary in `/profile`) keeps each splice recipe a player has
   discovered by mixing two seeds, with multi-word search and provenance in the block inspector.
+- `/announce TEXT` or `/sb TEXT` says something to everyone online for 25 gems. A page shows the
+  price and how many would read it, and it can be taken back for ten seconds.
 - `/redeem` for codes that an operator gives away, one payment for each, and an address of the
   community, which players read when they enter a world.
 - Favorite worlds, first in the menu of worlds and with `/favorites`, and outfits that are put on

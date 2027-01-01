@@ -1,5 +1,6 @@
 //! Unix-only QA listener. The ENet child has no access to account data via IPC.
 pub(crate) mod abilities;
+mod announce;
 mod arrivals;
 mod blocks;
 mod boards;
@@ -1332,6 +1333,7 @@ async fn pump(
             }
         }
         connections.greet_step(engine.state(), ledger::now_ms());
+        connections.announce_step(ledger::now_ms()).await;
         connections.hub.drain(&mut frames);
         let mut reply = [0u8; 12];
         reply[..8].copy_from_slice(&closed.to_le_bytes());

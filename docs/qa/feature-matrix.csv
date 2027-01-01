@@ -3,8 +3,8 @@ R01.01,domain,src/players/persona.rs,Kelp fab1285,player_cmds.rs,src/players/per
 R01.01,runtime,tools/world_qa.py,Kelp fab1285,player_cmds.rs,world_qa run,client uji lokal,,world_qa run,SELESAI,001f602,world_qa run,Client asli belum melihatnya. 
 R01.02,domain,src/social/relations.rs,Kelp fab1285,social.rs,src/social/relations.rs,,KELP_QA_SOCIAL,relations_groups_and_mail,SELESAI,fab1285,tools/run_tests.sh,
 R01.02,runtime,tools/world_qa.py,Kelp fab1285,social.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SELESAI,fab1285,world_qa run,Client asli belum melihatnya. 
-R01.03,domain,src/social/chat.rs,Kelp fab1285,commands.rs,src/social/chat.rs,,KELP_QA_SOCIAL,tests/people.rs chat_*,SELESAI,fab1285,tools/run_tests.sh,Pengumuman berbayar belum ada
-R01.03,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa run,client uji lokal,KELP_QA_SOCIAL,world_qa run,SEBAGIAN,fab1285,world_qa run,Client asli belum melihatnya. Pengumuman berbayar belum ada
+R01.03,domain,src/listener/announce.rs; src/listener/ledger/announcements.rs,Kelp fab1285,commands.rs,src/listener/announce.rs,/announce,KELP_QA_SOCIAL,one_line_waits_for_each_player_and_heard_ones_need_a_pause; gems_set_aside_are_spent_or_come_back_once,SELESAI,,tools/run_tests.sh,
+R01.03,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa announce,client uji lokal,KELP_QA_SOCIAL,world_qa announce,SELESAI,bfd7a17,world_qa announce,Client asli belum melihatnya.
 R01.04,domain,src/listener/codes.rs,Kelp fab1285,commands.rs,src/listener/codes.rs,,,a_code_pays_one_account_once; a_file_with_a_mistake_is_refused_without_showing_the_code,SELESAI,9078fb1,tools/run_tests.sh,
 R01.04,runtime,tools/world_qa.py,Kelp fab1285,commands.rs,world_qa garden,client uji lokal,,world_qa garden,SELESAI,9078fb1,world_qa garden,Client asli belum melihatnya. 
 R02.01,domain,src/listener/ledger/land.rs,Kelp fab1285,locks.rs,src/listener/ledger/land.rs,,,a_world_is_made_once_whatever_the_store_answers,SELESAI,fab1285,tools/run_tests.sh,

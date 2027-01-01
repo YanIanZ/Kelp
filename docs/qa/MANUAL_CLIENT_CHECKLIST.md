@@ -153,6 +153,7 @@ looks like.
 | F19 | Jump on a mushroom and slide over ice | It feels as usual, and you are not put back | |
 | F13 | Harvest a tree with some rarity | Coins in several colors lie there. Touching them raises the number at the top by exactly their value, also after opening the store | |
 | F12 | Trash dirt | A question with the amount, then a line. Fist and wrench are refused | |
+| F57 | Type `/sb hello there` and press Send while a second player is online, then once more and `/announce-cancel` at once | The page names the price and the readers. After ten seconds both read the line, with your world. The one taken back is never shown, and its 25 gems are back | |
 
 ## Checks without a stock client
 

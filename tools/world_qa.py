@@ -4599,6 +4599,87 @@ def lettergems(transport, binary):
     print("Letter gems: a gift of gems alone, paid once, and a purse that cannot pay passed.")
 
 
+def announce(transport, binary):
+    """A paid line for everyone, taken back in time and too late, an ignored sender, a muted one,
+    and a server that is killed while a line waits."""
+    names = ("Alpha", "Bravo", "Charlie")
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password = secrets.token_urlsafe(24).encode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="200", KELP_QA_OPERATORS="Alpha")
+
+        def enter(port, *who):
+            out = [Player(pipe, port, n, request(root, 2, password, n.encode())) for n in who]
+            for p in out:
+                p.join("HARBOR")
+            return out
+
+        plain = {k: v for k, v in env.items() if k != "KELP_QA_OPERATORS"}
+        with listener(binary, root, host, plain) as port:
+            for name in names:
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+        with listener(binary, root, host, env, crash=True) as port:
+            a, b, c = enter(port, "Alpha", "Bravo", "Charlie")
+            a.wait(lambda: a.credits is not None, "the purse of Alpha")
+            purse = a.credits
+            # The page costs nothing. It counts who would read it.
+            c.ask("/ignore Alpha", "no longer read")
+            a.ask("/announce hello there", "hello there(.|\\n)*25 gems(.|\\n)*read it now: 1", panel=True)
+            a.drain()
+            require(a.credits == purse, f"a page cost {purse - a.credits} gems")
+            page = a.panels[-1]
+            a.press("send", page), a.press("send", page)
+            a.hears("goes out in 10 seconds")
+            a.wait(lambda: a.credits == purse - 25, f"25 gems out of {purse}")
+            # Taken back in time. Nobody hears it, and the gems come back once.
+            a.ask("/announce-cancel", "You have your gems back")
+            a.wait(lambda: a.credits == purse, f"the price back, not {a.credits}")
+            a.ask("/announce-cancel", "No announcement of yours waits")
+            a.ask("/announce-send come to my world", "goes out in 10 seconds")
+            a.ask("/announce-send twice", "still waits")
+            time.sleep(10)
+            for p in (a, b):
+                p.hears(r"\[Announcement\]`` `wAlpha`` in `wHARBOR``: `2come to my world")
+            c.drain()
+            require(not any("come to my world" in s for s in c.lines), "a line of somebody who is ignored")
+            require(not any("hello there" in s for s in b.lines), "a line that was taken back")
+            # Everybody has read it, so it stays paid, and the next one has to wait.
+            a.ask("/announce-cancel", "cannot be taken back")
+            a.ask("/announce-send again", r"Wait \d+ seconds before")
+            a.drain()
+            require(a.credits == purse - 25, f"{a.credits} gems after a line that was sent")
+            # Muted players announce nothing, also if they paid before.
+            b.wait(lambda: b.credits is not None, "the purse of Bravo")
+            had = b.credits
+            b.ask("/announce-send buy my stuff", "goes out in 10 seconds")
+            a.ask("/sanction mute Bravo 1h spam", "Bravo is restricted")
+            time.sleep(10)
+            b.hears("your announcement was not sent")
+            b.wait(lambda: b.credits == had, f"{had} gems again, not {b.credits}")
+            b.ask("/announce-send buy my stuff", "may not write")
+            a.ask("/pardon mute Bravo enough", "no longer restricted")
+            # Killed while a line waits.
+            b.ask("/announce-send before the kill", "goes out in 10 seconds")
+            b.wait(lambda: b.credits == had - 25, "the price of the last line")
+            for p in (a, b, c):
+                p.process.kill()
+                p.process.wait()
+        # The one that never went out is paid back once, and the one that did is not.
+        for _ in range(2):
+            with listener(binary, root, host, env) as port:
+                a, b = enter(port, "Alpha", "Bravo")
+                a.wait(lambda: a.credits == purse - 25, f"{purse - 25} gems of Alpha, not {a.credits}")
+                b.wait(lambda: b.credits == had, f"{had} gems of Bravo, not {b.credits}")
+                for p in (a, b):
+                    p.quit()
+    print("Announcements: page, price, taken back, too late, ignored, muted, a killed server and two restarts passed.")
+
+
 def pages(transport, binary):
     """The menus, at the same time as everything else."""
     with played(transport, binary, "Alpha", "Bravo", "Charlie") as (a, b, c):
@@ -5377,6 +5458,7 @@ if __name__ == "__main__":
         tutorial,
         letters,
         lettergems,
+        announce,
         diary,
         steams,
         guilds,

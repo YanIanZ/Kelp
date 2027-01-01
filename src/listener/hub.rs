@@ -88,6 +88,11 @@ pub(super) enum Ask {
     Persona(Wish),
     Outfit(String),
     Redeem(String),
+    /// What an announcement would say and cost.
+    Announcement(String),
+    /// Pays for it and sends it.
+    Announce(String),
+    Unannounce,
     Mail(super::mail::Errand),
     Guild(super::guilds::Act),
     Mission(super::missions::Act, String),
@@ -196,6 +201,7 @@ pub(super) struct Hub {
     pub(super) lines: BTreeMap<AccountId, super::fishing::Line>,
     pub(super) fights: super::pets::Fights,
     pub(super) codes: super::codes::Codes,
+    pub(super) announce: super::announce::Announcer,
     /// Where players meet outside of the game.
     pub(super) community: Option<String>,
     pub(super) guesses: super::passage::Guesses,
@@ -500,6 +506,25 @@ fn social_commands() -> Vec<Definitions> {
         command("friends", "Friends and open requests", [], |_| {
             Ok(Ask::Show(Place::Friends(0)))
         }),
+        command(
+            "announce",
+            "Say something to every world, for gems. Shows the price first",
+            [Argument::text("text")],
+            |c| Ok(Ask::Announcement(c.text("text")?.into())),
+        )
+        .alias("sb"),
+        command(
+            "announce-send",
+            "Pay for an announcement without looking at it first",
+            [Argument::text("text")],
+            |c| Ok(Ask::Announce(c.text("text")?.into())),
+        ),
+        command(
+            "announce-cancel",
+            "Take your announcement back before it goes out",
+            [],
+            |_| Ok(Ask::Unannounce),
+        ),
         mail_commands(),
         super::guilds::commands(),
     ]
@@ -1055,6 +1080,7 @@ impl Hub {
             lines: BTreeMap::new(),
             fights: Default::default(),
             codes: super::codes::Codes::none()?,
+            announce: Default::default(),
             community: None,
             guesses: Default::default(),
             since: Instant::now(),
@@ -1157,6 +1183,8 @@ impl Hub {
         let (progress, version) = ledger.progress_of_all().await?;
         self.standings = progress.clone();
         self.progress = Document::new(progress, version);
+        // Whoever paid for an announcement that never went out.
+        ledger.return_aside().await?;
         Ok(())
     }
     pub fn add_operator(&mut self, account: AccountId) -> ComfortResult<()> {
@@ -1662,6 +1690,9 @@ impl Connections {
             }
             Persona(wish) => self.wish(state, slot, account, wish),
             Redeem(code) => self.redeem(account, &code, now).await,
+            Announcement(text) => self.announcement(account, &text, now),
+            Announce(text) => self.announce(state, slot, account, &text, now).await,
+            Unannounce => self.unannounce(account).await,
             Outfit(name) => self.wear_outfit(state, slot, account, &name),
             Mail(errand) => {
                 self.run_errand(names, state, slot, account, errand, now)

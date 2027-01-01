@@ -48,6 +48,9 @@ pub enum Holder {
     Account(AccountId),
     /// Money set aside for a pending trade, named by the opening transaction.
     Escrow(TransactionId),
+    /// Money an account has paid for something it did not get yet. Whatever is here after a
+    /// crash goes back to that account.
+    Aside(AccountId),
 }
 
 /// Balances plus the total ever issued, which must always agree.
@@ -109,6 +112,14 @@ impl Wallets {
             .filter(|(c, sum)| *sum != u128::from(self.issued(c)))
             .map(|(c, _)| c.clone())
             .collect()
+    }
+    /// Everything that is set aside, see [`Holder::Aside`].
+    pub fn aside(&self, currency: &CurrencyId) -> impl Iterator<Item = (AccountId, u64)> + '_ {
+        let currency = currency.clone();
+        self.balances.iter().filter_map(move |((h, c), n)| match h {
+            Holder::Aside(account) if *c == currency => Some((*account, *n)),
+            _ => None,
+        })
     }
     pub(super) fn set(&mut self, holder: Holder, currency: CurrencyId, amount: u64) {
         if amount == 0 {
