@@ -444,7 +444,7 @@ impl Connections {
                                 ledger::now_ms(),
                             );
                             self.hub.guard.watch(account, ledger::now_ms());
-                            Ok(notice("Out of reach.").into())
+                            Ok(notice("Out of reach."))
                         }
                         Ok(Used::Answered(reply)) => Ok(reply),
                         Ok(
