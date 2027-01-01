@@ -5507,6 +5507,82 @@ def achievements(transport, binary):
     print("Achievements: counts, rewards, the screen, a sound, a collection, a beginner and a killed server passed.")
 
 
+def titles(transport, binary):
+    """A title from an achievement is put on by choice, seen once by a player who is there,
+    seen by one who comes late, and still there after a killed server. Bravo has none."""
+    host, pipe = transport / "enet_host", transport / "enet_pipe"
+    password, seed = secrets.token_urlsafe(24).encode(), 3
+    word = "`6the Green Fingers``"
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve() / "accounts"
+        subprocess.run([binary, "init-accounts", root], check=True)
+        catalog = root.parent / "synthetic.bin"
+        catalog.write_bytes(item_file())
+        env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog),
+                   KELP_QA_ALLOWANCE="1000", KELP_QA_QUICK_MISSIONS="1")
+
+        def enter(port, *who):
+            out = []
+            for name in who:
+                out.append(Player(pipe, port, name, request(root, 2, password, name.encode()), life=900))
+                out[-1].punches = 3
+                out[-1].join("HARBOR")
+            return out
+
+        with listener(binary, root, host, env, crash=True) as port:
+            for name in ("Alpha", "Bravo", "Charlie"):
+                require(request(root, 1, password, name.encode()) == 1, "registration")
+            a, b = enter(port, "Alpha", "Bravo")
+            door = a.map.index(6)
+            x, y = door % a.width + 2, door // a.width - 1
+            # Without the achievement it cannot be worn, and the page says what it takes.
+            a.ask("/title green", "have not earned")
+            a.ask("/title", "Green Fingers: for harvest ripe trees: 10", panel=True)
+            b.ask("/title", "Green Fingers: for harvest ripe trees: 10", panel=True)
+            while not any("Achievement:`` Green Fingers" in s for s in a.lines):
+                if a.bag.get(seed, 0) < 1:
+                    if a.bag.get(DIRT, 0) < 8:
+                        a.buy("dirt")
+                    a.edits(DIRT, x, y, True)
+                    a.edits(FIST, x, y, True)
+                    continue
+                require(a.credits > 5, "no Green Fingers for all the gems")
+                a.use(seed, x, y)
+                a.wait(lambda: a.layers[x, y][0] == seed, "a tree")
+                time.sleep(4.3)
+                a.use(FIST, x, y)
+                a.wait(lambda: a.layers[x, y][0] == 0, "a harvest")
+                a.loot(x, y)
+            a.hears("Achievement:`` Green Fingers. You got 5 gems")
+            a.ask("/title", "Wear: Green Fingers", panel=True)
+            require(not b.renames, "a title that nobody wears")
+            a.press("green")
+            me = int(b.ids["Alpha"])
+            b.wait(lambda: b.renames, "a title")
+            a.drain(), b.drain()
+            require(b.renames == [(me, f"Alpha {word}")], f"names {b.renames}")
+            # One who comes late sees the same name and no old sound.
+            (c,) = enter(port, "Charlie")
+            require(f"Alpha {word}" in c.ids, f"a visitor sees {list(c.ids)}")
+            require(not c.sounds and not c.renames, "an old sound for a visitor")
+            b.ask("/title", "Green Fingers: for harvest ripe trees: 10", panel=True)
+            b.drain()
+            require(not b.sounds, f"a sound for another title: {b.sounds}")
+            # The server keeps the record now and then, so it is killed after a while.
+            time.sleep(6)
+            for p in (a, b, c):
+                p.process.kill()
+                p.process.wait()
+        # The server was killed. The title is worn again without being chosen again.
+        with listener(binary, root, host, env, crash=True) as port:
+            a, c = enter(port, "Alpha", "Charlie")
+            require(f"Alpha {word}" in c.ids, f"after a restart a visitor sees {list(c.ids)}")
+            a.ask("/title", "Take off: Green Fingers", panel=True)
+            for p in (a, c):
+                p.quit()
+    print("Titles: earned, worn, seen once, a late visitor and a killed server passed.")
+
+
 if __name__ == "__main__":
     target = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"]))["target_directory"]
@@ -5552,6 +5628,7 @@ if __name__ == "__main__":
         guilds,
         fairs,
         achievements,
+        titles,
     ]
     parts = [part for part in parts if part.__name__ in sys.argv[2:] or not sys.argv[2:]]
     require(parts, "unknown part")

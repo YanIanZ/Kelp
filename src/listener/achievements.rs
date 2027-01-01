@@ -95,6 +95,7 @@ const ALL: [Feat; 19] = [
     f("kinds-4", "Living Museum", Track::Kinds, 500, 250),
 ];
 /// The achievement of a name, for the titles it gives.
+#[cfg(test)]
 pub(super) fn feat(id: &str) -> Option<&'static str> {
     ALL.iter().find(|f| f.id == id).map(|f| f.name)
 }

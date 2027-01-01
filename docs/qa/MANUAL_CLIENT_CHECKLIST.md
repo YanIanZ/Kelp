@@ -160,3 +160,5 @@ looks like.
 
 `tools/qa_client.py` runs a scripted client against explicit local addresses. See
 [LISTENER.md](../LISTENER.md#isolated-client). It does not replace A to D.
+
+| F55 | With `KELP_QA_ALLOWANCE=1000` and the store's soil, plant and harvest 10 trees so Green Fingers is earned. Type `/title` and press Green Fingers. Let a second player watch, and a third one enter later | The grey line says what the achievement takes. The words stand after the name for both others, once, and again for a visitor who enters late |  |
