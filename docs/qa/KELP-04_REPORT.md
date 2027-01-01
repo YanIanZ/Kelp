@@ -18,6 +18,12 @@ Every claim below is either a test name, a scenario name, or marked as not prove
   number and a test checks the exact line. Nothing is kicked, banned or refused, and `Enforce`
   is not connected. `check_tile_action` (frequency across kinds) still has no live caller.
 - **Next:** item 4 rights, then the load runs of item 5.
+- **Regression evidence, Guard in the listener:** `logs/Kelp-04/observe-guard/`, run 1 Jan 2027, all
+  thirteen parts `exit 0` (build, clippy, fmt, docs, tests, world, listener, crash, disk, items,
+  three upgrades), 501 tests passed, 0 failed, 8 ignored (`anticheat: 6 passed`, `fuzz: 7 passed`),
+  no `panicked` or `(disconnected)`. The first run of the same change had `clippy.log exit 101` for
+  a useless `.into()` in `src/listener/tools.rs:447`, from `728dc56`; fixed in `ccc09df` and the
+  next run is the one above.
 - **Regression evidence, item 3:** `logs/Kelp-04/anticheat-item3c/`, run 1 Jan 2027 06:23, the last
   of four runs of that change, all thirteen parts `exit 0` (build, clippy, fmt, docs, tests, world,
   listener, crash, disk, items, three upgrades): 26 test suites, 495 passed, 0 failed, 8 ignored,
