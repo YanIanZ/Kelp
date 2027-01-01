@@ -651,6 +651,9 @@ impl Connections {
             .cards
             .sessions
             .respond(session, &response, now, |_| false);
+        if let Err(ref rejected) = answer {
+            let _ = self.hub.guard.check_dialog(account, rejected, now);
+        }
         let sent = match answer {
             Ok(Outcome::Submitted(sent)) => sent,
             Err(Rejection::Invalid(_)) => {
