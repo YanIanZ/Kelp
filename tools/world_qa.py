@@ -4116,7 +4116,7 @@ def garden(transport, binary):
             a.hears("Bravo`` left, `w1 `5others here")
             b.join("HARBOR")
             a.hears("Bravo`` entered, `w2 `5others here")
-            b.hears("`w1`` other person is here, `w2`` online")
+            b.hears("There are `w1`` other people here, `w2`` online")
             a.wait(lambda: a.door_sounds == [f"audio/door_{s}.wav" for s in ("open", "shut", "open")], f"doors {a.door_sounds}")
             for _ in range(60):
                 if a.bag.get(seed, 0) >= 3:

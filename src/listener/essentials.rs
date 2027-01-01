@@ -226,9 +226,7 @@ impl Connections {
     ) -> ComfortResult<Vec<u8>> {
         self.leave_to_menu(state, slot, peer)?;
         let account = self.gate.authorize(peer, Permission::GameplayConnect)?;
-        Ok(self
-            .directory
-            .menu(state, account, Page::Home, self.personas[slot].favorites()))
+        Ok(self.world_page(state, slot, account, Page::Home))
     }
 
     /// Leaves the world and asks for the next one like a client would, with every check.

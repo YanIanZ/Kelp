@@ -312,7 +312,7 @@ impl Exporter {
                     Page::Categories => "categories",
                     Page::Busy => "popular",
                     Page::Mine => "mine",
-                    Page::All => "all",
+                    Page::Random => "random",
                     Page::Favorites => "favorites",
                 },
             );

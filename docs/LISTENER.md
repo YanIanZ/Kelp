@@ -101,10 +101,11 @@ The first successful entrant owns the runtime listing. Rejoining with another
 account never transfers ownership. Four created worlds per account and 32
 per process are allowed. Existing destinations remain joinable at capacity.
 
-Home groups active destinations, green owned worlds and empty destinations.
-The category button opens Home, Popular Now, My Worlds and All Worlds.
+The menu has the parts of the original: Top Worlds with the fullest first, My Worlds in green and
+Recently Visited Worlds in grey, the last ten that are still there. Favorites come between them.
+The category button opens Default, Top Worlds, Random, Your Worlds and Favorites.
 Counts are snapshots of spawned players, refreshed on each menu request.
-Ties sort alphabetically. Empty destinations are omitted from Popular Now.
+Ties sort alphabetically.
 Ownership and world contents are stored and survive a restart.
 
 ## Native QA observers

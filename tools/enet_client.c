@@ -144,7 +144,9 @@ int main(int argc, char **argv) {
                    contains_text(b, len, "`5others here>``"))) {
             /* The greeting may come at any step. Older servers have none. */
             if (contains_text(b, len, "World `w"))
-                CHECK(contains_text(b, len, entrant ? "`w1`` other person is here, `w2`` online" : "Nobody else is here"));
+                CHECK(contains_text(b, len, entrant ? "`w1`` other people here, `w2`` online" : "`w0`` other people here") ||
+                      contains_text(b, len, entrant ? "`w1`` other person is here, `w2`` online" : "Nobody else is here"));
+        } else if (variant && contains_text(b, len, "Where would you like to go?")) {
         } else if (look) {
             uint32_t id;
             memcpy(&id, b + 8, 4);
@@ -209,8 +211,9 @@ int main(int argc, char **argv) {
             redirect = 0;
             step = CONNECTING;
         } else if (step == CATEGORIES) {
-            CHECK(contains_text(b, len, "add_button|Popular Now|w2_|"));
-            CHECK(contains_text(b, len, "add_button|My Worlds|w3_|"));
+            /* Older servers call them otherwise. */
+            CHECK(contains_text(b, len, "add_button|Top Worlds|w2_|") || contains_text(b, len, "add_button|Popular Now|w2_|"));
+            CHECK(contains_text(b, len, "add_button|Your Worlds|w3_|") || contains_text(b, len, "add_button|My Worlds|w3_|"));
             static const unsigned char popular[] = "\002\0\0\0action|world_button\nbuttonClicked|w2_";
             send_frame(peer, popular, sizeof popular);
             step = BUSY;

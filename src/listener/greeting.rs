@@ -96,14 +96,9 @@ impl Connections {
                 self.hub.push(rest, logon::sound(id, sounds::DOOR_OPEN));
             }
         }
-        let people = match count {
-            0 => "Nobody else is".into(),
-            1 => "`w1`` other person is".into(),
-            n => format!("`w{n}`` other people are"),
-        };
         let online = self.hub.visits.0.len();
         let mut lines = vec![format!(
-            "World `w{world}`` entered. {people} here, `w{online}`` online."
+            "World `w{world}`` entered. There are `w{count}`` other people here, `w{online}`` online."
         )];
         lines.extend(self.going_on(now));
         let goal = self.writers[i].and_then(|a| missions::next_goal(self.hub.quests.of(a), now));

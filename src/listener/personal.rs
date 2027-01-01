@@ -54,7 +54,7 @@ impl Connections {
             self.keep_standings();
         }
     }
-    fn keep_standings(&mut self) {
+    pub(super) fn keep_standings(&mut self) {
         let due = Instant::now() + Duration::from_secs(30);
         self.hub.progress_due.get_or_insert(due);
     }

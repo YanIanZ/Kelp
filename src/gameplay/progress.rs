@@ -32,8 +32,28 @@ impl Standing {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Progress {
     accounts: BTreeMap<AccountId, Standing>,
+    /// Names of worlds, the last visit first.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    visits: BTreeMap<AccountId, Vec<String>>,
 }
 impl Progress {
+    /// So many worlds the menu lists as visited.
+    pub const VISITS: usize = 10;
+
+    pub fn visits(&self, account: AccountId) -> &[String] {
+        self.visits.get(&account).map_or(&[], |v| v)
+    }
+    /// Puts a world first. Returns whether that changed anything.
+    pub fn visit(&mut self, account: AccountId, world: &str) -> bool {
+        let all = self.visits.entry(account).or_default();
+        if all.first().is_some_and(|w| w == world) {
+            return false;
+        }
+        all.retain(|w| w != world);
+        all.insert(0, world.into());
+        all.truncate(Self::VISITS);
+        true
+    }
     pub fn of(&self, account: AccountId) -> Standing {
         self.accounts.get(&account).copied().unwrap_or_default()
     }
@@ -76,5 +96,23 @@ mod tests {
         p.played(who, 90);
         assert_eq!(p.of(who).seconds, 90);
         assert_eq!(p.of(AccountId::new(2).unwrap()), Standing::default());
+    }
+
+    #[test]
+    fn visited_worlds_are_listed_once_and_old_records_have_none() {
+        let who = AccountId::new(1).unwrap();
+        let mut p = Progress::default();
+        for n in 0..12 {
+            assert!(p.visit(who, &format!("W{n}")));
+        }
+        assert!(!p.visit(who, "W11") && p.visit(who, "W5"));
+        let all = p.visits(who);
+        assert_eq!(
+            (all.len(), &*all[0], &*all[1]),
+            (Progress::VISITS, "W5", "W11")
+        );
+        assert_eq!(all.iter().filter(|w| *w == "W5").count(), 1);
+        let old: Progress = serde_json::from_str(r#"{"accounts":{}}"#).unwrap();
+        assert!(old.visits(who).is_empty());
     }
 }

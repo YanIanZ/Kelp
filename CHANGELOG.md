@@ -6,6 +6,8 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- The menu of worlds has the parts of the original: Top Worlds, My Worlds and Recently Visited
+  Worlds, and a page of random ones. The console asks where to go and tells how many are online.
 - The store is that of the original game: its tabs, pictures, packs and gem prices. Clothes that
   only the store has can be bought there. Receipts and refusals read as players know them.
 - Seed Diary opens the book that clients have themselves, filled with what the player had,

@@ -69,7 +69,7 @@ mod studio;
 mod synth;
 pub(crate) mod terrain;
 mod worms;
-use crate::logon::directory::{destination, Directory, Page};
+use crate::logon::directory::{destination, Directory, Known as Menu, Page};
 use crate::{
     accounts,
     admission::{Admission, Peer},
@@ -667,11 +667,12 @@ impl Connections {
         let flags = crate::logon::features();
         let (pearls, vouchers) = (crate::logon::pearls(), crate::logon::vouchers());
         let book = self.fresh_book(i, account).unwrap_or_default();
-        let menu = self
-            .directory
-            .menu(state, account, Page::Home, self.personas[i].favorites());
+        let menu = self.world_page(state, i, account, Page::Home);
+        let asked = self.where_to();
         // The name came with the answer to the login.
-        let all = [&credits, &pearls, &vouchers, &bag, &flags, &book, &menu];
+        let all = [
+            &credits, &pearls, &vouchers, &bag, &flags, &book, &menu, &asked,
+        ];
         let all: Vec<&[u8]> = all
             .into_iter()
             .filter(|p| !p.is_empty())
@@ -683,14 +684,28 @@ impl Connections {
     /// The menu of worlds for a verified slot, even if the client never joins a world.
     fn native_menu(&self, state: &EngineState, i: usize) -> ComfortResult<Arc<[u8]>> {
         let account = self.account_of(i)?;
-        let menu = self
-            .directory
-            .menu(state, account, Page::Home, self.personas[i].favorites());
+        let menu = self.world_page(state, i, account, Page::Home);
+        let asked = self.where_to();
         if self.remembered.is_some() {
-            return Ok(menu.into());
+            return Ok(crate::logon::ordered_packets(&[&menu, &asked]).into());
         }
         let identity = self.own_identity(i)?;
-        Ok(crate::logon::ordered_packets(&[&identity, &menu]).into())
+        Ok(crate::logon::ordered_packets(&[&identity, &menu, &asked]).into())
+    }
+    fn world_page(&self, state: &EngineState, i: usize, account: AccountId, page: Page) -> Vec<u8> {
+        let known = Menu {
+            favorites: self.personas[i].favorites(),
+            visited: self.hub.standings.visits(account),
+            seed: ledger::now_ms(),
+        };
+        self.directory.menu(state, account, page, known)
+    }
+    /// What the original says above its menu of worlds.
+    fn where_to(&self) -> Vec<u8> {
+        let online = self.accounts.iter().flatten().count();
+        crate::logon::console(&format!(
+            "Where would you like to go? (`w{online}`` online)"
+        ))
     }
 
     fn identity(&self, account: AccountId, name: &str) -> ComfortResult<Vec<u8>> {
@@ -812,10 +827,7 @@ impl Connections {
                 let (account, payload) = self.gate.receive(peer, 0, wire)?;
                 if let crate::protocol::Payload::Text(_, text) = payload {
                     if let Some(page) = Page::button(text) {
-                        return Ok(self
-                            .directory
-                            .menu(state, account, page, self.personas[i].favorites())
-                            .into());
+                        return Ok(self.world_page(state, i, account, page).into());
                     }
                     if let Some(reply) = self.answer_diary(i, account, text) {
                         return Ok(reply);
@@ -875,6 +887,9 @@ impl Connections {
                                 self.sky.number,
                             ),
                         )?;
+                        if self.hub.standings.visit(account, world_id.as_str()) {
+                            self.keep_standings();
+                        }
                         self.directory.entered(world_id, account);
                         self.native_spawned[i] = true;
                         self.touched[i] = None;
@@ -2186,7 +2201,8 @@ mod tests {
             wire.extend(token.expose_bytes());
             let accepted = slots.event(state, 3, i, &wire, 0)?;
             let identity = crate::logon::account_identity(&format!("test{i}"), "");
-            let menu = slots.directory.menu(state, id, Page::Home, &[]);
+            let menu = slots.world_page(state, i, id, Page::Home);
+            let asked = slots.where_to();
             assert_eq!(
                 &*accepted,
                 crate::logon::ordered_packets(&[
@@ -2202,7 +2218,7 @@ mod tests {
                 slots.event(state, 3, i, b"\x02\0\0\0action|enter_game\nname|spoof", 0)?;
             assert_eq!(
                 &*entered,
-                crate::logon::ordered_packets(&[&identity, &menu])
+                crate::logon::ordered_packets(&[&identity, &menu, &asked])
             );
             assert!(!slots.native_spawned[i]);
             let mut join = b"\x02\0\0\0action|join_request\nname|".to_vec();
@@ -2225,7 +2241,9 @@ mod tests {
         if worlds[0] == "Cove42" {
             let owner = AccountId::new(1).unwrap();
             let visitor = AccountId::new(3).unwrap();
-            let busy = slots.directory.menu(state, visitor, Page::Busy, &[]);
+            let busy = slots
+                .directory
+                .menu(state, visitor, Page::Busy, Menu::default());
             let busy = String::from_utf8_lossy(&busy);
             assert!(
                 busy.find("add_floater|COVE42|2|").unwrap()
@@ -2235,13 +2253,16 @@ mod tests {
                 state,
                 visitor,
                 Page::Mine,
-                &[]
+                Menu::default()
             ))
             .contains("COVE42"));
-            assert!(
-                String::from_utf8_lossy(&slots.directory.menu(state, owner, Page::Mine, &[]))
-                    .contains("add_floater|COVE42|2|0.45|1185555199")
-            );
+            assert!(String::from_utf8_lossy(&slots.directory.menu(
+                state,
+                owner,
+                Page::Mine,
+                Menu::default()
+            ))
+            .contains("add_floater|COVE42|2|0.45|1185555199"));
         }
         let respawn = b"\x02\0\0\0action|respawn";
         let position = slots.event(state, 3, 0, respawn, 2)?;
