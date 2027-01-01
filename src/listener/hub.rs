@@ -2264,6 +2264,94 @@ mod tests {
     use super::super::tests::connections;
     use super::*;
 
+    /// Goes through the real table, so that a command added later is part of it.
+    #[test]
+    fn every_staff_command_is_missing_for_others_and_after_the_role_is_taken() {
+        let features = Features {
+            social: true,
+            market: true,
+        };
+        let mut hub = Hub::new(features).unwrap();
+        let account = AccountId::new(7).unwrap();
+        let role = crate::base::DefId::parse(OPERATOR).unwrap();
+        let staff: Vec<String> = hub
+            .commands
+            .guarded()
+            .into_iter()
+            .filter(|c| c.1)
+            .map(|c| c.0)
+            .collect();
+        let mut sorted = staff.clone();
+        sorted.sort();
+        // A command that loses its permission by mistake is missing here.
+        assert_eq!(sorted, STAFF);
+        let mut now = 0;
+        for holds in [false, true, false] {
+            if holds {
+                hub.add_operator(account).unwrap();
+            } else if now > 0 {
+                hub.permissions
+                    .revoke_role(None, account, &role, now)
+                    .unwrap();
+            }
+            let Hub {
+                commands,
+                permissions,
+                ..
+            } = &mut hub;
+            let allows = |_: Actor, p: &PermissionId| {
+                permissions.inspect(account, p, &Scope::Global, 0).allowed()
+            };
+            let env = |now| Environment {
+                directory: &NoDirectory,
+                authorize: &allows,
+                now,
+            };
+            let actor = Actor::Player {
+                player: speaker(account),
+                account,
+            };
+            for path in &staff {
+                // Without what it needs, with too much, and in capitals.
+                for line in [
+                    format!("/{path}"),
+                    format!("/{path} 1 2 3 4 5 6"),
+                    format!("/{}", path.to_uppercase()),
+                ] {
+                    now += 10_000;
+                    let mut intents = Vec::new();
+                    let result = commands.execute(&mut intents, &env(now), actor, &line);
+                    let missing = result.is_err_and(|e| e.message().contains("unknown command"));
+                    assert_eq!(missing, !holds, "{line}");
+                    assert!(holds || intents.is_empty(), "{line}");
+                }
+                assert_eq!(
+                    commands.help(&env(now), actor, path).is_ok(),
+                    holds,
+                    "help {path}"
+                );
+            }
+        }
+    }
+    const STAFF: [&str; 16] = [
+        "ban",
+        "close-report",
+        "decide",
+        "event back",
+        "event cancel",
+        "event plan",
+        "event use",
+        "event zone",
+        "fill",
+        "guild settle",
+        "pardon",
+        "reports",
+        "sanction",
+        "tempban",
+        "unban",
+        "void-auction",
+    ];
+
     const BAN: SanctionKind = SanctionKind::Ban;
     const NAMES: [&str; 3] = ["Staff", "Player", "Other"];
 

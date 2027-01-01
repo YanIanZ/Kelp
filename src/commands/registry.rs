@@ -142,6 +142,24 @@ impl<C> Commands<C> {
         result
     }
 
+    /// Every command with a handler, and whether it or a parent needs a permission.
+    #[cfg(test)]
+    pub(crate) fn guarded(&self) -> Vec<(String, bool)> {
+        fn walk<C>(all: &[Command<C>], above: &str, held: bool, out: &mut Vec<(String, bool)>) {
+            for c in all {
+                let path = format!("{above}{}", c.name);
+                let held = held || c.permission.is_some();
+                walk(&c.subcommands, &format!("{path} "), held, out);
+                if c.handler.is_some() {
+                    out.push((path, held));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.commands, "", false, &mut out);
+        out
+    }
+
     /// Commands the actor may use, or details of one.
     pub fn help(&self, env: &Environment, actor: Actor, path: &str) -> ComfortResult<Vec<String>> {
         let list = |commands: &[Command<C>], prefix: &str| {

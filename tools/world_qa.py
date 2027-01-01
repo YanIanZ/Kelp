@@ -548,6 +548,16 @@ def ground(player):
     raise RuntimeError("no ground")
 
 
+def strangers(p, other):
+    """Everything that only the owner and managers may do, tried by somebody without rights."""
+    for line in (f"role {other} co-owner", f"role {other} visitor", f"role {p.name} co-owner", f"remove {other}", f"ban {other}",
+                 f"allow {p.name} place", f"deny {other} break", f"reset {other} break", "open", "lock", "limit 1", "show", "hide",
+                 f"transfer {p.name}", "accept", "log"):
+        # Five commands at once, and after that two in a second.
+        time.sleep(0.5)
+        p.ask("/world " + line, "insufficient access|cannot remove|only the owner|nobody offers|only managers")
+
+
 def rights(a, b, c):
     a.join("HARBOR")
     x, y = ground(a)
@@ -563,6 +573,7 @@ def rights(a, b, c):
     b.ask("/world transfer Bravo", "only the owner")
     b.ask("/world accept", "nobody offers")
     b.ask("/world log", "only managers")
+    strangers(b, "Charlie")
     a.ask("/world role Nobody builder", "no player with this name")
     a.ask("/world role bravo builder", "Bravo is now builder")
     b.hears("You are now builder in HARBOR")
@@ -580,7 +591,7 @@ def rights(a, b, c):
     # Taken away while both are inside. The next action already fails.
     a.ask("/world remove Bravo", "taken off")
     b.edits(FIST, x, y, False)
-    b.ask("/world role Charlie visitor", "insufficient access")
+    strangers(b, "Charlie")
     a.ask("/world remove Charlie", "taken off")
     c.edits(FIST, x, y, False)
     a.ask("/world open", "Everyone may build")
