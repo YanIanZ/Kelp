@@ -174,6 +174,44 @@ fn chat_limits_repeats_floods_and_mutes() {
 }
 
 #[test]
+fn a_full_report_queue_never_holds_up_chat() {
+    let mut r = Room::new();
+    let mut chat = Chat::new(WordFilter::default()).unwrap();
+    // Fill the queue of reports to its bound from many accounts, as a flood would.
+    let mut made = 0usize;
+    let mut from = 1_000u64;
+    while made < MAX_OPEN_REPORTS {
+        let reporter = account(from);
+        for _ in 0..3 {
+            if made == MAX_OPEN_REPORTS {
+                break;
+            }
+            r.moderation
+                .report(reporter, account(1), "rude in chat", 0)
+                .unwrap();
+            made += 1;
+        }
+        from += 1;
+    }
+    // The next report is refused, and the queue does not grow.
+    assert_eq!(
+        r.moderation
+            .report(account(9_000), account(1), "rude in chat", 0)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::LimitExceeded
+    );
+    // Chat keeps working while the queue is full: the two never share a line.
+    assert_eq!(
+        r.say(&mut chat, 1, &Channel::World, "still talking", 0)
+            .unwrap()
+            .0,
+        [1, 2, 3]
+    );
+    assert!(r.say(&mut chat, 2, &Channel::World, "and here", 0).is_ok());
+}
+
+#[test]
 fn hints_list_only_what_can_be_used() {
     let mut w = World::new(
         WorldId::parse("HINT").unwrap(),

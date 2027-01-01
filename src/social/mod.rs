@@ -12,5 +12,5 @@ pub use league::{
     SettledCycle, MILESTONES, MIN_CLAIM_POINTS, MIN_GUILD_POINTS,
 };
 pub use mail::{Letter, Mailbox, Parcel};
-pub use moderation::{Appeal, Moderation, Report, Sanction, SanctionKind};
+pub use moderation::{Appeal, Moderation, Report, Sanction, SanctionKind, MAX_OPEN_REPORTS};
 pub use relations::Relations;
