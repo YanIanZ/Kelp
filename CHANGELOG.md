@@ -6,6 +6,9 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- `tools/load_qa.py` runs 10, 25, 50 and 100 players and prints login time, tick
+  p50/p95/p99 and moves per second, with a real listener tier up to 64 players.
+  The numbers and their gaps are in [docs/rewrite/LOAD.md](docs/rewrite/LOAD.md).
 - Gems, bags and worlds are in an embedded database, `database/kelp.redb`.
 - Accounts, checkpoints, dialog styles and kept browser logins are in the same database.
 - `dev ledger-migrate` moves the ledger and the accounts of an earlier build. It compares both

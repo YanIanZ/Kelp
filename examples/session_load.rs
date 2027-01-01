@@ -6,6 +6,9 @@ use std::time::Instant;
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ComfortResult<()> {
     let n = match std::env::args().nth(1).as_deref() {
+        Some("10") => 10,
+        Some("25") => 25,
+        Some("50") => 50,
         Some("100") | None => 100,
         Some("500") => 500,
         Some("1000") => 1000,
@@ -14,7 +17,7 @@ async fn main() -> ComfortResult<()> {
     };
     let mut engine = ComfortEngine::new(ComfortConfig::default())?;
     engine.start()?;
-    let mut gate = Admission::new(n * 2, 228)?;
+    let mut gate = Admission::new((n * 2).max(64), 228)?;
     let mut peers = Vec::with_capacity(n);
     let password = SecretValue::new(b"disposable synthetic benchmark".to_vec());
     let hash = PasswordVault::default().hash_password(&password)?;
