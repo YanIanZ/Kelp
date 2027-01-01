@@ -109,8 +109,20 @@ Status: **SELESAI** (commit `1bb426a` aturan, hadiah dan halaman; `f9f09b3` atur
 ### Commit dan regresi
 
 Commit `1bb426a` "Pay achievements once and show the collection page", `f9f09b3` "Count a thing
-once when it is come by, not when it is put down". Regresi `R06.03`:
-`/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.03` (diisi di langkah ini).
+once when it is come by, not when it is put down", `efd18f4` "Let the listener client skip an
+achievement message after a dug block" (client `tools/enet_client.c`: setelah blok dipecah,
+server mengirim pemberitahuan achievement sebelum pesan sambutan, dan client menganggapnya
+sebagai pesan sambutan; sekarang pemberitahuan itu dilewati seperti "Collected 1 Dirt.").
+
+Ronde ini juga memperbaiki skenario `achievements` di `tools/world_qa.py`: hadiah Young
+Collector (5 gems) bisa tersimpan bersamaan dengan klaim First Furrow, jadi saldo menjadi
+`gems + 15` sebelum `gems + 10` terbaca; syaratnya kini `>= gems + 10` ditambah baris
+"First Furrow:`` you got 10 gems". `src/listener/tools.rs` tidak diubah: pemanggilan
+`fill_collection` di `Payload::Join` ternyata sudah ada di HEAD (sisa dari stash).
+
+Regresi `R06.03` (`/Volumes/Ext/DevCache/kelp-next/agents/logs/Kelp-02/R06.03`): build,
+clippy, fmt, docs, tests, world, listener, crash, disk, items, tiga upgrade: semua `exit 0`;
+491 tes; log ringkas `logs/Kelp-02/regress-R06.03.out`.
 
 ### Yang belum dibuktikan
 

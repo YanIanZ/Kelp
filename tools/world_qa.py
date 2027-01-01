@@ -5160,8 +5160,11 @@ def achievements(transport, binary):
             gems = a.credits
             a.hears("Mission done:`` First Furrow")
             a.ask("/missions", "claim.first-furrow", panel=True)
+            at = len(a.lines)
             a.press("claim.first-furrow")
-            a.wait(lambda: a.credits == gems + 10, "the first reward")
+            # The Young Collector reward for five kinds may be paid in the same store.
+            a.wait(lambda: a.credits >= gems + 10, f"the first reward, have {a.credits} after {gems}")
+            a.hears("First Furrow:`` you got 10 gems", at)
             a.ask("/achievements", "First Seed.*earned", panel=True)
             a.ask("/achievements", r"Collection:.+[1-9] different items", panel=True)
             # Bravo has come by nothing of his own here.
