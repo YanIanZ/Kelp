@@ -1,5 +1,7 @@
-//! Terrain of new worlds, with the layout of Wureta: level ground at half height, single
-//! rocks in the soil, lava just above a floor of bedrock. `KELP_QA_TERRAIN=features` adds dungeons and islands.
+//! Terrain of new worlds. With the blocks of an item file it is the [`cove`], otherwise the
+//! layout of Wureta: level ground at half height, single rocks in the soil, lava just above a
+//! floor of bedrock. `KELP_QA_TERRAIN=features` adds dungeons and islands to the latter.
+use super::cove;
 #[cfg(test)]
 use super::terrain;
 use crate::base::{ComfortResult, Dimensions, Seed, TileId, TilePos};
@@ -11,6 +13,25 @@ use crate::worlds::generation::{
 };
 use crate::worlds::{Tile, World};
 use comfort::prelude::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shape {
+    Level,
+    Features,
+    Cove,
+}
+impl Shape {
+    /// `blocks` is whether players can break and place more than soil and rock.
+    pub fn of(features: bool, blocks: bool, (width, height): (u32, u32)) -> Self {
+        if features {
+            Self::Features
+        } else if blocks && cove::fits(width, height) && cove::is_known() {
+            Self::Cove
+        } else {
+            Self::Level
+        }
+    }
+}
 
 const LAVA: TileId = TileId(4);
 /// Rows of bedrock, and rows with lava above them.
@@ -132,26 +153,32 @@ impl GenerationStage for Entrance {
 }
 
 /// The world every server generates for this name.
-pub(super) fn make(id: &WorldId, width: u32, height: u32, features: bool) -> ComfortResult<World> {
+pub(super) fn make(id: &WorldId, width: u32, height: u32, shape: Shape) -> ComfortResult<World> {
     let side = |tiles: u32| {
         u16::try_from(tiles).map_err(|_| ComfortError::validation("unsupported terrain geometry"))
     };
     let size = Dimensions::new(side(width)?, side(height)?)?;
-    let made = WorldGenerator::new()
+    let maker = WorldGenerator::new()
         .world(id.as_str())
         // The same name always gives the same world, also after a restart.
         .seed(Seed::from_name(id.as_str()).0)
-        .config(config(size, features))
-        .stage(Ground)
-        .stage(Entrance)
-        .generate()?;
-    Ok(made.world)
+        .config(config(size, shape == Shape::Features));
+    let maker = match shape {
+        Shape::Cove => maker.stage(cove::Cove),
+        _ => maker.stage(Ground),
+    };
+    let mut world = maker.stage(Entrance).generate()?.world;
+    if shape == Shape::Cove {
+        cove::finish(&mut world)?;
+    }
+    Ok(world)
 }
 
 #[cfg(test)]
 fn populate(state: &mut EngineState, id: &WorldId, features: bool) -> ComfortResult<()> {
     let target = state.try_ensure_world(id.clone())?;
-    let world = make(id, target.width_tiles(), target.height_tiles(), features)?;
+    let shape = Shape::of(features, false, (0, 0));
+    let world = make(id, target.width_tiles(), target.height_tiles(), shape)?;
     comfort_world::publish(&world, state)
 }
 
@@ -219,7 +246,7 @@ mod tests {
     fn worlds_have_the_layout_of_wureta() -> ComfortResult<()> {
         let mut total = [0usize; 3];
         for n in 0..100 {
-            let world = make(&WorldId::parse(format!("FLAT{n}"))?, 128, 64, false)?;
+            let world = make(&WorldId::parse(format!("FLAT{n}"))?, 128, 64, Shape::Level)?;
             for y in 0..64 {
                 for x in 0..128 {
                     let tile = world.grid().get(TilePos::new(x, y)).unwrap();

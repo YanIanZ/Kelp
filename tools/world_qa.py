@@ -1099,7 +1099,14 @@ def essentials(a, b, c):
 WORM_DAY = 20
 
 
-def item_file(mixes={17: (3, 3)}):
+# What a server has to know before it makes the cove.
+COVE = {442: ("Sand", 17, 1, 0, 0), 1104: ("Foliage", 17, 0, 0, 0), 832: ("Coral", 17, 1, 0, 0), 22: ("Daisy", 17, 0, 0, 0),
+        3564: ("Cave Dirt", 17, 1, 0, 0), 3566: ("Cave Column", 17, 0, 0, 0), 3570: ("Stalactite", 6, 1, 0, 0), 696: ("Torch", 12, 0, 0, 0),
+        1308: ("Climbing Vine", 14, 2, 0, 0), 3572: ("Cave Platform", 14, 2, 0, 0), 606: ("Barrel", 17, 1, 0, 0), 596: ("Treasure Chest", 32, 4, 0, 0),
+        1528: ("Sunken Anchor", 17, 0, 0, 0), 1530: ("Giant Clam", 32, 4, 0, 0), 1238: ("Cobweb", 17, 0, 0, 0), 846: ("Seaweed", 17, 0, 0, 0)}
+
+
+def item_file(mixes={17: (3, 3)}, more={}):
     """A small item file of version 27: blocks with seeds, clothes and things to leave out."""
     source = Path(__file__).resolve().parent.parent / "src/listener/blocks.rs"
     rows = re.findall(r'^    b\((\d+), "\w+", "([^"]+)", (\w+)', source.read_text(), re.M)
@@ -1154,6 +1161,7 @@ def item_file(mixes={17: (3, 3)}):
               3260: ("Steam Tubes", 69, 1, 0, 0), 3270: ("Steam Stomper", 17, 0, 0, 0), 3286: ("Steam Door", 31, 4, 0, 0), 3770: ("Steam Lamp", 17, 0, 0, 0), 3772: ("Steam Spikes", 45, 9, 0, 0),
               598: ("Dragon Gate", 31, 4, 0, 0), 696: ("Torch", 12, 0, 0, 0),
               600: ("Staff Block", 17, 1, 0, 0x04), 602: ("`2[C]`w Made Up", 17, 1, 0, 0)}
+    items |= more
     # Only dirt and rock are lost. The others come back, so that nothing here depends on chance.
     items = {n: (*rest, bits if n in (DIRT, ROCK) else bits | 2) for n, (*rest, bits) in items.items()}
     items |= {n + 1: (name + " Seed", 19, 0, 0, 0) for n, (name, *_) in items.items()}
@@ -3848,7 +3856,7 @@ def cooking(a, b, c):
 
 
 @contextmanager
-def played(transport, binary, *names, **more):
+def played(transport, binary, *names, things={}, **more):
     """Players in a world of the first of them, on a server of their own."""
     host, pipe = transport / "enet_host", transport / "enet_pipe"
     password = secrets.token_urlsafe(24).encode()
@@ -3856,7 +3864,7 @@ def played(transport, binary, *names, **more):
         root = Path(tmp).resolve() / "accounts"
         subprocess.run([binary, "init-accounts", root], check=True)
         catalog = root.parent / "synthetic.bin"
-        catalog.write_bytes(item_file())
+        catalog.write_bytes(item_file(more=things))
         env = dict(os.environ, **ON, KELP_QA_BLOCKS="toolkit", KELP_QA_ITEMS=str(catalog), KELP_QA_WORM_DAY=str(WORM_DAY), **more)
         with listener(binary, root, host, env) as port:
             players = []
@@ -3869,6 +3877,45 @@ def played(transport, binary, *names, **more):
             yield players
             for p in players:
                 p.quit()
+
+
+def cove(transport, binary):
+    """A new world of a server that knows all blocks of the cove: it is complete, nothing that was
+    made with it pays, and the same block pays again once a player has put it there."""
+    flower, wet = 22, 0x04000000
+    with played(transport, binary, "Alpha", "Bravo", things=COVE) as (a, b):
+        require(a.map == b.map, "two players see different worlds")
+        missing = [name for n, (name, *_) in COVE.items() if n not in a.map]
+        require(not missing, f"not in the world: {missing}")
+        require([a.map.count(n) for n in (596, 1528, 1530)] == [1, 1, 1], "one chest, anchor and clam")
+        door = a.map.index(6)
+        require((door % a.width, door // a.width) == (64, 31), "the entrance has moved")
+        require(all(a.map[y * a.width + x] == 8 for y in range(58, 64) for x in range(a.width)), "bedrock is not level")
+        # The nearest flower. Here every block comes back when it is broken, except those of the world.
+        flowers = [n for n, raw in enumerate(a.map) if raw == flower]
+        x, y = min(((n % a.width, n // a.width) for n in flowers), key=lambda p: abs(p[0] - 64))
+        here, side = 64, 1 if x > 64 else -1
+        while here != x - side:
+            here += side
+            time.sleep(0.3)
+            a.send(movement_frame(here * 32 + 6.0, 31 * 32 + 2.0))
+
+        def breaks():
+            a.crack(x, y)
+            a.crack(x, y)
+            a.use(FIST, x, y)
+            for p in (a, b):
+                p.wait(lambda: p.layers[x, y][0] == 0, "a broken flower")
+            return a.loot(x, y)
+        require(breaks() == {}, "a flower of the world left something")
+        # The balance is told with the first change, and everybody starts with 100.
+        require(a.credits in (None, 100), f"a flower of the world paid gems: {a.credits}")
+        a.buy("daisy", "bigitems")
+        a.use(flower, x, y)
+        for p in (a, b):
+            p.wait(lambda: p.layers[x, y][0] == flower, "a planted flower")
+        require(breaks() == {flower: 1}, "a flower of a player is lost")
+    print("Cove: all its blocks, one of each treasure, level bedrock, and nothing of the world pays passed.")
 
 
 def garden(transport, binary):
@@ -5526,6 +5573,7 @@ if __name__ == "__main__":
         boxes,
         barns,
         kitchens,
+        cove,
         gates,
         skies,
         rains,

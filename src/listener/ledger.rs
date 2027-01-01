@@ -1482,9 +1482,10 @@ impl Ledger {
         if state.births.len() >= MAX_BIRTHS {
             return Ok(false);
         }
-        let (name, features) = (id.clone(), self.options.features);
+        let name = id.clone();
+        let shape = generated::Shape::of(self.options.features, self.options.blocks, size);
         let task = self.background(move |runtime, backend| {
-            runtime.block_on(create(backend, &name, size, features, owner))
+            runtime.block_on(create(backend, &name, size, shape, owner))
         });
         state.births.insert(id.clone(), task);
         Ok(true)
@@ -1894,10 +1895,10 @@ async fn create(
     backend: &Backend,
     id: &WorldId,
     (width, height): (u32, u32),
-    features: bool,
+    shape: generated::Shape,
     owner: Option<AccountId>,
 ) -> ComfortResult<(World, Version)> {
-    let mut world = generated::make(id, width, height, features)?;
+    let mut world = generated::make(id, width, height, shape)?;
     if let Some(owner) = owner {
         world.claim(owner)?;
     }

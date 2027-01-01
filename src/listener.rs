@@ -10,6 +10,7 @@ mod cards;
 mod cases;
 mod codes;
 mod colors;
+mod cove;
 mod cracks;
 pub(crate) mod decor;
 mod dialogs;

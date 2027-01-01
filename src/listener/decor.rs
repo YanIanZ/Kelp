@@ -15,8 +15,11 @@ const FLIPPED: u16 = 1 << 11;
 const GLUED: u16 = 1 << 12;
 const BURNS: u16 = 1 << 13;
 const WET: u16 = 1 << 14;
+/// Part of the world since it was made. Nobody sees it, and it goes with the block.
+const MADE: u16 = 1 << 15;
+pub(super) const NATURAL: TileFlags = TileFlags(MADE);
 const PAINT: u16 = RED | GREEN | BLUE;
-const ALL: u16 = PAINT | FLIPPED | GLUED | BURNS | WET;
+const ALL: u16 = PAINT | FLIPPED | GLUED | BURNS | WET | MADE;
 
 /// The same for clients.
 const DRAWN: [(u16, u32); 7] = [
@@ -246,6 +249,9 @@ impl Connections {
 /// Whether a tile has water in it, and only that part of its look.
 pub(super) fn is_wet(flags: TileFlags) -> bool {
     flags.0 & WET != 0
+}
+pub(super) const fn wet() -> TileFlags {
+    TileFlags(WET)
 }
 pub(super) fn water(flags: TileFlags) -> TileFlags {
     TileFlags(flags.0 & WET)

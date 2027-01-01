@@ -238,8 +238,12 @@ There is one implementation of each and no switch.
 
 - Gems, bags and worlds are in one ledger, `database/kelp.redb`. Every account starts with 100 gems. See
   [persistence](engineering/PERSISTENCE_STATUS.md), also for upgrades and going back.
-- Worlds come from `kelp_server::worlds::generation`. `KELP_QA_TERRAIN=features` adds
-  dungeons and islands to new ones. A stored world keeps the shape it was made with.
+- Worlds come from `kelp_server::worlds::generation`. With `KELP_QA_BLOCKS` and an item file
+  that has all its blocks, new worlds of 128 by 64 tiles are the cove of
+  `src/listener/cove.rs`, otherwise level ground. `KELP_QA_TERRAIN=features` always makes level
+  ground with dungeons and islands. A stored world keeps the shape it was made with.
+- Bit 15 of a tile marks what was made with the world. Such a block leaves no goods, seed or
+  gems. The mark goes with the block, so the same block pays again once a player puts it there.
 - `/dialogs` and `/panel` run on `kelp_server::dialogs`.
 
 `KELP_QA_STORAGE`, `KELP_QA_DIALOGS`, `KELP_QA_PERMISSIONS` and `KELP_QA_TERRAIN` still accept `toolkit`, for

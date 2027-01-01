@@ -6,6 +6,10 @@ Kelp follows [semantic versioning](https://semver.org). Nothing has been release
 
 ### Added
 
+- New worlds are a cove where the item file knows its blocks: a level island with the entrance,
+  a beach and water on both sides, and caves with a hall, a garden of seaweed and a wreck. What
+  stands there leaves nothing when it is broken, and the chest is always empty. Worlds that
+  exist already stay as they are.
 - Whoever enters a world reads how many are there, which events run and what to do next. The
   others see and hear who enters and leaves.
 - Clients animate and play what happens to tiles: placing, planting, breaking and harvesting. They

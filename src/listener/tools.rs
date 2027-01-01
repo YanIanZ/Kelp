@@ -1441,8 +1441,10 @@ pub(super) async fn use_tool(
             Err(e) => return Err(e),
         }
     }
+    let natural = breaks && tree.is_none() && tile.flags.contains(decor::NATURAL);
     let experience = match (breaks, tree) {
         (false, _) => 0,
+        _ if natural => 1,
         (true, None) => hand.farm.experience(target),
         (true, Some(_)) if provides => hand.farm.experience(front),
         (true, Some(_)) if ripens == Some(0) => hand.farm.experience(front - 1),
@@ -1487,12 +1489,17 @@ pub(super) async fn use_tool(
                 // Or a dead one would be as good as new.
                 (_, Some(worm)) if worm.is_dead(hand.clock) => Vec::new(),
                 _ if trainer => Vec::new(),
+                // Or players would make worlds only to take them apart.
+                _ if natural => Vec::new(),
                 _ => hand.farm.broken(target),
             },
         };
         // Only for blocks that are lost, or one that always comes back would make gems for ever.
-        let lost =
-            !trainer && tree.is_none() && worm.is_none() && goods.iter().all(|g| g.0 != target);
+        let lost = !trainer
+            && !natural
+            && tree.is_none()
+            && worm.is_none()
+            && goods.iter().all(|g| g.0 != target);
         if lost && fed(kitchen::Boost::Gems) && hand.farm.below(10) == 0 {
             goods.push((crate::entities::GEMS.get() as u32, 1));
         }
