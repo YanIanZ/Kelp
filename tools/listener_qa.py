@@ -99,7 +99,7 @@ def listener(binary, root, host, env=None, crash=False):
     require(crash == (root / "control.sock").exists(), "stale socket")
 
 
-def concurrent_movement(client, port, tokens, *, sustained=False, paced=False):
+def concurrent_movement(client, port, tokens, *, sustained=False, paced=False, wait=None):
     mode = "sustained" if sustained else "paired"
     with ExitStack() as stack:
         clients = [
@@ -126,7 +126,8 @@ def concurrent_movement(client, port, tokens, *, sustained=False, paced=False):
             process.stdin.write(bytes([1]))
             process.stdin.close()
         for process in clients:
-            require(process.wait(timeout=16 if sustained else 6) == 0, "concurrent movement failed")
+            require(process.wait(timeout=wait or (16 if sustained else 6)) == 0,
+                    "concurrent movement failed")
 
 
 def impaired_world(client, port, token, env):

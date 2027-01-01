@@ -606,6 +606,59 @@ fn moderation_is_authorized_and_retained() {
 }
 
 #[test]
+fn a_full_report_queue_refuses_new_reports_and_keeps_operators_in() {
+    let [staff, user] = [1, 2].map(account);
+    let mut p = Permissions::default();
+    p.grant(None, staff, Grant::allow("moderation.view").unwrap(), 0)
+        .unwrap();
+    let mut m = Moderation::default();
+    // Many accounts report in, up to the fixed limit. One account makes three.
+    let mut made = 0u64;
+    let mut from = 10u64;
+    while made < MAX_OPEN_REPORTS as u64 {
+        let reporter = account(from);
+        for _ in 0..3 {
+            if made == MAX_OPEN_REPORTS as u64 {
+                break;
+            }
+            let id = m.report(reporter, user, "rude in chat", 0).unwrap();
+            made += 1;
+            assert_eq!(id, made);
+        }
+        from += 1;
+    }
+    assert_eq!(made as usize, MAX_OPEN_REPORTS);
+    // The queue is full: a new report is refused, and the count does not grow.
+    let extra = account(9_000);
+    let overflow = m.report(extra, user, "rude in chat", 60_000);
+    assert_eq!(
+        overflow.unwrap_err().kind(),
+        ErrorKind::LimitExceeded,
+        "a full queue took another report"
+    );
+    assert_eq!(
+        m.open_reports(&p, staff, 0).unwrap().len(),
+        MAX_OPEN_REPORTS
+    );
+    // An operator may still read the queue while it is full.
+    assert!(m.open_reports(&p, user, 0).is_err(), "no right to read");
+    // Closing one makes room for exactly one more.
+    let first = m.open_reports(&p, staff, 0).unwrap()[0].id;
+    m.close_report(&p, staff, first, 60_000).unwrap();
+    m.report(extra, user, "rude in chat", 60_000).unwrap();
+    assert!(m
+        .report(account(9_001), user, "rude in chat", 60_000)
+        .is_err());
+    // Restart keeps the bound and the open reports.
+    let json = serde_json::to_string(&m).unwrap();
+    let back: Moderation = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        back.open_reports(&p, staff, 60_000).unwrap().len(),
+        MAX_OPEN_REPORTS
+    );
+}
+
+#[test]
 fn guard_records_and_enforces() {
     let w = World::new(
         WorldId::parse("A").unwrap(),

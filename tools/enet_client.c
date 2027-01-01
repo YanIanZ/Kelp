@@ -38,7 +38,13 @@ int main(int argc, char **argv) {
     const int sustained = argc == 3 && !strcmp(argv[2], "sustained");
     const int paired = sustained || (argc == 3 && !strcmp(argv[2], "paired"));
     unsigned replies = 0;
-    if (sustained) alarm(15);
+    // A load run holds its session longer than a unit test does.
+    unsigned most = 30;
+    if (sustained) {
+        const char *wanted = getenv("KELP_QA_REPLIES");
+        if (wanted && atoi(wanted) > 0) most = (unsigned)atoi(wanted);
+        alarm(5 + most / 5);
+    }
     const int entrant = argc == 3 && !strcmp(argv[2], "entrant");
     const int observing = entrant || (argc == 3 && !strcmp(argv[2], "observer"));
     const int loss = observing && !entrant && getenv("ENET_QA_DROP_AFTER_SPAWN");
@@ -559,7 +565,7 @@ int main(int argc, char **argv) {
                 }
             } else {
                 CHECK(!memcmp(owner, b + 8, 4) && !memcmp(b + 28, move + 28, 8));
-                if (sustained && ++replies < 30) {
+                if (sustained && ++replies < most) {
                     // Wait two ticks before alternating between 128 and 144 px.
                     usleep(100000);
                     move[30] ^= 0x10;

@@ -67,6 +67,10 @@ pub struct Report {
     pub closed: Option<(AccountId, u64)>,
 }
 
+/// Open reports wait in a queue of their own, apart from chat. A full queue refuses
+/// new reports instead of letting the queue grow without end.
+pub const MAX_OPEN_REPORTS: usize = 4_096;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Moderation {
     sanctions: BTreeMap<u64, Sanction>,
@@ -302,6 +306,12 @@ impl Moderation {
         }
         if !self.reporters.allow(&from, now) {
             return Err(ComfortError::rate_limited("too many reports"));
+        }
+        // A full queue refuses new reports. Reports are closed or purged over time, so
+        // the queue alone can never grow without end; chat is not behind it.
+        let open = self.reports.values().filter(|r| r.closed.is_none()).count();
+        if open >= MAX_OPEN_REPORTS {
+            return Err(ComfortError::limit_exceeded("the report queue is full"));
         }
         self.next += 1;
         self.reports.insert(
